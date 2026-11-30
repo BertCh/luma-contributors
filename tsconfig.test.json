@@ -13,6 +13,7 @@
       "@luma-contributors/analysis/dataframe-analysis": ["./modules/analysis/src/dataframe-analysis/index.ts"],
       "@luma-contributors/analysis/raster-analysis": ["./modules/analysis/src/raster-analysis/index.ts"],
       "@luma-contributors/analysis/pointcloud-analysis": ["./modules/analysis/src/pointcloud-analysis/index.ts"],
+      "@luma-contributors/analysis/splat-analysis": ["./modules/analysis/src/splat-analysis/index.ts"],
       "@luma-contributors/analysis/geospatial-analysis": ["./modules/analysis/src/geospatial-analysis/index.ts"],
       "@luma-contributors/analysis/analysis-core": ["./modules/analysis/src/analysis-core/index.ts"],
       "@luma-contributors/analysis/testing": ["./modules/analysis/src/testing/index.ts"],

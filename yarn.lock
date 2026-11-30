@@ -453,12 +453,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl-community/editable-layers@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl-community/editable-layers@npm:10.0.0-alpha.1"
+"@deck.gl-community/editable-layers@npm:10.0.0-alpha.4":
+  version: 10.0.0-alpha.4
+  resolution: "@deck.gl-community/editable-layers@npm:10.0.0-alpha.4"
   dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
     "@turf/along": "npm:^7.2.0"
     "@turf/area": "npm:^7.2.0"
     "@turf/bbox": "npm:^7.2.0"
@@ -497,15 +497,15 @@ __metadata:
     lodash.throttle: "npm:^4.1.1"
     preact: "npm:^10.17.0"
   peerDependencies:
-    "@deck.gl/core": 10.0.0-alpha.1
-    "@deck.gl/extensions": 10.0.0-alpha.1
-    "@deck.gl/geo-layers": 10.0.0-alpha.1
-    "@deck.gl/layers": 10.0.0-alpha.1
-    "@deck.gl/mesh-layers": 10.0.0-alpha.1
-    "@luma.gl/core": 10.0.0-alpha.14
-    "@luma.gl/engine": 10.0.0-alpha.14
+    "@deck.gl/core": 10.0.0-alpha.3
+    "@deck.gl/extensions": 10.0.0-alpha.3
+    "@deck.gl/geo-layers": 10.0.0-alpha.3
+    "@deck.gl/layers": 10.0.0-alpha.3
+    "@deck.gl/mesh-layers": 10.0.0-alpha.3
+    "@luma.gl/core": ^10.0.0
+    "@luma.gl/engine": ^10.0.0
     h3-js: ^4.2.1
-  checksum: 10c0/c68f60963c55e50e1eb7e9bf05618de1afc0107bc5e06ec43772897797700bc41f6a25e90a8090802b285fc54aff2c963489eb132628994089525051b0b44426
+  checksum: 10c0/eae14bfb5d93ea322773668cc8b0a3a1a9956a3c3210589fe963b9c0940b9ed0161900f5ef574dac0225f87a3cfc02953de44a981b3f832f9f0fbd8f73a3c89b
   languageName: node
   linkType: hard
 
@@ -567,21 +567,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/aggregation-layers@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/aggregation-layers@npm:10.0.0-alpha.1"
+"@deck.gl/aggregation-layers@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/aggregation-layers@npm:10.0.0-alpha.3"
   dependencies:
-    "@luma.gl/graph": "npm:10.0.0-alpha.14"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.14"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
+    "@luma.gl/graph": "npm:^10.0.0"
+    "@luma.gl/shaders": "npm:^10.0.0"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
     d3-hexbin: "npm:^0.2.1"
   peerDependencies:
     "@deck.gl/core": ~10.0.0-alpha
     "@deck.gl/layers": ~10.0.0-alpha
-    "@luma.gl/core": 10.0.0-alpha.14
-    "@luma.gl/engine": 10.0.0-alpha.14
-  checksum: 10c0/85182bdfdd6cdc7d20e81cc792807447f11582d426a9b6003ef624821760887a84adb0d369f7b410a8981191f96e3d410aafde27a3cce068cabb19b6227dfd41
+    "@luma.gl/core": ^10.0.0
+    "@luma.gl/engine": ^10.0.0
+  checksum: 10c0/0749510b8815eb4be436dc33a7d8adc972476addc40a3a3b347324d4d32540ff3eef7adc2209bf6bf0b66f4746c94a6772cdcc9c47cbb9b34198c089449fa376
   languageName: node
   linkType: hard
 
@@ -602,32 +602,30 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/core@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/core@npm:10.0.0-alpha.1"
+"@deck.gl/core@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/core@npm:10.0.0-alpha.3"
   dependencies:
-    "@loaders.gl/core": "npm:5.0.0-beta.8"
-    "@loaders.gl/images": "npm:5.0.0-beta.8"
-    "@luma.gl/core": "npm:10.0.0-alpha.14"
-    "@luma.gl/engine": "npm:10.0.0-alpha.14"
-    "@luma.gl/graph": "npm:10.0.0-alpha.14"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.14"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/earth": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
-    "@probe.gl/env": "npm:^4.1.1"
-    "@probe.gl/log": "npm:^4.1.1"
-    "@probe.gl/stats": "npm:^4.1.1"
+    "@loaders.gl/core": "npm:^5.0.3"
+    "@loaders.gl/images": "npm:^5.0.3"
+    "@luma.gl/core": "npm:^10.0.0"
+    "@luma.gl/engine": "npm:^10.0.0"
+    "@luma.gl/graph": "npm:^10.0.0"
+    "@luma.gl/shaders": "npm:^10.0.0"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/earth": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
+    "@math.gl/sql": "npm:^5.0.5"
     "@types/offscreencanvas": "npm:^2019.6.4"
     gl-matrix: "npm:^3.0.0"
     mjolnir.js: "npm:^3.1.1"
+    probe.gl: "npm:^5.0.0"
   peerDependencies:
     apache-arrow: ">=17.0.0"
   peerDependenciesMeta:
     apache-arrow:
       optional: true
-  checksum: 10c0/41bdca821a8afc6a3201825c642cb1baa754cb165e81cbeb4a3d242631fb39288bb0b5f70e9bd06d3e52213b34fdaf5d5cc48c7688c72ee02cfeb2d26b3ab672
+  checksum: 10c0/f921e64aa4d18ed4a97b3e3b685c720c83ff71741081b2867157dad74adfa40193b2fd21417d519cb1e8e452cf0b46a67867ee2ebe1b1990ff63e8a3f1b1c997
   languageName: node
   linkType: hard
 
@@ -681,38 +679,36 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/core@patch:@deck.gl/core@npm%3A10.0.0-alpha.1#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.1-f95ab2d406.patch":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/core@patch:@deck.gl/core@npm%3A10.0.0-alpha.1#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.1-f95ab2d406.patch::version=10.0.0-alpha.1&hash=8f73d6"
+"@deck.gl/core@patch:@deck.gl/core@npm%3A10.0.0-alpha.3#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/core@patch:@deck.gl/core@npm%3A10.0.0-alpha.3#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch::version=10.0.0-alpha.3&hash=0706fd"
   dependencies:
-    "@loaders.gl/core": "npm:5.0.0-beta.8"
-    "@loaders.gl/images": "npm:5.0.0-beta.8"
-    "@luma.gl/core": "npm:10.0.0-alpha.14"
-    "@luma.gl/engine": "npm:10.0.0-alpha.14"
-    "@luma.gl/graph": "npm:10.0.0-alpha.14"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.14"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/earth": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
-    "@probe.gl/env": "npm:^4.1.1"
-    "@probe.gl/log": "npm:^4.1.1"
-    "@probe.gl/stats": "npm:^4.1.1"
+    "@loaders.gl/core": "npm:^5.0.3"
+    "@loaders.gl/images": "npm:^5.0.3"
+    "@luma.gl/core": "npm:^10.0.0"
+    "@luma.gl/engine": "npm:^10.0.0"
+    "@luma.gl/graph": "npm:^10.0.0"
+    "@luma.gl/shaders": "npm:^10.0.0"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/earth": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
+    "@math.gl/sql": "npm:^5.0.5"
     "@types/offscreencanvas": "npm:^2019.6.4"
     gl-matrix: "npm:^3.0.0"
     mjolnir.js: "npm:^3.1.1"
+    probe.gl: "npm:^5.0.0"
   peerDependencies:
     apache-arrow: ">=17.0.0"
   peerDependenciesMeta:
     apache-arrow:
       optional: true
-  checksum: 10c0/5d8b6496e654d5b62e00a3963a88f3507efae427a8b627b28a08e72cb3e6bc0c69bfe26a75034f596cc702394078e85cafcd27d26da328d32e186a3862d68c96
+  checksum: 10c0/638f1645660db882aab14ec22ef6377aee6a00e857b4a2560a839dd113d1e6663b580d45935cf9ed11ce42b27fe241ff5b0b789cbbc8fd9f383e47ae0057d647
   languageName: node
   linkType: hard
 
 "@deck.gl/core@patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch":
   version: 9.4.0
-  resolution: "@deck.gl/core@patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch::version=9.4.0&hash=a0cdbd"
+  resolution: "@deck.gl/core@patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch::version=9.4.0&hash=fc5930"
   dependencies:
     "@loaders.gl/core": "npm:^4.4.3"
     "@loaders.gl/images": "npm:^4.4.3"
@@ -731,22 +727,22 @@ __metadata:
     "@types/offscreencanvas": "npm:^2019.6.4"
     gl-matrix: "npm:^3.0.0"
     mjolnir.js: "npm:^3.1.1"
-  checksum: 10c0/fc9ada145345def6efcc3af20bf5138e2825bf39d4f34785e010b9a2492a6bc3130bbbda58392cc7e399014c692c655481eea000ff31c9682bdcb3df722fbd13
+  checksum: 10c0/4f6d7fb006d41793c2e822bb4e3e32cb0fcd73e334f21405c4d658a7e35bab5593b2e5d6a670d478ff024e383f716440449a073ef34a39961f175bc75f5c37c1
   languageName: node
   linkType: hard
 
-"@deck.gl/extensions@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/extensions@npm:10.0.0-alpha.1"
+"@deck.gl/extensions@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/extensions@npm:10.0.0-alpha.3"
   dependencies:
-    "@luma.gl/core": "npm:10.0.0-alpha.14"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.14"
-    "@math.gl/core": "npm:5.0.0-beta.8"
+    "@luma.gl/core": "npm:^10.0.0"
+    "@luma.gl/shaders": "npm:^10.0.0"
+    "@math.gl/core": "npm:^5.0.5"
   peerDependencies:
     "@deck.gl/core": ~10.0.0-alpha
-    "@luma.gl/core": 10.0.0-alpha.14
-    "@luma.gl/engine": 10.0.0-alpha.14
-  checksum: 10c0/2a592ee23486fe018817b62da59d5bd9d458dfeadad31009a6cd367b5071f5b0d6048863990080b969479d02f3baaefa11263bf59d87510bdb4f54e8be79ac7f
+    "@luma.gl/core": ^10.0.0
+    "@luma.gl/engine": ^10.0.0
+  checksum: 10c0/3ab37e5f676a6ddab917b2a15c8ad337b3fdb523d3fe5eacb844e57f194aecd24f458d879e8f76b73b577cabefbd16e2c0019422f2ab245bff951ee871ea012d
   languageName: node
   linkType: hard
 
@@ -765,35 +761,35 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/geo-layers@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/geo-layers@npm:10.0.0-alpha.1"
+"@deck.gl/geo-layers@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/geo-layers@npm:10.0.0-alpha.3"
   dependencies:
-    "@loaders.gl/core": "npm:5.0.0-beta.8"
-    "@loaders.gl/ogc": "npm:5.0.0-beta.8"
-    "@loaders.gl/raster": "npm:5.0.0-beta.8"
-    "@loaders.gl/tiles": "npm:5.0.0-beta.8"
-    "@loaders.gl/tiles-3d": "npm:5.0.0-beta.8"
-    "@luma.gl/engine": "npm:10.0.0-alpha.14"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.14"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
-    "@probe.gl/stats": "npm:^4.1.1"
+    "@loaders.gl/core": "npm:^5.0.3"
+    "@loaders.gl/ogc": "npm:^5.0.3"
+    "@loaders.gl/raster": "npm:^5.0.3"
+    "@loaders.gl/tiles": "npm:^5.0.3"
+    "@loaders.gl/tiles-3d": "npm:^5.0.3"
+    "@luma.gl/engine": "npm:^10.0.0"
+    "@luma.gl/shaders": "npm:^10.0.0"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geometry": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
     "@types/geojson": "npm:^7946.0.8"
     a5-js: "npm:^1.0.0"
     geotiff: "npm:^2.1.0"
     h3-js: "npm:^4.4.0"
     long: "npm:^3.2.0"
+    probe.gl: "npm:^5.0.0"
   peerDependencies:
     "@deck.gl/core": ~10.0.0-alpha
     "@deck.gl/extensions": ~10.0.0-alpha
     "@deck.gl/layers": ~10.0.0-alpha
     "@deck.gl/mesh-layers": ~10.0.0-alpha
-    "@loaders.gl/core": 5.0.0-beta.8
-    "@luma.gl/core": 10.0.0-alpha.14
-    "@luma.gl/engine": 10.0.0-alpha.14
-  checksum: 10c0/0546c8aa7b079dc88654e583b1f6dfe4bd268791100729af3024447177dbaaccdda20589c831151e6cd7e86a2111044cf9b550ff98953bd122e233a9b70482d9
+    "@loaders.gl/core": ^5.0.3
+    "@luma.gl/core": ^10.0.0
+    "@luma.gl/engine": ^10.0.0
+  checksum: 10c0/b27c47827a0ad912cb43606910e0b3f327a0fa2f6e3c4ab9139c39c44abe601f34fcefecccf72a8b686e88792ceb33f8dc357a94190474e3bb31b138562709c4
   languageName: node
   linkType: hard
 
@@ -830,26 +826,25 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/layers@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/layers@npm:10.0.0-alpha.1"
+"@deck.gl/layers@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/layers@npm:10.0.0-alpha.3"
   dependencies:
-    "@loaders.gl/core": "npm:5.0.0-beta.8"
-    "@loaders.gl/images": "npm:5.0.0-beta.8"
-    "@luma.gl/graph": "npm:10.0.0-alpha.14"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.14"
-    "@mapbox/tiny-sdf": "npm:^2.0.5"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
+    "@loaders.gl/core": "npm:^5.0.3"
+    "@loaders.gl/images": "npm:^5.0.3"
+    "@luma.gl/graph": "npm:^10.0.0"
+    "@luma.gl/shaders": "npm:^10.0.0"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geometry": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
     "@types/geojson": "npm:^7946.0.16"
     earcut: "npm:^2.2.4"
   peerDependencies:
     "@deck.gl/core": ~10.0.0-alpha
-    "@loaders.gl/core": 5.0.0-beta.8
-    "@luma.gl/core": 10.0.0-alpha.14
-    "@luma.gl/engine": 10.0.0-alpha.14
-  checksum: 10c0/343a6fb4166a2d399857d3cb54787b76982833d83a4528ab3e4ec56d475514a836a1e4f58c3331aef86ce79c944da0dd56c58297d3a6ce2fc4e5ef1611848ada
+    "@loaders.gl/core": ^5.0.3
+    "@luma.gl/core": ^10.0.0
+    "@luma.gl/engine": ^10.0.0
+  checksum: 10c0/533034543e626c880fccc030fde4f8bf52fbf0a8c33b96eb3cb4527f16e842eebbf88b35e4a57aaa45f5089e418c6b17e1ea1bb0c380f130b754e26a45538ef5
   languageName: node
   linkType: hard
 
@@ -897,34 +892,34 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/mapbox@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/mapbox@npm:10.0.0-alpha.1"
+"@deck.gl/mapbox@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/mapbox@npm:10.0.0-alpha.3"
   dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
   peerDependencies:
     "@deck.gl/core": ~10.0.0-alpha
-    "@luma.gl/core": 10.0.0-alpha.14
-    "@math.gl/web-mercator": 5.0.0-beta.8
-  checksum: 10c0/75ccae0f8fc13e38184e5c7681b716d5034d500784703ad4489ee976551ec85c5aa36650a8057226cf181122038ba4c8bfd979c99a693acf6d431c3268c7f7fe
+    "@luma.gl/core": ^10.0.0
+    "@math.gl/geospatial": ^5.0.5
+  checksum: 10c0/4a0e5f57b4d7d439e6389015e56a430dba8d69d02e68f5e7116c32fa027a8da9a468f533fd20d30dcdf9f72d8ef0cc59e0571e70a06d22322aeb2ad269e5c5d1
   languageName: node
   linkType: hard
 
-"@deck.gl/mesh-layers@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/mesh-layers@npm:10.0.0-alpha.1"
+"@deck.gl/mesh-layers@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/mesh-layers@npm:10.0.0-alpha.3"
   dependencies:
-    "@loaders.gl/core": "npm:5.0.0-beta.8"
-    "@loaders.gl/scene": "npm:5.0.0-beta.8"
-    "@luma.gl/engine": "npm:10.0.0-alpha.14"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.14"
+    "@loaders.gl/core": "npm:^5.0.3"
+    "@loaders.gl/scene": "npm:^5.0.3"
+    "@luma.gl/engine": "npm:^10.0.0"
+    "@luma.gl/shaders": "npm:^10.0.0"
   peerDependencies:
     "@deck.gl/core": ~10.0.0-alpha
-    "@luma.gl/core": 10.0.0-alpha.14
-    "@luma.gl/engine": 10.0.0-alpha.14
-    "@luma.gl/shaders": 10.0.0-alpha.14
-  checksum: 10c0/b5ca92bab19e380ed91ac6aa7de2844ed5366017ef18153f7c2a16976de44c4adb6d458fa56001c417e6dd67703d66a686e2ebecfc624d34c3cc80bdaff5104d
+    "@luma.gl/core": ^10.0.0
+    "@luma.gl/engine": ^10.0.0
+    "@luma.gl/shaders": ^10.0.0
+  checksum: 10c0/26cfaadc496f1ac05062d44c881cb01e01ffeb103803a79daa7a8f02e3b1ee6e70674a877375a5c375061dc22bfe6d5d512690ea6477cf6e7cdc49e36a28a4cc
   languageName: node
   linkType: hard
 
@@ -946,15 +941,41 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/react@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/react@npm:10.0.0-alpha.1"
+"@deck.gl/react@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/react@npm:10.0.0-alpha.3"
+  dependencies:
+    client-only: "npm:^0.0.1"
+    its-fine: "npm:^2.0.0"
+    react-reconciler: "npm:0.33.0"
   peerDependencies:
+    "@deck.gl/aggregation-layers": ~10.0.0-alpha
     "@deck.gl/core": ~10.0.0-alpha
+    "@deck.gl/geo-layers": ~10.0.0-alpha
+    "@deck.gl/google-maps": ~10.0.0-alpha
+    "@deck.gl/layers": ~10.0.0-alpha
+    "@deck.gl/mapbox": ~10.0.0-alpha
+    "@deck.gl/maplibre": ~10.0.0-alpha
+    "@deck.gl/mesh-layers": ~10.0.0-alpha
     "@deck.gl/widgets": ~10.0.0-alpha
-    react: ">=16.3.0"
-    react-dom: ">=16.3.0"
-  checksum: 10c0/74b816b169075bacaced6c7d731c3323d8e18981f6952190fd97b8afb103fb64f9294212306943c234c0234949c5546a78b37a826b3af5773921b6fddf8c3488
+    react: ^19.2.0
+    react-dom: ^19.2.0
+  peerDependenciesMeta:
+    "@deck.gl/aggregation-layers":
+      optional: true
+    "@deck.gl/geo-layers":
+      optional: true
+    "@deck.gl/google-maps":
+      optional: true
+    "@deck.gl/layers":
+      optional: true
+    "@deck.gl/mapbox":
+      optional: true
+    "@deck.gl/maplibre":
+      optional: true
+    "@deck.gl/mesh-layers":
+      optional: true
+  checksum: 10c0/e08ff5bcb8355eea3f72931149395fd7603681596ffdda2ef78da23740efd896674d6f21043669ddae9aec950e0ebb0c93c4ad33195429fcead787099484ca5b
   languageName: node
   linkType: hard
 
@@ -970,16 +991,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@deck.gl/widgets@npm:10.0.0-alpha.1":
-  version: 10.0.0-alpha.1
-  resolution: "@deck.gl/widgets@npm:10.0.0-alpha.1"
+"@deck.gl/widgets@npm:10.0.0-alpha.3":
+  version: 10.0.0-alpha.3
+  resolution: "@deck.gl/widgets@npm:10.0.0-alpha.3"
   dependencies:
     "@floating-ui/dom": "npm:^1.7.5"
     preact: "npm:^10.17.0"
+    probe.gl: "npm:^5.0.0"
   peerDependencies:
     "@deck.gl/core": ~10.0.0-alpha
-    "@luma.gl/core": 10.0.0-alpha.14
-  checksum: 10c0/01e7c02a66f30289af6521b918f5032121693cc369e0a8dd5349738ac0e8071f628bd5d3b00a4e9cbf2eb7b3e6557d8832efd98eaa79cbdc54c95c54f036aeea
+    "@luma.gl/core": ^10.0.0
+  checksum: 10c0/ac43056d9918c03a78a6a7bf3b4176923931a5cd567363f1985051d6e243cd737a5a2239b1e8e6bb8799acd636aba0b5fb321604284c48e0bd1245d6440f700e
   languageName: node
   linkType: hard
 
@@ -2829,15 +2851,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/archives@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/archives@npm:5.0.0-beta.8"
+"@loaders.gl/archives@npm:5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/archives@npm:5.0.3"
   dependencies:
-    "@loaders.gl/compression": "npm:5.0.0-beta.8"
-    "@loaders.gl/crypto": "npm:5.0.0-beta.8"
+    "@loaders.gl/compression": "npm:5.0.3"
+    "@loaders.gl/crypto": "npm:5.0.3"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
-  checksum: 10c0/a1f4739abc1d36e2aeb45d912d660b6c362a0455fcb6ede584922a0b3a33fb8d00e5d0235dfdd02adf8a390406865628ab273c4d06e3bce3711e138121933c48
+  checksum: 10c0/0a3c3164654650dfb11a432b09767952a3081774f2b70a68274fa1b4a3603e75704f787fc98371faf90d41929b671d9c9c470e898ca436c242a3eda250ce3f43
   languageName: node
   linkType: hard
 
@@ -2903,9 +2925,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/compression@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/compression@npm:5.0.0-beta.8"
+"@loaders.gl/compression@npm:5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/compression@npm:5.0.3"
   dependencies:
     compress-utils: "npm:^0.12.0"
   peerDependencies:
@@ -2932,20 +2954,19 @@ __metadata:
       optional: true
     zstd-codec:
       optional: true
-  checksum: 10c0/77d8641741b50c4b603da7f9e71f99d9fab00ad506fcbac0f51e7fad4a672a63ff2b1265de93b2e44ef18c479164aa88478b134053a2085f51c4e9e643efc7c2
+  checksum: 10c0/4a92c78557678e7b770aeeeddb701ddb3543dccf58b3c953b2107d6deb1e3184075619f5f1beda4f97cd853e09e72f16922c2cfe7fa1beffe764db01177f1ca2
   languageName: node
   linkType: hard
 
-"@loaders.gl/core@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/core@npm:5.0.0-beta.8"
+"@loaders.gl/core@npm:5.0.3, @loaders.gl/core@npm:^5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/core@npm:5.0.3"
   dependencies:
-    "@math.gl/arrow": "npm:5.0.0-beta.8"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/expressions": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
-    "@math.gl/tasks": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geometry": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
+    "@math.gl/sql": "npm:^5.0.5"
+    "@math.gl/tasks": "npm:^5.0.5"
     "@types/geojson": "npm:^7946.0.7"
     apache-arrow: "npm:>= 17.0.0"
     probe.gl: "npm:^5.0.0"
@@ -2955,7 +2976,7 @@ __metadata:
   peerDependenciesMeta:
     sharp:
       optional: true
-  checksum: 10c0/4fdca7ed182b091c7aa251854c3d2b4be1a1b9ceff51e72b0e428c950fe725cc38be6815d054b1a525f4b1a9fe24bb499af160e7bdbddfd00c359245824a6291
+  checksum: 10c0/2e9ec6c48df52d3240e09db4e128b70f8f4f37d59d1624ea3142b5a517af38ff0fff5ea0321bd36bcedf1c74a6f6d9af9c0c3ee90be462fd76fa5839da5ddd71
   languageName: node
   linkType: hard
 
@@ -3011,12 +3032,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/crypto@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/crypto@npm:5.0.0-beta.8"
+"@loaders.gl/crypto@npm:5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/crypto@npm:5.0.3"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
-  checksum: 10c0/23a7024e830b5c8d570a2b1f773559b152560bd8f230320d3da7e52e80d355d47addddfc7ad16164998a0d8902333ab222f2e7d757b7010bb8727eed7d4b5037
+  checksum: 10c0/4aaa6f2f4c9b2f156856594d1982f77d021aa6d20721bc7be0743942a3b71b8eec3610bbfceca2b89bbcfc07779c35f62aa2c0c1842a19a0c6a2dc14c09762c7
   languageName: node
   linkType: hard
 
@@ -3033,12 +3054,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/documents@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/documents@npm:5.0.0-beta.8"
+"@loaders.gl/documents@npm:5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/documents@npm:5.0.3"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
-  checksum: 10c0/3ba10a4131b5930acebcec50eca962ef99e3e65014dff14dcaca8215c3d4659602b9b69db85b92455940e3fa93db45f657e27f20104959e7b4651511cd02b5da
+  checksum: 10c0/3e30d5282ebdbb66405c83a353a4c26b6d7a4b5917e2a14fec7fe1677f9af1c9426a55b602000da81c68eff9008193e9a2df57526f8dfe0fd2b371bcdf5cf18c
   languageName: node
   linkType: hard
 
@@ -3250,11 +3271,11 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/images@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/images@npm:5.0.0-beta.8"
+"@loaders.gl/images@npm:5.0.3, @loaders.gl/images@npm:^5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/images@npm:5.0.3"
   dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:^5.0.5"
     zod: "npm:^4.1.12"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
@@ -3262,7 +3283,7 @@ __metadata:
   peerDependenciesMeta:
     texture-compressor:
       optional: true
-  checksum: 10c0/e11f9d9fa9c92a6a543129a9585eaa4b64f095f538caf1c2108db1985049b72035fc58ea47bd998f754c2efb777e832e905bd948bab5fbf35c7c7baa6830b567
+  checksum: 10c0/fb8cd9060a03ff5893de73889aad0206afc008c871c084c6b2cc556d113838cd9680f43b16886a5c5eb9d26b87d80c42a3e3a6e4723a54692008dfbe9a79d969
   languageName: node
   linkType: hard
 
@@ -3372,18 +3393,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/ogc@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/ogc@npm:5.0.0-beta.8"
+"@loaders.gl/ogc@npm:^5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/ogc@npm:5.0.3"
   dependencies:
-    "@loaders.gl/documents": "npm:5.0.0-beta.8"
-    "@loaders.gl/images": "npm:5.0.0-beta.8"
-    "@loaders.gl/raster": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@loaders.gl/documents": "npm:5.0.3"
+    "@loaders.gl/images": "npm:5.0.3"
+    "@loaders.gl/raster": "npm:5.0.3"
+    "@math.gl/geospatial": "npm:^5.0.5"
     lerc: "npm:^4.2.0"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
-  checksum: 10c0/32d68500a8df32b201e4c540d30b99bd6d307b08d91a84f6f2f4eb101c3fa753b5b1cb31fda305035f627070edf93fae84e24ea8723c8ccec45ff25f5f3e1880
+    apache-arrow: ">= 17.0.0"
+  checksum: 10c0/7ff667a68217c1a3f78fbd860f562a7f69052da504c406bcacf671d08944056b184e2cf12e729839db90c9e1ad081e7ff0ed139d378225b72008f405c7e92d10
   languageName: node
   linkType: hard
 
@@ -3437,34 +3459,28 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/pointclouds@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/pointclouds@npm:5.0.0-beta.8"
+"@loaders.gl/pointclouds@npm:5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/pointclouds@npm:5.0.3"
   dependencies:
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@math.gl/geospatial": "npm:^5.0.5"
     apache-arrow: "npm:>= 17.0.0"
-    copc: "npm:0.0.8"
-    laz-perf: "npm:^0.0.7"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
-  dependenciesMeta:
-    copc:
-      optional: true
-    laz-perf:
-      optional: true
-  checksum: 10c0/cde9cfcabf2a3a2aa0fd85b455dc30e38b8a9f4d95dd305400c6e0e2b6f303c0a2f6dd7ec9b20ae44c3b0ff6cc86da106326f1f828477a59730b122fa1a4d10a
+  checksum: 10c0/b2ffcd9b41cbac7ba4c2aff77383d3ef34b5bd3a3a981474a2fe58956f9c197a49aea7edbb61b4f79e8577f0ba64137ea0ff0864593a67b6ef77b161efbd838f
   languageName: node
   linkType: hard
 
-"@loaders.gl/raster@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/raster@npm:5.0.0-beta.8"
+"@loaders.gl/raster@npm:5.0.3, @loaders.gl/raster@npm:^5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/raster@npm:5.0.3"
   dependencies:
-    "@loaders.gl/documents": "npm:5.0.0-beta.8"
-    "@loaders.gl/images": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@loaders.gl/documents": "npm:5.0.3"
+    "@loaders.gl/images": "npm:5.0.3"
+    "@math.gl/geospatial": "npm:^5.0.5"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
+    apache-arrow: ">= 17.0.0"
     geotiff: ^2.1.0
     lerc: ^4.2.0
   peerDependenciesMeta:
@@ -3472,26 +3488,27 @@ __metadata:
       optional: true
     lerc:
       optional: true
-  checksum: 10c0/ef973e09baa4a64be97a16b8ff1cd86e504501a55eb511ae2ed7347688e9f636fad3a345e2ea2782003810e5c7b6ef8f7fdcb6101b79d6fb92d406720ce9f324
+  checksum: 10c0/bc78541e55df4aad542c8ee971fa7520f80e81131e2cf71f56b5fc7ee878cb646c3f8d86623b83d9580b5243be7da8ccf2a94bc1ca4b969e6f2f307ea6315425
   languageName: node
   linkType: hard
 
-"@loaders.gl/scene@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/scene@npm:5.0.0-beta.8"
+"@loaders.gl/scene@npm:5.0.3, @loaders.gl/scene@npm:^5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/scene@npm:5.0.3"
   dependencies:
-    "@loaders.gl/documents": "npm:5.0.0-beta.8"
-    "@loaders.gl/images": "npm:5.0.0-beta.8"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
+    "@loaders.gl/documents": "npm:5.0.3"
+    "@loaders.gl/images": "npm:5.0.3"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geometry": "npm:^5.0.5"
     draco3d: "npm:1.5.7"
     zod: "npm:^4.1.12"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
+    apache-arrow: ">= 17.0.0"
   dependenciesMeta:
     draco3d:
       optional: true
-  checksum: 10c0/db48ccbe53e805e001fa977e143d6bd033c9c083adc3d0a6a28ca0d28a6818bdd67c2cd2ac5875983c79022dc3d9605df3c1963445b0a3fa09b1978abb7ee907
+  checksum: 10c0/cb0eecd1acaeb2283879156eb3102406491d26905faa5d4bd44e52bae6fb80781f7ced3b8651f447a2fecb32088917a8af1b9870fd7e49772e43490a16c8504c
   languageName: node
   linkType: hard
 
@@ -3580,23 +3597,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/tables@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/tables@npm:5.0.0-beta.8"
+"@loaders.gl/tables@npm:5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/tables@npm:5.0.3"
   dependencies:
-    "@loaders.gl/compression": "npm:5.0.0-beta.8"
-    "@loaders.gl/documents": "npm:5.0.0-beta.8"
-    "@math.gl/arrow": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@loaders.gl/compression": "npm:5.0.3"
+    "@loaders.gl/documents": "npm:5.0.3"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
     apache-arrow: "npm:>= 17.0.0"
-    parquet-wasm: "npm:0.7.2"
     probe.gl: "npm:^5.0.0"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
-  dependenciesMeta:
-    parquet-wasm:
-      optional: true
-  checksum: 10c0/f387f01826626c71f6b8334f3279036e67dae63abb00bfa73fe8483bbdc564ccef7614b35fb08a2445653955086fa127954444d6642c839744313d789a6a7258
+  checksum: 10c0/d2354c194b504579bec22745057608a331ded169a779ea3d0e903b7c7d801077e1374c50dd541e515be7df1a6a4fc0476a17dc1d8d13bc24e43696282d98b7d9
   languageName: node
   linkType: hard
 
@@ -3668,25 +3681,26 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/tiles-3d@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/tiles-3d@npm:5.0.0-beta.8"
+"@loaders.gl/tiles-3d@npm:5.0.3, @loaders.gl/tiles-3d@npm:^5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/tiles-3d@npm:5.0.3"
   dependencies:
-    "@loaders.gl/archives": "npm:5.0.0-beta.8"
-    "@loaders.gl/compression": "npm:5.0.0-beta.8"
-    "@loaders.gl/images": "npm:5.0.0-beta.8"
-    "@loaders.gl/pointclouds": "npm:5.0.0-beta.8"
-    "@loaders.gl/scene": "npm:5.0.0-beta.8"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/dggs": "npm:5.0.0-beta.8"
-    "@math.gl/earth": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@loaders.gl/archives": "npm:5.0.3"
+    "@loaders.gl/compression": "npm:5.0.3"
+    "@loaders.gl/images": "npm:5.0.3"
+    "@loaders.gl/pointclouds": "npm:5.0.3"
+    "@loaders.gl/scene": "npm:5.0.3"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/dggs": "npm:^5.0.5"
+    "@math.gl/earth": "npm:^5.0.5"
+    "@math.gl/geometry": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
     probe.gl: "npm:^5.0.0"
     zod: "npm:^4.1.12"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
-  checksum: 10c0/2961aba09acaec480b28ce3274ac6b61ec2ef92fca74e2ec780d6d6f5c01281eb84f99ee54f823cc21775024db6f2179ff6995f45c9e2d8762644e97b2d72366
+    apache-arrow: ">= 17.0.0"
+  checksum: 10c0/f90db743c0993df624a29073816535072a83e19a50bc065478b5119b66e5071112a5830babefb6aeaa9e4372a4e561e2520c489b4044d89024db753345a53ba1
   languageName: node
   linkType: hard
 
@@ -3724,18 +3738,18 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@loaders.gl/tiles@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@loaders.gl/tiles@npm:5.0.0-beta.8"
+"@loaders.gl/tiles@npm:^5.0.3":
+  version: 5.0.3
+  resolution: "@loaders.gl/tiles@npm:5.0.3"
   dependencies:
-    "@loaders.gl/compression": "npm:5.0.0-beta.8"
-    "@loaders.gl/images": "npm:5.0.0-beta.8"
-    "@loaders.gl/tables": "npm:5.0.0-beta.8"
-    "@loaders.gl/tiles-3d": "npm:5.0.0-beta.8"
+    "@loaders.gl/compression": "npm:5.0.3"
+    "@loaders.gl/images": "npm:5.0.3"
+    "@loaders.gl/tables": "npm:5.0.3"
+    "@loaders.gl/tiles-3d": "npm:5.0.3"
     "@maplibre/mlt": "npm:^1.1.6"
-    "@math.gl/arrow": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geometry": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
     apache-arrow: "npm:^21.2.0"
     pbf: "npm:^3.2.1"
     pmtiles: "npm:^4.5.0"
@@ -3743,7 +3757,7 @@ __metadata:
     zod: "npm:^4.1.12"
   peerDependencies:
     "@loaders.gl/core": ~5.0.0-alpha.0
-  checksum: 10c0/e29fd64155a216a8943e219a9ac7d5324009a54da606f362fc983dbf4b9f99ce0a30375e1d664433d6a37b8dce0a65523284b28ca38e7efa57962220254f5966
+  checksum: 10c0/1fd95579c7e304eb1afb8b6d00ed9391c27c18b69ae9364fdcc08c337182a5c579e760dfb2bd65bc14f8cbbe994e1211ee97f43658a4969ab93958adc23b1e98
   languageName: node
   linkType: hard
 
@@ -3892,12 +3906,12 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@luma-contributors/analysis@workspace:modules/analysis"
   dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
   peerDependencies:
-    "@luma.gl/core": ~10.0.0-alpha.16
-    "@luma.gl/graph": ~10.0.0-alpha.16
-    "@luma.gl/shaders": ~10.0.0-alpha.16
+    "@luma.gl/core": ~10.0.0
+    "@luma.gl/graph": ~10.0.0
+    "@luma.gl/shaders": ~10.0.0
     apache-arrow: ">=17.0.0"
   languageName: unknown
   linkType: soft
@@ -3909,18 +3923,17 @@ __metadata:
     "@luma-contributors/analysis": "npm:0.1.0-alpha.0"
     "@luma-contributors/lenses": "npm:0.1.0-alpha.0"
     "@mapbox/geo-viewport": "npm:^0.4.1"
-    "@math.gl/arrow": "npm:5.0.0-beta.8"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
     "@types/d3-scale": "npm:^4.0.9"
     "@types/supercluster": "npm:^7.1.3"
     apache-arrow: "npm:^17.0.0"
     d3-scale: "npm:^4.0.2"
     supercluster: "npm:^7.1.5"
   peerDependencies:
-    "@luma.gl/core": ~10.0.0-alpha.16
-    "@luma.gl/graph": ~10.0.0-alpha.16
-    "@luma.gl/shaders": ~10.0.0-alpha.16
+    "@luma.gl/core": ~10.0.0
+    "@luma.gl/graph": ~10.0.0
+    "@luma.gl/shaders": ~10.0.0
     apache-arrow: ">=17.0.0"
   languageName: unknown
   linkType: soft
@@ -3930,12 +3943,12 @@ __metadata:
   resolution: "@luma-contributors/lenses@workspace:modules/lenses"
   dependencies:
     "@luma-contributors/analysis": "npm:0.1.0-alpha.0"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
   peerDependencies:
-    "@luma.gl/core": ~10.0.0-alpha.16
-    "@luma.gl/graph": ~10.0.0-alpha.16
-    "@luma.gl/shaders": ~10.0.0-alpha.16
+    "@luma.gl/core": ~10.0.0
+    "@luma.gl/graph": ~10.0.0
+    "@luma.gl/shaders": ~10.0.0
     apache-arrow: ">=17.0.0"
   languageName: unknown
   linkType: soft
@@ -3946,10 +3959,10 @@ __metadata:
   dependencies:
     "@luma-contributors/analysis": "workspace:*"
     "@luma-contributors/lenses": "workspace:*"
-    "@luma.gl/core": "npm:10.0.0-alpha.16"
-    "@luma.gl/engine": "npm:10.0.0-alpha.16"
-    "@luma.gl/graph": "npm:10.0.0-alpha.16"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.16"
+    "@luma.gl/core": "npm:10.0.0"
+    "@luma.gl/engine": "npm:10.0.0"
+    "@luma.gl/graph": "npm:10.0.0"
+    "@luma.gl/shaders": "npm:10.0.0"
     "@shikijs/rehype": "npm:^4.6.0"
     "@tanstack/react-router": "npm:^1.170.46"
     "@tanstack/react-start": "npm:^1.169.4"
@@ -3981,16 +3994,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@luma.gl/core@npm:10.0.0-alpha.16":
-  version: 10.0.0-alpha.16
-  resolution: "@luma.gl/core@npm:10.0.0-alpha.16"
+"@luma.gl/core@npm:10.0.0":
+  version: 10.0.0
+  resolution: "@luma.gl/core@npm:10.0.0"
   dependencies:
-    "@luma.gl/shaders": "npm:10.0.0-alpha.16"
-    "@math.gl/core": "npm:~5.0.0-beta.11"
+    "@luma.gl/shaders": "npm:10.0.0"
+    "@math.gl/core": "npm:^5.0.5"
     "@types/offscreencanvas": "npm:^2019.7.3"
     "@webgpu/types": "npm:^0.1.69"
     probe.gl: "npm:^5.0.0"
-  checksum: 10c0/efec672704809e0a4aea5095859487ce89524847d77eed473d59b8f3ab8f98bf7ca2f6a3cf3b240089b20029106ed250f787e01e36787a8bb91909113d5cc2ee
+  checksum: 10c0/5389dca52d03b56ee20f81e861e66eff6c9928fa0d8541d27cc3b3e825baa38ad7524365ec855a78a83a20800d5d056c9585bd4a1e8b184f33b45e8551053239
   languageName: node
   linkType: hard
 
@@ -4006,23 +4019,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@luma.gl/engine@npm:10.0.0-alpha.16":
-  version: 10.0.0-alpha.16
-  resolution: "@luma.gl/engine@npm:10.0.0-alpha.16"
+"@luma.gl/engine@npm:10.0.0":
+  version: 10.0.0
+  resolution: "@luma.gl/engine@npm:10.0.0"
   dependencies:
-    "@luma.gl/graph": "npm:10.0.0-alpha.16"
+    "@luma.gl/graph": "npm:10.0.0"
     "@mapbox/tiny-sdf": "npm:^2.0.7"
-    "@math.gl/core": "npm:~5.0.0-beta.11"
-    "@math.gl/geometry": "npm:~5.0.0-beta.11"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geometry": "npm:^5.0.5"
     probe.gl: "npm:^5.0.0"
   peerDependencies:
-    "@luma.gl/core": ~10.0.0-alpha.16
-    "@luma.gl/shaders": ~10.0.0-alpha.16
+    "@luma.gl/core": ~10.0.0
+    "@luma.gl/shaders": ~10.0.0
     apache-arrow: ">=17.0.0"
   peerDependenciesMeta:
     apache-arrow:
       optional: true
-  checksum: 10c0/4fe8c9389bc7c1a08c27383c7c57dd65fb44b312bade265fd050824eba79dda705d3fb13ac89e5d782f165f1d1fe2a4a3b6958a8ac0cf207c596c5bb6e506195
+  checksum: 10c0/285180fc327a648aab118d19bf5d994e0da708731ea29e80d5bc80492feb7c8fed1ece5aee86fe7bf7efb152e2167b7251eb1e8ac4bbe8b8a3008af64d4883d8
   languageName: node
   linkType: hard
 
@@ -4059,32 +4072,32 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@luma.gl/graph@npm:10.0.0-alpha.16":
-  version: 10.0.0-alpha.16
-  resolution: "@luma.gl/graph@npm:10.0.0-alpha.16"
+"@luma.gl/graph@npm:10.0.0":
+  version: 10.0.0
+  resolution: "@luma.gl/graph@npm:10.0.0"
   dependencies:
-    "@math.gl/arrow": "npm:~5.0.0-beta.11"
-    "@math.gl/core": "npm:~5.0.0-beta.11"
-    "@math.gl/geospatial": "npm:~5.0.0-beta.11"
-    "@math.gl/sql": "npm:~5.0.0-beta.11"
+    "@math.gl/core": "npm:^5.0.5"
+    "@math.gl/geometry": "npm:^5.0.5"
+    "@math.gl/geospatial": "npm:^5.0.5"
+    "@math.gl/sql": "npm:^5.0.5"
     probe.gl: "npm:^5.0.0"
   peerDependencies:
-    "@luma.gl/core": ~10.0.0-alpha.16
-    "@luma.gl/shaders": ~10.0.0-alpha.16
+    "@luma.gl/core": ~10.0.0
+    "@luma.gl/shaders": ~10.0.0
     apache-arrow: ">=17.0.0"
   peerDependenciesMeta:
     apache-arrow:
       optional: true
-  checksum: 10c0/75ddb987ffa23d7052f1612f20cebb25f7ced34465018853613bd69319d6dd6c71b5a35b860882190e417a159b9f81fddd365e50f6220cb03a7303ae8b631e76
+  checksum: 10c0/dc277fe38fd3de1b74e2f4bd302edcf3b37dc1495ce5a99c94c64305a0782810d972c8f540eee0c805ca41b742c6c198de185deb624a0c537f0c095285b55034
   languageName: node
   linkType: hard
 
-"@luma.gl/shaders@npm:10.0.0-alpha.16":
-  version: 10.0.0-alpha.16
-  resolution: "@luma.gl/shaders@npm:10.0.0-alpha.16"
+"@luma.gl/shaders@npm:10.0.0":
+  version: 10.0.0
+  resolution: "@luma.gl/shaders@npm:10.0.0"
   dependencies:
-    "@math.gl/core": "npm:~5.0.0-beta.11"
-  checksum: 10c0/62b3d46a0906cc397890abb378e0414ef8c1f3ffd4034ef0e398847c5c5abbe7b54ae5b2233ee7688a50170d656835b0f7a39bb8bdb4069acff026c6f12c911a
+    "@math.gl/core": "npm:^5.0.5"
+  checksum: 10c0/5e463dbf5bfa22653b81d86579c7adcdf09886f5293117792417043c65e9913670c9f52cdbf85bdc1c2a14d20af387a81a19be1fc130d42ae22a03ed12534441
   languageName: node
   linkType: hard
 
@@ -4390,38 +4403,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@math.gl/arrow@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/arrow@npm:5.0.0-beta.8"
-  dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
-    "@math.gl/tasks": "npm:5.0.0-beta.8"
-  peerDependencies:
-    apache-arrow: ">=17.0.0"
-  peerDependenciesMeta:
-    apache-arrow:
-      optional: true
-  checksum: 10c0/73a865696ca7376d2d68dcea52039bfc8329d76430c01d9b2f4e0ffc79466b70a4a5559bf07995a44b4b6a5d58245893e1ecb3d6e6519300910ed0dac7af6f97
-  languageName: node
-  linkType: hard
-
-"@math.gl/arrow@npm:~5.0.0-beta.11":
-  version: 5.0.0-beta.11
-  resolution: "@math.gl/arrow@npm:5.0.0-beta.11"
-  dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.11"
-    "@math.gl/geometry": "npm:5.0.0-beta.11"
-    "@math.gl/tasks": "npm:5.0.0-beta.11"
-  peerDependencies:
-    apache-arrow: ">=17.0.0"
-  peerDependenciesMeta:
-    apache-arrow:
-      optional: true
-  checksum: 10c0/2d865df652c24198c3fc554327f454fc84e7f1ef61226b7dbf382a0bc6cf1d7cc2c26388727027ea3d38a5ce0ef4744ff2f207c6020b20627d0fb1d6c435be57
-  languageName: node
-  linkType: hard
-
 "@math.gl/core@npm:4.1.0, @math.gl/core@npm:^4.0.0, @math.gl/core@npm:^4.1.0":
   version: 4.1.0
   resolution: "@math.gl/core@npm:4.1.0"
@@ -4431,31 +4412,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@math.gl/core@npm:5.0.0-beta.11":
-  version: 5.0.0-beta.11
-  resolution: "@math.gl/core@npm:5.0.0-beta.11"
-  checksum: 10c0/f5b045b4eee6a3a19ae5dcdcdd74fabfead1cb8ec00ac058c6bcd6fc397ed79ec222e141647ec5b2e46d2acc65b004b3a9b3456cc43304c5f93dd521c6deceef
-  languageName: node
-  linkType: hard
-
-"@math.gl/core@npm:5.0.0-beta.12, @math.gl/core@npm:~5.0.0-beta.11":
-  version: 5.0.0-beta.12
-  resolution: "@math.gl/core@npm:5.0.0-beta.12"
+"@math.gl/core@npm:5.0.5, @math.gl/core@npm:^5.0.5":
+  version: 5.0.5
+  resolution: "@math.gl/core@npm:5.0.5"
   dependencies:
-    "@math.gl/tasks": "npm:5.0.0-beta.12"
+    "@math.gl/tasks": "npm:5.0.5"
   peerDependencies:
     apache-arrow: ">=17.0.0"
   peerDependenciesMeta:
     apache-arrow:
       optional: true
-  checksum: 10c0/57e0c6834e9d9ea7ed13e8454be0cf48b8fc5df098bb6420b6375bff8fd82eb086e9dda3140e566ec6e4c3149304f6c443dc4bb721838753e641941abe16efa6
-  languageName: node
-  linkType: hard
-
-"@math.gl/core@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/core@npm:5.0.0-beta.8"
-  checksum: 10c0/5a1b37d91beae6528d1332ce80dd2274bcb4445a7b0d32045bd9b9478a8197b4d2123e5f9727fdd1aca5403ecb62eab19647aa68298feac155147703487cfd82
+  checksum: 10c0/931dd71e313815205ba13d9d21e89094b66f280374d87d18e3121faf708b419b7dfca2ed019b827eded2f5e31456dc5e966d6b1da3bd207593247a92acae8f92
   languageName: node
   linkType: hard
 
@@ -4480,90 +4447,62 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@math.gl/dggs@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/dggs@npm:5.0.0-beta.8"
+"@math.gl/dggs@npm:5.0.5, @math.gl/dggs@npm:^5.0.5":
+  version: 5.0.5
+  resolution: "@math.gl/dggs@npm:5.0.5"
   dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:5.0.5"
     a5-js: "npm:^0.10.0"
     h3-js: "npm:^4.5.0"
     open-location-code: "npm:^1.0.3"
-  checksum: 10c0/6380d3020c751f5ce976e0d75a00a542b3020f02581cea9951e2d69b2e6276d4b75e04cb8edd4e5371deabb6ea89be6878825ea566562510284f4f52b5bc532f
+  checksum: 10c0/b9300cff0dd2ac8c32a201a301032825ec2a349137669528b54f541c601941027d6930beda7906895c704681fe7a67d10d4747fac38e43cfc988353c9bb2f8ec
   languageName: node
   linkType: hard
 
-"@math.gl/earth@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/earth@npm:5.0.0-beta.8"
+"@math.gl/earth@npm:^5.0.5":
+  version: 5.0.5
+  resolution: "@math.gl/earth@npm:5.0.5"
   dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:5.0.5"
     astronomy-engine: "npm:2.1.19"
-  checksum: 10c0/214b0ee7335351df4b07b93490eea3b55049fc18858be7f9759828af72889cbb89f49c93609dda00a9e4b429378ce339aeb305a9cae43c4af0be2cae1a586d2c
+  checksum: 10c0/c857c44f03630afd4ae25c8428fefe534224fcb4212697e59762ffe2ed116dc310505aa3e9c2f21d9bbb996bf733b209193108a8e95142ebdf9a3b4327a5fd2a
   languageName: node
   linkType: hard
 
-"@math.gl/expressions@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/expressions@npm:5.0.0-beta.8"
+"@math.gl/geometry@npm:5.0.5, @math.gl/geometry@npm:^5.0.5":
+  version: 5.0.5
+  resolution: "@math.gl/geometry@npm:5.0.5"
   dependencies:
-    "@math.gl/arrow": "npm:5.0.0-beta.8"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
-    "@math.gl/tasks": "npm:5.0.0-beta.8"
+    "@math.gl/core": "npm:5.0.5"
+    cdt2d: "npm:1.0.0"
+    robust-predicates: "npm:^3.0.2"
+    splaytree: "npm:^3.1.0"
   peerDependencies:
     apache-arrow: ">=17.0.0"
   peerDependenciesMeta:
     apache-arrow:
       optional: true
-  checksum: 10c0/b20226e5c3d058d952f5ef1be4d7ac67cceb819b3687f2732fc3110c98a304abd0a9ddaacb75cb4d622c942be164cdd38f5681a2c2efc464ba57b85bcd85aa08
+  checksum: 10c0/d8622f691e4e71854e42076206455fa9d6737ab7a20c163db2d7a416af42b52f5e42aff5a5349385c4ef8afa45ec8f3845ba02497cc50154d138b2935be98ac6
   languageName: node
   linkType: hard
 
-"@math.gl/geometry@npm:5.0.0-beta.11":
-  version: 5.0.0-beta.11
-  resolution: "@math.gl/geometry@npm:5.0.0-beta.11"
-  dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.11"
-  checksum: 10c0/6904e4894b7cdaf65b5afadb41866b13076f942926151c59e15134c5b45574f5ebf4ff91d9ff4ec86b35eec42d2e64b150d251ac02853dd2a4a04ed8e0b9cbdf
-  languageName: node
-  linkType: hard
-
-"@math.gl/geometry@npm:5.0.0-beta.12, @math.gl/geometry@npm:~5.0.0-beta.11":
-  version: 5.0.0-beta.12
-  resolution: "@math.gl/geometry@npm:5.0.0-beta.12"
-  dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.12"
-  peerDependencies:
-    apache-arrow: ">=17.0.0"
-  peerDependenciesMeta:
-    apache-arrow:
-      optional: true
-  checksum: 10c0/a1b18984e933549c2c21960cd44df227f098ca3a21cabc37748e3d69ebcea15c91bc6e373dac6c9aa885a93da3e3aceb00ac7a34aeb2015a4a76eb4ecc1a56c4
-  languageName: node
-  linkType: hard
-
-"@math.gl/geometry@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/geometry@npm:5.0.0-beta.8"
-  dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
-  checksum: 10c0/f2960b596bcd7b1799fa8d64aaaa48241a985dbd6d3a53f27e149c513e9397758d46deefca27a5fc72724079797d7e53d65a963d22d20f222cac3483cc892019
-  languageName: node
-  linkType: hard
-
-"@math.gl/geospatial@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/geospatial@npm:5.0.0-beta.8"
+"@math.gl/geospatial@npm:5.0.5, @math.gl/geospatial@npm:^5.0.5":
+  version: 5.0.5
+  resolution: "@math.gl/geospatial@npm:5.0.5"
   dependencies:
     "@mapbox/martini": "npm:0.2.0"
-    "@math.gl/arrow": "npm:5.0.0-beta.8"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/expressions": "npm:5.0.0-beta.8"
-    "@math.gl/geometry": "npm:5.0.0-beta.8"
-    "@math.gl/tasks": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
-    polygon-clipping: "npm:0.15.7"
-  checksum: 10c0/e77b993708a979cce7ddc65b3e0720d559fcb2968e3b2e8954bf61898ec815e84b96f3d52ff7736e07738ac668b5b28f5e01ff666bd2d13cae8edcd99f01828d
+    "@math.gl/core": "npm:5.0.5"
+    "@math.gl/geometry": "npm:5.0.5"
+    "@math.gl/sql": "npm:5.0.5"
+    "@math.gl/tasks": "npm:5.0.5"
+    cdt2d: "npm:1.0.0"
+    robust-predicates: "npm:^3.0.2"
+  peerDependencies:
+    apache-arrow: ">=17.0.0"
+  peerDependenciesMeta:
+    apache-arrow:
+      optional: true
+  checksum: 10c0/2229c4632b321f2dabb2536bfd00d27c2d4e3ce2de5c8accf71cfff982e53ad847345d148762a8d188bd32f9662eabe24f683fc0d0501d9f8d0b8994e7892e06
   languageName: node
   linkType: hard
 
@@ -4574,26 +4513,6 @@ __metadata:
     "@math.gl/core": "npm:4.1.0"
     "@math.gl/types": "npm:4.1.0"
   checksum: 10c0/fb7c24dc82dbc32e9982782cda256b242e1a42eb8db69f28fff5653e459d068b44af5dc5eab1da45e43f3502ee4cd741033b656b2adbc7dfc687702a25db7ec2
-  languageName: node
-  linkType: hard
-
-"@math.gl/geospatial@npm:~5.0.0-beta.11":
-  version: 5.0.0-beta.12
-  resolution: "@math.gl/geospatial@npm:5.0.0-beta.12"
-  dependencies:
-    "@mapbox/martini": "npm:0.2.0"
-    "@math.gl/core": "npm:5.0.0-beta.12"
-    "@math.gl/geometry": "npm:5.0.0-beta.12"
-    "@math.gl/sql": "npm:5.0.0-beta.12"
-    "@math.gl/tasks": "npm:5.0.0-beta.12"
-    cdt2d: "npm:1.0.0"
-    polygon-clipping: "npm:0.15.7"
-  peerDependencies:
-    apache-arrow: ">=17.0.0"
-  peerDependenciesMeta:
-    apache-arrow:
-      optional: true
-  checksum: 10c0/a7036d38ac0b15de25aa39dbc992bab476d75b23765c743b161152713965188e1b2457d065b74989dff8840a63f2610989269f517707837d6ec83864e056a541
   languageName: node
   linkType: hard
 
@@ -4617,19 +4536,19 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@math.gl/sql@npm:5.0.0-beta.12, @math.gl/sql@npm:~5.0.0-beta.11":
-  version: 5.0.0-beta.12
-  resolution: "@math.gl/sql@npm:5.0.0-beta.12"
+"@math.gl/sql@npm:5.0.5, @math.gl/sql@npm:^5.0.5":
+  version: 5.0.5
+  resolution: "@math.gl/sql@npm:5.0.5"
   dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.12"
-    "@math.gl/geometry": "npm:5.0.0-beta.12"
-    "@math.gl/tasks": "npm:5.0.0-beta.12"
+    "@math.gl/core": "npm:5.0.5"
+    "@math.gl/geometry": "npm:5.0.5"
+    "@math.gl/tasks": "npm:5.0.5"
   peerDependencies:
     apache-arrow: ">=17.0.0"
   peerDependenciesMeta:
     apache-arrow:
       optional: true
-  checksum: 10c0/0c2cdcaad2ab0929099ea00111a09c21469a93173967007dcc3e3428718139346140deb45972e5480ac867ac9ae05d6ca4b782995ca787fc1b720246b3a2e143
+  checksum: 10c0/d55bca082b167182809f50294ac0fc6f7943256d9e0c5c1abc78c6b7bc9b9383e26ef77c10bf9c6ea907b4eaadea5c8583f2c48c7d5a306c1bfde5a4a3d1680c
   languageName: node
   linkType: hard
 
@@ -4640,24 +4559,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@math.gl/tasks@npm:5.0.0-beta.11":
-  version: 5.0.0-beta.11
-  resolution: "@math.gl/tasks@npm:5.0.0-beta.11"
-  checksum: 10c0/f9f5e68aa120713b34ef18c6f18c447205452d3df93962aca178752f324683f4a9ef5706fa971ef2ae6da8c505fc96982b8ac20d95b5a0f73d1c8bad984dadaf
-  languageName: node
-  linkType: hard
-
-"@math.gl/tasks@npm:5.0.0-beta.12":
-  version: 5.0.0-beta.12
-  resolution: "@math.gl/tasks@npm:5.0.0-beta.12"
-  checksum: 10c0/67546670a9f98d6e4f7d8d4c6c7a3a9d6a26cc7e664f4efacc2b555d87dbcd90e4272e3f5fee32baa5bdda818b7b2550fb3678cfb04590bdab76172402aa9bdb
-  languageName: node
-  linkType: hard
-
-"@math.gl/tasks@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/tasks@npm:5.0.0-beta.8"
-  checksum: 10c0/6619c02d226e622f103f9bea3396eac73ff4beb4e26391c4ffe007414180725605dc25368fb475fff70fe7ae7a9ff8ac3690485d8960612b62373e2a7c7186ca
+"@math.gl/tasks@npm:5.0.5, @math.gl/tasks@npm:^5.0.5":
+  version: 5.0.5
+  resolution: "@math.gl/tasks@npm:5.0.5"
+  checksum: 10c0/60c83d5a95dc75983536aab8f66255beb8e5618823458b7accdc9130afeba93f36f6a258acfece0640dd2203918944eef90f4cd78f11cdd99572a8ac9ac8f5ce
   languageName: node
   linkType: hard
 
@@ -4672,15 +4577,6 @@ __metadata:
   version: 4.1.0
   resolution: "@math.gl/types@npm:4.1.0"
   checksum: 10c0/3c4dfa5ac5c9e2cef24d31f56b89c1dde785a5d70fd1a7030386346cb7dd4fa2cce5ba983b89842c1971492e30870dd22a078d64893f9c66887e38367bf992fa
-  languageName: node
-  linkType: hard
-
-"@math.gl/web-mercator@npm:5.0.0-beta.8":
-  version: 5.0.0-beta.8
-  resolution: "@math.gl/web-mercator@npm:5.0.0-beta.8"
-  dependencies:
-    "@math.gl/core": "npm:5.0.0-beta.8"
-  checksum: 10c0/bbaaa3d45d2b62422caba83c912967ee4c56bb224648c12f8e65a491797c6e75f50ced002c9a14ade8da771d7120d4ee955757aea83de5fc8a23126452fbb7a0
   languageName: node
   linkType: hard
 
@@ -7345,6 +7241,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/react-reconciler@npm:^0.28.9":
+  version: 0.28.9
+  resolution: "@types/react-reconciler@npm:0.28.9"
+  peerDependencies:
+    "@types/react": "*"
+  checksum: 10c0/9fe71fa856aab2cd4742fe0416bdd4f5c82ecc05ef6451ee7fcb65a5efdf5fa588f5820fbe2a665b15371b0da3bfc4097f28bb6d450b9a834af2d0fc00f403bd
+  languageName: node
+  linkType: hard
+
 "@types/react-redux@npm:^7.1.23":
   version: 7.1.35
   resolution: "@types/react-redux@npm:7.1.35"
@@ -8556,6 +8461,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"client-only@npm:^0.0.1":
+  version: 0.0.1
+  resolution: "client-only@npm:0.0.1"
+  checksum: 10c0/9d6cfd0c19e1c96a434605added99dff48482152af791ec4172fb912a71cff9027ff174efd8cdb2160cc7f377543e0537ffc462d4f279bc4701de3f2a3c4b358
+  languageName: node
+  linkType: hard
+
 "cliui@npm:8.0.1, cliui@npm:^8.0.1":
   version: 8.0.1
   resolution: "cliui@npm:8.0.1"
@@ -8854,16 +8766,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"copc@npm:0.0.8":
-  version: 0.0.8
-  resolution: "copc@npm:0.0.8"
-  dependencies:
-    cross-fetch: "npm:^3.1.5"
-    laz-perf: "npm:^0.0.7"
-  checksum: 10c0/fcca32b7b410ca12b231bd1728f64c648f086c9e7b5bec6da95c43887140297dc8cffb0e6c9a4ab46cad6589435360bac63b5bda4e4600fa968880196d2fa67a
-  languageName: node
-  linkType: hard
-
 "copy-to-clipboard@npm:^3.3.1, copy-to-clipboard@npm:^3.3.3":
   version: 3.3.3
   resolution: "copy-to-clipboard@npm:3.3.3"
@@ -8932,15 +8834,6 @@ __metadata:
     cross-env: src/bin/cross-env.js
     cross-env-shell: src/bin/cross-env-shell.js
   checksum: 10c0/0d176b91c730abb08589431970a59771148f8fbf338959f5e3aa71b866d38ba390fc67f5330306d0a37d7cb74675224d0f23086f291661b944abbf5a00bd7080
-  languageName: node
-  linkType: hard
-
-"cross-fetch@npm:^3.1.5":
-  version: 3.2.0
-  resolution: "cross-fetch@npm:3.2.0"
-  dependencies:
-    node-fetch: "npm:^2.7.0"
-  checksum: 10c0/d8596adf0269130098a676f6739a0922f3cc7b71cc89729925411ebe851a87026171c82ea89154c4811c9867c01c44793205a52e618ce2684650218c7fbeeb9f
   languageName: node
   linkType: hard
 
@@ -11271,6 +11164,17 @@ __metadata:
   languageName: node
   linkType: hard
 
+"its-fine@npm:^2.0.0":
+  version: 2.1.1
+  resolution: "its-fine@npm:2.1.1"
+  dependencies:
+    "@types/react-reconciler": "npm:^0.28.9"
+  peerDependencies:
+    react: ^19.0.0
+  checksum: 10c0/847f22026bce46571c1cd48d36181e97d2280d3386d4442ca5a59a93b825dfdbffce779ce5e3110ccd3bff711b53349e5ddcfc968b8d9e84b3ef27a7dbd1eea9
+  languageName: node
+  linkType: hard
+
 "jiti@npm:^2.7.0":
   version: 2.7.0
   resolution: "jiti@npm:2.7.0"
@@ -11502,13 +11406,6 @@ __metadata:
   version: 0.7.1
   resolution: "ktx-parse@npm:0.7.1"
   checksum: 10c0/07c0870a0d0fe0bd412b430ac58afd721136a1ca76db83a066b6d20810878822822cbe3b8c8507c15ae8680be0988675b4f5c3d1243262284f161b52c59d09e9
-  languageName: node
-  linkType: hard
-
-"laz-perf@npm:^0.0.7":
-  version: 0.0.7
-  resolution: "laz-perf@npm:0.0.7"
-  checksum: 10c0/fc90bfeb6b2f3001de085be3ec109b993e3470b6dd016c7af5c12b924e3322104e5f129d26dca64f03b8b87fd873f3dbfeea133eac4dc8dd7840e4604a5f11c1
   languageName: node
   linkType: hard
 
@@ -11917,16 +11814,16 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "luma-contributors-examples-deck-kepler-compute@workspace:examples/deck/kepler-compute"
   dependencies:
-    "@deck.gl-community/editable-layers": "npm:10.0.0-alpha.1"
-    "@deck.gl/aggregation-layers": "npm:10.0.0-alpha.1"
-    "@deck.gl/core": "patch:@deck.gl/core@npm%3A10.0.0-alpha.1#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.1-f95ab2d406.patch"
-    "@deck.gl/extensions": "npm:10.0.0-alpha.1"
-    "@deck.gl/geo-layers": "npm:10.0.0-alpha.1"
-    "@deck.gl/layers": "npm:10.0.0-alpha.1"
-    "@deck.gl/mapbox": "npm:10.0.0-alpha.1"
-    "@deck.gl/mesh-layers": "npm:10.0.0-alpha.1"
-    "@deck.gl/react": "npm:10.0.0-alpha.1"
-    "@deck.gl/widgets": "npm:10.0.0-alpha.1"
+    "@deck.gl-community/editable-layers": "npm:10.0.0-alpha.4"
+    "@deck.gl/aggregation-layers": "npm:10.0.0-alpha.3"
+    "@deck.gl/core": "patch:@deck.gl/core@npm%3A10.0.0-alpha.3#~/.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch"
+    "@deck.gl/extensions": "npm:10.0.0-alpha.3"
+    "@deck.gl/geo-layers": "npm:10.0.0-alpha.3"
+    "@deck.gl/layers": "npm:10.0.0-alpha.3"
+    "@deck.gl/mapbox": "npm:10.0.0-alpha.3"
+    "@deck.gl/mesh-layers": "npm:10.0.0-alpha.3"
+    "@deck.gl/react": "npm:10.0.0-alpha.3"
+    "@deck.gl/widgets": "npm:10.0.0-alpha.3"
     "@duckdb/duckdb-wasm": "npm:1.33.1-dev57.0"
     "@flowmap.gl/data": "npm:9.4.0"
     "@kepler-compat/compression": "npm:@loaders.gl/compression@4.4.1"
@@ -11939,20 +11836,19 @@ __metadata:
     "@kepler.gl/reducers": "npm:3.3.0-alpha.18"
     "@kepler.gl/table": "npm:3.3.0-alpha.18"
     "@kepler.gl/utils": "npm:3.3.0-alpha.18"
-    "@loaders.gl/core": "npm:5.0.0-beta.8"
+    "@loaders.gl/core": "npm:5.0.3"
     "@loaders.gl/mvt": "npm:4.5.4"
-    "@loaders.gl/scene": "npm:5.0.0-beta.8"
+    "@loaders.gl/scene": "npm:5.0.3"
     "@luma-contributors/analysis": "workspace:*"
     "@luma-contributors/kepler": "workspace:*"
     "@luma-contributors/lenses": "workspace:*"
-    "@luma.gl/core": "npm:10.0.0-alpha.16"
-    "@luma.gl/engine": "npm:10.0.0-alpha.16"
-    "@luma.gl/graph": "npm:10.0.0-alpha.16"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.16"
-    "@math.gl/arrow": "npm:5.0.0-beta.8"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:5.0.0-beta.8"
+    "@luma.gl/core": "npm:10.0.0"
+    "@luma.gl/engine": "npm:10.0.0"
+    "@luma.gl/graph": "npm:10.0.0"
+    "@luma.gl/shaders": "npm:10.0.0"
+    "@math.gl/core": "npm:5.0.5"
+    "@math.gl/geometry": "npm:5.0.5"
+    "@math.gl/geospatial": "npm:5.0.5"
     "@types/react": "npm:^19.0.0"
     "@types/react-dom": "npm:^19.0.0"
     "@xyflow/react": "npm:12.12.1"
@@ -11982,13 +11878,12 @@ __metadata:
   dependencies:
     "@deck.gl/core": "patch:@deck.gl/core@npm%3A9.4.0#~/.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch"
     "@luma-contributors/analysis": "workspace:*"
-    "@luma.gl/core": "npm:10.0.0-alpha.16"
-    "@luma.gl/engine": "npm:10.0.0-alpha.16"
-    "@luma.gl/graph": "npm:10.0.0-alpha.16"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.16"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:^4.1.0"
+    "@luma.gl/core": "npm:10.0.0"
+    "@luma.gl/engine": "npm:10.0.0"
+    "@luma.gl/graph": "npm:10.0.0"
+    "@luma.gl/shaders": "npm:10.0.0"
+    "@math.gl/core": "npm:5.0.5"
+    "@math.gl/geospatial": "npm:5.0.5"
     apache-arrow: "npm:^17.0.0"
     maplibre-gl: "npm:^5.20.0"
     typescript: "npm:^6.0.3"
@@ -12004,18 +11899,30 @@ __metadata:
     "@deck.gl/layers": "npm:9.4.0"
     "@luma-contributors/analysis": "workspace:*"
     "@luma-contributors/lenses": "workspace:*"
-    "@luma.gl/core": "npm:10.0.0-alpha.16"
-    "@luma.gl/engine": "npm:10.0.0-alpha.16"
-    "@luma.gl/graph": "npm:10.0.0-alpha.16"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.16"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
-    "@math.gl/web-mercator": "npm:^4.1.0"
+    "@luma.gl/core": "npm:10.0.0"
+    "@luma.gl/engine": "npm:10.0.0"
+    "@luma.gl/graph": "npm:10.0.0"
+    "@luma.gl/shaders": "npm:10.0.0"
+    "@math.gl/core": "npm:5.0.5"
+    "@math.gl/geospatial": "npm:5.0.5"
     apache-arrow: "npm:^17.0.0"
     earcut: "npm:^3.0.2"
     katex: "npm:^0.16.21"
     maplibre-gl: "npm:^5.20.0"
     markdown-it: "npm:^14.1.0"
+    typescript: "npm:^6.0.3"
+    vite: "npm:^8.0.0"
+  languageName: unknown
+  linkType: soft
+
+"luma-contributors-examples-splat-analysis-lab@workspace:examples/splat/analysis-lab":
+  version: 0.0.0-use.local
+  resolution: "luma-contributors-examples-splat-analysis-lab@workspace:examples/splat/analysis-lab"
+  dependencies:
+    "@luma-contributors/analysis": "workspace:*"
+    "@luma.gl/core": "npm:10.0.0"
+    "@luma.gl/graph": "npm:10.0.0"
+    "@webgpu/types": "npm:0.1.69"
     typescript: "npm:^6.0.3"
     vite: "npm:^8.0.0"
   languageName: unknown
@@ -12029,16 +11936,16 @@ __metadata:
     "@duckdb/duckdb-wasm": "npm:1.33.1-dev57.0"
     "@kepler.gl/constants": "npm:3.3.0-alpha.18"
     "@kepler.gl/layers": "npm:3.3.0-alpha.18"
-    "@loaders.gl/core": "npm:5.0.0-beta.8"
-    "@loaders.gl/tables": "npm:5.0.0-beta.8"
-    "@luma.gl/core": "npm:10.0.0-alpha.16"
-    "@luma.gl/engine": "npm:10.0.0-alpha.16"
-    "@luma.gl/graph": "npm:10.0.0-alpha.16"
-    "@luma.gl/shaders": "npm:10.0.0-alpha.16"
-    "@math.gl/arrow": "npm:5.0.0-beta.8"
-    "@math.gl/core": "npm:5.0.0-beta.8"
-    "@math.gl/dggs": "npm:5.0.0-beta.8"
-    "@math.gl/geospatial": "npm:5.0.0-beta.8"
+    "@loaders.gl/core": "npm:5.0.3"
+    "@loaders.gl/tables": "npm:5.0.3"
+    "@luma.gl/core": "npm:10.0.0"
+    "@luma.gl/engine": "npm:10.0.0"
+    "@luma.gl/graph": "npm:10.0.0"
+    "@luma.gl/shaders": "npm:10.0.0"
+    "@math.gl/core": "npm:5.0.5"
+    "@math.gl/dggs": "npm:5.0.5"
+    "@math.gl/geometry": "npm:5.0.5"
+    "@math.gl/geospatial": "npm:5.0.5"
     "@types/node": "npm:22.15.2"
     "@vis.gl/dev-tools": "npm:2.0.0-beta.3"
     "@vis.gl/ts-plugins": "npm:2.0.0-beta.3"
@@ -13157,20 +13064,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"node-fetch@npm:^2.7.0":
-  version: 2.7.0
-  resolution: "node-fetch@npm:2.7.0"
-  dependencies:
-    whatwg-url: "npm:^5.0.0"
-  peerDependencies:
-    encoding: ^0.1.0
-  peerDependenciesMeta:
-    encoding:
-      optional: true
-  checksum: 10c0/b55786b6028208e6fbe594ccccc213cab67a72899c9234eb59dba51062a299ea853210fcf526998eaa2867b0963ad72338824450905679ff0fa304b8c5093ae8
-  languageName: node
-  linkType: hard
-
 "node-gyp@npm:^13.0.0, node-gyp@npm:latest":
   version: 13.1.0
   resolution: "node-gyp@npm:13.1.0"
@@ -13774,7 +13667,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"parquet-wasm@npm:0.7.2, parquet-wasm@npm:^0.7.2":
+"parquet-wasm@npm:^0.7.2":
   version: 0.7.2
   resolution: "parquet-wasm@npm:0.7.2"
   checksum: 10c0/cfdf72c542b7e6768e6b38e386c0ab7d13bd92c9d8c45da5619409846654107c279343177bb3dba8c7fcb40c3f7be09dc154b7d175479a669b599b8bce3210b7
@@ -14019,16 +13912,6 @@ __metadata:
     bignumber.js: "npm:^9.1.0"
     splaytree-ts: "npm:^1.0.2"
   checksum: 10c0/8de02c32e566421875c70890fe6d3d7bd55a92fc39867446e65999e042c4632fb27ab1a7e106e96edd12d63b32a643f3a690d9a980aeda655a41ddf4e8750f5d
-  languageName: node
-  linkType: hard
-
-"polygon-clipping@npm:0.15.7":
-  version: 0.15.7
-  resolution: "polygon-clipping@npm:0.15.7"
-  dependencies:
-    robust-predicates: "npm:^3.0.2"
-    splaytree: "npm:^3.1.0"
-  checksum: 10c0/9515283509f1793f22fd87e68662838a6ebbd33cca4fc4bccd9f1b4f366383a4590e9a1cd48287e6897ad018803aeb97ed9ebe38bada5cffa7b4551539a9ab10
   languageName: node
   linkType: hard
 
@@ -14590,6 +14473,17 @@ __metadata:
     react: ^15.5.x || ^16.x || ^17.x || ^18.x
     react-dom: ^15.5.x || ^16.x || ^17.x || ^18.x
   checksum: 10c0/fafe6fd036729d7e8f6b5d59046aa0dbc7b547269e167f3c7ab3fa30508ce768133ad46654014449bc1a697d1473bad78a1b869071bd81256c89f225c7c4f2ed
+  languageName: node
+  linkType: hard
+
+"react-reconciler@npm:0.33.0":
+  version: 0.33.0
+  resolution: "react-reconciler@npm:0.33.0"
+  dependencies:
+    scheduler: "npm:^0.27.0"
+  peerDependencies:
+    react: ^19.2.0
+  checksum: 10c0/3f7b27ea8d0ff4c8bf0e402a285e1af9b7d0e6f4c1a70a28f4384938bc1130bc82a90a31df0b79ef5e380e2e55e2598bd90b4dbf802b1203d735ba0355817d3a
   languageName: node
   linkType: hard
 
@@ -15274,6 +15168,13 @@ __metadata:
   version: 2.1.2
   resolution: "safer-buffer@npm:2.1.2"
   checksum: 10c0/7e3c8b2e88a1841c9671094bbaeebd94448111dd90a81a1f606f3f67708a6ec57763b3b47f06da09fc6054193e0e6709e77325415dc8422b04497a8070fa02d4
+  languageName: node
+  linkType: hard
+
+"scheduler@npm:^0.27.0":
+  version: 0.27.0
+  resolution: "scheduler@npm:0.27.0"
+  checksum: 10c0/4f03048cb05a3c8fddc45813052251eca00688f413a3cee236d984a161da28db28ba71bd11e7a3dd02f7af84ab28d39fb311431d3b3772fed557945beb00c452
   languageName: node
   linkType: hard
 
@@ -16155,13 +16056,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tr46@npm:~0.0.3":
-  version: 0.0.3
-  resolution: "tr46@npm:0.0.3"
-  checksum: 10c0/047cb209a6b60c742f05c9d3ace8fa510bff609995c129a37ace03476a9b12db4dbf975e74600830ef0796e18882b2381fb5fb1f6b4f96b832c374de3ab91a11
-  languageName: node
-  linkType: hard
-
 "treeverse@npm:^3.0.0":
   version: 3.0.0
   resolution: "treeverse@npm:3.0.0"
@@ -16884,13 +16778,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"webidl-conversions@npm:^3.0.0":
-  version: 3.0.1
-  resolution: "webidl-conversions@npm:3.0.1"
-  checksum: 10c0/5612d5f3e54760a797052eb4927f0ddc01383550f542ccd33d5238cfd65aeed392a45ad38364970d0a0f4fea32e1f4d231b3d8dac4a3bdd385e5cf802ae097db
-  languageName: node
-  linkType: hard
-
 "webm-writer@npm:^1.0.0":
   version: 1.0.0
   resolution: "webm-writer@npm:1.0.0"
@@ -16909,16 +16796,6 @@ __metadata:
   version: 1.2.3
   resolution: "wgsl_reflect@npm:1.2.3"
   checksum: 10c0/0ac66a98607a606ea0d9c419de9be63137ab0cbe05a9024f65fe3d606de1ab40d5b6a50a8fc30b8ad5b06dc7d676e7e5f6c4218ce0061f2b4a17d3722ca363b4
-  languageName: node
-  linkType: hard
-
-"whatwg-url@npm:^5.0.0":
-  version: 5.0.0
-  resolution: "whatwg-url@npm:5.0.0"
-  dependencies:
-    tr46: "npm:~0.0.3"
-    webidl-conversions: "npm:^3.0.0"
-  checksum: 10c0/1588bed84d10b72d5eec1d0faa0722ba1962f1821e7539c535558fb5398d223b0c50d8acab950b8c488b4ba69043fd833cc2697056b167d8ad46fac3995a55d5
   languageName: node
   linkType: hard
 

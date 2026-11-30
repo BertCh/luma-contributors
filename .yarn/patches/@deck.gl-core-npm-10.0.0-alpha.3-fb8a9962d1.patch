@@ -1,16 +1,198 @@
+diff --git a/dist.webgl-only/index.cjs b/dist.webgl-only/index.cjs
+index ef72293..2d93b24 100644
+--- a/dist.webgl-only/index.cjs
++++ b/dist.webgl-only/index.cjs
+@@ -8311,8 +8311,13 @@ var DeckPicker = class {
+     const pixelRatio = canvasContext.cssToDeviceRatio();
+     const pickableLayers = this._getPickable(layers);
+     if (!pickableLayers || viewports.length === 0) {
++      // Canvas leave has no viewport, but must still clear the previous hover.
++      const infos = processPickInfo({
++        pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
++        lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
++      });
+       return {
+-        result: [],
++        result: Array.from(infos.values()).filter(info => info.layer),
+         emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
+       };
+     }
+@@ -8367,6 +8372,10 @@ var DeckPicker = class {
+           pickedObjectIndex: -1
+         };
+       }
++      // Readback can outlive a guide layer and its GPU resources.
++      if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
++        pickInfo = {pickedColor: null, pickedObjectIndex: -1};
++      }
+       let z;
+       const depthLayers = this._getDepthLayers(pickInfo, pickableLayers, unproject3D);
+       if (depthLayers.length > 0) {
+@@ -8390,6 +8399,10 @@ var DeckPicker = class {
+           z = pickedColors2[0];
+         }
+       }
++      // Readback can outlive a guide layer and its GPU resources.
++      if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
++        pickInfo = {pickedColor: null, pickedObjectIndex: -1};
++      }
+       if (pickInfo.pickedLayer && i + 1 < depth) {
+         affectedLayers.add(pickInfo.pickedLayer);
+         pickInfo.pickedLayer.disablePickingIndex(pickInfo.pickedObjectIndex);
+@@ -8415,7 +8428,8 @@ var DeckPicker = class {
+       }
+     }
+     for (const layer of affectedLayers) {
+-      layer.restorePickingColors();
++      const currentLayer = layer.getCurrentLayer();
++      if (currentLayer) currentLayer.restorePickingColors();
+     }
+     return { result, emptyInfo: infos.get(null) };
+   }
+@@ -8428,8 +8442,13 @@ var DeckPicker = class {
+     const pixelRatio = canvasContext.cssToDeviceRatio();
+     const pickableLayers = this._getPickable(layers);
+     if (!pickableLayers || viewports.length === 0) {
++      // Canvas leave has no viewport, but must still clear the previous hover.
++      const infos = processPickInfo({
++        pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
++        lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
++      });
+       return {
+-        result: [],
++        result: Array.from(infos.values()).filter(info => info.layer),
+         emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
+       };
+     }
+@@ -8580,6 +8599,7 @@ var DeckPicker = class {
+         break;
+       }
+       const pickInfo = pickInfos[i];
++      if (!pickInfo.pickedLayer?.getCurrentLayer()) continue;
+       let info = {
+         color: pickInfo.pickedColor,
+         layer: null,
+@@ -8674,6 +8694,9 @@ var DeckPicker = class {
+   // Note: Implementation of the overloaded signatures above, TSDoc is on the signatures
+   async _drawAndSampleAsync({ layers, views, viewports, onViewportActive, deviceRect, cullRect, effects, pass, canvasContext }, pickZ = false) {
+     var _a;
++    // Async multi-pick retains this list across readbacks. Resolve matched layers
++    // again and omit finalized guides before writing any model uniforms.
++    layers = layers.map(layer => layer.getCurrentLayer()).filter(Boolean);
+     const pickingFBO = pickZ ? this.depthFBO : this.pickingFBO;
+     const opts = {
+       layers,
+@@ -10102,7 +10125,7 @@ var Deck = class {
+     if (!this.widgetManager) {
+       return;
+     }
+-    this.cursorState.isHovering = result.length > 0;
++    this.cursorState.isHovering = result.some(info => info.picked);
+     let pickedInfo = emptyInfo;
+     let handled = false;
+     for (const info of result) {
+diff --git a/dist.webgl-only/lib/deck-picker.js b/dist.webgl-only/lib/deck-picker.js
+index 4c98d40..16926e0 100644
+--- a/dist.webgl-only/lib/deck-picker.js
++++ b/dist.webgl-only/lib/deck-picker.js
+@@ -133,8 +133,13 @@ export default class DeckPicker {
+         const pixelRatio = canvasContext.cssToDeviceRatio();
+         const pickableLayers = this._getPickable(layers);
+         if (!pickableLayers || viewports.length === 0) {
++            // Canvas leave has no viewport, but must still clear the previous hover.
++            const infos = processPickInfo({
++              pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
++              lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
++            });
+             return {
+-                result: [],
++              result: Array.from(infos.values()).filter(info => info.layer),
+                 emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
+             };
+         }
+@@ -193,6 +198,10 @@ export default class DeckPicker {
+                     pickedObjectIndex: -1
+                 };
+             }
++            // Readback can outlive a guide layer and its GPU resources.
++            if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
++              pickInfo = {pickedColor: null, pickedObjectIndex: -1};
++            }
+             let z;
+             const depthLayers = this._getDepthLayers(pickInfo, pickableLayers, unproject3D);
+             if (depthLayers.length > 0) {
+@@ -221,6 +230,10 @@ export default class DeckPicker {
+             // Only exclude if we need to run picking again.
+             // We need to run picking again if an object is detected AND
+             // we have not exhausted the requested depth.
++            // Readback can outlive a guide layer and its GPU resources.
++            if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
++              pickInfo = {pickedColor: null, pickedObjectIndex: -1};
++            }
+             if (pickInfo.pickedLayer && i + 1 < depth) {
+                 affectedLayers.add(pickInfo.pickedLayer);
+                 pickInfo.pickedLayer.disablePickingIndex(pickInfo.pickedObjectIndex);
+@@ -249,7 +262,8 @@ export default class DeckPicker {
+         }
+         // reset only affected buffers
+         for (const layer of affectedLayers) {
+-            layer.restorePickingColors();
++            const currentLayer = layer.getCurrentLayer();
++            if (currentLayer) currentLayer.restorePickingColors();
+         }
+         return { result, emptyInfo: infos.get(null) };
+     }
+@@ -263,8 +277,13 @@ export default class DeckPicker {
+         const pixelRatio = canvasContext.cssToDeviceRatio();
+         const pickableLayers = this._getPickable(layers);
+         if (!pickableLayers || viewports.length === 0) {
++            // Canvas leave has no viewport, but must still clear the previous hover.
++            const infos = processPickInfo({
++              pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
++              lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
++            });
+             return {
+-                result: [],
++              result: Array.from(infos.values()).filter(info => info.layer),
+                 emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
+             };
+         }
+@@ -435,6 +454,7 @@ export default class DeckPicker {
+                 break;
+             }
+             const pickInfo = pickInfos[i];
++            if (!pickInfo.pickedLayer?.getCurrentLayer()) continue;
+             let info = {
+                 color: pickInfo.pickedColor,
+                 layer: null,
+@@ -542,6 +562,9 @@ export default class DeckPicker {
+     }
+     // Note: Implementation of the overloaded signatures above, TSDoc is on the signatures
+     async _drawAndSampleAsync({ layers, views, viewports, onViewportActive, deviceRect, cullRect, effects, pass, canvasContext }, pickZ = false) {
++        // Async multi-pick retains this list across readbacks. Resolve matched layers
++        // again and omit finalized guides before writing any model uniforms.
++        layers = layers.map(layer => layer.getCurrentLayer()).filter(Boolean);
+         const pickingFBO = pickZ ? this.depthFBO : this.pickingFBO;
+         const opts = {
+             layers,
+diff --git a/dist.webgl-only/lib/deck.js b/dist.webgl-only/lib/deck.js
+index 2f26cf5..e33798d 100644
+--- a/dist.webgl-only/lib/deck.js
++++ b/dist.webgl-only/lib/deck.js
+@@ -681,7 +681,7 @@ class Deck {
+         if (!this.widgetManager) {
+             return;
+         }
+-        this.cursorState.isHovering = result.length > 0;
++        this.cursorState.isHovering = result.some(info => info.picked);
+         let pickedInfo = emptyInfo;
+         let handled = false;
+         for (const info of result) {
 diff --git a/dist/dist.dev.js b/dist/dist.dev.js
+index 12e04f4..90cbbef 100644
 --- a/dist/dist.dev.js
 +++ b/dist/dist.dev.js
-@@ -79797,6 +79797,8 @@
-           renderBuffers.push(
-             this.device.createFramebuffer({
-               id: `deck-renderbuffer-${i}`,
-+              // The scene input needs depth; the swap target only receives fullscreen effects.
-+              depthStencilAttachment: i === 0 ? 'depth24plus' : undefined,
-               colorAttachments: [texture]
-             })
-           );
-@@ -80154,8 +80156,13 @@
+@@ -98263,8 +98263,13 @@ if (deckShadowMap.caster == 0 && deckShadowMap_position.w > 0.0 && shadow.direct
        const pixelRatio = canvasContext.cssToDeviceRatio();
        const pickableLayers = this._getPickable(layers);
        if (!pickableLayers || viewports.length === 0) {
@@ -25,7 +207,7 @@ diff --git a/dist/dist.dev.js b/dist/dist.dev.js
            emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
          };
        }
-@@ -80210,6 +80217,10 @@
+@@ -98319,6 +98324,10 @@ if (deckShadowMap.caster == 0 && deckShadowMap_position.w > 0.0 && shadow.direct
              pickedObjectIndex: -1
            };
          }
@@ -36,7 +218,7 @@ diff --git a/dist/dist.dev.js b/dist/dist.dev.js
          let z;
          const depthLayers = this._getDepthLayers(pickInfo, pickableLayers, unproject3D);
          if (depthLayers.length > 0) {
-@@ -80236,6 +80247,10 @@
+@@ -98345,6 +98354,10 @@ if (deckShadowMap.caster == 0 && deckShadowMap_position.w > 0.0 && shadow.direct
              z = pickedColors2[0];
            }
          }
@@ -47,7 +229,7 @@ diff --git a/dist/dist.dev.js b/dist/dist.dev.js
          if (pickInfo.pickedLayer && i + 1 < depth) {
            affectedLayers.add(pickInfo.pickedLayer);
            pickInfo.pickedLayer.disablePickingIndex(pickInfo.pickedObjectIndex);
-@@ -80261,7 +80276,8 @@
+@@ -98370,7 +98383,8 @@ if (deckShadowMap.caster == 0 && deckShadowMap_position.w > 0.0 && shadow.direct
          }
        }
        for (const layer of affectedLayers) {
@@ -57,7 +239,7 @@ diff --git a/dist/dist.dev.js b/dist/dist.dev.js
        }
        return { result, emptyInfo: infos.get(null) };
      }
-@@ -80287,8 +80303,13 @@
+@@ -98396,8 +98410,13 @@ if (deckShadowMap.caster == 0 && deckShadowMap_position.w > 0.0 && shadow.direct
        const pixelRatio = canvasContext.cssToDeviceRatio();
        const pickableLayers = this._getPickable(layers);
        if (!pickableLayers || viewports.length === 0) {
@@ -72,7 +254,7 @@ diff --git a/dist/dist.dev.js b/dist/dist.dev.js
            emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
          };
        }
-@@ -80455,6 +80476,7 @@
+@@ -98564,6 +98583,7 @@ if (deckShadowMap.caster == 0 && deckShadowMap_position.w > 0.0 && shadow.direct
            break;
          }
          const pickInfo = pickInfos[i];
@@ -80,7 +262,7 @@ diff --git a/dist/dist.dev.js b/dist/dist.dev.js
          let info = {
            color: pickInfo.pickedColor,
            layer: null,
-@@ -80571,6 +80593,9 @@
+@@ -98680,6 +98700,9 @@ if (deckShadowMap.caster == 0 && deckShadowMap_position.w > 0.0 && shadow.direct
        pass,
        canvasContext
      }, pickZ = false) {
@@ -90,7 +272,7 @@ diff --git a/dist/dist.dev.js b/dist/dist.dev.js
        const pickingFBO = pickZ ? this.depthFBO : this.pickingFBO;
        const opts = {
          layers,
-@@ -81942,7 +81967,7 @@
+@@ -100153,7 +100176,7 @@ if (deckShadowMap.caster == 0 && deckShadowMap_position.w > 0.0 && shadow.direct
        if (!this.widgetManager) {
          return;
        }
@@ -100,18 +282,10 @@ diff --git a/dist/dist.dev.js b/dist/dist.dev.js
        let handled = false;
        for (const info of result) {
 diff --git a/dist/index.cjs b/dist/index.cjs
+index 6013fa7..464f137 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -8029,6 +8029,8 @@
-         });
-         renderBuffers.push(this.device.createFramebuffer({
-           id: `deck-renderbuffer-${i}`,
-+          // The scene input needs depth; the swap target only receives fullscreen effects.
-+          depthStencilAttachment: i === 0 ? 'depth24plus' : undefined,
-           colorAttachments: [texture]
-         }));
-       });
-@@ -8352,8 +8354,13 @@
+@@ -8996,8 +8996,13 @@ var DeckPicker = class {
      const pixelRatio = canvasContext.cssToDeviceRatio();
      const pickableLayers = this._getPickable(layers);
      if (!pickableLayers || viewports.length === 0) {
@@ -126,7 +300,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
          emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
        };
      }
-@@ -8408,6 +8415,10 @@
+@@ -9052,6 +9057,10 @@ var DeckPicker = class {
            pickedObjectIndex: -1
          };
        }
@@ -137,7 +311,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
        let z;
        const depthLayers = this._getDepthLayers(pickInfo, pickableLayers, unproject3D);
        if (depthLayers.length > 0) {
-@@ -8431,6 +8442,10 @@
+@@ -9075,6 +9084,10 @@ var DeckPicker = class {
            z = pickedColors2[0];
          }
        }
@@ -148,7 +322,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
        if (pickInfo.pickedLayer && i + 1 < depth) {
          affectedLayers.add(pickInfo.pickedLayer);
          pickInfo.pickedLayer.disablePickingIndex(pickInfo.pickedObjectIndex);
-@@ -8456,7 +8471,8 @@
+@@ -9100,7 +9113,8 @@ var DeckPicker = class {
        }
      }
      for (const layer of affectedLayers) {
@@ -158,7 +332,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
      }
      return { result, emptyInfo: infos.get(null) };
    }
-@@ -8469,8 +8485,13 @@
+@@ -9113,8 +9127,13 @@ var DeckPicker = class {
      const pixelRatio = canvasContext.cssToDeviceRatio();
      const pickableLayers = this._getPickable(layers);
      if (!pickableLayers || viewports.length === 0) {
@@ -173,7 +347,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
          emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
        };
      }
-@@ -8621,6 +8642,7 @@
+@@ -9265,6 +9284,7 @@ var DeckPicker = class {
          break;
        }
        const pickInfo = pickInfos[i];
@@ -181,7 +355,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
        let info = {
          color: pickInfo.pickedColor,
          layer: null,
-@@ -8715,6 +8737,9 @@
+@@ -9359,6 +9379,9 @@ var DeckPicker = class {
    // Note: Implementation of the overloaded signatures above, TSDoc is on the signatures
    async _drawAndSampleAsync({ layers, views, viewports, onViewportActive, deviceRect, cullRect, effects, pass, canvasContext }, pickZ = false) {
      var _a;
@@ -191,7 +365,7 @@ diff --git a/dist/index.cjs b/dist/index.cjs
      const pickingFBO = pickZ ? this.depthFBO : this.pickingFBO;
      const opts = {
        layers,
-@@ -10046,7 +10071,7 @@
+@@ -10787,7 +10810,7 @@ var Deck = class {
      if (!this.widgetManager) {
        return;
      }
@@ -201,9 +375,10 @@ diff --git a/dist/index.cjs b/dist/index.cjs
      let handled = false;
      for (const info of result) {
 diff --git a/dist/lib/deck-picker.js b/dist/lib/deck-picker.js
+index 1f2ae3a..0c98baa 100644
 --- a/dist/lib/deck-picker.js
 +++ b/dist/lib/deck-picker.js
-@@ -133,8 +133,13 @@
+@@ -133,8 +133,13 @@ export default class DeckPicker {
          const pixelRatio = canvasContext.cssToDeviceRatio();
          const pickableLayers = this._getPickable(layers);
          if (!pickableLayers || viewports.length === 0) {
@@ -218,7 +393,7 @@ diff --git a/dist/lib/deck-picker.js b/dist/lib/deck-picker.js
                  emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
              };
          }
-@@ -193,6 +198,10 @@
+@@ -193,6 +198,10 @@ export default class DeckPicker {
                      pickedObjectIndex: -1
                  };
              }
@@ -229,7 +404,7 @@ diff --git a/dist/lib/deck-picker.js b/dist/lib/deck-picker.js
              let z;
              const depthLayers = this._getDepthLayers(pickInfo, pickableLayers, unproject3D);
              if (depthLayers.length > 0) {
-@@ -221,6 +230,10 @@
+@@ -221,6 +230,10 @@ export default class DeckPicker {
              // Only exclude if we need to run picking again.
              // We need to run picking again if an object is detected AND
              // we have not exhausted the requested depth.
@@ -240,7 +415,7 @@ diff --git a/dist/lib/deck-picker.js b/dist/lib/deck-picker.js
              if (pickInfo.pickedLayer && i + 1 < depth) {
                  affectedLayers.add(pickInfo.pickedLayer);
                  pickInfo.pickedLayer.disablePickingIndex(pickInfo.pickedObjectIndex);
-@@ -249,7 +262,8 @@
+@@ -249,7 +262,8 @@ export default class DeckPicker {
          }
          // reset only affected buffers
          for (const layer of affectedLayers) {
@@ -250,7 +425,7 @@ diff --git a/dist/lib/deck-picker.js b/dist/lib/deck-picker.js
          }
          return { result, emptyInfo: infos.get(null) };
      }
-@@ -263,8 +277,13 @@
+@@ -263,8 +277,13 @@ export default class DeckPicker {
          const pixelRatio = canvasContext.cssToDeviceRatio();
          const pickableLayers = this._getPickable(layers);
          if (!pickableLayers || viewports.length === 0) {
@@ -265,7 +440,7 @@ diff --git a/dist/lib/deck-picker.js b/dist/lib/deck-picker.js
                  emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
              };
          }
-@@ -435,6 +454,7 @@
+@@ -435,6 +454,7 @@ export default class DeckPicker {
                  break;
              }
              const pickInfo = pickInfos[i];
@@ -273,7 +448,7 @@ diff --git a/dist/lib/deck-picker.js b/dist/lib/deck-picker.js
              let info = {
                  color: pickInfo.pickedColor,
                  layer: null,
-@@ -542,6 +562,9 @@
+@@ -542,6 +562,9 @@ export default class DeckPicker {
      }
      // Note: Implementation of the overloaded signatures above, TSDoc is on the signatures
      async _drawAndSampleAsync({ layers, views, viewports, onViewportActive, deviceRect, cullRect, effects, pass, canvasContext }, pickZ = false) {
@@ -283,234 +458,11 @@ diff --git a/dist/lib/deck-picker.js b/dist/lib/deck-picker.js
          const pickingFBO = pickZ ? this.depthFBO : this.pickingFBO;
          const opts = {
              layers,
-diff --git a/dist/lib/deck-renderer.js b/dist/lib/deck-renderer.js
-index 5a5d33faa505ec362d009e772f704b1231008d3f..426de5f3b318e4f573e4f60a6550c13d5ad7dec7 100644
---- a/dist/lib/deck-renderer.js
-+++ b/dist/lib/deck-renderer.js
-@@ -111,6 +111,8 @@ export default class DeckRenderer {
-                 });
-                 renderBuffers.push(this.device.createFramebuffer({
-                     id: `deck-renderbuffer-${i}`,
-+                    // The scene input needs depth; the swap target only receives fullscreen effects.
-+                    depthStencilAttachment: i === 0 ? 'depth24plus' : undefined,
-                     colorAttachments: [texture]
-                 }));
-             });
 diff --git a/dist/lib/deck.js b/dist/lib/deck.js
-index 2464966343be78a34b5dc5ca867898fd54239da9..93f52eecd1396e764851c5e13ce448f9a0c488a8 100644
+index 2f26cf5..e33798d 100644
 --- a/dist/lib/deck.js
 +++ b/dist/lib/deck.js
-@@ -654,7 +654,7 @@ class Deck {
-         if (!this.widgetManager) {
-             return;
-         }
--        this.cursorState.isHovering = result.length > 0;
-+        this.cursorState.isHovering = result.some(info => info.picked);
-         let pickedInfo = emptyInfo;
-         let handled = false;
-         for (const info of result) {
-diff --git a/dist.webgl-only/index.cjs b/dist.webgl-only/index.cjs
---- a/dist.webgl-only/index.cjs
-+++ b/dist.webgl-only/index.cjs
-@@ -7390,6 +7390,8 @@
-         });
-         renderBuffers.push(this.device.createFramebuffer({
-           id: `deck-renderbuffer-${i}`,
-+          // The scene input needs depth; the swap target only receives fullscreen effects.
-+          depthStencilAttachment: i === 0 ? 'depth24plus' : undefined,
-           colorAttachments: [texture]
-         }));
-       });
-@@ -7713,8 +7715,13 @@
-     const pixelRatio = canvasContext.cssToDeviceRatio();
-     const pickableLayers = this._getPickable(layers);
-     if (!pickableLayers || viewports.length === 0) {
-+      // Canvas leave has no viewport, but must still clear the previous hover.
-+      const infos = processPickInfo({
-+        pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
-+        lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
-+      });
-       return {
--        result: [],
-+        result: Array.from(infos.values()).filter(info => info.layer),
-         emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
-       };
-     }
-@@ -7769,6 +7776,10 @@
-           pickedObjectIndex: -1
-         };
-       }
-+      // Readback can outlive a guide layer and its GPU resources.
-+      if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
-+        pickInfo = {pickedColor: null, pickedObjectIndex: -1};
-+      }
-       let z;
-       const depthLayers = this._getDepthLayers(pickInfo, pickableLayers, unproject3D);
-       if (depthLayers.length > 0) {
-@@ -7792,6 +7803,10 @@
-           z = pickedColors2[0];
-         }
-       }
-+      // Readback can outlive a guide layer and its GPU resources.
-+      if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
-+        pickInfo = {pickedColor: null, pickedObjectIndex: -1};
-+      }
-       if (pickInfo.pickedLayer && i + 1 < depth) {
-         affectedLayers.add(pickInfo.pickedLayer);
-         pickInfo.pickedLayer.disablePickingIndex(pickInfo.pickedObjectIndex);
-@@ -7817,7 +7832,8 @@
-       }
-     }
-     for (const layer of affectedLayers) {
--      layer.restorePickingColors();
-+      const currentLayer = layer.getCurrentLayer();
-+      if (currentLayer) currentLayer.restorePickingColors();
-     }
-     return { result, emptyInfo: infos.get(null) };
-   }
-@@ -7830,8 +7846,13 @@
-     const pixelRatio = canvasContext.cssToDeviceRatio();
-     const pickableLayers = this._getPickable(layers);
-     if (!pickableLayers || viewports.length === 0) {
-+      // Canvas leave has no viewport, but must still clear the previous hover.
-+      const infos = processPickInfo({
-+        pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
-+        lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
-+      });
-       return {
--        result: [],
-+        result: Array.from(infos.values()).filter(info => info.layer),
-         emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
-       };
-     }
-@@ -7982,6 +8003,7 @@
-         break;
-       }
-       const pickInfo = pickInfos[i];
-+      if (!pickInfo.pickedLayer?.getCurrentLayer()) continue;
-       let info = {
-         color: pickInfo.pickedColor,
-         layer: null,
-@@ -8076,6 +8098,9 @@
-   // Note: Implementation of the overloaded signatures above, TSDoc is on the signatures
-   async _drawAndSampleAsync({ layers, views, viewports, onViewportActive, deviceRect, cullRect, effects, pass, canvasContext }, pickZ = false) {
-     var _a;
-+    // Async multi-pick retains this list across readbacks. Resolve matched layers
-+    // again and omit finalized guides before writing any model uniforms.
-+    layers = layers.map(layer => layer.getCurrentLayer()).filter(Boolean);
-     const pickingFBO = pickZ ? this.depthFBO : this.pickingFBO;
-     const opts = {
-       layers,
-@@ -9407,7 +9432,7 @@
-     if (!this.widgetManager) {
-       return;
-     }
--    this.cursorState.isHovering = result.length > 0;
-+    this.cursorState.isHovering = result.some(info => info.picked);
-     let pickedInfo = emptyInfo;
-     let handled = false;
-     for (const info of result) {
-diff --git a/dist.webgl-only/lib/deck-picker.js b/dist.webgl-only/lib/deck-picker.js
---- a/dist.webgl-only/lib/deck-picker.js
-+++ b/dist.webgl-only/lib/deck-picker.js
-@@ -133,8 +133,13 @@
-         const pixelRatio = canvasContext.cssToDeviceRatio();
-         const pickableLayers = this._getPickable(layers);
-         if (!pickableLayers || viewports.length === 0) {
-+            // Canvas leave has no viewport, but must still clear the previous hover.
-+            const infos = processPickInfo({
-+              pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
-+              lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
-+            });
-             return {
--                result: [],
-+              result: Array.from(infos.values()).filter(info => info.layer),
-                 emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
-             };
-         }
-@@ -193,6 +198,10 @@
-                     pickedObjectIndex: -1
-                 };
-             }
-+            // Readback can outlive a guide layer and its GPU resources.
-+            if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
-+              pickInfo = {pickedColor: null, pickedObjectIndex: -1};
-+            }
-             let z;
-             const depthLayers = this._getDepthLayers(pickInfo, pickableLayers, unproject3D);
-             if (depthLayers.length > 0) {
-@@ -221,6 +230,10 @@
-             // Only exclude if we need to run picking again.
-             // We need to run picking again if an object is detected AND
-             // we have not exhausted the requested depth.
-+            // Readback can outlive a guide layer and its GPU resources.
-+            if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
-+              pickInfo = {pickedColor: null, pickedObjectIndex: -1};
-+            }
-             if (pickInfo.pickedLayer && i + 1 < depth) {
-                 affectedLayers.add(pickInfo.pickedLayer);
-                 pickInfo.pickedLayer.disablePickingIndex(pickInfo.pickedObjectIndex);
-@@ -249,7 +262,8 @@
-         }
-         // reset only affected buffers
-         for (const layer of affectedLayers) {
--            layer.restorePickingColors();
-+            const currentLayer = layer.getCurrentLayer();
-+            if (currentLayer) currentLayer.restorePickingColors();
-         }
-         return { result, emptyInfo: infos.get(null) };
-     }
-@@ -263,8 +277,13 @@
-         const pixelRatio = canvasContext.cssToDeviceRatio();
-         const pickableLayers = this._getPickable(layers);
-         if (!pickableLayers || viewports.length === 0) {
-+            // Canvas leave has no viewport, but must still clear the previous hover.
-+            const infos = processPickInfo({
-+              pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
-+              lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
-+            });
-             return {
--                result: [],
-+              result: Array.from(infos.values()).filter(info => info.layer),
-                 emptyInfo: getEmptyPickingInfo({ viewports, x, y, pixelRatio })
-             };
-         }
-@@ -435,6 +454,7 @@
-                 break;
-             }
-             const pickInfo = pickInfos[i];
-+            if (!pickInfo.pickedLayer?.getCurrentLayer()) continue;
-             let info = {
-                 color: pickInfo.pickedColor,
-                 layer: null,
-@@ -542,6 +562,9 @@
-     }
-     // Note: Implementation of the overloaded signatures above, TSDoc is on the signatures
-     async _drawAndSampleAsync({ layers, views, viewports, onViewportActive, deviceRect, cullRect, effects, pass, canvasContext }, pickZ = false) {
-+        // Async multi-pick retains this list across readbacks. Resolve matched layers
-+        // again and omit finalized guides before writing any model uniforms.
-+        layers = layers.map(layer => layer.getCurrentLayer()).filter(Boolean);
-         const pickingFBO = pickZ ? this.depthFBO : this.pickingFBO;
-         const opts = {
-             layers,
-diff --git a/dist.webgl-only/lib/deck-renderer.js b/dist.webgl-only/lib/deck-renderer.js
-index 5a5d33faa505ec362d009e772f704b1231008d3f..426de5f3b318e4f573e4f60a6550c13d5ad7dec7 100644
---- a/dist.webgl-only/lib/deck-renderer.js
-+++ b/dist.webgl-only/lib/deck-renderer.js
-@@ -111,6 +111,8 @@ export default class DeckRenderer {
-                 });
-                 renderBuffers.push(this.device.createFramebuffer({
-                     id: `deck-renderbuffer-${i}`,
-+                    // The scene input needs depth; the swap target only receives fullscreen effects.
-+                    depthStencilAttachment: i === 0 ? 'depth24plus' : undefined,
-                     colorAttachments: [texture]
-                 }));
-             });
-diff --git a/dist.webgl-only/lib/deck.js b/dist.webgl-only/lib/deck.js
-index 2464966343be78a34b5dc5ca867898fd54239da9..93f52eecd1396e764851c5e13ce448f9a0c488a8 100644
---- a/dist.webgl-only/lib/deck.js
-+++ b/dist.webgl-only/lib/deck.js
-@@ -654,7 +654,7 @@ class Deck {
+@@ -681,7 +681,7 @@ class Deck {
          if (!this.widgetManager) {
              return;
          }
@@ -520,64 +472,94 @@ index 2464966343be78a34b5dc5ca867898fd54239da9..93f52eecd1396e764851c5e13ce448f9
          let handled = false;
          for (const info of result) {
 diff --git a/src/lib/deck-picker.ts b/src/lib/deck-picker.ts
+index a86f72d..d6c8206 100644
 --- a/src/lib/deck-picker.ts
 +++ b/src/lib/deck-picker.ts
-@@ -254,0 +255,5 @@
+@@ -252,8 +252,13 @@ export default class DeckPicker {
+     const pickableLayers = this._getPickable(layers);
+ 
+     if (!pickableLayers || viewports.length === 0) {
 +      // Canvas leave has no viewport, but must still clear the previous hover.
 +      const infos = processPickInfo({
 +        pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
 +        lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
 +      });
-@@ -256 +261 @@
+       return {
 -        result: [],
 +        result: Array.from(infos.values()).filter(info => info.layer),
-@@ -322,0 +328,4 @@
+         emptyInfo: getEmptyPickingInfo({viewports, x, y, pixelRatio})
+       };
+     }
+@@ -320,6 +325,10 @@ export default class DeckPicker {
+         };
+       }
+ 
 +      // Readback can outlive a guide layer and its GPU resources.
 +      if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
 +        pickInfo = {pickedColor: null, pickedObjectIndex: -1};
 +      }
-@@ -354,0 +364,4 @@
+       let z;
+       const depthLayers = this._getDepthLayers(pickInfo, pickableLayers, unproject3D);
+       if (depthLayers.length > 0) {
+@@ -352,6 +361,10 @@ export default class DeckPicker {
+       // Only exclude if we need to run picking again.
+       // We need to run picking again if an object is detected AND
+       // we have not exhausted the requested depth.
 +      // Readback can outlive a guide layer and its GPU resources.
 +      if (pickInfo.pickedLayer && !pickInfo.pickedLayer.getCurrentLayer()) {
 +        pickInfo = {pickedColor: null, pickedObjectIndex: -1};
 +      }
-@@ -387 +400,2 @@
+       if (pickInfo.pickedLayer && i + 1 < depth) {
+         affectedLayers.add(pickInfo.pickedLayer);
+         pickInfo.pickedLayer.disablePickingIndex(pickInfo.pickedObjectIndex);
+@@ -384,7 +397,8 @@ export default class DeckPicker {
+ 
+     // reset only affected buffers
+     for (const layer of affectedLayers) {
 -      layer.restorePickingColors();
 +      const currentLayer = layer.getCurrentLayer();
 +      if (currentLayer) currentLayer.restorePickingColors();
-@@ -420,0 +435,5 @@
+     }
+ 
+     return {result, emptyInfo: infos!.get(null) as PickingInfo};
+@@ -418,8 +432,13 @@ export default class DeckPicker {
+     const pickableLayers = this._getPickable(layers);
+ 
+     if (!pickableLayers || viewports.length === 0) {
 +      // Canvas leave has no viewport, but must still clear the previous hover.
 +      const infos = processPickInfo({
 +        pickInfo: { pickedColor: null, pickedObjectIndex: -1 },
 +        lastPickedInfo: this.lastPickedInfo, mode, layers, viewports, x, y, pixelRatio
 +      });
-@@ -422 +441 @@
+       return {
 -        result: [],
 +        result: Array.from(infos.values()).filter(info => info.layer),
-@@ -634,0 +654 @@
+         emptyInfo: getEmptyPickingInfo({viewports, x, y, pixelRatio})
+       };
+     }
+@@ -632,6 +651,7 @@ export default class DeckPicker {
+         break;
+       }
+       const pickInfo = pickInfos[i];
 +      if (!pickInfo.pickedLayer?.getCurrentLayer()) continue;
-@@ -832,0 +853,3 @@
+       let info: PickingInfo = {
+         color: pickInfo.pickedColor,
+         layer: null,
+@@ -830,6 +850,9 @@ export default class DeckPicker {
+     pickedColors: Uint8Array | Float32Array;
+     decodePickingColor: PickingColorDecoder | null;
+   }> {
 +    // Async multi-pick retains this list across readbacks. Resolve matched layers
 +    // again and omit finalized guides before writing any model uniforms.
 +    layers = layers.map(layer => layer.getCurrentLayer()).filter((layer): layer is Layer => Boolean(layer));
-diff --git a/src/lib/deck-renderer.ts b/src/lib/deck-renderer.ts
-index aa82725e551f491ea491a7a1cbb41646512dec6c..71dc33aeee6a9d890bbedcd061a473fcdb6f2861 100644
---- a/src/lib/deck-renderer.ts
-+++ b/src/lib/deck-renderer.ts
-@@ -168,6 +168,8 @@ export default class DeckRenderer {
-         renderBuffers.push(
-           this.device.createFramebuffer({
-             id: `deck-renderbuffer-${i}`,
-+            // The scene input needs depth; the swap target only receives fullscreen effects.
-+            depthStencilAttachment: i === 0 ? 'depth24plus' : undefined,
-             colorAttachments: [texture]
-           })
-         );
+     const pickingFBO = pickZ ? this.depthFBO : this.pickingFBO;
+     const opts = {
+       layers,
 diff --git a/src/lib/deck.ts b/src/lib/deck.ts
-index ebc1945bb42855c870048e917992126dd54ebbc1..a753fc563dbf3684c4a9e670bcea41c081ca37b0 100644
+index 0835cd2..00303b5 100644
 --- a/src/lib/deck.ts
 +++ b/src/lib/deck.ts
-@@ -999,7 +999,7 @@ export default class Deck<ViewsT extends ViewOrViews = null> {
+@@ -1050,7 +1050,7 @@ export default class Deck<ViewsT extends ViewOrViews = null> {
        return;
      }
  

@@ -37,6 +37,7 @@ const EXPECTED_ANALYSIS_EXPORT_KEYS = [
   './dataframe-analysis',
   './raster-analysis',
   './pointcloud-analysis',
+  './splat-analysis',
   './geospatial-analysis',
   './analysis-core'
 ];
@@ -632,25 +633,27 @@ async function checkCrossFormatContracts(manifest) {
       }, `${label}: zonal aggregation declaration`);
       assert.ok(aggregationNodes.length > 0, `${label}: zonal aggregation nodes`);
       const getResourceBuffer = resource => resource.buffer?.buffer ?? resource.buffer;
+      // luma.gl 10.0.0 reduces grouped sums in two passes: one node per chunk reads the values
+      // into graph-owned partial sums, and a later node combines the partials into the output.
+      const usesBuffer = (node, buffer, usages) =>
+        node.type === 'compute' &&
+        node.resources?.some(
+          resource => getResourceBuffer(resource) === buffer && usages.includes(resource.usage)
+        );
       for (const [chunkIndex, chunk] of vector.data.entries()) {
         assert.ok(
-          aggregationNodes.some(
-            node =>
-              node.type === 'compute' &&
-              node.resources?.some(
-                resource =>
-                  getResourceBuffer(resource) === chunk.buffer &&
-                  ['storage-read', 'storage-read-write'].includes(resource.usage)
-              ) &&
-              node.resources?.some(
-                resource =>
-                  getResourceBuffer(resource) === sums.buffer &&
-                  resource.usage === 'storage-read-write'
-              )
+          aggregationNodes.some(node =>
+            usesBuffer(node, chunk.buffer, ['storage-read', 'storage-read-write'])
           ),
-          `${label}: zonal accumulation reads chunk ${chunkIndex} and updates sums`
+          `${label}: zonal accumulation reads chunk ${chunkIndex}`
         );
       }
+      assert.ok(
+        aggregationNodes.some(node =>
+          usesBuffer(node, sums.buffer, ['storage-read-write', 'storage-write'])
+        ),
+        `${label}: zonal accumulation updates sums`
+      );
 
       const recorder = new records.GPUComputationRecorder();
       assert.equal(recorder.recordKernels(graph), graph);
