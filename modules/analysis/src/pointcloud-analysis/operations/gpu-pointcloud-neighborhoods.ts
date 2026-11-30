@@ -3,11 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getPointCloudReadbackLaneReader} from './pointcloud-readback';
-import {POINT_CLOUD_NORM_COMPARISON_WGSL} from './pointcloud-norm-comparison-wgsl';
+import {
+  POINT_CLOUD_NORM_COMPARISON_WGSL,
+  POINT_CLOUD_NORM_FP64_MODULE
+} from './pointcloud-norm-comparison-wgsl';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {createTransientView} from '@luma.gl/graph/gpu-core';
-import {fp64arithmetic} from '@luma.gl/shaders';
 import type {
   GPUCommandGraph,
   GPUCommandNode,
@@ -469,7 +471,7 @@ var<workgroup> supportCounts: array<u32, ${workgroupSize}>;`
         outputs: packedNeighbors
           ? {packedNeighbors}
           : {indices, squaredDistances, counts, ...(!deferredStatus && status ? {status} : {})},
-        modules: [fp64arithmetic],
+        modules: [POINT_CLOUD_NORM_FP64_MODULE],
         declarations: `${getPointCloudNeighborComparisonWGSL()}
 ${!deferredStatus && this.props.supportBounds ? getPointCloudSupportWGSL() : ''}
 ${
@@ -606,7 +608,7 @@ for (var slot = 0u; slot < ${capacity}u; slot++) {
             ...(this.props.queryRows ? {queryRows: this.props.queryRows} : {})
           },
           outputs: {status},
-          modules: [fp64arithmetic],
+          modules: [POINT_CLOUD_NORM_FP64_MODULE],
           declarations: getPointCloudSupportWGSL(),
           body: `let queryRow = ${this.props.queryRows ? 'readQueryRows(index)' : 'index'};
 let position = readPositions(min(queryRow,${Math.max(positions.length - 1, 0)}u));

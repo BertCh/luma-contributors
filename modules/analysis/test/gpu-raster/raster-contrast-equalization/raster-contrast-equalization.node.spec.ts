@@ -47,6 +47,60 @@ function withProps(
   }
 }
 
+it.each([
+  false,
+  true
+])('budgets one conversion for each contrast input (matching: %s)', matching => {
+  withProps((props, {graph, view}) => {
+    const contributor = new GPURasterContrastEqualization(
+      matching
+        ? {
+            ...props,
+            mode: 'match-histograms',
+            reference: {
+              grid: props.grid,
+              input: makeGPURasterBand(view('float32', 35), props.grid)
+            }
+          }
+        : props
+    );
+    const nodes = contributor.getCommandNodes(graph);
+    expect(contributor.estimatedCommandNodeCount).toBe(matching ? 24 : 23);
+    expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+    expect(nodes.filter(node => node.id.endsWith('-elevation')).length).toBe(matching ? 2 : 1);
+  });
+});
+
+it.each([127, 129])('preserves the mapping and apply workloads for %s bins', binCount => {
+  withProps((props, {graph, view}) => {
+    const grid = makeGPURasterMetadata({width: 4, height: 1});
+    const input = makeGPURasterBand(view('float32', 4), grid);
+    const nodes = new GPURasterContrastEqualization({
+      ...props,
+      grid,
+      input,
+      mode: 'match-histograms',
+      binCount,
+      reference: {grid, input}
+    }).getCommandNodes(graph);
+    expect(nodes.find(node => node.id.endsWith('-mapping'))?.workload).toMatchObject({
+      maximumInvocationCount: binCount * 2,
+      writeByteLength: binCount * 8
+    });
+    expect(nodes.find(node => node.id.endsWith('-apply'))?.workload?.readByteLength).toBe(
+      binCount * 8 + 64
+    );
+    expect(nodes.some(node => node.id.endsWith('-clear-counts'))).toBe(true);
+    const histograms = nodes.filter(
+      node => node.id.endsWith('-histogram') && node.workload?.variant === 'histogram'
+    );
+    expect(histograms).toHaveLength(2);
+    for (const node of histograms) {
+      expect(node.workload?.writeByteLength).toBe(binCount * 8 + 8);
+    }
+  });
+});
+
 it('WGS-08 generates exponent-scaled histogram coordinates for finite wide domains', () => {
   expect(getGPURasterContrastEqualizationParameterValues({inputDomain: [0, 2 ** 127]})[1]).toBe(
     2 ** 127

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import type {Device} from '@luma.gl/core';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';

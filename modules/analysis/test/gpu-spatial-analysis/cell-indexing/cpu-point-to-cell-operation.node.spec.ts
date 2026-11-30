@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getS2BoundaryFlat, getS2Level} from '@math.gl/dggs';
+import {getS2BoundaryFlat, getS2Level} from '@math.gl/dggs/s2';
 import {getPentagons, cellToLatLng, cellToBoundary, latLngToCell} from 'h3-js';
 import {expect, it} from 'vitest';
 import {

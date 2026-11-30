@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
   GPU_POINT_DENSITY_MAXIMUM_FIXED_POINT_CELL_COUNT,
@@ -270,4 +270,33 @@ it('GPUPointDensity validates its area frame', () => {
   );
   expect(() => new GPUPointDensity({...props, spatialContext: AREA_FRAME})).not.toThrow();
   device.destroy();
+});
+
+it('accepts four scalar bounds rows and preserves their nonzero byte offset in the grid view', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const storage = createTransientView(graph, 'offset-bounds', 'float32', 80);
+    const bounds = graph.createDataView(storage.buffer, {
+      format: 'float32',
+      length: 4,
+      byteOffset: 260
+    });
+    const nodes = new GPUPointDensity(createProps(graph, {bounds})).getCommandNodes(graph);
+    const bindings = nodes.flatMap(node =>
+      node.type === 'compute'
+        ? (node.resources ?? []).flatMap(resource => {
+            if (!('buffer' in resource)) return [];
+            const view = resource.buffer as GraphDataView;
+            return view.buffer === bounds.buffer ? [view] : [];
+          })
+        : []
+    );
+    expect(bindings.length).toBeGreaterThan(0);
+    for (const view of bindings) {
+      expect(view).toMatchObject({format: 'float32x4', length: 1, byteOffset: 260});
+    }
+  } finally {
+    device.destroy();
+  }
 });

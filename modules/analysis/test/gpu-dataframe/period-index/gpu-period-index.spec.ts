@@ -696,6 +696,21 @@ describe('GPUPeriodIndex fixed periods', () => {
     }
   });
 
+  it('buckets a negative origin with a width spanning both words', async () => {
+    const device = await getWebGPUTestDevice();
+    requireTestDevice(device);
+    const width = 2n ** 32n + 3n;
+    const origin = -width - 1n;
+    const ticks = [origin - 1n, origin, origin + width - 1n, -1n, 0n, origin + 3n * width];
+    const result = await runFixed(device, ticks, 'nanosecond', {
+      kind: 'fixed',
+      width,
+      origin,
+      count: 3
+    });
+    expect(toSigned(result.periods)).toEqual([-1, 0, 0, 1, 1, -1]);
+  });
+
   it('reports a quotient beyond 32 bits as out of range and honors the mask', async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -18,8 +20,13 @@ import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {runInNewContext} from 'node:vm';
+import {setTimeout as delay} from 'node:timers/promises';
 import {transformSync} from 'esbuild';
 import {afterEach, expect, it} from 'vitest';
+import {
+  HEADLESS_LOCK_ENV,
+  isProcessAlive
+} from '../../../../scripts/test-selection/headless-lock.mjs';
 import {
   getChildNodeOptions,
   getIsolatedNodeHeapArguments,
@@ -42,8 +49,24 @@ function fixture(script: string) {
   directories.push(directory);
   mkdirSync(join(directory, 'scripts'));
   copyFileSync(join(ROOT, 'scripts', script), join(directory, 'scripts', script));
+  if (script === 'verify.mjs') {
+    const selectionDirectory = 'scripts/test-selection';
+    mkdirSync(join(directory, selectionDirectory));
+    for (const file of readdirSync(join(ROOT, selectionDirectory)).filter(file =>
+      file.endsWith('.mjs')
+    )) {
+      copyFileSync(join(ROOT, selectionDirectory, file), join(directory, selectionDirectory, file));
+    }
+  }
   if (script === 'typecheck-tests.mjs') {
     copyFileSync(join(ROOT, 'tsconfig.json'), join(directory, 'tsconfig.json'));
+    write(
+      directory,
+      'examples/deck/kepler-compute/tsconfig.json',
+      '{"extends":"../../../tsconfig.json"}'
+    );
+    write(directory, 'website/tsconfig.json', '{}');
+    write(directory, 'website/src/env.d.ts', 'export {};');
     mkdirSync(join(directory, 'node_modules'));
     symlinkSync(
       join(ROOT, 'node_modules/typescript'),
@@ -214,7 +237,28 @@ function verificationFixture() {
     directory,
     'fixture-disk.cjs',
     `const fs = require('node:fs');
-fs.statfsSync = () => ({bsize: 1024, bavail: Number(process.env.FIXTURE_FREE_DISK_GIB ?? 16) * 1024 ** 2});
+let diskChecks = 0;
+fs.statfsSync = () => {
+  diskChecks++;
+  const chunkDisk = diskChecks > 1 ? process.env.FIXTURE_CHUNK_FREE_DISK_GIB : undefined;
+  const available = Number(chunkDisk ?? process.env.FIXTURE_FREE_DISK_GIB ?? 16);
+  return {bsize: 1024, bavail: available * 1024 ** 2};
+};
+const append = fs.appendFileSync;
+fs.appendFileSync = function (file, contents, ...options) {
+  if (process.env.FAIL_COMMAND_LOG && /-command-\\d+\\.log$/.test(String(file)) &&
+      String(contents).includes('fixture trigger command log failure'))
+    throw Object.assign(new Error('ENOSPC: fixture command log is full'), {code: 'ENOSPC'});
+  return append.call(this, file, contents, ...options);
+};
+const kill = process.kill;
+process.kill = function (pid, signal) {
+  const file = '.typecheck/worker-helper.json';
+  if (process.env.DETACHED_HEADLESS === 'unkillable-helper' && signal === 'SIGKILL' &&
+      fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).pid === pid)
+    throw Object.assign(new Error('fixture helper cannot be killed'), {code: 'EPERM'});
+  return kill.call(this, pid, signal);
+};
 require('node:module').syncBuiltinESMExports();`
   );
   // The shared sandbox forbids ps. A deterministic stand-in exercises enforcement without
@@ -222,7 +266,48 @@ require('node:module').syncBuiltinESMExports();`
   write(
     directory,
     'node_modules/.bin/ps',
-    `#!${process.execPath}\nprocess.stdout.write(process.ppid + ' 1 ' + (process.env.RSS_KIB ?? '10240') + '\\n');`
+    `#!${process.execPath}
+const fs = require('node:fs');
+function processIsAlive(pid) {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+function row(pid, parent, group, rss, startTime) {
+  process.stdout.write([pid, parent, group, rss, startTime].join(' ') + '\\n');
+}
+row(process.ppid, 1, process.ppid, process.env.RSS_KIB ?? '10240', 'Fri Nov 20 00:00:00 2026');
+const wrapperFile = '.typecheck/verification-process.json';
+if (fs.existsSync(wrapperFile)) {
+  const {pid, parent, startTime, step} = JSON.parse(fs.readFileSync(wrapperFile, 'utf8'));
+  if (parent === process.ppid) {
+    if (processIsAlive(pid)) row(pid, parent, pid, 100, startTime);
+    else if (process.env.FAIL_SWEEP === step) {
+      process.stderr.write('fixture ps failure after exit\\n');
+      process.exit(4);
+    }
+  }
+}
+const observationFile = '.typecheck/detached-process.json';
+if (process.env.DETACHED_HEADLESS && fs.existsSync(observationFile)) {
+  const {wrapper, grandchild, group, startTime} = JSON.parse(fs.readFileSync(observationFile, 'utf8'));
+  const wrapperAlive = processIsAlive(wrapper);
+  const sampled = fs.existsSync('.typecheck/worker-sampled');
+  const mode = process.env.DETACHED_HEADLESS;
+  const hasHelper = ['helper-sampled', 'helper-sweep', 'unkillable-helper'].includes(mode);
+  if (processIsAlive(grandchild)) {
+    const currentStart = !wrapperAlive && mode === 'reused-start'
+      ? 'Fri Nov 20 00:00:01 2026' : startTime;
+    row(grandchild, wrapperAlive && (!hasHelper || !sampled) ? wrapper : 1, group, 100, currentStart);
+    if (wrapperAlive) fs.writeFileSync('.typecheck/worker-sampled', '');
+  }
+  const helperFile = '.typecheck/worker-helper.json';
+  if (hasHelper && (mode === 'helper-sampled' || !wrapperAlive) && fs.existsSync(helperFile)) {
+    const helper = JSON.parse(fs.readFileSync(helperFile, 'utf8'));
+    if (processIsAlive(helper.pid)) {
+      row(helper.pid, processIsAlive(grandchild) ? grandchild : 1, group, 1024, helper.startTime);
+      if (wrapperAlive) fs.writeFileSync('.typecheck/helper-sampled', '');
+    }
+  }
+}`
   );
   chmodSync(join(directory, 'node_modules/.bin/ps'), 0o755);
   write(
@@ -233,22 +318,177 @@ require('node:module').syncBuiltinESMExports();`
   chmodSync(join(directory, 'node_modules/.bin/yarn'), 0o755);
   write(
     directory,
+    'node_modules/.bin/npm',
+    `#!${process.execPath}\nprocess.stdout.write('10.0.0');`
+  );
+  chmodSync(join(directory, 'node_modules/.bin/npm'), 0o755);
+  write(
+    directory,
+    'fixture-worker.cjs',
+    `
+const fs = require('node:fs');
+const {spawn} = require('node:child_process');
+const waiting = setInterval(() => {
+  if (!fs.existsSync('.typecheck/worker-sampled')) return;
+  clearInterval(waiting);
+  const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {stdio: 'ignore'});
+  helper.unref();
+  const file = '.typecheck/worker-helper.json';
+  fs.writeFileSync(file + '.tmp', JSON.stringify({
+    pid: helper.pid, startTime: new Date().toUTCString().replace(/ GMT$/, '')
+  }));
+  fs.renameSync(file + '.tmp', file);
+  setInterval(() => {}, 1000);
+}, 20);
+`
+  );
+  write(
+    directory,
     'fake-yarn.cjs',
     `
 const fs = require('node:fs');
 const path = require('node:path');
-const args = process.argv.slice(2);
-if (args[0] === '--version') { process.stdout.write('1.22.22\\n'); process.exit(0); }
-fs.appendFileSync('.typecheck/commands.jsonl', JSON.stringify(args) + '\\n');
+const arguments_ = process.argv.slice(2);
+if (arguments_[0] === '--version') { process.stdout.write('1.22.22\\n'); process.exit(0); }
+function writeObservation(file, record) {
+  const temporary = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(record));
+  fs.renameSync(temporary, file);
+}
+const startTime = new Date().toUTCString().replace(/ GMT$/, '');
+if (process.pid) writeObservation('.typecheck/verification-process.json', {
+  pid: process.pid, parent: process.ppid, startTime, step: arguments_[0]
+});
+fs.appendFileSync('.typecheck/commands.jsonl', JSON.stringify(arguments_) + '\\n');
 process.stdout.write('heap-mib=' + require('node:v8').getHeapStatistics().heap_size_limit / 1024 ** 2 + '\\n');
-if (args[0] === process.env.FAIL_STEP) process.exit(7);
-if (args[0] === 'test-headless' || args[0] === 'test-node') {
-  const files = args[0] === 'test-node'
-    ? ['modules/analysis/test/ordinary.node.spec.ts']
-    : args.slice(1).filter(argument => argument.endsWith('.spec.ts'));
-  if (process.env.OMIT_FILE) files.pop();
-  const report = {testResults: files.map(file => ({name: path.resolve(file), assertionResults: [{status: process.env.ALL_SKIPPED ? 'skipped' : 'passed'}]}))};
-  fs.writeFileSync(args.find(argument => argument.startsWith('--outputFile.json=')).slice('--outputFile.json='.length), JSON.stringify(report));
+if (arguments_[0] === process.env.FAIL_STEP) process.exit(7);
+if (arguments_[0] === 'vitest') {
+  const kind = arguments_[arguments_.indexOf('--project') + 1];
+  const files = require('./scripts/verification-policy.mjs').listTestFiles(process.cwd(), kind, process.env);
+  if (process.env.DISCOVERY_EXTRA_KIND === kind)
+    files.push('modules/analysis/test/dist/unlisted' + (kind === 'node' ? '.node' : '') + '.spec.ts');
+  if (process.env.DISCOVERY_DUPLICATE) files.push(files[0]);
+  const projectName = kind === 'node' ? 'node' : 'headless (chromium)';
+  const output = arguments_.find(argument => argument.startsWith('--json=')).slice('--json='.length);
+  fs.writeFileSync(output, JSON.stringify(files.map(file => ({
+    file: path.resolve(file), projectName: process.env.DISCOVERY_WRONG_PROJECT || projectName
+  }))));
+}
+if (arguments_[0] === 'typecheck-tests' && process.env.SUMMARY_MODE !== 'missing') {
+  const summaryFile = arguments_[arguments_.indexOf('--summary-file') + 1];
+  const noSkip = arguments_.includes('--no-skip');
+  const mode = process.env.SUMMARY_MODE;
+  const ordinary = 'modules/analysis/test/ordinary.node.spec.ts';
+  const example = 'examples/test/example.node.spec.ts';
+  const website = 'website/test/website.node.spec.ts';
+  const inventory = [{label: 'tests: analysis', configuration: '.typecheck/test-families/analysis.json', files: [ordinary]}];
+  const inventoryFile = '.typecheck/test-family-stages.json';
+  if (mode === 'missing-inventory') fs.rmSync(inventoryFile, {force: true});
+  else fs.writeFileSync(inventoryFile, JSON.stringify(inventory));
+  fs.writeFileSync('.typecheck/tsconfig.example-specs.json', JSON.stringify({
+    include: ['shims/untyped-modules.d.ts', '../' + example]
+  }));
+  fs.writeFileSync('.typecheck/tsconfig.website-specs.json', JSON.stringify({
+    include: ['../website/src/env.d.ts', '../' + website]
+  }));
+  const stages = [
+    [inventory[0].label, inventory[0].configuration],
+    ['example-backed specs', '.typecheck/tsconfig.example-specs.json'],
+    ['website-backed specs', '.typecheck/tsconfig.website-specs.json']
+  ].map(([name, configuration]) => ({name, configuration, seconds: 0, status: 'passed', reason: null}));
+  if (mode === 'failed') stages[0].status = 'failed';
+  if (mode === 'skipped') stages[0].status = 'skipped';
+  if (mode === 'duplicate') stages[1].name = stages[0].name;
+  if (mode === 'wrong-configuration') stages[0].configuration = '.typecheck/test-families/other.json';
+  if (mode === 'truncated') stages.pop();
+  const exclusionFile = 'test/kepler-compute-example-specs.json';
+  const exclusions = fs.existsSync(exclusionFile)
+    ? JSON.parse(fs.readFileSync(exclusionFile, 'utf8')).excludedFromTypecheck ?? {} : {};
+  const expectedDrops = Object.keys(exclusions).map(path => ({path, reason: 'excluded from typecheck'}));
+  if (mode === 'omit-drop') expectedDrops.pop();
+  const accounting = {
+    acceptedRoots: mode === 'zero-roots' ? [] : mode === 'missing-root' ? [example, ordinary] : [example, ordinary, website],
+    acceptedSourceRoots: [],
+    droppedRoots: mode === 'unlisted-drop' ? [{path: 'modules/not-excluded.spec.ts', reason: 'excluded from typecheck'}]
+      : mode === 'omit-all-drops' ? [] : expectedDrops
+  };
+  fs.writeFileSync(summaryFile, mode === 'corrupt' ? '{' : JSON.stringify({
+    schemaVersion: 1, mode: mode === 'scoped' ? 'scoped' : 'full',
+    noSkip, skipEnabled: !noSkip || mode === 'skip-enabled', exitCode: Number(mode === 'failed'), total: stages.length,
+    skipped: stages.filter(stage => stage.status === 'skipped').length,
+    passed: stages.filter(stage => stage.status === 'passed').length,
+    failed: Number(mode === 'failed'), notRun: 0, stages,
+    ...(mode === 'missing-accounting' ? {} : accounting)
+  }));
+  if (mode === 'nonzero') process.exit(7);
+}
+if (arguments_[0] === 'test-headless' || arguments_[0] === 'test-node') {
+  if (process.env.RECORD_WORKER_ENV) {
+    fs.writeFileSync('.typecheck/worker-environment.json', JSON.stringify({
+      maxWorkers: process.env.VITEST_MAX_WORKERS, minWorkers: process.env.VITEST_MIN_WORKERS
+    }));
+  }
+  const lockPath = process.env.${HEADLESS_LOCK_ENV};
+  if (lockPath) {
+    const ownerFile = path.join(lockPath, 'owner.json');
+    const owner = fs.existsSync(ownerFile) ? JSON.parse(fs.readFileSync(ownerFile, 'utf8')) : null;
+    const held = owner?.pid === process.ppid && owner.command.startsWith('verify test-headless ');
+    process.stdout.write('fixture GPU lock=' + (held ? 'owned' : fs.existsSync(lockPath) ? 'other' : 'absent') + '\\n');
+  }
+  if (arguments_[0] === 'test-headless' && process.env.INTERRUPT_HEADLESS) {
+    process.kill(process.ppid, 'SIGTERM');
+    setInterval(() => {}, 1000);
+  } else {
+    const files = arguments_.slice(1).filter(argument => /\\.spec\\.(?:ts|js)$/.test(argument));
+    if (process.env.OMIT_FILE) files.pop();
+    const skipped = Boolean(process.env.ALL_SKIPPED);
+    const report = {
+      success: true, numTotalTestSuites: files.length, numTotalTests: files.length,
+      numPassedTests: skipped ? 0 : files.length, numFailedTests: 0,
+      numPendingTests: skipped ? files.length : 0, numTodoTests: 0,
+      testResults: files.map(file => ({name: path.resolve(file), startTime: 1000, endTime: 3500, assertionResults: [{status: skipped ? 'skipped' : 'passed'}]}))
+    };
+    fs.writeFileSync(arguments_.find(argument => argument.startsWith('--outputFile.json=')).slice('--outputFile.json='.length), JSON.stringify(report));
+  }
+  if (arguments_[0] === 'test-headless' && process.env.DETACHED_HEADLESS) {
+    const {spawn} = require('node:child_process');
+    const mode = process.env.DETACHED_HEADLESS;
+    const detached = mode !== 'same-group';
+    const hasHelper = ['helper-sampled', 'helper-sweep', 'unkillable-helper'].includes(mode);
+    const workerArguments = hasHelper ? ['fixture-worker.cjs'] : ['-e', 'setInterval(() => {}, 1000)'];
+    const grandchild = spawn(process.execPath, workerArguments, {
+      detached, stdio: 'ignore'
+    });
+    grandchild.unref();
+    writeObservation('.typecheck/detached-process.json', {
+      wrapper: process.pid, grandchild: grandchild.pid,
+      group: detached ? grandchild.pid : process.pid,
+      startTime: new Date().toUTCString().replace(/ GMT$/, '')
+    });
+    if (mode === 'interrupt') {
+      setTimeout(() => {
+        process.kill(process.ppid, 'SIGTERM');
+        setInterval(() => {}, 1000);
+      }, 150);
+    } else {
+      const deadline = Date.now() + 4000;
+      const marker = mode === 'helper-sampled' ? '.typecheck/helper-sampled'
+        : hasHelper ? '.typecheck/worker-helper.json' : '.typecheck/worker-sampled';
+      const waitForSample = setInterval(() => {
+        if (fs.existsSync(marker)) {
+          clearInterval(waitForSample);
+          if (mode === 'log-failure') {
+            process.stdout.write('fixture trigger command log failure\\n');
+            setInterval(() => {}, 1000);
+          }
+        }
+        else if (Date.now() >= deadline) {
+          clearInterval(waitForSample);
+          process.exitCode = 8;
+        }
+      }, 20);
+    }
+  }
 }
 `
   );
@@ -259,12 +499,21 @@ if (args[0] === 'test-headless' || args[0] === 'test-node') {
   return directory;
 }
 
-function runVerification(directory: string, arguments_: string[], environment = {}) {
-  return run(directory, 'verify.mjs', arguments_, {
+function verificationEnvironment(directory: string, environment = {}) {
+  return {
     npm_execpath: join(directory, 'fake-yarn.cjs'),
     PATH: `${join(directory, 'node_modules/.bin')}:${process.env['PATH']}`,
+    [HEADLESS_LOCK_ENV]: join(directory, '.typecheck/headless.lock'),
     ...environment
-  });
+  };
+}
+
+function runVerification(directory: string, arguments_: string[], environment = {}) {
+  return run(directory, 'verify.mjs', arguments_, verificationEnvironment(directory, environment));
+}
+
+function readVerificationReceipt(directory: string) {
+  return JSON.parse(readFileSync(join(directory, '.typecheck/verify/latest.json'), 'utf8'));
 }
 
 function readCommands(directory: string): string[][] {
@@ -291,25 +540,33 @@ it('runs steps in order, stops on the first failure, and resumes only the reques
   expect(resumed.status, resumed.output).toBe(0);
   const commands = readCommands(directory);
   expect(commands.map(command => command[0])).toEqual([
+    'vitest',
     'test-node',
-    'test-headless',
+    'vitest',
     'test-headless'
   ]);
-  const receipt = JSON.parse(
-    readFileSync(join(directory, '.typecheck/verify/latest.json'), 'utf8')
-  );
+  const receipt = readVerificationReceipt(directory);
   expect(commands[0]).toEqual([
+    'vitest',
+    'list',
+    '--project',
+    'node',
+    '--filesOnly',
+    `--json=${join(directory, '.typecheck/verify', `${receipt.id}-node-discovery.json`)}`
+  ]);
+  expect(commands[1]).toEqual([
     'test-node',
+    'modules/analysis/test/ordinary.node.spec.ts',
     '--maxWorkers=1',
     '--reporter=default',
     '--reporter=json',
-    `--outputFile.json=${join(directory, '.typecheck/verify', `${receipt.id}-node.json`)}`
+    `--outputFile.json=${join(directory, '.typecheck/verify', `${receipt.id}-node-1.json`)}`
   ]);
   expect(receipt.inventories.node.selected).toEqual([
     'modules/analysis/test/ordinary.node.spec.ts'
   ]);
   expect(receipt.inputChanges).toEqual([]);
-  expect(resumed.output).toContain('matched 2 files in 2 directory chunks');
+  expect(resumed.output).toContain('matched 2 files in 1 packed chunks');
   expect(resumed.output).toContain('(partial)');
   rmSync(join(directory, '.typecheck/commands.jsonl'));
   expect(runVerification(directory, ['--only', 'lint']).status).toBe(0);
@@ -418,12 +675,607 @@ it('refuses low-disk heavy steps before spawning them and rejects unknown resume
 
 it('rejects a successful browser process that omitted a file or executed no tests', () => {
   const directory = verificationFixture();
-  for (const environment of [{OMIT_FILE: 'true'}, {ALL_SKIPPED: 'true'}]) {
+  for (const [environment, message] of [
+    [{OMIT_FILE: 'true'}, 'Headless inventory mismatch'],
+    [{ALL_SKIPPED: 'true'}, 'No passing test executed']
+  ] as const) {
     const result = runVerification(directory, ['--only', 'test-headless'], environment);
     expect(result.status, result.output).toBe(1);
-    expect(result.output).toMatch(/Headless inventory mismatch|No passing test executed/);
+    expect(result.output).toContain(message);
+    const record = readVerificationReceipt(directory);
+    expect(record.inventories.headless.plan[0].files).toHaveLength(2);
+    const directories = ['modules/analysis/test/first', 'modules/analysis/test/second'];
+    expect(record.inventories.headless.plan[0].directories).toEqual(directories);
+    const hint = `; to tell a cross-file interaction from a real failure, rerun these directories one per process: yarn verify --only test-headless --chunking directory (directories: ${directories.join(', ')})`;
+    expect(record.commands.at(-1).failure.endsWith(hint)).toBe(true);
+    expect(record.failure.endsWith(hint)).toBe(true);
+    expect(result.output).toContain(hint);
   }
 });
+
+it('requires a passing assertion in every Node area', () => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-node'], {ALL_SKIPPED: 'true'});
+  expect(result.status, result.output).toBe(1);
+  expect(result.output).toContain(
+    'Node report for analysis-terrain-utils has no passing assertion'
+  );
+  expect(readVerificationReceipt(directory).commands.at(-1).outcome).toBe('failed');
+});
+
+it.each([
+  'node',
+  'headless'
+])('refuses to start %s chunks when Vitest discovers a pruned spec', kind => {
+  const directory = verificationFixture();
+  const omitted = `modules/analysis/test/dist/unlisted${kind === 'node' ? '.node' : ''}.spec.ts`;
+  write(directory, omitted, '');
+  const result = runVerification(directory, ['--only', `test-${kind}`], {
+    DISCOVERY_EXTRA_KIND: kind
+  });
+  expect(result.status, result.output).toBe(1);
+  const label = kind === 'node' ? 'Node' : 'Headless';
+  expect(result.output).toContain(
+    `${label} discovery mismatch: vitest-only [${omitted}]; inventory-only []`
+  );
+  expect(readCommands(directory).map(command => command[0])).toEqual(['vitest']);
+  expect(readVerificationReceipt(directory)).toMatchObject({
+    qualification: 'failed',
+    commands: [{label: `test-${kind} discovery`, outcome: 'failed'}]
+  });
+  expect(existsSync(join(directory, '.typecheck/headless.lock'))).toBe(false);
+});
+
+it('records the packed rerun hint when the chunk disk check fails before spawn', () => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-headless'], {
+    FIXTURE_CHUNK_FREE_DISK_GIB: '4'
+  });
+  expect(result.status, result.output).toBe(1);
+  expect(readCommands(directory).map(command => command[0])).toEqual(['vitest']);
+  expect(existsSync(join(directory, '.typecheck/headless.lock'))).toBe(false);
+  const record = readVerificationReceipt(directory);
+  expect(record.commands.at(-1)).toMatchObject({
+    exitCode: null,
+    outcome: 'failed',
+    failure: expect.stringMatching(/^Free disk .*; to tell a cross-file interaction/)
+  });
+  expect(record.failure).toContain(record.commands.at(-1).failure);
+});
+
+it.each([
+  ['missing', 'cannot read typecheck-tests summary'],
+  ['corrupt', 'cannot read typecheck-tests summary'],
+  ['failed', 'invalid typecheck-tests summary'],
+  ['skipped', 'invalid typecheck-tests summary'],
+  ['skip-enabled', 'invalid typecheck-tests summary'],
+  ['scoped', 'invalid typecheck-tests summary'],
+  ['duplicate', 'invalid typecheck-tests summary: duplicate stage names'],
+  ['missing-inventory', 'cannot read typecheck-tests stage inventory'],
+  ['truncated', 'typecheck-tests stage inventory mismatch'],
+  ['wrong-configuration', 'typecheck-tests stage inventory mismatch'],
+  ['zero-roots', 'invalid typecheck-tests root accounting'],
+  ['missing-accounting', 'invalid typecheck-tests root accounting'],
+  ['unlisted-drop', 'invalid typecheck-tests dropped root accounting'],
+  ['missing-root', 'typecheck-tests accepted roots do not match the stage inventory'],
+  ['omit-all-drops', 'typecheck-tests dropped roots do not match the exclusions'],
+  ['omit-drop', 'typecheck-tests dropped roots do not match the exclusions']
+])('rejects a %s typecheck-tests summary after a zero exit', (mode, message) => {
+  const directory = verificationFixture();
+  if (mode.startsWith('omit-')) {
+    write(
+      directory,
+      'test/kepler-compute-example-specs.json',
+      JSON.stringify({
+        excludedFromTypecheck: {
+          'modules/analysis/test/excluded-first.spec.ts': 'fixture',
+          'modules/analysis/test/excluded-second.spec.ts': 'fixture'
+        }
+      })
+    );
+  }
+  const result = runVerification(directory, ['--only', 'typecheck-tests'], {SUMMARY_MODE: mode});
+  expect(result.status, result.output).toBe(1);
+  expect(result.output).toContain(message);
+  const record = readVerificationReceipt(directory);
+  expect(record).toMatchObject({
+    qualification: 'failed',
+    executedSteps: [],
+    commands: [{label: 'typecheck-tests', exitCode: 0, outcome: 'failed'}]
+  });
+  expect(record).not.toHaveProperty('typecheckTests');
+});
+
+it('always forwards --no-skip and records the exact typecheck-tests evidence', () => {
+  const directory = verificationFixture();
+  const obsolete = runVerification(directory, ['--typecheck-no-skip']);
+  expect(obsolete.status, obsolete.output).toBe(1);
+  expect(obsolete.output).toContain('Invalid option: --typecheck-no-skip');
+  const result = runVerification(directory, ['--only', 'typecheck-tests']);
+  expect(result.status, result.output).toBe(0);
+  expect(result.output).toMatch(/typecheck-tests: PASS .*; checked all 3 stages \(--no-skip\);/);
+  const record = readVerificationReceipt(directory);
+  const summaryFile = join(
+    directory,
+    '.typecheck/verify',
+    `${record.id}-typecheck-tests-summary.json`
+  );
+  expect(readCommands(directory)).toEqual([
+    ['typecheck-tests', '--summary-file', summaryFile, '--no-skip']
+  ]);
+  expect(record.options.typecheckNoSkip).toBe(true);
+  expect(record.typecheckTests).toEqual({
+    summaryFile,
+    sha256: createHash('sha256').update(readFileSync(summaryFile)).digest('hex'),
+    byteLength: readFileSync(summaryFile).byteLength,
+    noSkip: true,
+    total: 3,
+    skipped: 0,
+    passed: 3,
+    skippedStages: []
+  });
+});
+
+it('fails a nonzero typecheck-tests exit even when its summary claims a full pass', () => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'typecheck-tests'], {
+    SUMMARY_MODE: 'nonzero'
+  });
+  expect(result.status, result.output).toBe(1);
+  expect(readVerificationReceipt(directory)).toMatchObject({
+    qualification: 'failed',
+    commands: [{label: 'typecheck-tests', exitCode: 7, outcome: 'failed', failure: 'exit 7'}]
+  });
+  expect(readVerificationReceipt(directory)).not.toHaveProperty('typecheckTests');
+});
+
+it('prints both chunk counts and the selected plan without starting commands or writing receipts', () => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--plan', '--chunking', 'directory']);
+  expect(result.status, result.output).toBe(0);
+  expect(result.output).toContain('Node 1 files in 1 area chunks');
+  expect(result.output).toContain('headless 2 files in 2 directory chunks');
+  expect(result.output).toContain('1 packed, 2 directory');
+  expect(result.output).toContain(
+    'test-headless modules/analysis/test/first: 1 files, 1.00 s predicted'
+  );
+  expect(result.output).not.toMatch(/^  modules\//m);
+  const verbose = runVerification(directory, ['--plan', '--verbose', '--chunking', 'directory']);
+  expect(verbose.status, verbose.output).toBe(0);
+  expect(verbose.output.split('\n').filter(line => line.startsWith('  '))).toEqual([
+    '  modules/analysis/test/ordinary.node.spec.ts',
+    '  modules/analysis/test/first/one.spec.ts',
+    '  modules/analysis/test/second/two.spec.ts'
+  ]);
+  const invalid = runVerification(directory, ['--verbose']);
+  expect(invalid.status, invalid.output).toBe(1);
+  expect(invalid.output).toContain('--verbose requires --plan');
+  expect(readCommands(directory)).toEqual([]);
+  expect(existsSync(join(directory, '.typecheck/verify'))).toBe(false);
+  expect(existsSync(join(directory, '.typecheck/headless.lock'))).toBe(false);
+});
+
+it('rejects invalid chunking and malformed tier manifests before running anything', () => {
+  const directory = verificationFixture();
+  const invalidMode = runVerification(directory, ['--chunking', 'unknown']);
+  expect(invalidMode.status, invalidMode.output).toBe(1);
+  expect(invalidMode.output).toContain('Invalid --chunking value: unknown');
+  write(directory, 'test/test-tiers.json', '{}');
+  const invalidManifest = runVerification(directory, ['--only', 'lint']);
+  expect(invalidManifest.status, invalidManifest.output).toBe(1);
+  expect(invalidManifest.output).toContain('test/test-tiers.json is invalid');
+  expect(readCommands(directory)).toEqual([]);
+  expect(existsSync(join(directory, '.typecheck/verify'))).toBe(false);
+});
+
+it('prefers report durations, then manifest seconds, then one second in packed mode', () => {
+  const directory = verificationFixture();
+  const ordinary = 'modules/analysis/test/first/one.spec.ts';
+  const slowFile = 'modules/analysis/test/second/two.spec.ts';
+  write(
+    directory,
+    'test/test-tiers.json',
+    JSON.stringify({
+      schemaVersion: 1,
+      slowThresholdSeconds: 8,
+      leaveThresholdSeconds: 5,
+      slow: [{file: slowFile, project: 'headless', seconds: 10, reason: 'fixture'}]
+    })
+  );
+  const initial = runVerification(directory, ['--only', 'test-headless']);
+  expect(initial.status, initial.output).toBe(0);
+  const previous = readVerificationReceipt(directory);
+  expect(previous.inventories.headless.planSource).toEqual({
+    durationsFromReceipt: null,
+    filesWithDurations: 0,
+    filesWithManifestSeconds: 1,
+    slowFiles: [slowFile],
+    durations: {[ordinary]: 1, [slowFile]: 10}
+  });
+  expect(previous.inventories.headless.plan[1].predictedSeconds).toBe(10);
+  const result = runVerification(directory, ['--only', 'test-headless']);
+  expect(result.status, result.output).toBe(0);
+  const {plan, planSource} = readVerificationReceipt(directory).inventories.headless;
+  expect(planSource).toEqual({
+    durationsFromReceipt: previous.id,
+    filesWithDurations: 2,
+    filesWithManifestSeconds: 0,
+    slowFiles: [slowFile],
+    durations: {[ordinary]: 2.5, [slowFile]: 2.5}
+  });
+  expect(plan.map((chunk: {predictedSeconds: number}) => chunk.predictedSeconds)).toEqual([
+    2.5, 2.5
+  ]);
+  expect(plan[1].files).toEqual([slowFile]);
+});
+
+it.each([
+  {environment: {}, code: 0},
+  {environment: {OMIT_FILE: 'true'}, code: 1},
+  {environment: {INTERRUPT_HEADLESS: 'true'}, code: 1}
+])('holds the GPU lock during a headless command and releases it on exit ($environment)', ({
+  environment,
+  code
+}) => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-headless'], environment);
+  expect(result.status, result.output).toBe(code);
+  expect(result.output).toContain('fixture GPU lock=owned');
+  const lockPath = join(directory, '.typecheck/headless.lock');
+  expect(existsSync(lockPath)).toBe(false);
+  const record = readVerificationReceipt(directory);
+  expect(record.commands.at(-1).headlessLock).toEqual({
+    path: lockPath,
+    waitedSeconds: expect.any(Number)
+  });
+  if ('INTERRUPT_HEADLESS' in environment) {
+    expect(record.qualification).toBe('failed');
+    expect(record.commands.at(-1).failure).toMatch(
+      /^interrupted \(SIGTERM\); to tell a cross-file interaction/
+    );
+  }
+});
+
+it.each([
+  {mode: 'interrupt', status: 1, alive: false},
+  {mode: 'reparented', status: 0, alive: false},
+  {mode: 'reused-start', status: 0, alive: true},
+  {mode: 'same-group', status: 0, alive: false}
+])('cleans up verified command processes before releasing the lock ($mode)', ({
+  mode,
+  status,
+  alive
+}) => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-headless'], {DETACHED_HEADLESS: mode});
+  const {grandchild, startTime} = JSON.parse(
+    readFileSync(join(directory, '.typecheck/detached-process.json'), 'utf8')
+  );
+  try {
+    expect(result.status, result.output).toBe(status);
+    expect(result.output).toContain('fixture GPU lock=owned');
+    expect(isProcessAlive(grandchild)).toBe(alive);
+    expect(existsSync(join(directory, '.typecheck/headless.lock'))).toBe(false);
+    const command = readVerificationReceipt(directory).commands.at(-1);
+    expect(command.observedProcesses).toBeGreaterThanOrEqual(2);
+    expect(command.sweepFailure).toBeNull();
+    expect(command.lockRetained).toBe(false);
+    if (mode === 'same-group' || mode === 'reparented') {
+      expect(command).toMatchObject({
+        outcome: 'passed',
+        cleanedProcesses: [{pid: grandchild, startTime}]
+      });
+    }
+    if (mode === 'reused-start') {
+      expect(command.cleanedProcesses).toEqual([]);
+    }
+  } finally {
+    if (isProcessAlive(grandchild)) process.kill(grandchild, 'SIGKILL');
+  }
+});
+
+it.each([
+  {supportsRetention: true, skips: false},
+  {supportsRetention: true, skips: true},
+  {supportsRetention: false, skips: false}
+])('retains the GPU lock after ps fails during the sweep ($supportsRetention, $skips)', ({
+  supportsRetention,
+  skips
+}) => {
+  const directory = verificationFixture();
+  const lockModule = join(directory, 'scripts/test-selection/headless-lock.mjs');
+  writeFileSync(
+    lockModule,
+    readFileSync(lockModule, 'utf8').replace(
+      'export async function acquireHeadlessLock(',
+      `export async function acquireHeadlessLock(options) {
+       const release = await acquireRealHeadlessLock(options);
+       const {appendFileSync} = await import('node:fs');
+       const record = event => appendFileSync('.typecheck/lock-events.jsonl', JSON.stringify(event) + '\\n');
+       const wrapped = () => { record({operation: 'release'}); release(); };
+       if (${supportsRetention}) wrapped.retain = reason => {
+         record({operation: 'retain', reason});
+         release.retain(reason);
+       };
+       return wrapped;
+     }
+     async function acquireRealHeadlessLock(`
+    )
+  );
+  const result = runVerification(directory, ['--only', 'test-headless'], {
+    FAIL_SWEEP: 'test-headless',
+    ...(skips ? {ALL_SKIPPED: 'true'} : {})
+  });
+  expect(result.status, result.output).toBe(1);
+  const record = readVerificationReceipt(directory);
+  const command = record.commands.at(-1);
+  expect(command).toMatchObject({
+    outcome: 'failed',
+    sweepFailure: 'ps failed: fixture ps failure after exit',
+    lockRetained: supportsRetention,
+    cleanedProcesses: []
+  });
+  const reason = `process sweep failed after ${command.label}: ${command.sweepFailure}; check that no test browser survives, then run node scripts/test-changed.mjs --clear-stale-lock`;
+  expect(result.output).toContain(reason);
+  const events = join(directory, '.typecheck/lock-events.jsonl');
+  if (supportsRetention) {
+    expect(JSON.parse(readFileSync(events, 'utf8'))).toEqual({operation: 'retain', reason});
+    const owner = join(directory, '.typecheck/headless.lock/owner.json');
+    expect(JSON.parse(readFileSync(owner, 'utf8')).retainedReason).toBe(reason);
+  } else {
+    expect(existsSync(events)).toBe(false);
+    expect(command.lockRetainUnsupported).toBe(true);
+    expect(result.output).toContain(
+      'headless lock retention unsupported; the exit hook may release the lock'
+    );
+  }
+  expect(record.failure).toContain(skips ? 'No passing test executed' : 'process sweep failed');
+  if (skips) expect(command.failure).not.toContain('process sweep failed');
+});
+
+it('fails a Node chunk when its process sweep cannot be verified', () => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-node'], {FAIL_SWEEP: 'test-node'});
+  expect(result.status, result.output).toBe(1);
+  expect(readVerificationReceipt(directory).commands.at(-1)).toMatchObject({
+    outcome: 'failed',
+    sweepFailure: 'ps failed: fixture ps failure after exit',
+    lockRetained: false
+  });
+  expect(existsSync(join(directory, '.typecheck/headless.lock'))).toBe(false);
+});
+
+it.each([
+  {mode: 'helper-sampled', retained: false},
+  {mode: 'helper-sweep', retained: false},
+  {mode: 'unkillable-helper', retained: true}
+])('sweeps helpers of remembered reparented workers ($mode)', ({mode, retained}) => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-headless'], {DETACHED_HEADLESS: mode});
+  const {grandchild} = JSON.parse(
+    readFileSync(join(directory, '.typecheck/detached-process.json'), 'utf8')
+  );
+  const helper = JSON.parse(readFileSync(join(directory, '.typecheck/worker-helper.json'), 'utf8'));
+  try {
+    expect(result.status, result.output).toBe(retained ? 1 : 0);
+    expect(isProcessAlive(grandchild)).toBe(false);
+    expect(isProcessAlive(helper.pid)).toBe(retained);
+    const command = readVerificationReceipt(directory).commands.at(-1);
+    expect(command.observedProcesses).toBeGreaterThanOrEqual(3);
+    expect(command.lockRetained).toBe(retained);
+    const lockPath = join(directory, '.typecheck/headless.lock');
+    if (retained) {
+      expect(command.sweepFailure).toBe(`descendant processes survived: ${helper.pid}`);
+      expect(
+        JSON.parse(readFileSync(join(lockPath, 'owner.json'), 'utf8')).retainedReason
+      ).toContain(command.sweepFailure);
+    } else {
+      expect(command.sweepFailure).toBeNull();
+      expect(command.cleanedProcesses).toContainEqual(helper);
+      expect(existsSync(lockPath)).toBe(false);
+    }
+    if (mode === 'helper-sampled')
+      expect(command.peakRSSBytes).toBe((10240 + 100 + 100 + 1024) * 1024);
+  } finally {
+    for (const processId of [grandchild, helper.pid])
+      if (isProcessAlive(processId)) process.kill(processId, 'SIGKILL');
+  }
+}, 19_000);
+
+it('terminates and sweeps the headless worker when appending to the command log fails', () => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-headless'], {
+    DETACHED_HEADLESS: 'log-failure',
+    FAIL_COMMAND_LOG: 'true'
+  });
+  const {grandchild} = JSON.parse(
+    readFileSync(join(directory, '.typecheck/detached-process.json'), 'utf8')
+  );
+  try {
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain('fixture trigger command log failure');
+    const record = readVerificationReceipt(directory);
+    const command = record.commands.at(-1);
+    expect(record.failure).toContain(
+      `cannot write command log ${command.outputFile}: ENOSPC: fixture command log is full`
+    );
+    expect(command.sweepFailure).toBeNull();
+    expect(command.lockRetained).toBe(false);
+    expect(isProcessAlive(grandchild)).toBe(false);
+    expect(existsSync(join(directory, '.typecheck/headless.lock'))).toBe(false);
+  } finally {
+    if (isProcessAlive(grandchild)) process.kill(grandchild, 'SIGKILL');
+  }
+});
+
+it('rejects a stale GPU lock and leaves its owner record in place', () => {
+  const directory = verificationFixture();
+  const owner = {pid: 2 ** 31 - 1, command: 'stale fixture', startedAt: new Date().toISOString()};
+  expect(isProcessAlive(owner.pid)).toBe(false);
+  const ownerFile = '.typecheck/headless.lock/owner.json';
+  write(directory, ownerFile, JSON.stringify(owner));
+  const result = runVerification(directory, ['--only', 'test-headless']);
+  expect(result.status, result.output).toBe(1);
+  expect(result.output).toContain('--clear-stale-lock');
+  expect(readCommands(directory).map(command => command[0])).toEqual(['vitest']);
+  expect(JSON.parse(readFileSync(join(directory, ownerFile), 'utf8'))).toEqual(owner);
+  expect(readVerificationReceipt(directory).commands.at(-1).failure).toContain(
+    '--clear-stale-lock'
+  );
+});
+
+it.each([
+  ['', 0],
+  ['true', 7]
+])('fails the run when the GPU lock release throws (failing chunk %s), keeping the chunk error first', (failStep, chunkExit) => {
+  const directory = verificationFixture();
+  // Stub only release(): acquisition still uses the real module, release throws as an EACCES read would.
+  const lockModule = join(directory, 'scripts/test-selection/headless-lock.mjs');
+  writeFileSync(
+    lockModule,
+    readFileSync(lockModule, 'utf8').replace(
+      'export async function acquireHeadlessLock(',
+      'export async function acquireHeadlessLock(options) { const release = await acquireRealHeadlessLock(options); return () => { release(); throw Object.assign(new Error("EACCES: permission denied, open owner.json"), {code: "EACCES"}); }; }\nasync function acquireRealHeadlessLock('
+    )
+  );
+  const result = runVerification(
+    directory,
+    ['--only', 'test-headless'],
+    failStep ? {FAIL_STEP: 'test-headless'} : {}
+  );
+  expect(result.status, result.output).toBe(1);
+  expect(result.output).toContain('headless GPU lock release failed');
+  expect(result.output).toContain('EACCES');
+  const receipt = readVerificationReceipt(directory);
+  expect(receipt.qualification).toBe('failed');
+  expect(receipt.lockReleaseFailures.length).toBeGreaterThan(0);
+  const chunkCommand = receipt.commands.find((command: {label: string}) =>
+    command.label.startsWith('test-headless packed')
+  );
+  expect(chunkCommand.outcome).toBe('failed');
+  expect(chunkCommand.lockReleaseFailure).toContain('EACCES');
+  if (chunkExit) {
+    // The chunk's own failure stays the recorded failure and the run's failure.
+    expect(chunkCommand.failure).not.toContain('lock release failed');
+    expect(receipt.failure).not.toContain('lock release failed');
+  } else {
+    expect(chunkCommand.failure).toContain('lock release failed');
+    expect(receipt.failure).toContain('lock release failed');
+  }
+});
+
+it.each([
+  [{DISCOVERY_WRONG_PROJECT: 'headless'}, 'Invalid Headless discovery report'],
+  [{DISCOVERY_WRONG_PROJECT: 'headless (firefox)'}, 'Invalid Headless discovery report'],
+  [{DISCOVERY_DUPLICATE: '1'}, 'Headless discovery duplicate file:']
+])('rejects wrong browser project names and duplicate discovery rows (%j)', (environment, message) => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-headless'], environment);
+  expect(result.status, result.output).toBe(1);
+  expect(result.output).toContain(message);
+  expect(readCommands(directory).map(command => command[0])).toEqual(['vitest']);
+});
+
+it('clears worker overrides and gives only the lenses area two workers', () => {
+  const directory = verificationFixture();
+  const lensesFile = 'modules/lenses/test/lens.node.spec.ts';
+  write(directory, lensesFile, '');
+  const result = runVerification(directory, ['--only', 'test-node'], {
+    VITEST_MAX_WORKERS: '3',
+    VITEST_MIN_WORKERS: '3',
+    RECORD_WORKER_ENV: 'true'
+  });
+  expect(result.status, result.output).toBe(0);
+  expect(
+    JSON.parse(readFileSync(join(directory, '.typecheck/worker-environment.json'), 'utf8'))
+  ).toEqual({});
+  const chunks = readCommands(directory).filter(command => command[0] === 'test-node');
+  expect(
+    chunks.map(command => command.find(argument => argument.startsWith('--maxWorkers=')))
+  ).toEqual(['--maxWorkers=1', '--maxWorkers=2']);
+  expect(chunks[1]).toContain(lensesFile);
+  expect(readVerificationReceipt(directory).options.clearedVitestWorkerOverrides).toEqual([
+    'VITEST_MAX_WORKERS',
+    'VITEST_MIN_WORKERS'
+  ]);
+});
+
+it('runs Node chunks without acquiring the GPU lock', () => {
+  const directory = verificationFixture();
+  const result = runVerification(directory, ['--only', 'test-node']);
+  expect(result.status, result.output).toBe(0);
+  expect(result.output).toContain('fixture GPU lock=absent');
+  expect(existsSync(join(directory, '.typecheck/headless.lock'))).toBe(false);
+  expect(readVerificationReceipt(directory).commands.at(-1)).not.toHaveProperty('headlessLock');
+});
+
+it.each(['release', 'interrupt'])('waits for a plain mkdir holder and handles %s', async action => {
+  const directory = verificationFixture();
+  const lockPath = join(directory, '.typecheck/headless.lock');
+  write(directory, '.typecheck/headless.lock/owner', 'fixture mkdir holder');
+  const child = spawn(
+    process.execPath,
+    [
+      '--require',
+      join(directory, 'fixture-disk.cjs'),
+      join(directory, 'scripts/verify.mjs'),
+      '--only',
+      'test-headless'
+    ],
+    {
+      cwd: directory,
+      env: {...process.env, ...verificationEnvironment(directory)},
+      timeout: 10_000,
+      killSignal: 'SIGKILL'
+    }
+  );
+  let output = '';
+  let announceWaiting: () => void = () => {};
+  const waiting = new Promise<void>(resolveWaiting => {
+    announceWaiting = resolveWaiting;
+  });
+  child.stdout.on('data', (chunk: Buffer) => {
+    output += chunk.toString();
+    if (output.includes('waiting for headless GPU lock')) announceWaiting();
+  });
+  child.stderr.on('data', (chunk: Buffer) => {
+    output += chunk.toString();
+  });
+  const closed = new Promise<number | null>((resolveClose, reject) => {
+    child.once('error', reject);
+    child.once('close', resolveClose);
+  });
+  try {
+    const startedWaiting = await Promise.race([waiting.then(() => true), closed.then(() => false)]);
+    expect(startedWaiting, output).toBe(true);
+    expect(output).toContain('a plain mkdir holder ("fixture mkdir holder"; no owner.json)');
+    expect(readCommands(directory).map(command => command[0])).toEqual(['vitest']);
+    if (action === 'interrupt') {
+      child.kill('SIGINT');
+      expect(await closed, output).toBe(1);
+      expect(readVerificationReceipt(directory)).toMatchObject({
+        qualification: 'failed',
+        failure: 'interrupted (SIGINT)',
+        commands: [{label: 'test-headless discovery', outcome: 'passed'}]
+      });
+      expect(existsSync(lockPath)).toBe(true);
+    } else {
+      await delay(1000);
+      rmSync(lockPath, {recursive: true});
+      expect(await closed, output).toBe(0);
+      expect(output).toContain('fixture GPU lock=owned');
+      expect(
+        readVerificationReceipt(directory).commands.at(-1).headlessLock.waitedSeconds
+      ).toBeGreaterThanOrEqual(1);
+      expect(existsSync(lockPath)).toBe(false);
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGINT');
+      await closed;
+    }
+  }
+}, 14_000);
 
 it('selects new benchmark files by suffix and activates their boolean gates without changing size options', () => {
   const directory = fixture('test-benchmarks.mjs');

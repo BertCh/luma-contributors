@@ -20,7 +20,10 @@ import {
   GPURasterRegionGraph
 } from '../../../src/raster-analysis/remote-sensing/index';
 import {requireTestDevice} from '../../utils/require-test-device';
-import {createRemoteSensingHarness} from './remote-sensing-test-utils';
+import {
+  createRemoteSensingHarness,
+  getBatchedMaskedRegistrationNodes
+} from './remote-sensing-test-utils';
 import reference from '../../oracles/fixtures/raster-registration-regions.json';
 
 for (const fixture of reference.registration) {
@@ -89,6 +92,66 @@ it('RS07 masked mode rejects insufficient overlap and constant local support', a
     expect(result['overlap']).toEqual([0]);
     expect(result['shift'].every(Number.isNaN)).toBe(true);
   }
+});
+
+it('preserves a signed translation and paired support on odd non-square masked inputs', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 9;
+  const height = 7;
+  const values = Array.from(
+    {length: width * height},
+    (_, index) => Math.sin(index * 12.7) + Math.cos(index * 0.37)
+  );
+  const moving = values.map((_, index) => {
+    const column = index % width;
+    const row = Math.floor(index / width);
+    return column + 2 < width && row > 0 ? values[(row - 1) * width + column + 2] : NaN;
+  });
+  const referenceMask = values.map((_, index) => Number(index % 7 !== 0));
+  const movingMask = values.map((_, index) => Number(index % 11 !== 0));
+  const support = values.filter((_, index) => {
+    const column = index % width;
+    const row = Math.floor(index / width);
+    return column >= 2 && row + 1 < height && referenceMask[index] && movingMask[index + width - 2];
+  }).length;
+  const run = (batchForwards: boolean) => {
+    const harness = createRemoteSensingHarness(device);
+    const contributor = new GPURasterRegistration({
+      mode: 'masked-linear',
+      grid: makeGPURasterMetadata({width, height}),
+      reference: harness.input(values),
+      moving: harness.input(moving),
+      referenceMask: harness.mask(referenceMask),
+      movingMask: harness.mask(movingMask),
+      maximumShift: [3, 2],
+      upsampleFactor: 1,
+      output: {
+        shift: harness.output('shift', 'float32x2', 1),
+        peak: harness.output('peak', 'float32', 1),
+        status: harness.output('status', 'uint32', 1),
+        overlap: harness.output('overlap', 'uint32', 1),
+        secondPeakRatio: harness.output('secondPeakRatio', 'float32', 1)
+      }
+    });
+    return harness.run(
+      batchForwards
+        ? {getCommandNodes: graph => getBatchedMaskedRegistrationNodes(graph, contributor)}
+        : contributor,
+      true
+    );
+  };
+  const result = await run(false);
+  const asFloats = (words: number[]) =>
+    Array.from(new Float32Array(Uint32Array.from(words).buffer));
+  expect(asFloats(result['shift'])).toEqual([2, -1]);
+  expect(result['overlap']).toEqual([support]);
+  expect(result['status']).toEqual([0]);
+  expect(asFloats(result['peak'])[0]).toBeCloseTo(1, 5);
+  const [ratio] = asFloats(result['secondPeakRatio']);
+  expect(ratio).toBeGreaterThanOrEqual(0);
+  expect(ratio).toBeLessThan(1);
+  expect(await run(true)).toEqual(result);
 });
 
 it('RS07 masked overlap is linear, applies QA before interpolation, and preserves integer offsets', async () => {

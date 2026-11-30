@@ -4,7 +4,6 @@
 
 import {
   getGPUFFT2DSupport,
-  makeGPUFFT2DStats,
   type GraphDataView,
   type GPUCommandGraph
 } from '@luma.gl/graph/gpu-core';
@@ -56,13 +55,10 @@ export function validateRasterRegistrationFFT<Parameters>(
   const support = getGPUFFT2DSupport(graph.device, {width, height, batchCount});
   validateRequirement(
     id,
-    support.supported,
+    support.supported && support.stats !== undefined,
     `grid dimensions exceed GPUFFT2D device limits: ${support.reason}`
   );
-  const statistics = makeGPUFFT2DStats(width, height, batchCount);
-  validateRasterStorageBindings(graph, id, [], {
-    'GPUFFT2D scratch': statistics.scratchBufferByteLength
-  });
+  const statistics = support.stats;
   validateCapacity(
     id,
     'GPUFFT2D parameter allocation byteLength (maxBufferSize)',

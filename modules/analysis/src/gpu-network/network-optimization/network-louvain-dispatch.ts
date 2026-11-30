@@ -11,13 +11,10 @@ import {
 } from '@luma.gl/graph/gpu-core';
 
 /**
- * GPU-gates published Louvain sort/reduction nodes through their public encode interface.
- * alpha.14's GPUSort and GPUReduction nodes omit public dispatch workload metadata. Inferring
- * their geometry from private fields or node IDs would couple analysis to upstream internals.
- * Instead this adapter observes their actual public ComputePass.dispatch call, writes its
- * constant geometry once, and precedes dispatchIndirect with a one-thread GPU predicate.
- * No submission/readback, copied kernels, private metadata or replacement primitive is involved.
- * Each node still owns its original executable; its three small gate resources die with it.
+ * GPU-gates Louvain sort and reduction nodes through their public encode interface.
+ * Reduction passes annotate their direct dispatch in luma.gl 10.0.0, but there is no public
+ * accessor, and sort-owned passes omit the annotation. Observe ComputePass.dispatch and
+ * encode a one-thread GPU predicate before the primitive's indirect dispatch.
  * @internal
  */
 export function gateNetworkLouvainPrimitive<Parameters>(
@@ -25,9 +22,16 @@ export function gateNetworkLouvainPrimitive<Parameters>(
   state: GraphDataView<'uint32'>,
   predicate: string
 ): GPUComputeCommandNode<Parameters> {
+  // The new executable issues a predicate dispatch and an indirect dispatch. Carry only the
+  // applicable descriptor fields so upstream sees no annotation for a single direct dispatch.
   return {
-    ...command,
+    id: command.id,
+    type: 'compute',
     description: 'GPU-gated Louvain primitive (public ComputePass dispatch adapter)',
+    dependsOn: command.dependsOn,
+    publication: command.publication,
+    condition: command.condition,
+    kernel: command.kernel,
     resources: [...(command.resources ?? []), {buffer: state, usage: 'storage-read'}],
     workload: {...command.workload, commandCount: 2},
     compile: context => {

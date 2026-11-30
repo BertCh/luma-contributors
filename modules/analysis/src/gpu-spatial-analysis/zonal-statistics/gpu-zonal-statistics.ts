@@ -150,9 +150,8 @@ export type GPUZonalStatisticsFeatures = GPUZonalStatisticsPolygons | GPUZonalSt
 /**
  * How per-feature sums and weight sums are accumulated. Compile-time.
  *
- * - `'atomic'`: compare-exchange float atomics through `GPUGroupAggregation`. Fast, but the
- *   addition order depends on GPU scheduling, so sums can differ in the last bits between runs and
- *   devices.
+ * - `'atomic'`: `GPUGroupAggregation` builds row-block partials and combines them in a fixed
+ *   order. Results are bitwise repeatable for the same inputs, chunking, and device.
  * - `'sorted'`: points are stably sorted by feature row, then reduced per feature in a fixed tree
  *   order, which is bitwise reproducible across runs on the same device. The tree order differs
  *   from a sequential CPU sum, so results match a CPU oracle only within a float32 tolerance. The
@@ -360,9 +359,8 @@ export type GPUZonalStatisticsProps = {
   areas?: GraphDataView<'float32'>;
   /**
    * Accumulation order of sums and weight sums. Defaults to `'sorted'` when every point-rate input
-   * is packed (sorted sums require packed views), else `'atomic'`. Sorted sums are bitwise
-   * reproducible and bounded in cost. `'atomic'` skips the sort but serializes when many points
-   * share a feature, because float compare-exchange atomics retry on one address. Compile-time.
+   * is packed (sorted sums require packed views), else `'atomic'`. The grouped reduction skips
+   * the full sort and uses graph-owned partial buffers. Compile-time.
    */
   sumOrder?: GPUZonalStatisticsSumOrder;
   /** Caller-owned outputs. At least one must be present. */
@@ -443,12 +441,9 @@ export type GPUZonalStatisticsOutput = GPUZonalStatisticsOutputFields &
  * ## Determinism
  *
  * Counts, value counts, minima, maxima and extents of those are exact and independent of
- * scheduling. With `sumOrder: 'atomic'`, sums and weight sums use compare-exchange float
- * addition whose order depends on GPU scheduling: results can differ in the last bits between
- * runs and devices (and from a sequential CPU sum). With `sumOrder: 'sorted'` they are bitwise
- * reproducible on one device, at the cost of a stable sort of the points by feature row. The
- * sorted order is the default: the same compare-exchange pattern measured 10-600x slower than
- * sorted sums on contended keys in raster zonal statistics and flow aggregation.
+ * scheduling. Both sum orders are bitwise reproducible across encodings with the same chunking
+ * on one device. Grouped sums use row-block partials, and sorted sums use a stable sort of the
+ * points by feature row. Their different addition orders can round differently.
  *
  * ## Non-goals
  *
@@ -1048,6 +1043,8 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
         ['minimum', 'min', values, minima],
         ['maximum', 'max', values, maxima]
       ];
+      const {maxBufferSize, maxStorageBufferBindingSize} = graph.device.limits;
+      const maxReductionScratchBytes = Math.min(maxBufferSize, maxStorageBufferBindingSize);
       for (const [name, operation, source, destination] of statistics) {
         if (source && destination) {
           nodes.push(
@@ -1057,7 +1054,8 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
               values: getZonalAggregationView(source),
               mask: getZonalAggregationView(valueMask),
               output: destination,
-              operation
+              operation,
+              maxReductionScratchBytes: operation === 'sum' ? maxReductionScratchBytes : undefined
             }).getCommandNodes(graph)
           );
         }
@@ -1142,8 +1140,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
         name: string,
         rows: readonly (readonly [string, GraphDataView<'float32'>, GraphDataView<'float32'>])[]
       ): GPUCommandNode<Parameters>[] => {
-        // The public sums may be atomic. Variance corrections need stable reductions even
-        // then: a second long sequence of identical atomic additions can reintroduce error.
+        // Keep the sorted reduction order for the variance corrections, regardless of sumOrder.
         return getSortedSegmentSumNodes<Parameters>(graph, {
           id: `${id}-${name}`,
           operation: OPERATION,
@@ -1249,7 +1246,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
   }
 }
 
-/** Sorted sums need packed point-rate views; chunked inputs fall back to atomic sums. */
+/** Sorted sums need packed point-rate views; chunked inputs use the grouped reducer. */
 function getDefaultZonalSumOrder(props: GPUZonalStatisticsProps): GPUZonalStatisticsSumOrder {
   const {features, output, values, weights} = props;
   const rows = features.kind === 'polygons' ? output.pointFeatureRows : features.pointFeatureRows;

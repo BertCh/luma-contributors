@@ -14,6 +14,7 @@ import {
   createInputBuffer,
   createOutputBuffer,
   getGPUCommandNodeKernelSources,
+  readFloat32,
   readUint32,
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
@@ -91,5 +92,89 @@ it('WGS-08 sends the 2^127 upper endpoint to bin 255 before CDF mapping', async 
   } finally {
     compiled.destroy();
     for (const buffer of buffers) buffer.destroy();
+  }
+});
+
+it.each([
+  127, 129
+])('recovers both populations from %s-bin scans on each encode', async binCount => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const grid = {
+    width: 4,
+    height: 1,
+    affine: [1, 0, 0, 0, 1, 0] as const,
+    pixelInterpretation: 'point' as const
+  };
+  const source = createInputBuffer(device, Float32Array.of(0, 1, NaN, 0.5));
+  const reference = createInputBuffer(device, Float32Array.of(0.5, 1, Infinity, 0.25));
+  const valid = Uint32Array.of(1, 1, 1, 0);
+  const sourceMask = createInputBuffer(device, valid);
+  const referenceMask = createInputBuffer(device, valid);
+  const parameters = createInputBuffer(device, getGPURasterContrastEqualizationParameterValues());
+  const values = createOutputBuffer(device, 4);
+  const validity = createOutputBuffer(device, 4);
+  const approximation = createOutputBuffer(device, 1);
+  const band = (id: string, buffer: typeof source, mask: typeof sourceMask) => ({
+    id,
+    format: 'float32' as const,
+    storage: {
+      kind: 'buffer' as const,
+      values: importGraphBuffer(graph, id, buffer, 'float32', 4)
+    },
+    validity: importGraphBuffer(graph, `${id}-mask`, mask, 'uint32', 4)
+  });
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    graph.add(
+      new GPURasterContrastEqualization({
+        grid,
+        input: band('source', source, sourceMask),
+        reference: {
+          grid,
+          input: band('reference', reference, referenceMask)
+        },
+        mode: 'match-histograms',
+        binCount,
+        parameters: importGraphBuffer(graph, 'parameters', parameters, 'float32', 8),
+        output: {
+          values: importGraphBuffer(graph, 'values', values, 'float32', 4),
+          validity: importGraphBuffer(graph, 'validity', validity, 'uint32', 4),
+          status: {
+            approximation: importGraphBuffer(graph, 'approximation', approximation, 'uint32', 1)
+          }
+        }
+      })
+    );
+    compiled = graph.compile();
+    for (const [sourceValid, referenceValid] of [
+      [true, true],
+      [true, false],
+      [false, true],
+      [true, true]
+    ]) {
+      sourceMask.write(sourceValid ? valid : new Uint32Array(4));
+      referenceMask.write(referenceValid ? valid : new Uint32Array(4));
+      submitGraph(device, compiled, undefined);
+      const validMatch = sourceValid && referenceValid;
+      expect(await readUint32(validity, 4)).toEqual(validMatch ? [1, 1, 0, 0] : [0, 0, 0, 0]);
+      expect(await readFloat32(values, 4)).toEqual(
+        validMatch ? [0.5, 1, NaN, NaN] : [NaN, NaN, NaN, NaN]
+      );
+    }
+  } finally {
+    compiled?.destroy();
+    for (const buffer of [
+      source,
+      reference,
+      sourceMask,
+      referenceMask,
+      parameters,
+      values,
+      validity,
+      approximation
+    ])
+      buffer.destroy();
   }
 });

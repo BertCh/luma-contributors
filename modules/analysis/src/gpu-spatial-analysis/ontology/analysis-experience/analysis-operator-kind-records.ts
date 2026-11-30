@@ -724,6 +724,114 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUPointCloudChange: {inputs: ['points', 'attributes', 'parameters'], outputs: ['attributes']},
   // pointcloud-analysis/operations/gpu-pointcloud-voxel-merge.ts
   GPUPointCloudVoxelMerge: {inputs: ['points', 'attributes'], outputs: ['points', 'attributes']},
+  // splat-analysis/operations/gpu-splat-attribute-raster.ts
+  GPUSplatAttributeRaster: {
+    inputs: ['splat-frame', 'attributes', 'parameters'],
+    outputs: ['surface']
+  },
+  // splat-analysis/operations/gpu-splat-change-detection.ts
+  GPUSplatChangeDetection: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // splat-analysis/operations/gpu-splat-clustering.ts
+  GPUSplatClustering: {
+    inputs: ['splat-scene', 'attributes', 'parameters'],
+    outputs: ['regions', 'attributes']
+  },
+  // splat-analysis/operations/gpu-splat-contribution.ts
+  GPUSplatContribution: {
+    inputs: ['splat-scene', 'splat-frame', 'parameters'],
+    outputs: ['attributes']
+  },
+  // splat-analysis/operations/gpu-splat-coverage.ts
+  GPUSplatCoverage: {inputs: ['splat-frame', 'parameters'], outputs: ['surface']},
+  // splat-analysis/operations/gpu-splat-cross-section.ts
+  GPUSplatCrossSection: {inputs: ['splat-frame', 'attributes', 'parameters'], outputs: ['surface']},
+  // splat-analysis/operations/gpu-splat-density.ts
+  GPUSplatDensity: {inputs: ['splat-scene', 'attributes', 'parameters'], outputs: ['attributes']},
+  // splat-analysis/operations/gpu-splat-depth.ts: typed depth ports are surface rasters.
+  GPUSplatDepth: {inputs: ['splat-frame', 'splat-scene', 'parameters'], outputs: ['surface']},
+  // splat-analysis/operations/gpu-splat-depth-to-point-cloud.ts: depth and optional attribute rasters.
+  GPUSplatDepthToPointCloud: {inputs: ['surface', 'parameters'], outputs: ['points', 'attributes']},
+  // splat-analysis/operations/gpu-splat-depth-variance.ts
+  GPUSplatDepthVariance: {inputs: ['splat-frame', 'parameters'], outputs: ['surface']},
+  // splat-analysis/operations/gpu-splat-elevation-profile.ts
+  GPUSplatElevationProfile: {
+    inputs: ['splat-frame', 'splat-scene', 'points', 'parameters'],
+    outputs: ['attributes']
+  },
+  // splat-analysis/operations/gpu-splat-frame.ts
+  GPUSplatFrame: {inputs: ['splat-scene', 'parameters'], outputs: ['splat-frame']},
+  // splat-analysis/operations/gpu-splat-normals.ts
+  GPUSplatNormals: {
+    inputs: ['splat-frame', 'splat-scene', 'surface', 'parameters'],
+    outputs: ['surface']
+  },
+  // splat-analysis/operations/gpu-splat-orthomosaic.ts
+  GPUSplatOrthomosaic: {inputs: ['splat-frame', 'attributes', 'parameters'], outputs: ['surface']},
+  // splat-analysis/operations/gpu-splat-outlier-detection.ts
+  GPUSplatOutlierDetection: {
+    inputs: ['splat-scene', 'attributes', 'parameters'],
+    outputs: ['attributes']
+  },
+  // splat-analysis/operations/gpu-splat-overlap.ts
+  GPUSplatOverlap: {inputs: ['splat-scene', 'attributes', 'parameters'], outputs: ['attributes']},
+  // splat-analysis/operations/gpu-splat-principal-axes.ts
+  GPUSplatPrincipalAxes: {inputs: ['splat-scene', 'parameters'], outputs: ['attributes']},
+  // splat-analysis/operations/gpu-splat-ray-grid.ts
+  GPUSplatRayGrid: {
+    inputs: ['splat-scene', 'voxel-grid', 'parameters'],
+    outputs: ['splat-ray-grid']
+  },
+  // splat-analysis/operations/gpu-splat-raycast.ts
+  GPUSplatRaycast: {
+    inputs: ['splat-scene', 'splat-ray-grid', 'ray-batch', 'parameters'],
+    outputs: ['points', 'attributes']
+  },
+  // splat-analysis/operations/gpu-splat-selection.ts
+  GPUSplatSelection: {inputs: ['splat-scene', 'parameters'], outputs: ['attributes']},
+  // splat-analysis/operations/gpu-splat-shape-statistics.ts
+  GPUSplatShapeStatistics: {inputs: ['splat-scene', 'parameters'], outputs: ['attributes']},
+  // splat-analysis/operations/gpu-splat-simplify.ts: optional group labels and a replay-safe masked scene.
+  GPUSplatSimplify: {
+    inputs: ['splat-scene', 'regions', 'voxel-grid', 'parameters'],
+    outputs: ['splat-scene', 'attributes']
+  },
+  // splat-analysis/operations/gpu-splat-simulate-lidar.ts
+  GPUSplatSimulateLiDAR: {
+    inputs: ['splat-scene', 'splat-ray-grid', 'ray-batch', 'parameters'],
+    outputs: ['points', 'attributes']
+  },
+  // splat-analysis/operations/gpu-splat-sky-view-factor.ts
+  GPUSplatSkyViewFactor: {
+    inputs: ['splat-scene', 'splat-ray-grid', 'points', 'attributes', 'parameters'],
+    outputs: ['attributes']
+  },
+  // splat-analysis/operations/gpu-splat-solar-exposure.ts
+  GPUSplatSolarExposure: {
+    inputs: ['splat-scene', 'splat-ray-grid', 'points', 'attributes', 'parameters'],
+    outputs: ['attributes']
+  },
+  // splat-analysis/operations/gpu-splat-to-dsm.ts
+  GPUSplatToDSM: {inputs: ['splat-frame', 'splat-scene', 'parameters'], outputs: ['surface']},
+  // splat-analysis/operations/gpu-splat-to-mesh.ts
+  GPUSplatToMesh: {inputs: ['voxel-grid', 'parameters'], outputs: ['triangle-mesh']},
+  // splat-analysis/operations/gpu-splat-to-point-cloud.ts
+  GPUSplatToPointCloud: {inputs: ['splat-scene', 'parameters'], outputs: ['points', 'attributes']},
+  // splat-analysis/operations/gpu-splat-to-voxel-grid.ts
+  GPUSplatToVoxelGrid: {
+    inputs: ['splat-scene', 'voxel-grid', 'parameters'],
+    outputs: ['voxel-grid']
+  },
+  // splat-analysis/operations/gpu-splat-transform.ts
+  GPUSplatTransform: {inputs: ['splat-scene', 'parameters'], outputs: ['splat-scene']},
+  // splat-analysis/operations/gpu-splat-tsdf-fusion.ts
+  GPUSplatTSDFFusion: {inputs: ['surface', 'voxel-grid', 'parameters'], outputs: ['voxel-grid']},
+  // splat-analysis/operations/gpu-splat-viewshed.ts
+  GPUSplatViewshed: {inputs: ['splat-frame', 'points', 'parameters'], outputs: ['attributes']},
+  // splat-analysis/operations/gpu-splat-voxel-merge.ts
+  GPUSplatVoxelMerge: {
+    inputs: ['splat-scene', 'voxel-grid', 'parameters'],
+    outputs: ['splat-scene', 'attributes']
+  },
   // geospatial-analysis/datum-grid-transform/gpu-datum-grid-transform.ts
   GPUDatumGridTransform: {inputs: ['points', 'surface'], outputs: ['points', 'attributes']},
   // geospatial-analysis/point-buffer/gpu-point-buffer.ts

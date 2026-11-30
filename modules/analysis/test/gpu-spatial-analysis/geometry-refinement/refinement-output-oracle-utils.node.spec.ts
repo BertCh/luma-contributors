@@ -64,6 +64,11 @@ it('R5 oracle helper rejects a contributor that skips the second submission', as
       );
     });
     vi.spyOn(buffer, 'readAsync').mockImplementation(async () => memory.slice());
+    // Packed readback maps the buffer directly on WebGPU devices; serve the same retained bytes.
+    vi.spyOn(buffer, 'mapAndReadAsync').mockImplementation(
+      async (callback, offset = 0, length = memory.byteLength - offset) =>
+        callback(memory.slice(offset, offset + length).buffer, 'copied')
+    );
     return buffer;
   });
   vi.spyOn(GPUCommandGraph.prototype, 'compile').mockReturnValue({

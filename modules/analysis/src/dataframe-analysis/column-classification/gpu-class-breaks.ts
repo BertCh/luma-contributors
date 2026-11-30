@@ -4,6 +4,10 @@
 
 import {createClassificationKernelNode as createWGSLKernelNode} from './classification-kernel-node';
 import {
+  createClassBreaksInputSortViews,
+  getClassBreaksInputSortNodes
+} from './class-breaks-input-sort';
+import {
   DEFAULT_NATURAL_BREAKS_BIN_COUNT,
   getClassBreaksProvenance,
   resolveClassBreaksMethods,
@@ -768,16 +772,21 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
     }
 
     // 6. Maximum breaks: sort the finite keys, sort the gaps between distinct neighbours.
+    const shareInputSort =
+      has('natural-breaks') &&
+      (props.naturalBreaksMode === 'exact' || props.naturalBreaksMode === 'monotone');
+    let sharedSortedKeys: GraphDataView<'uint32'> | undefined;
     if (has('maximum-breaks')) {
-      nodes.push(
-        ...this.getMaximumBreaksNodes(graph, {
-          values: values as GraphDataView<'float32'>,
-          state,
-          extremes,
-          edges,
-          edgeState
-        })
-      );
+      const maximum = this.getMaximumBreaksNodes(graph, {
+        values: values as GraphDataView<'float32'>,
+        state,
+        extremes,
+        edges,
+        edgeState,
+        shareInputSort
+      });
+      nodes.push(...maximum.nodes);
+      if (shareInputSort) sharedSortedKeys = maximum.sortedKeys;
     }
 
     // 7. Sort-based methods remain packed; approximate histograms/refinement stream chunks.
@@ -802,6 +811,7 @@ const HEADER: u32 = ${GPU_CLASS_BREAKS_PARAMETER_HEADER_LENGTH}u;`,
             ...shared,
             values: values as GraphDataView<'float32'>,
             mask: mask as GraphDataView<'uint32'> | undefined,
+            sortedKeys: sharedSortedKeys,
             exactStorage: props.naturalBreaksExactStorage
           })
         );
@@ -1064,8 +1074,12 @@ const MAXIMUM_CLASS_COUNT: u32 = ${maximumClassCount}u;`,
       extremes: GraphDataView<'uint32'>;
       edges: GraphDataView<'float32'>;
       edgeState: GraphDataView<'uint32'>;
+      shareInputSort: boolean;
     }
-  ): GPUCommandNode<Parameters>[] {
+  ): {
+    nodes: GPUCommandNode<Parameters>[];
+    sortedKeys: GraphDataView<'uint32'>;
+  } {
     const {id, props} = this;
     const {values} = shared;
     const {maximumClassCount} = props;
@@ -1074,51 +1088,22 @@ const MAXIMUM_CLASS_COUNT: u32 = ${maximumClassCount}u;`,
     const prefix = `${id}-maximum-breaks`;
     const u32 = (name: string) =>
       createTransientView(graph, `${prefix}-${name}`, 'uint32', rowCount);
-    const keys = u32('keys');
-    const rows = u32('rows');
-    const sortedKeys = u32('sorted-keys');
-    const sortedRows = u32('sorted-rows');
+    const sortViews = createClassBreaksInputSortViews(graph, prefix, rowCount);
+    const {sortedKeys} = sortViews;
     const gapKeys = u32('gap-keys');
     const gapPositions = u32('gap-positions');
     const sortedGapKeys = u32('sorted-gap-keys');
     const sortedGapPositions = u32('sorted-gap-positions');
     const gate = `state[stateOffset + ${CLASS_BREAKS_STATE.method}u] != ${CODES['maximum-breaks']}u`;
-    const nodes: GPUCommandNode<Parameters>[] = [];
-    nodes.push(
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${prefix}-keys`,
-        operation: OPERATION,
-        variant: 'maximum-breaks-keys',
-        bindings: [
-          {name: 'values', view: values, type: 'f32', access: 'read'},
-          ...(mask ? [{name: 'rowMask', view: mask, type: 'u32', access: 'read'} as const] : []),
-          {name: 'state', view: shared.state, type: 'u32', access: 'read'},
-          {name: 'keys', view: keys, type: 'u32', access: 'read_write'},
-          {name: 'rows', view: rows, type: 'u32', access: 'read_write'}
-        ],
-        invocationCount: rowCount,
-        declarations: COLUMN_ORDERED_KEY_WGSL,
-        body: `if (${gate}) {
-    return;
-  }
-  let value = values[valuesOffset + index];
-  var include = (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u;
-  ${mask ? 'include = include && rowMask[rowMaskOffset + index] != 0u;' : ''}
-  // Excluded rows take the NaN key 0xffffffff, which no finite value has, and sort last.
-  keys[keysOffset + index] = select(0xffffffffu, getComparisonKey(value), include);
-  rows[rowsOffset + index] = index;`
-      })
-    );
-    nodes.push(
-      ...new GPUSort({
-        id: `${prefix}-sort`,
-        keys,
-        values: rows,
-        outputKeys: sortedKeys,
-        outputValues: sortedRows,
-        algorithm: 'radix'
-      }).getCommandNodes(graph)
-    );
+    const nodes = getClassBreaksInputSortNodes(graph, createWGSLKernelNode, sortViews, {
+      id: prefix,
+      variant: 'maximum-breaks-keys',
+      values,
+      mask,
+      state: shared.state,
+      shareInputSort: shared.shareInputSort,
+      declarations: COLUMN_ORDERED_KEY_WGSL
+    });
     nodes.push(
       createWGSLKernelNode<Parameters>(graph, {
         id: `${prefix}-gaps`,
@@ -1273,7 +1258,7 @@ fn getHalfGapEndpoint(value: f32) -> f32 {
   edges[edgesOffset + slot] = midpoint;`
       })
     );
-    return nodes;
+    return {nodes, sortedKeys};
   }
 }
 

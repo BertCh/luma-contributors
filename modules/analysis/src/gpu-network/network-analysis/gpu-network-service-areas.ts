@@ -549,13 +549,15 @@ export class GPUNetworkServiceAreas implements GPUCommandNodeProducer {
       );
     }
     if (output.facilityCostSums && props.facilities.length > 0) {
+      const {maxBufferSize, maxStorageBufferBindingSize} = graph.device.limits;
       nodes.push(
         ...new GPUGroupAggregation({
           id: `${id}-facility-cost-sums`,
           keys: output.assignments,
           values: costs,
           output: output.facilityCostSums,
-          operation: 'sum'
+          operation: 'sum',
+          maxReductionScratchBytes: Math.min(maxBufferSize, maxStorageBufferBindingSize)
         }).getCommandNodes(graph)
       );
     }

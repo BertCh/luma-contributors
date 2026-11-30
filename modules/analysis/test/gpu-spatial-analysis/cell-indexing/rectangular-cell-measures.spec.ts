@@ -213,5 +213,7 @@ it('the compatibility S2 class and the unified measures API share the same spher
   }
   expect(Array.from(result['status'])).toEqual([0, 0, 1]);
   expect(Number.isNaN(result['measures'][4])).toBe(true);
+  expect(Number.isNaN(result['measures'][5])).toBe(true);
   expect(result['areas'][2]).toBe(0);
+  expect(result['perimeters'][2]).toBe(0);
 });

@@ -1,0 +1,13 @@
+{
+  "canyon": {
+    "directionCount": 8192,
+    "cosine": 0.7071067811865476,
+    "uniform": 0.5,
+    "sampledCosine": 0.7067576944828033,
+    "sampledUniform": 0.498779296875
+  },
+  "halfPlane": {
+    "directionCount": 512,
+    "sampledCosine": 0.5011978149414062
+  }
+}

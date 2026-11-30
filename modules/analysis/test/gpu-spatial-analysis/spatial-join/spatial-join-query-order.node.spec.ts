@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {ComputePipeline} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {
   GPUNearestFeatureJoin,
@@ -11,6 +12,7 @@ import {
 } from '../../../src/gpu-spatial-analysis/spatial-join/index';
 import {getNearestNeighborNodes} from '../../../src/gpu-spatial-analysis/spatial-join/nearest-nodes';
 import {getNamedRuntimeBindingSource, getChunkDispatches} from './chunk-dispatch-test-utils';
+import {createPolygonJoinRun, createSquareFeature} from './spatial-join-sort-utils';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {
   getDefaultQuerySort,
@@ -233,7 +235,7 @@ it('probe passes read the order per sorted chunk and stay within 8 bindings', ()
     nodes.filter(node =>
       /probe-order-(spatial|chunk)-sort-radix-digit-\d+-histogram$/.test(node.id)
     )
-  ).toHaveLength(16);
+  ).toHaveLength(11);
   const firstProbe = nodes.findIndex(node => node.id === 'probe-0');
   expect(nodes.findIndex(node => node.id === 'probe-order-regroup-keys')).toBeLessThan(firstProbe);
   expect(
@@ -279,6 +281,40 @@ it('with a radius the write pass keeps row order so it stays within 8 bindings',
   expect(getStorageBindingCount(count.source)).toBe(7);
   expect(getStorageBindingCount(write.source)).toBe(8);
   device.destroy();
+});
+
+it.each([
+  false,
+  true
+])('the paged polygon runner accepts uneven point chunks (sort %s)', querySort => {
+  const device = createNullWebGPUDevice();
+  Object.defineProperty(device, 'props', {value: {...device.props, _cachePipelines: false}});
+  const createPipeline = vi
+    .spyOn(device, 'createComputePipeline')
+    .mockImplementation(({id}) => ({id, hash: '', destroy() {}}) as ComputePipeline);
+  try {
+    const run = createPolygonJoinRun(
+      device,
+      [createSquareFeature(0, 0, 1)],
+      [
+        [0.1, 0.2],
+        [0.3, 0.4],
+        [0.5, 0.6]
+      ],
+      {
+        spatialSort: true,
+        querySort,
+        candidateCapacity: 3,
+        candidateTileCapacity: 2,
+        pointChunkLengths: [2, 0, 1]
+      }
+    );
+    run.destroy();
+    expect(createPipeline).toHaveBeenCalled();
+  } finally {
+    createPipeline.mockRestore();
+    device.destroy();
+  }
 });
 
 type NeighborOptions = {
@@ -468,8 +504,98 @@ it('sorted nearest builds runtime keys per point chunk and two global sorts', ()
   ).toEqual([300, 200]);
   expect(
     nodes.filter(node => /^n-query-(hilbert|chunk)-sort-radix-digit-\d+-histogram$/.test(node.id))
-  ).toHaveLength(16);
+  ).toHaveLength(9);
   device.destroy();
+});
+
+it.each([
+  undefined,
+  1
+])('nearest skips singleton ordering and keeps workload labels (scratch %s)', scratchChunkQueryCount => {
+  const options = {queryCount: 2, chunks: [1, 0, 1], footPoints: true, scratchChunkQueryCount};
+  const enabled = buildNeighborNodes({...options, querySort: true});
+  const disabled = buildNeighborNodes({...options, querySort: false});
+  try {
+    expect(enabled.nodes.map(node => node.id)).toEqual(disabled.nodes.map(node => node.id));
+    expect([...getGPUCommandNodePipelineKeys(enabled.nodes)].sort()).toEqual(
+      [...getGPUCommandNodePipelineKeys(disabled.nodes)].sort()
+    );
+    expect(
+      getGPUCommandNodeKernelSources(enabled.nodes).some(kernel =>
+        kernel.source.includes('queryOrder')
+      )
+    ).toBe(false);
+    // The original sorted route bound a permutation in every traversal, and in the foot and
+    // column passes only when scratch was batched. Keep those variants in the recorded workload.
+    expect(enabled.nodes.map(node => node.workload)).toEqual(
+      disabled.nodes.map(node => {
+        const workload = node.workload;
+        const orderedVariant =
+          node.id.endsWith('-traverse') ||
+          (scratchChunkQueryCount === 1 &&
+            (node.id.endsWith('-columns') || node.id.endsWith('-foot-points')));
+        return workload?.variant && orderedVariant
+          ? {...workload, variant: `${workload.variant}-ordered`}
+          : workload;
+      })
+    );
+  } finally {
+    enabled.device.destroy();
+    disabled.device.destroy();
+  }
+});
+
+it.each([
+  [0, 513, 0],
+  [4096],
+  [4097]
+])('nearest keeps the first permutation for %j', (...chunks) => {
+  const queryCount = chunks.reduce((sum, rows) => sum + rows, 0);
+  const {nodes, device} = buildNeighborNodes({
+    queryCount,
+    chunks,
+    querySort: true,
+    scratchChunkQueryCount: 128,
+    footPoints: true
+  });
+  try {
+    const ordering = nodes.filter(node => /^n-query-(keys|hilbert-sort|chunk)/.test(node.id));
+    expect(ordering).toHaveLength(queryCount === 4097 ? 41 : 25);
+    expect(ordering.every(node => !node.id.startsWith('n-query-chunk'))).toBe(true);
+    const traverse = nodes.find(node => node.type === 'compute' && node.id.endsWith('-traverse'))!;
+    expect(traverse.resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          buffer: expect.objectContaining({
+            buffer: expect.objectContaining({id: 'n-query-order-sorted-rows'}),
+            byteOffset: 0
+          })
+        })
+      ])
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('nearest regrouping keeps the radix digit for a populated ordinal beyond 15', () => {
+  const {nodes, device} = buildNeighborNodes({
+    queryCount: 513,
+    chunks: [300, ...Array(15).fill(0), 213],
+    querySort: true
+  });
+  try {
+    expect(
+      nodes
+        .filter(node => /^n-query-chunk-sort-radix-digit-\d+-histogram$/.test(node.id))
+        .map(node => node.id)
+    ).toEqual([
+      'n-query-chunk-sort-radix-digit-0-histogram',
+      'n-query-chunk-sort-radix-digit-4-histogram'
+    ]);
+  } finally {
+    device.destroy();
+  }
 });
 
 it('querySort defaults on only for many queries and a deep enough tree', () => {

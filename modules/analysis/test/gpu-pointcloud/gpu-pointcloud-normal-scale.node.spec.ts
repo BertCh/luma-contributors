@@ -4,6 +4,7 @@
 
 import {expect, it} from 'vitest';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {fp64arithmetic, preprocess} from '@luma.gl/shaders';
 import {
   GPUPointCloudNormalScale,
   getGPUPointCloudNormalScaleParameterValues,
@@ -50,22 +51,12 @@ it('validates scale, capacity, support, view and coordinate limits at constructi
     [0.4, 0.4 + 1e-10],
     Array.from({length: 33}, (_, index) => index + 1)
   ]) {
-    expect(
-      () =>
-        new GPUPointCloudNormalScale({
-          ...props,
-          radii
-        })
-    ).toThrow(/^gpu-pointcloud-normal-scale radii/);
+    expect(() => new GPUPointCloudNormalScale({...props, radii})).toThrow(
+      /^gpu-pointcloud-normal-scale radii/
+    );
   }
   for (const capacity of [0, 2, 65, 3.5]) {
-    expect(
-      () =>
-        new GPUPointCloudNormalScale({
-          ...props,
-          capacity
-        })
-    ).toThrow(/capacity/);
+    expect(() => new GPUPointCloudNormalScale({...props, capacity})).toThrow(/capacity/);
   }
   for (const minimumSupport of [2, 65, 3.5]) {
     expect(() => getGPUPointCloudNormalScaleParameterValues({minimumSupport})).toThrow(
@@ -125,6 +116,58 @@ it('accepts an empty query selection and emits no kernels', () => {
   expect(new GPUPointCloudNormalScale(props).getCommandNodes(graph)).toEqual([]);
 });
 
+it('keeps integer norm refinement in both shader assembly routes', () => {
+  const fullModule = preprocess(fp64arithmetic.source ?? '', {
+    defines: {LUMA_FP64_INTEGER_ARITHMETIC: true}
+  });
+  const functions = /^fn (\w+)\([\s\S]*?^}/gm;
+  const originalBodies = new Map(
+    Array.from(fullModule.matchAll(functions), ([body, name]) => [name, body])
+  );
+  for (const explicitQueries of [false, true]) {
+    const {graph, props} = makeDeclaration(4, 4);
+    try {
+      const nodes = new GPUPointCloudNormalScale({
+        ...props,
+        queryRows: explicitQueries ? props.queryRows : undefined
+      }).getCommandNodes(graph);
+      const sources = getParsedKernelSources(nodes).configurations.map(kernel => kernel.source);
+      const support = sources.filter(source => source.includes('fn writeScaleCounts'));
+      const neighborhoods = sources.filter(source =>
+        source.includes('fn pointCloudNeighborBefore')
+      );
+      expect(support.length).toBeGreaterThan(0);
+      expect(neighborhoods.length).toBeGreaterThan(0);
+      for (const source of support) {
+        expect(source.match(/var<storage,/g)).toHaveLength(explicitQueries ? 8 : 7);
+      }
+      for (const source of [...support, ...neighborhoods]) {
+        expect(source).not.toContain('var<uniform> fp64arithmetic');
+        const retained = Array.from(source.matchAll(functions)).filter(([, name]) =>
+          originalBodies.has(name)
+        );
+        expect(retained).toHaveLength(29);
+        for (const [body, name] of retained) {
+          expect(body, name).toBe(originalBodies.get(name));
+        }
+        for (const name of [
+          'fp64_decode_f32_bits',
+          'fp64_two_prod_integer',
+          'sum_fp64',
+          'sub_fp64',
+          'mul_fp64',
+          'comparePointCloudNorms'
+        ]) {
+          expect(source.match(new RegExp(`\\bfn ${name}\\(`, 'g'))).toHaveLength(1);
+        }
+        expect(source).not.toMatch(/\bfn (?:sqrt_fp64|div_fp64|sub_fp64u32_to_f32)\(/);
+      }
+    } finally {
+      graph.device.destroy();
+    }
+  }
+});
+
 it('packs mutable eligibility/orientation settings and rejects parameter shape and aliases', () => {
   expect(Array.from(getGPUPointCloudNormalScaleParameterValues())).toEqual([3, 0, 0, 0, 0]);
   expect(
@@ -133,13 +176,9 @@ it('packs mutable eligibility/orientation settings and rejects parameter shape a
     )
   ).toEqual([6, 1, 2, 3, 1]);
   const {props, view} = makeDeclaration();
-  expect(
-    () =>
-      new GPUPointCloudNormalScale({
-        ...props,
-        parameters: view('float32', 4)
-      })
-  ).toThrow(/parameters/);
+  expect(() => new GPUPointCloudNormalScale({...props, parameters: view('float32', 4)})).toThrow(
+    /parameters/
+  );
   expect(
     () =>
       new GPUPointCloudNormalScale({

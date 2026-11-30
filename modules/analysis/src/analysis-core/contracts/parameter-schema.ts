@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {getTypedArrayFromDataType} from '@luma.gl/core';
 import {validateRequirement} from '../kernels/analysis-validation-error';
 
 /** Scalar formats supported by packed spatial-analysis parameter schemas. */
@@ -110,28 +111,20 @@ export function packGPUSpatialParameterValues<Format extends GPUSpatialParameter
       throw new Error(`${schema.id} has no parameter named ${name}`);
     }
   }
-  const packed = createParameterArray(schema.format, schema.wordLength);
+  const {format, wordLength} = schema;
+  // Preserve the legacy fallthrough for unsupported formats passed by JavaScript callers.
+  const packed = (
+    format === 'float32' || format === 'uint32' || format === 'sint32'
+      ? new (getTypedArrayFromDataType(format))(wordLength)
+      : undefined
+  ) as GPUSpatialParameterArray<Format>;
   for (const field of schema.fields) {
     // Own keys only: a field named `constructor` or `toString` must not read Object.prototype.
     const value =
       (Object.hasOwn(values, field.name) ? values[field.name] : undefined) ?? field.defaultValue;
     packed[field.wordOffset] = validateFieldValue(schema.id, field, value);
   }
-  return packed as GPUSpatialParameterArray<Format>;
-}
-
-function createParameterArray(
-  format: GPUSpatialParameterFormat,
-  length: number
-): Float32Array | Uint32Array | Int32Array {
-  switch (format) {
-    case 'float32':
-      return new Float32Array(length);
-    case 'uint32':
-      return new Uint32Array(length);
-    case 'sint32':
-      return new Int32Array(length);
-  }
+  return packed;
 }
 
 function validateFieldValue<Format extends GPUSpatialParameterFormat>(

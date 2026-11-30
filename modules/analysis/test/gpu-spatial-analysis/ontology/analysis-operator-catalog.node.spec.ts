@@ -4,7 +4,9 @@
 
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
+import typescript from 'typescript';
 import {expect, it} from 'vitest';
+import {getRepositoryCompilerOptions} from '../../analysis-core/doc-program';
 import * as analysisCore from '../../../src/analysis-core/index';
 import * as computationRecord from '../../../src/computation-record/index';
 import * as dataframeAnalysis from '../../../src/dataframe-analysis/index';
@@ -13,6 +15,7 @@ import * as gpuNetwork from '../../../src/gpu-network/index';
 import * as gpuSpatialAnalysis from '../../../src/gpu-spatial-analysis/index';
 import * as gpuTerrain from '../../../src/gpu-terrain/index';
 import * as pointcloudAnalysis from '../../../src/pointcloud-analysis/index';
+import * as splatAnalysis from '../../../src/splat-analysis/index';
 import * as rasterAnalysis from '../../../src/raster-analysis/index';
 import {
   REUSED_ANALYSIS_OPERATORS,
@@ -205,6 +208,7 @@ const ENTRY_POINTS: Record<string, Record<string, unknown>> = {
   '@luma-contributors/analysis/raster-analysis': rasterAnalysis,
   '@luma-contributors/analysis/dataframe-analysis': dataframeAnalysis,
   '@luma-contributors/analysis/pointcloud-analysis': pointcloudAnalysis,
+  '@luma-contributors/analysis/splat-analysis': splatAnalysis,
   '@luma-contributors/analysis/geospatial-analysis': geospatialAnalysis
 };
 
@@ -272,7 +276,8 @@ it('keeps the original exports unchanged and adds the other entry points beside 
       REUSED_ANALYSIS_OPERATORS.length +
       2 + // Named reference and local tessellation routes added after the historical catalog.
       1 + // Qualified network addVisibilityGraphRecipe, appended separately.
-      1 // Point-cloud coverage validity, registered alongside ground/surface operations.
+      1 + // Point-cloud coverage validity, registered alongside ground/surface operations.
+      33 // Splat analysis.
   );
   expect(
     all
@@ -327,6 +332,79 @@ it('records a tier for every operator and the limits of every reference operator
   expect(reference).toContain('GPUNetworkFacilityOptimization');
   expect(reference).not.toContain('GPUNetworkFlow');
   expect(reference).not.toContain('GPUNetworkReachability');
+});
+
+it('discovers splat contributors as local Cartesian operators with named limits', () => {
+  const packageName = '@luma-contributors/analysis/splat-analysis';
+  const operators = queryGPUAnalysisOperators({
+    package: packageName,
+    coordinateModel: 'local-cartesian'
+  });
+  expect(operators.map(({exportName}) => exportName).sort()).toEqual(
+    listExportedContributors(splatAnalysis)
+  );
+  for (const operator of operators) {
+    expect(operator.tier, operator.exportName).toBe('scale');
+    expect(operator.limits?.length ?? 0, operator.exportName).toBeGreaterThan(0);
+  }
+  expect(
+    getGPUAnalysisOperator({package: packageName, exportName: 'GPUSplatFrame'})?.limits
+  ).toContainEqual(
+    expect.objectContaining({name: 'GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT', maximum: 33554432})
+  );
+});
+
+it('matches every splat operator status and named limit to its source declaration', () => {
+  const entryFile = resolve('modules/analysis/src/splat-analysis/index.ts');
+  const program = typescript.createProgram([entryFile], getRepositoryCompilerOptions());
+  const checker = program.getTypeChecker();
+  const entry = program.getSourceFile(entryFile)!;
+  const symbols = new Map(
+    checker
+      .getExportsOfModule(checker.getSymbolAtLocation(entry)!)
+      .map(symbol => [symbol.name, symbol])
+  );
+  const branches = (type: typescript.Type) => (type.isUnion() ? type.types : [type]);
+  const memberTypes = (type: typescript.Type, name: string) =>
+    branches(type).flatMap(branch => {
+      const member = branch.getProperty(name);
+      return member ? branches(checker.getTypeOfSymbolAtLocation(member, entry)) : [];
+    });
+  const operators = queryGPUAnalysisOperators({
+    package: '@luma-contributors/analysis/splat-analysis'
+  });
+  for (const operator of operators) {
+    const constructorType = checker.getTypeOfSymbolAtLocation(
+      symbols.get(operator.exportName)!,
+      entry
+    );
+    const props = constructorType.getConstructSignatures()[0].getParameters()[0];
+    const outputs = memberTypes(checker.getTypeOfSymbolAtLocation(props, entry), 'output');
+    const statusNames = new Set(
+      outputs.flatMap(output =>
+        memberTypes(output, 'status').flatMap(status =>
+          status.getProperties().map(field => field.name)
+        )
+      )
+    );
+    expect(statusNames.size, operator.exportName).toBeGreaterThan(0);
+    expect(operator.status, operator.exportName).toEqual([...statusNames].sort());
+    for (const limit of operator.limits ?? []) {
+      const source = limit.source && program.getSourceFile(resolve(limit.source));
+      const declaration =
+        source &&
+        source.statements
+          .flatMap(statement =>
+            typescript.isVariableStatement(statement)
+              ? [...statement.declarationList.declarations]
+              : []
+          )
+          .find(candidate => candidate.name.getText(source) === limit.name);
+      const type = declaration && checker.getTypeAtLocation(declaration.name);
+      const label = `${operator.exportName}: ${limit.name}`;
+      expect(type && type.isNumberLiteral() && type.value, label).toBe(limit.maximum);
+    }
+  }
 });
 
 it('records the facility search limit as candidates, not demand rows', () => {

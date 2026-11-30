@@ -836,6 +836,54 @@ it('GPUClassBreaks follows the class breaks edge policy', async () => {
   }
 });
 
+it.each([
+  'exact',
+  'monotone'
+] as const)('reuses the input sort across maximum and %s natural-breaks encodes', async naturalBreaksMode => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const values = Float32Array.of(-1, +0, -0, 1, NaN);
+  const options = {
+    rows: values.length,
+    withMask: true,
+    maximumClassCount: 3,
+    naturalBreaksBinCount: 32,
+    naturalBreaksMode
+  };
+  const both = createHarness(device, {
+    ...options,
+    methods: ['maximum-breaks', 'natural-breaks']
+  });
+  const maximum = createHarness(device, {
+    ...options,
+    methods: ['maximum-breaks']
+  });
+  const natural = createHarness(device, {
+    ...options,
+    methods: ['natural-breaks']
+  });
+  const methodMasks = [
+    ['maximum-breaks', Uint32Array.of(1, 7, 1, 1, 1), maximum],
+    ['natural-breaks', Uint32Array.of(1, 7, 1, 1, 0), natural],
+    ['maximum-breaks', Uint32Array.of(1, 0, 1, 1, 0), maximum]
+  ] as const;
+  try {
+    for (const [method, mask, single] of methodMasks) {
+      const parameters = {method, classCount: 3};
+      const expected = await single.run(values, mask, parameters);
+      const actual = await both.run(values, mask, parameters);
+      expect(actual.breakBits).toEqual(expected.breakBits);
+      expect(actual.classCount).toBe(expected.classCount);
+      expect(actual.classCounts).toEqual(expected.classCounts);
+    }
+    expect(both.buildCount).toBe(1);
+  } finally {
+    both.destroy();
+    maximum.destroy();
+    natural.destroy();
+  }
+});
+
 it('GPUClassBreaks exact mode exhaustively optimizes distinct partitions and replays changed inputs', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

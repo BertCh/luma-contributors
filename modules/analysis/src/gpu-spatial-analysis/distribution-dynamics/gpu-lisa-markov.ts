@@ -325,12 +325,8 @@ export class GPULISAMarkov implements GPUCommandNodeProducer {
     const quadrants =
       output.quadrants ?? createTransientView(graph, `${id}-quadrants`, 'uint32', total);
     const paddedValues = createTransientView(graph, `${id}-padded-values`, 'float32', paddedTotal);
-    const paddedZScores = createTransientView(
-      graph,
-      `${id}-padded-z-scores`,
-      'float32',
-      paddedTotal
-    );
+    // Each child finishes using z-scores before the next period reuses the workspace.
+    const zScores = createTransientView(graph, `${id}-padded-z-scores`, 'float32', rows);
     const paddedQuadrants = createTransientView(
       graph,
       `${id}-padded-quadrants`,
@@ -362,7 +358,7 @@ export class GPULISAMarkov implements GPUCommandNodeProducer {
           parameters: props.parameters,
           mask,
           output: {
-            zScores: getPeriodView(graph, paddedZScores, period, rows, stride),
+            zScores,
             quadrants: getPeriodView(graph, paddedQuadrants, period, rows, stride),
             neighborCounts: getPeriodView(graph, paddedNeighborCounts, period, rows, stride)
           },

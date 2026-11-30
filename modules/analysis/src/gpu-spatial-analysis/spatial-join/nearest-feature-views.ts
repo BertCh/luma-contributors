@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
-import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
+import type {GPUFloat32Positions, GPUScalarRows} from '@luma.gl/graph/geospatial';
 import type {GPUUint32Rows} from '../../analysis-core/kernels/gpu-contributor-types';
 import type {
   GPULonLatPolygonStatusPort,
@@ -19,14 +19,12 @@ import type {GPUNearestQueryGeometry} from './nearest-types';
 import {isMultipartJoinGeometry} from './spatial-join-geometry';
 import {getNearestGeometryViews} from './nearest-nodes';
 
-export type NearestDistanceRows = GraphDataView<'float32'> | GraphVectorView<'float32'>;
-
 /** Flat internal view of the props that the node builders read. */
 export type NearestFeatureJoinViews = Omit<
-  GPUNearestFeatureJoinProps<GPUUint32Rows, NearestDistanceRows, GPUNearestQueryGeometry, never>,
+  GPUNearestFeatureJoinProps<GPUUint32Rows, GPUScalarRows, GPUNearestQueryGeometry, never>,
   'queries' | 'output'
 > &
-  Omit<GPUNearestFeatureJoinOutput<GPUUint32Rows, NearestDistanceRows>, 'status'> &
+  Omit<GPUNearestFeatureJoinOutput<GPUUint32Rows, GPUScalarRows>, 'status'> &
   GPULonLatPolygonStatusPort & {
     /** Point queries, possibly chunked. */
     points?: GPUFloat32Positions;
@@ -44,12 +42,7 @@ export type NearestFeatureJoinViews = Omit<
   };
 
 export function getNearestFeatureJoinViews(
-  props: GPUNearestFeatureJoinProps<
-    GPUUint32Rows,
-    NearestDistanceRows,
-    GPUNearestQueryGeometry,
-    never
-  >
+  props: GPUNearestFeatureJoinProps<GPUUint32Rows, GPUScalarRows, GPUNearestQueryGeometry, never>
 ): NearestFeatureJoinViews {
   const {queries, output, ...scalars} = props;
   const {status, ...outputs} = output;

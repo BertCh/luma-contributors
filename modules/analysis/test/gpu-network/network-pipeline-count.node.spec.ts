@@ -53,13 +53,11 @@ it('travel-time departures reuse one solver shader and pipeline with aligned scr
     const publications = nodes.filter(node => /-routing-\d+-publish-arrivals$/.test(node.id));
     expect(routing).toHaveLength(departureCount);
     expect(getDistinctComputePipelineCount(routing)).toBe(1);
-    expect(publications).toHaveLength(departureCount);
-    expect(getDistinctComputePipelineCount(publications)).toBe(1);
+    expect(publications).toEqual([]);
     counts.push(getDistinctComputePipelineCount(nodes));
   }
-  // Two wrapper kernels (window + percentile), one shared elapsed solve and one shared
-  // absolute-arrival publication. The departure count changes dispatches, not these four families.
-  expect(counts).toEqual([4, 4, 4]);
+  // Window preparation, elapsed solve and percentile publication each use one pipeline.
+  expect(counts).toEqual([3, 3, 3]);
 });
 
 function getDistinctComputePipelineCountMatching(

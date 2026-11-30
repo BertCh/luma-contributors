@@ -12,6 +12,7 @@ import {
   type GPUSpaceTimeKrigingProps,
   type SpaceTimeKrigingRowViews
 } from '../../../src/gpu-spatial-analysis/spatial-interpolation/gpu-space-time-kriging';
+import {createSpaceTimeKrigingIndexNodes} from '../../../src/gpu-spatial-analysis/spatial-interpolation/space-time-kriging-index';
 import {
   createNullWebGPUDevice,
   createVectorView,
@@ -199,6 +200,40 @@ it('accepts empty chunks and emits no work for no queries', () => {
   const contributor = new GPUSpaceTimeKriging(props);
   expect(contributor.getCommandNodes(graph)).toEqual([]);
   expect(contributor.estimatedCommandNodeCount).toBe(0);
+});
+
+it('writes extent finalizers into words 32 through 37 of the parameter view', () => {
+  const {device, graph} = createProps();
+  try {
+    const storage = createTransientView(graph, 'guarded-parameters', 'float32', 42);
+    const parameters = graph.createDataView(storage.buffer, {
+      format: 'float32',
+      byteOffset: 4,
+      length: 40
+    });
+    const {nodes} = createSpaceTimeKrigingIndexNodes(
+      graph,
+      'extents',
+      createTransientView(graph, 'geometry', 'float32x3', 3),
+      createTransientView(graph, 'observations', 'float32x4', 3),
+      parameters,
+      2
+    );
+    const finalizers = nodes.filter(node => /^extents-reduce-\d-finalize$/.test(node.id));
+    expect(finalizers).toHaveLength(3);
+    for (const [axis, node] of finalizers.entries()) {
+      const destination = node.resources?.find(resource => resource.usage === 'storage-write');
+      expect(destination).toMatchObject({
+        buffer: {byteOffset: 4 + (32 + axis * 2) * 4, length: 2}
+      });
+      if (destination && 'buffer' in destination) {
+        expect(destination.buffer).toHaveProperty('buffer', parameters.buffer);
+      }
+    }
+    expect(nodes.some(node => node.id.includes('-publish-extent-'))).toBe(false);
+  } finally {
+    device.destroy();
+  }
 });
 
 it('checks the aligned binding prefix when the logical input bytes alone fit', () => {

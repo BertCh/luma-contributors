@@ -10,6 +10,7 @@ import {
   type GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
 import {
+  createNativeRasterMosaicSampler,
   GPURasterReprojection,
   getGPURasterReprojectionParameterValues,
   GPU_RASTER_REPROJECTION_PARAMETER_LENGTH,
@@ -322,7 +323,7 @@ export class GPURasterTileReprojection implements GPUCommandNodeProducer {
         })
       );
     }
-    this.reprojection = new GPURasterReprojection({
+    const samplerProps: GPURasterReprojectionProps = {
       ...props,
       id: `${id}-sample`,
       input: {
@@ -331,7 +332,10 @@ export class GPURasterTileReprojection implements GPUCommandNodeProducer {
         storage: {kind: 'buffer', values},
         validity
       } as GPURasterBand
-    });
+    };
+    this.reprojection = props.output.labels
+      ? createNativeRasterMosaicSampler(samplerProps)
+      : new GPURasterReprojection(samplerProps);
     nodes.push(...this.reprojection.getCommandNodes(graph));
     return nodes;
   }

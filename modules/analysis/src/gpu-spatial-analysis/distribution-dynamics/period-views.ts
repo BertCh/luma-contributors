@@ -5,17 +5,11 @@
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPUVectorFormat} from '@luma.gl/graph/gpu-data';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-
-/**
- * Elements per period in a padded period-major layout. 64 four-byte elements are 256 bytes, so
- * every period view starts at the same offset residue modulo 256 and all periods share one
- * pipeline (rule 12: the period index never reaches shader text).
- */
-const PERIOD_STRIDE_ALIGNMENT = 64;
+import {padToAlignedElementCount} from '../spatial-regression/spatial-maximum-likelihood-nodes';
 
 /** Returns `rows` rounded up to a multiple of 64, the stride of a padded period-major layout. */
 export function getPaddedPeriodStride(rows: number): number {
-  return Math.ceil(rows / PERIOD_STRIDE_ALIGNMENT) * PERIOD_STRIDE_ALIGNMENT;
+  return padToAlignedElementCount(rows);
 }
 
 /**

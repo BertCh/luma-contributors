@@ -12,11 +12,95 @@ export type OperatorAnnotation = {
   role?: 'operator' | 'helper';
 };
 
+const splatImageAxisLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS',
+  maximum: 8192,
+  reason: 'Bounds pixel addressing in float32.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-limits.ts'
+};
+const splatTileEdgeLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_TILE_SIZE',
+  maximum: 64,
+  reason: 'Bounds the square frame tile edge in pixels.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-limits.ts'
+};
+const splatTileWalkLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS',
+  maximum: 65536,
+  reason: 'Bounds the serial candidate walk for each pixel or query.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-limits.ts'
+};
+const splatFrameRowLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT',
+  maximum: 4194304,
+  reason: 'Fits 32-byte frame records in a 128 MiB storage binding.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-frame-nodes.ts'
+};
+const splatVoxelAxisLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS',
+  maximum: 8192,
+  reason: 'Keeps voxel indices exactly representable in float32.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-voxel-grid.ts'
+};
+const splatVoxelCellLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS',
+  maximum: 33554432,
+  reason: 'Fits one four-byte voxel field in a 128 MiB storage binding.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-voxel-grid.ts'
+};
+const splatNeighborLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY',
+  maximum: 64,
+  reason: 'Bounds the per-row candidate walk and matches the point-cloud neighborhood capacity.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-neighbors-port.ts'
+};
+const splatTransformRowLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_TRANSFORM_MAXIMUM_ROWS',
+  maximum: 8388608,
+  reason: 'Fits the packed rotations in a 128 MiB storage binding.',
+  source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-transform-validity.ts'
+};
+const splatCommandNodeLimit: GPUAnalysisLimit = {
+  name: 'GPU_MAXIMUM_COMMAND_NODE_COUNT',
+  maximum: 32768,
+  reason: 'Bounds the number of command graph nodes declared by one contributor.',
+  source: 'modules/analysis/src/analysis-core/kernels/gpu-contributor-utils.ts'
+};
+const splatRayCountLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_RAY_COUNT',
+  maximum: 2097152,
+  reason: 'Bounds ray dispatch and packed ray-result scratch.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-ray-walk-nodes.ts'
+};
+const splatRaySceneLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_RAY_SCENE_ROWS',
+  maximum: 2097152,
+  reason: 'Bounds packed scene scratch for ray traversal.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-ray-walk-nodes.ts'
+};
+const splatRayWalkLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_RAY_CELLS',
+  maximum: 24576,
+  reason: 'Bounds the per-ray grid walk by the sum of the three maximum axes.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-ray-walk-nodes.ts'
+};
+const splatRayCellCandidateLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_CELL_SPLATS',
+  maximum: 4096,
+  reason: 'Bounds the serial candidate-list prefix inspected in each cell.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-ray-walk-nodes.ts'
+};
+const splatRayCellResponseLimit: GPUAnalysisLimit = {
+  name: 'GPU_SPLAT_MAXIMUM_CELL_RESPONSES',
+  maximum: 128,
+  reason: 'Bounds per-invocation storage and ordering of ray responses.',
+  source: 'modules/analysis/src/splat-analysis/operations/splat-ray-walk-nodes.ts'
+};
+
 /**
- * Limits and tiers confirmed against the source on 2026-11-15 (each `source` is the file that
- * enforces the maximum). A `reference` operator is a single-invocation, exhaustive or small-dense
- * design with a hard maximum size. An omitted tier is unaudited for newer entry points. Several of these contributors
- * are being reworked, so a limit that disappears from its source must be removed here as well.
+ * Source-confirmed limits and tiers. Each `source` locates the named bound or its enforcement.
+ * A `reference` operator is a single-invocation, exhaustive or small-dense design with a hard
+ * maximum size. An omitted tier indicates an unaudited operator.
  */
 export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> = {
   GPUPolygonPrecisionReduction: {
@@ -1571,6 +1655,552 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
     ],
     limitation:
       'Nonzero correlation evaluates the full quadratic covariance model in bounded 256-cell tiles with fixed-order segmented reductions. Correlated grids are capped at 92,672 cells at construction; independent errors keep linear work and scratch.'
+  },
+  GPUSplatAttributeRaster: {
+    tier: 'scale',
+    limitation:
+      'An opacity cutoff of one is unreachable for a finite walk, including when stored transmittance underflows.',
+    limits: [
+      splatImageAxisLimit,
+      splatTileEdgeLimit,
+      splatTileWalkLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'MAXIMUM_ATTRIBUTE_COMPONENTS',
+        maximum: 4,
+        reason: 'Bounds the packed vector width of a float32 attribute.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-attribute-raster.ts'
+      }
+    ]
+  },
+  GPUSplatChangeDetection: {
+    tier: 'scale',
+    limitation:
+      'Depth comparisons require camera-z values. Typed depth descriptors must agree on the statistic. Typed elevation variance requires an explicit splatDepth mode. Supply varianceRaster only when the descriptor has a variance view.',
+    limits: [
+      splatImageAxisLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_CHANGE_DETECTION_MAXIMUM_PIXELS',
+        maximum: 4194304,
+        reason: 'Bounds raster scratch and RGBA bindings and provides fixed-point headroom.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-change-detection.ts'
+      },
+      {
+        name: 'GPU_SPLAT_CHANGE_DETECTION_MAXIMUM_SIGNIFICANCE',
+        maximum: 1000000,
+        reason:
+          'Clamps the absolute standardized change including nonzero change at zero detection level.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-change-detection.ts'
+      }
+    ]
+  },
+  GPUSplatClustering: {
+    tier: 'scale',
+    limitation:
+      'Overlap classification needs enough float32 precision in the center difference to preserve thin-axis separation. Unresolved overlap on an otherwise eligible edge sets candidateOverflow. A NaN coefficient still qualifies at a zero overlap cutoff.',
+    limits: [
+      splatNeighborLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_CLUSTERING_MAXIMUM_ROWS',
+        maximum: 524288,
+        reason: 'Fits a 64-slot neighbor or edge scratch column in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-clustering.ts'
+      },
+      {
+        name: 'GPU_SPLAT_CLUSTERING_MAXIMUM_ITERATIONS',
+        maximum: 64,
+        reason: 'Bounds the number of unrolled graph rounds.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-clustering.ts'
+      }
+    ]
+  },
+  GPUSplatContribution: {
+    tier: 'scale',
+    limitation:
+      'The minimumAlpha cutoff compares rounded float32 responses. Very small off-center falloff can round to the center response.',
+    limits: [
+      splatImageAxisLimit,
+      splatTileEdgeLimit,
+      splatTileWalkLimit,
+      splatFrameRowLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_CONTRIBUTION_MAXIMUM_FRAME_COUNT',
+        maximum: 64,
+        reason: 'Bounds the number of frame walks declared per graph.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-contribution.ts'
+      },
+      {
+        name: 'GPU_SPLAT_CONTRIBUTION_MAXIMUM_PIXEL_COUNT',
+        maximum: 4294967295,
+        reason: 'Bounds the fixed-point term count and the uint32 visit count per splat.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-contribution.ts'
+      }
+    ]
+  },
+  GPUSplatCoverage: {
+    tier: 'scale',
+    limitation:
+      'The minimumAlpha cutoff compares rounded float32 responses. Very small off-center falloff can round to the center response.',
+    limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
+  },
+  GPUSplatCrossSection: {
+    tier: 'scale',
+    limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
+  },
+  GPUSplatDensity: {
+    tier: 'scale',
+    limits: [
+      splatNeighborLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_DENSITY_MAXIMUM_ROWS',
+        maximum: 524288,
+        reason: 'Fits a 64-slot neighborhood column in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-density.ts'
+      }
+    ]
+  },
+  GPUSplatDepth: {
+    tier: 'scale',
+    limitation:
+      'Every depth product uses the final minimumOpacity gate. Ray-maximum depth can fall back to center depth when the float32 ray metric is unusable. In orthographic views, adding the camera translation can erase small displacements before the pixel offset is subtracted.',
+    limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
+  },
+  GPUSplatDepthToPointCloud: {
+    tier: 'scale',
+    limitation:
+      'Camera coordinates and the inverse calculation must fit finite float32. Large camera translations can erase small offsets before rotation. Use a local origin near the camera. Typed depthRaster.status accepts optional overflow and complete views alongside its required candidateOverflow. Any nonzero producer overflow or zero complete sets output.status.candidateOverflow.',
+    limits: [splatImageAxisLimit, splatCommandNodeLimit]
+  },
+  GPUSplatDepthVariance: {
+    tier: 'scale',
+    limitation:
+      'Orthographic camera translation can erase small displacements before the pixel offset is subtracted. An unusable ray-maximum metric marks a sample numerically unresolved. With three or more nonmonotonic ray-maximum samples, changing the center-depth visit order can change the layer count.',
+    limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
+  },
+  GPUSplatElevationProfile: {
+    tier: 'scale',
+    limitation:
+      'Ray-maximum correction accepts a subnormal float32 scale only when the original quaternion proves the axis is perpendicular to the ray. An unsupported scale or unrepresentable correction produces NUMERICAL_FAILURE when the station otherwise has a surface.',
+    limits: [
+      splatImageAxisLimit,
+      splatTileEdgeLimit,
+      splatTileWalkLimit,
+      splatFrameRowLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_ELEVATION_PROFILE_MAXIMUM_STATION_COUNT',
+        maximum: 1048576,
+        reason: 'Bounds the largest per-station scratch binding to 16 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-elevation-profile.ts'
+      }
+    ]
+  },
+  GPUSplatFrame: {
+    tier: 'scale',
+    limitation:
+      'Rounding projected factors can change tile membership for a tilted circular splat on an integer support boundary. Unblurred square-pixel orthographic views with coordinate-aligned camera axes handle the circular tie.',
+    limits: [
+      splatImageAxisLimit,
+      splatTileEdgeLimit,
+      splatFrameRowLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT',
+        maximum: 33554431,
+        reason: 'Fits uint32 tile offsets and the terminal offset in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/splat-frame-nodes.ts'
+      },
+      {
+        name: 'GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT',
+        maximum: 33554432,
+        reason: 'Fits each packed tile-pair sort column in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/splat-frame-nodes.ts'
+      }
+    ]
+  },
+  GPUSplatNormals: {
+    tier: 'scale',
+    limitation:
+      'The depth route accepts camera-z rasters. An oblique perspective view can reverse a nearly tangent covariance normal when its tangent plane lies within the rounding error of the reconstructed camera eye.',
+    limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
+  },
+  GPUSplatOrthomosaic: {
+    tier: 'scale',
+    limitation:
+      'Georeferencing requires a nadir camera made from the same grid as the affine. Supply the nadir orientation and use getRasterGridAffineFromSplatGrid for the affine.',
+    limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
+  },
+  GPUSplatOutlierDetection: {
+    tier: 'scale',
+    limits: [
+      splatNeighborLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_OUTLIER_DETECTION_MAXIMUM_ROWS',
+        maximum: 524288,
+        reason: 'Fits a 64-slot neighborhood column in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-outlier-detection.ts'
+      }
+    ]
+  },
+  GPUSplatOverlap: {
+    tier: 'scale',
+    limitation:
+      'Float32 center differences can lose thin-axis separation. A scaled determinant below the smallest normal float32 makes the pair and the row maximum unavailable and sets candidateOverflow. With opacity weighting, a pair with either opacity zero resolves to zero overlap before the determinant is evaluated.',
+    limits: [
+      splatNeighborLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_OVERLAP_MAXIMUM_ROWS',
+        maximum: 524288,
+        reason: 'Fits a 64-slot neighborhood or coefficient column in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-overlap.ts'
+      }
+    ]
+  },
+  GPUSplatPrincipalAxes: {
+    tier: 'scale',
+    limits: [
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_PRINCIPAL_AXES_MAXIMUM_ROWS',
+        maximum: 5592405,
+        reason: 'Fits six covariance words per row in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-principal-axes.ts'
+      },
+      {
+        name: 'GPU_SPLAT_PRINCIPAL_AXES_MAXIMUM_RATIO',
+        maximum: 1000000,
+        reason: 'Bounds reported anisotropy ratios and keeps divisors away from zero.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-principal-axes.ts'
+      }
+    ]
+  },
+  GPUSplatRayGrid: {
+    tier: 'scale',
+    limitation:
+      'Call validateSplatRayGridQueryCompatibility before building for raycast, LiDAR, sky view or solar exposure. Those queries enforce GPU_SPLAT_MAXIMUM_RAY_SCENE_ROWS for packed scene scratch.',
+    limits: [
+      splatVoxelAxisLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_RAY_GRID_MAXIMUM_CELL_COUNT',
+        maximum: 33554431,
+        reason: 'Fits uint32 CSR offsets and the terminal offset in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-ray-grid.ts'
+      },
+      {
+        name: 'GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_COUNT',
+        maximum: 8388608,
+        reason: 'Fits packed quaternion rows in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-ray-grid.ts'
+      },
+      {
+        name: 'GPU_SPLAT_RAY_GRID_MAXIMUM_PAIR_COUNT',
+        maximum: 33554432,
+        reason: 'Fits each pair and radix-sort column in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-ray-grid.ts'
+      },
+      {
+        name: 'GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_CELLS',
+        maximum: 65536,
+        reason: 'Bounds the number of cells generated for each splat support box.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-ray-grid.ts'
+      }
+    ]
+  },
+  GPUSplatRaycast: {
+    tier: 'scale',
+    limitation:
+      'General projected peaks within a relative 2^-43 can tie at segment endpoints or when ordering hits. Projection uncertainty near an outer face can misclassify an oblique hit when the walk cannot resolve its side from the center. Rounding can hide small offsets, falloff or density tails. Normalized direction components with magnitude below 2^-126 are treated as parallel, and recovered ordered weights below 2^-103 can round to zero.',
+    limits: [
+      splatVoxelAxisLimit,
+      splatVoxelCellLimit,
+      splatRayCountLimit,
+      splatRaySceneLimit,
+      splatRayWalkLimit,
+      splatRayCellCandidateLimit,
+      splatRayCellResponseLimit,
+      splatCommandNodeLimit
+    ]
+  },
+  GPUSplatSelection: {
+    tier: 'scale',
+    limits: [
+      splatTransformRowLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_SELECTION_MAXIMUM_CLASSES',
+        maximum: 32,
+        reason: 'Bounds the class filter walk per row.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-selection.ts'
+      }
+    ]
+  },
+  GPUSplatShapeStatistics: {
+    tier: 'scale',
+    limits: [
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_SHAPE_STATISTICS_MAXIMUM_ROWS',
+        maximum: 8388608,
+        reason: 'Fits the packed rotations in a 128 MiB storage binding.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-shape-statistics.ts'
+      }
+    ]
+  },
+  GPUSplatSimplify: {
+    tier: 'scale',
+    limitation:
+      'Re-encoding a fitted quaternion in float32 can shift a very thin axis even for identical source shapes. The compact tail has masked NaN positions.',
+    limits: [
+      splatVoxelAxisLimit,
+      splatVoxelCellLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_SCENE_ROWS',
+        maximum: 1048576,
+        reason: 'Bounds sorting, scanning and fit state.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-simplify.ts'
+      },
+      {
+        name: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_OUTPUT_CAPACITY',
+        maximum: 1048576,
+        reason: 'Bounds packed output columns to 16 MiB each.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-simplify.ts'
+      },
+      {
+        name: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_ROWS_PER_GROUP',
+        maximum: 4096,
+        reason: 'Bounds serial moments and color accumulation per group.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-simplify.ts'
+      },
+      {
+        name: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_COLOR_LEVELS',
+        maximum: 256,
+        reason: 'Allocates at most eight key bits per color channel.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-simplify.ts'
+      },
+      {
+        name: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_NORMAL_LEVELS',
+        maximum: 256,
+        reason: 'Allocates at most eight key bits per projected cube-face coordinate.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-simplify.ts'
+      },
+      {
+        name: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_KEY_BITS',
+        maximum: 62,
+        reason: 'Fits a composite key in two words with two reserved row-classification bits.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-simplify.ts'
+      }
+    ]
+  },
+  GPUSplatSimulateLiDAR: {
+    tier: 'scale',
+    limitation:
+      'Ranges and layer gaps use rounded distances. An inconclusive gap can set candidateOverflow. Normalization can move an oblique generated beam hit past either inclusive range bound. Only a single-distance gate flags that uncertainty through candidateOverflow.',
+    limits: [
+      splatVoxelAxisLimit,
+      splatVoxelCellLimit,
+      splatRayCountLimit,
+      splatRaySceneLimit,
+      splatRayWalkLimit,
+      splatRayCellCandidateLimit,
+      splatRayCellResponseLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'SPLAT_LIDAR_MAXIMUM_RETURN_COUNT',
+        maximum: 255,
+        reason: 'Saturates the reported per-beam layer count.',
+        source: 'modules/analysis/src/splat-analysis/operations/splat-lidar-wgsl.ts'
+      },
+      {
+        name: 'MAXIMUM_SEED',
+        maximum: 4294967295,
+        reason: 'Fits the Philox seed in one unsigned word.',
+        source: 'modules/analysis/src/splat-analysis/operations/splat-lidar-parameters.ts'
+      }
+    ]
+  },
+  GPUSplatSkyViewFactor: {
+    tier: 'scale',
+    limits: [
+      splatVoxelAxisLimit,
+      splatVoxelCellLimit,
+      splatRayCountLimit,
+      splatRaySceneLimit,
+      splatRayWalkLimit,
+      splatRayCellCandidateLimit,
+      {
+        name: 'GPU_SPLAT_SKY_VIEW_MAXIMUM_DIRECTION_COUNT',
+        maximum: 8192,
+        reason: 'Bounds the fixed-order fold per target.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-sky-view-factor.ts'
+      },
+      {
+        name: 'GPU_SPLAT_SKY_VIEW_MAXIMUM_SECTOR_COUNT',
+        maximum: 32,
+        reason: 'Bounds private azimuth-sector arrays in one invocation.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-sky-view-factor.ts'
+      }
+    ]
+  },
+  GPUSplatSolarExposure: {
+    tier: 'scale',
+    limits: [
+      splatVoxelAxisLimit,
+      splatVoxelCellLimit,
+      splatRayCountLimit,
+      splatRaySceneLimit,
+      splatRayWalkLimit,
+      splatRayCellCandidateLimit,
+      {
+        name: 'GPU_SPLAT_SOLAR_EXPOSURE_MAXIMUM_DIRECTIONS',
+        maximum: 8192,
+        reason: 'Bounds the fixed-order fold over the sun schedule at each target.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-solar-exposure.ts'
+      }
+    ]
+  },
+  GPUSplatTSDFFusion: {
+    tier: 'scale',
+    limitation:
+      'Updates require camera-z depth and a positive normal float32 cell size. An invalid live cell size sets candidateOverflow and skips voxel writes.',
+    limits: [splatImageAxisLimit, splatVoxelAxisLimit, splatVoxelCellLimit, splatCommandNodeLimit]
+  },
+  GPUSplatToDSM: {
+    tier: 'scale',
+    limitation:
+      'For ray-maximum correction, a scale below 2^-126 scene units requires quaternion words that prove the axis is horizontal. If that condition fails, or a slope or correction is unrepresentable, the raster uses center depth.',
+    limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
+  },
+  GPUSplatToMesh: {
+    tier: 'scale',
+    limitation:
+      'Classic Marching Cubes can leave holes at ambiguous faces and emits unshared triangle vertices. Upstream field loss can create or erase crossings.',
+    limits: [
+      splatVoxelAxisLimit,
+      splatVoxelCellLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_TO_MESH_MAXIMUM_TRIANGLES',
+        maximum: 3728270,
+        reason:
+          'Fits a packed positions or normals binding at 36 bytes per output triangle in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-mesh.ts'
+      }
+    ]
+  },
+  GPUSplatToPointCloud: {
+    tier: 'scale',
+    limits: [
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_TO_POINT_CLOUD_MAXIMUM_SAMPLES_PER_SPLAT',
+        maximum: 4096,
+        reason: 'Bounds work per input Gaussian.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-point-cloud.ts'
+      },
+      {
+        name: 'GPU_SPLAT_TO_POINT_CLOUD_MAXIMUM_POINTS',
+        maximum: 8388608,
+        reason: 'Fits packed RGBA and quaternion bindings in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-point-cloud.ts'
+      },
+      {
+        name: 'GPU_SPLAT_TO_POINT_CLOUD_MAXIMUM_SIGMA',
+        maximum: 8,
+        reason: 'Bounds the support used for truncated Gaussian sampling.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-point-cloud.ts'
+      },
+      {
+        name: 'GPU_SPLAT_TO_POINT_CLOUD_MAXIMUM_SEED',
+        maximum: 4294967295,
+        reason: 'Fits the Philox key in one unsigned word.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-point-cloud.ts'
+      },
+      {
+        name: 'MAXIMUM_SAMPLE_ATTEMPTS',
+        maximum: 128,
+        reason: 'Bounds the rejection loop for each candidate sample.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-point-cloud-nodes.ts'
+      }
+    ]
+  },
+  GPUSplatToVoxelGrid: {
+    tier: 'scale',
+    limitation:
+      'Footprint reach can report loss conservatively for rotated splats. Rotated splats use compensated displacement and rotation when displacement exceeds 4096 times the narrowest scale and the intermediate products fit the compensated path. Invalid live parameters set candidateOverflow.',
+    limits: [
+      splatVoxelAxisLimit,
+      splatVoxelCellLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS',
+        maximum: 8388608,
+        reason: 'Fits rotations in 128 MiB and bounds the fixed-point term count.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-voxel-grid.ts'
+      },
+      {
+        name: 'GPU_SPLAT_MAXIMUM_VOXEL_REACH_CELLS',
+        maximum: 8,
+        reason: 'Bounds the per-row footprint to 17 candidate cells along each axis.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-to-voxel-grid.ts'
+      }
+    ]
+  },
+  GPUSplatTransform: {
+    tier: 'scale',
+    limitation:
+      'Normalizing an orientation into float32 can shift the axis of a very thin Gaussian, including under an identity transform.',
+    limits: [splatTransformRowLimit, splatCommandNodeLimit]
+  },
+  GPUSplatViewshed: {
+    tier: 'scale',
+    limits: [
+      splatImageAxisLimit,
+      splatTileEdgeLimit,
+      splatTileWalkLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_VIEWSHED_MAXIMUM_TARGET_COUNT',
+        maximum: 8388608,
+        reason: 'Fits four scratch words per target in 128 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-viewshed.ts'
+      }
+    ]
+  },
+  GPUSplatVoxelMerge: {
+    tier: 'scale',
+    limitation:
+      'Re-encoding a fitted quaternion in float32 can shift a very thin axis even for identical source shapes. The compact tail has masked NaN positions.',
+    limits: [
+      splatVoxelAxisLimit,
+      splatVoxelCellLimit,
+      splatCommandNodeLimit,
+      {
+        name: 'GPU_SPLAT_VOXEL_MERGE_MAXIMUM_SCENE_ROWS',
+        maximum: 1048576,
+        reason: 'Bounds sort and scan workspace.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-voxel-merge.ts'
+      },
+      {
+        name: 'GPU_SPLAT_VOXEL_MERGE_MAXIMUM_OUTPUT_CAPACITY',
+        maximum: 1048576,
+        reason: 'Bounds packed quaternion output to 16 MiB.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-voxel-merge.ts'
+      },
+      {
+        name: 'GPU_SPLAT_VOXEL_MERGE_MAXIMUM_ROWS_PER_VOXEL',
+        maximum: 4096,
+        reason: 'Bounds the serial moment walk per occupied voxel.',
+        source: 'modules/analysis/src/splat-analysis/operations/gpu-splat-voxel-merge.ts'
+      }
+    ]
   },
   GPUPointCloudNeighborhoods: {
     limits: [

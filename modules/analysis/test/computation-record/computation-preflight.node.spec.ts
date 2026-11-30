@@ -403,3 +403,50 @@ it('LENS-104: serialized bindings preserve aligned input, output and chunk param
     device.destroy();
   }
 });
+
+it('preserves individually evidenced anonymous workloads in a four-command graph', () => {
+  const device = createDevice();
+  const graph = new GPUCommandGraph(device);
+  const workloads = [
+    {commandCount: 1},
+    {commandCount: 1, variant: 'alternate'},
+    {commandCount: 1, maximumInvocationCount: 32},
+    {commandCount: 1}
+  ];
+  for (const [index, workload] of workloads.entries()) {
+    graph.addComputePass({id: `command-${index}`, workload, compile: () => ({encode: () => {}})});
+  }
+  const compiled = graph.compile();
+  try {
+    expect(compiled.preflight.commandCount).toBe(4);
+    expect(describeGPUCommandGraph(compiled).graph.nodes.map(node => node.workload)).toEqual(
+      workloads
+    );
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
+});
+
+it('retains an anonymous variant and leaves ambiguous all-zero preflight unknown', () => {
+  const device = createDevice();
+  const graph = new GPUCommandGraph(device);
+  for (const [index, workload] of [
+    {variant: 'alternate'},
+    {maximumInvocationCount: 0},
+    undefined
+  ].entries()) {
+    graph.addComputePass({id: `command-${index}`, workload, compile: () => ({encode: () => {}})});
+  }
+  const compiled = graph.compile();
+  try {
+    expect(describeGPUCommandGraph(compiled).graph.nodes.map(node => node.workload)).toEqual([
+      {variant: 'alternate'},
+      undefined,
+      undefined
+    ]);
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
+});

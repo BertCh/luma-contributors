@@ -10,7 +10,11 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {CompiledProjection, ProjectionShader} from '@luma.gl/graph/gpu-project';
-import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import type {
+  GPURasterBand,
+  GPURasterBufferBand,
+  GPURasterMetadata
+} from '@luma.gl/graph/gpu-raster';
 import {
   getRasterBufferBandNodes,
   getRasterLabelBandNodes,
@@ -440,7 +444,9 @@ export class GPURasterReprojection implements GPUCommandNodeProducer {
     const nativeLabels = props.output.labels !== undefined;
     const labelType: 'u32' | 'i32' = props.input.format === 'uint32' ? 'u32' : 'i32';
     const band = nativeLabels
-      ? getRasterLabelBandNodes(graph, id, props.input, source)
+      ? nativeMosaicSamplers.has(this)
+        ? {band: props.input as GPURasterBufferBand, nodes: []}
+        : getRasterLabelBandNodes(graph, id, props.input, source)
       : getRasterBufferBandNodes(graph, id, props.input, source, true);
     let affineParameters = props.parameters;
     if (!affineParameters) {
@@ -513,4 +519,15 @@ valid=valid&&weightSum>0.0;let result=total/select(1.0,weightSum,weightSum>0.0);
       })
     ];
   }
+}
+
+const nativeMosaicSamplers = new WeakSet<GPURasterReprojection>();
+
+/** Reuses the tile assembler's native labels and canonical validity. @internal */
+export function createNativeRasterMosaicSampler(
+  props: GPURasterReprojectionProps
+): GPURasterReprojection {
+  const sampler = new GPURasterReprojection(props);
+  nativeMosaicSamplers.add(sampler);
+  return sampler;
 }

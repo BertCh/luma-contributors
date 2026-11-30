@@ -2,24 +2,23 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {Device} from '@luma.gl/core';
+import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {getNearestNeighborNodes} from '../../../src/gpu-spatial-analysis/spatial-join/nearest-nodes';
+import {getSpatialJoinProbeNodes} from '../../../src/gpu-spatial-analysis/spatial-join/spatial-join-passes';
+import {createOutputOracleFixture} from '../cell-topology/output-oracle-test-utils';
+import {createVectorView, submitGraph} from '../../utils/gpu-contributor-test-utils';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {
-  GPUParameterBuffer,
-  importGraphBuffer
-} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {GPUNearestFeatureJoin} from '../../../src/gpu-spatial-analysis/spatial-join/index';
-import {
-  createInputBuffer,
-  createOutputBuffer,
-  readUint32,
-  submitGraph
-} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {HALF_OPEN_SCENES} from './half-open-fixtures';
-import {createRandom} from './spatial-join-oracle';
+import {createRandom, NO_FEATURE} from './spatial-join-oracle';
+import {
+  createClusteredQueryScene,
+  createNeighborRun,
+  createSegments
+} from './spatial-join-query-order-fixtures';
 import {
   createNearestJoinRun,
   createPolygonJoinRun,
@@ -56,133 +55,27 @@ function createMixedPoints(count: number, extent: number, seed: number): Point[]
   return points;
 }
 
-function createSegments(count: number, extent: number, seed: number): [Point, Point][] {
-  const random = createRandom(seed);
-  return Array.from({length: count}, () => {
-    const start: Point = [Math.fround(random() * extent), Math.fround(random() * extent)];
-    const angle = random() * Math.PI * 2;
-    const length = random() * 2;
-    return [
-      start,
-      [
-        Math.fround(start[0] + Math.cos(angle) * length),
-        Math.fround(start[1] + Math.sin(angle) * length)
-      ]
-    ];
-  });
-}
-
-type NeighborRun = {
-  encodeAndWait: () => Promise<void>;
-  read: () => Promise<{ids: number[]; distanceBits: number[]; counts: number[]; overflow: number}>;
-  destroy: () => void;
-};
-
-/** Compiles a k-nearest join (segment features, optional `maxDistance`) with `querySort`. */
-function createNeighborRun(
-  device: Device,
-  segments: [Point, Point][],
-  points: Point[],
-  options: {k: number; maxDistance?: number; querySort: boolean}
-): NeighborRun {
-  const graph = new GPUCommandGraph(device, {id: 'query-order-neighbors'});
-  const {k} = options;
-  const pointCount = points.length;
-  const featureCount = segments.length;
-  const buffers: Buffer[] = [];
-  const input = (name: string, values: Float32Array, length: number) => {
-    const buffer = createInputBuffer(device, values);
-    buffers.push(buffer);
-    return importGraphBuffer(graph, name, buffer, 'float32x2', length);
-  };
-  const output = <Format extends 'uint32' | 'float32'>(
-    name: string,
-    length: number,
-    format: Format
-  ) => {
-    const buffer = createOutputBuffer(device, length);
-    buffers.push(buffer);
-    return {buffer, view: importGraphBuffer(graph, name, buffer, format, length)};
-  };
-  const ids = output('ids', pointCount * k, 'uint32');
-  const distances = output('distances', pointCount * k, 'float32');
-  const counts = output('counts', pointCount, 'uint32');
-  const overflow = output('overflow', 1, 'uint32');
-  const maxDistance =
-    options.maxDistance === undefined
-      ? undefined
-      : new GPUParameterBuffer(device, {
-          id: 'max-distance',
-          format: 'float32',
-          length: 1,
-          values: Float32Array.of(options.maxDistance)
-        });
-  graph.add(
-    new GPUNearestFeatureJoin({
-      id: 'query-order-neighbors',
-      queries: {
-        kind: 'points',
-        positions: input('points', Float32Array.from(points.flat()), pointCount)
-      },
-      features: {
-        kind: 'segments',
-        starts: input(
-          'starts',
-          Float32Array.from(segments.flatMap(([start]) => start)),
-          featureCount
-        ),
-        ends: input('ends', Float32Array.from(segments.flatMap(([, end]) => end)), featureCount)
-      },
-      neighborCount: k,
-      radius: maxDistance?.importToGraph(graph),
-      spatialSort: true,
-      querySort: options.querySort,
-      output: {
-        neighborIds: ids.view,
-        neighborDistances: distances.view,
-        neighborCounts: counts.view,
-        status: {overflow: overflow.view}
-      }
-    })
-  );
-  const compiled = graph.compile();
-  const encode = () => submitGraph(device, compiled, undefined);
-  return {
-    encodeAndWait: async () => {
-      encode();
-      await readUint32(overflow.buffer, 1);
-    },
-    read: async () => {
-      encode();
-      return {
-        ids: [...(await readUint32(ids.buffer, pointCount * k))],
-        // Distances are compared as bit patterns: the results must be bitwise identical.
-        distanceBits: [...(await readUint32(distances.buffer, pointCount * k))],
-        counts: [...(await readUint32(counts.buffer, pointCount))],
-        overflow: (await readUint32(overflow.buffer, 1))[0]
-      };
-    },
-    destroy: () => {
-      compiled.destroy();
-      maxDistance?.destroy();
-      buffers.forEach(buffer => buffer.destroy());
-    }
-  };
-}
-
-for (const {name, k, maxDistance} of [
-  {name: 'k = 1', k: 1, maxDistance: undefined},
-  {name: 'k = 4', k: 4, maxDistance: undefined},
-  {name: 'k = 1 with maxDistance', k: 1, maxDistance: 0.5},
-  {name: 'k = 4 with maxDistance', k: 4, maxDistance: 1.5}
+for (const {name, neighborCount, maxDistance} of [
+  {name: 'k = 1', neighborCount: 1, maxDistance: undefined},
+  {name: 'k = 4', neighborCount: 4, maxDistance: undefined},
+  {name: 'k = 1 with maxDistance', neighborCount: 1, maxDistance: 0.5},
+  {name: 'k = 4 with maxDistance', neighborCount: 4, maxDistance: 1.5}
 ]) {
   it(`nearest neighbors are bitwise identical with querySort on and off (${name})`, async () => {
     const device = await getWebGPUTestDevice();
     requireTestDevice(device);
     const points = createMixedPoints(6000, 40, 101);
     const segments = createSegments(1500, 40, 102);
-    const off = createNeighborRun(device, segments, points, {k, maxDistance, querySort: false});
-    const on = createNeighborRun(device, segments, points, {k, maxDistance, querySort: true});
+    const off = createNeighborRun(device, segments, points, {
+      neighborCount,
+      maxDistance,
+      querySort: false
+    });
+    const on = createNeighborRun(device, segments, points, {
+      neighborCount,
+      maxDistance,
+      querySort: true
+    });
     const expected = await off.read();
     const actual = await on.read();
     off.destroy();
@@ -195,6 +88,116 @@ for (const {name, k, maxDistance} of [
     expect(expected.counts.some(count => count > 0)).toBe(true);
   }, 120000);
 }
+
+async function runBoundedPointNeighbors(
+  device: Device,
+  points: Point[],
+  lengths: number[],
+  querySort: boolean,
+  scratchRows: number
+) {
+  const fixture = createOutputOracleFixture(device);
+  let rowBase = 0;
+  const chunks = lengths.map((length, chunkIndex) => {
+    const view = fixture.input(
+      `points-${chunkIndex}`,
+      'float32x2',
+      Float32Array.from(points.slice(rowBase, rowBase + length).flat())
+    );
+    rowBase += length;
+    return view;
+  });
+  const starts = fixture.input('starts', 'float32x2', Float32Array.of(0, 0, 1, 0));
+  const ends = fixture.input('ends', 'float32x2', Float32Array.of(0, 2, 1, 2));
+  const neighborIds = fixture.output('ids', 'uint32', points.length * 2);
+  const neighborDistances = fixture.output('distances', 'float32', points.length * 2);
+  const neighborCounts = fixture.output('counts', 'uint32', points.length);
+  const neighborFootPoints = fixture.output('feet', 'float32x2', points.length * 2);
+  const neighborQueryPoints = fixture.output('query-feet', 'float32x2', points.length * 2);
+  const neighborSegmentIndices = fixture.output('segment-ids', 'uint32', points.length * 2);
+  const overflow = fixture.output('overflow', 'uint32', 1);
+  const {nodes} = getNearestNeighborNodes(fixture.graph, {
+    id: 'bounded-point-order',
+    operation: 'GPUNearestFeatureJoin',
+    queries: {kind: 'points', points: createVectorView('points', 'float32x2', chunks)},
+    queryCount: points.length,
+    features: {kind: 'segments', starts, ends},
+    featureCount: 2,
+    neighborCount: 2,
+    capacity: 2,
+    leafCapacity: 2,
+    spatialSort: false,
+    querySort,
+    scratchChunkQueryCount: scratchRows,
+    neighborIds,
+    neighborDistances,
+    neighborCounts,
+    neighborFootPoints,
+    neighborQueryPoints,
+    neighborSegmentIndices,
+    overflow
+  });
+  const orderIds = nodes
+    .map(node => node.id)
+    .filter(id => /-query-(keys|hilbert-sort|chunk)/.test(id));
+  fixture.graph.add(nodes);
+  const compiled = fixture.graph.compile();
+  try {
+    const words = await fixture.submitTwice(compiled, async () => ({
+      ids: await fixture.read(neighborIds),
+      distances: await fixture.readWords(neighborDistances),
+      counts: await fixture.read(neighborCounts),
+      feet: await fixture.readWords(neighborFootPoints),
+      queryFeet: await fixture.readWords(neighborQueryPoints),
+      segments: await fixture.read(neighborSegmentIndices),
+      overflow: await fixture.read(overflow)
+    }));
+    return {words, orderIds};
+  } finally {
+    compiled.destroy();
+    fixture.destroy();
+  }
+}
+
+it('singleton point chunks bypass nearest ordering even with bounded scratch and foot points', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const points of [
+    [
+      [0.25, 0.75],
+      [0.25, 0.75]
+    ],
+    [
+      [0.25, 0.75],
+      [Number.NaN, 0.75]
+    ]
+  ] satisfies Point[][]) {
+    const baseline = await runBoundedPointNeighbors(device, points, [1, 0, 1], false, 1);
+    const sorted = await runBoundedPointNeighbors(device, points, [1, 0, 1], true, 1);
+    expect(sorted.orderIds).toEqual([]);
+    expect(sorted.words).toEqual(baseline.words);
+    expect(sorted.words.counts).toEqual([2, Number.isNaN(points[1][0]) ? 0 : 2]);
+  }
+});
+
+it('a single populated nearest chunk preserves output words through both radix scan sizes', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const lengths of [[0, 513, 0], [4096], [4097], [300, ...Array(15).fill(0), 213]]) {
+    const queryCount = lengths.reduce((sum, length) => sum + length, 0);
+    const points: Point[] = Array.from({length: queryCount}, (_, row) =>
+      row % 11 === 0 ? [Number.NaN, 1] : [(row % 3) / 2, (row % 5) / 2]
+    );
+    const baseline = await runBoundedPointNeighbors(device, points, lengths, false, 128);
+    const sorted = await runBoundedPointNeighbors(device, points, lengths, true, 128);
+    expect(sorted.words).toEqual(baseline.words);
+    expect(sorted.words.counts[0]).toBe(0);
+    expect(sorted.words.counts[1]).toBe(2);
+    expect(sorted.orderIds.some(id => id.includes('-query-chunk-sort'))).toBe(
+      lengths.filter(length => length > 0).length > 1
+    );
+  }
+}, 120_000);
 
 it('nearest-feature radius mode is bitwise identical with querySort on and off', async () => {
   const device = await getWebGPUTestDevice();
@@ -284,97 +287,188 @@ it('point-in-polygon candidate overflow drops the same pairs with querySort on a
   expect(actual).toEqual(expected);
 }, 120000);
 
-const median = (values: number[]) =>
-  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+async function expectPagedProbeChunkOrder(
+  device: Device,
+  points: Point[],
+  chunkLengths: number[],
+  candidateCapacity: number,
+  pageLength: number
+) {
+  const fixture = createOutputOracleFixture(device);
+  const {graph} = fixture;
+  try {
+    let rowBase = 0;
+    const chunks = chunkLengths.map((length, chunkIndex) => {
+      const chunk = fixture.input(
+        `points-${chunkIndex}`,
+        'float32x2',
+        Float32Array.from(points.slice(rowBase, rowBase + length).flat())
+      );
+      rowBase += length;
+      return chunk;
+    });
+    const orders = new Map<number, GraphDataView<'uint32'>>();
+    graph.add(
+      getSpatialJoinProbeNodes(graph, {
+        id: 'paged-probe',
+        operation: 'GPUPointInPolygonJoin',
+        points: createVectorView('points', 'float32x2', chunks),
+        bvh: {
+          nodeMinima: fixture.input('node-minima', 'float32x2', new Float32Array(6)),
+          nodeMaxima: fixture.input('node-maxima', 'float32x2', new Float32Array(6).fill(1)),
+          leafIds: fixture.input('leaf-ids', 'uint32', Uint32Array.of(0, 1)),
+          internalNodeCount: 1
+        },
+        featureCount: 2,
+        candidateCapacity,
+        page: {
+          firstSlot: 0,
+          length: pageLength,
+          initialize: true,
+          counts: fixture.output('page-counts', 'uint32', points.length),
+          offsets: fixture.output('page-offsets', 'uint32', points.length),
+          orders
+        },
+        state: fixture.output('state', 'uint32', 4),
+        candidatePairs: fixture.output('candidate-pairs', 'uint32x2', pageLength),
+        candidatePoints: fixture.output('candidate-points', 'float32x2', pageLength),
+        pointRowScale: 1,
+        pointRowOffset: 0,
+        querySort: true
+      })
+    );
+    const slices = [...orders].map(([chunkIndex, order]) => {
+      const captured = fixture.output(`order-${chunkIndex}`, 'uint32', order.length);
+      graph.add(
+        createWGSLKernelNode(graph, {
+          id: `read-order-${chunkIndex}`,
+          operation: 'GPUPointInPolygonJoin',
+          invocationCount: order.length,
+          bindings: [
+            {name: 'order', view: order, type: 'u32', access: 'read'},
+            {name: 'captured', view: captured, type: 'u32', access: 'read_write'}
+          ],
+          body: 'captured[capturedOffset + index] = order[orderOffset + index];'
+        })
+      );
+      return captured;
+    });
+    const compiled = graph.compile();
+    try {
+      submitGraph(device, compiled, undefined);
+      const actual = await Promise.all(slices.map(slice => fixture.read(slice)));
+      let firstRow = 0;
+      const expected = chunkLengths.flatMap(length => {
+        const rows = Array.from({length}, (_, row) => firstRow + row);
+        firstRow += length;
+        return length > 0 ? [rows] : [];
+      });
+      expect(actual.map(slice => slice.sort((left, right) => left - right))).toEqual(expected);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    fixture.destroy();
+  }
+}
 
-/** A/B harness: logs paired GPU times of querySort off and on (1e6 clustered points, ~5e4 polygons). */
-it('A/B: querySort off vs on, 1e6 clustered points against ~5e4 polygons', async () => {
+it('narrowed probe regrouping preserves the candidate prefix across pages and uneven chunks', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const columns = 224;
-  const squares = Array.from({length: columns * columns}, (_, index) =>
-    createSquareFeature(index % columns, Math.floor(index / columns), 0.8)
-  );
-  const random = createRandom(141);
-  const centers = Array.from({length: 200}, () => [random() * columns, random() * columns]);
-  const points: Point[] = Array.from({length: 1_000_000}, () => {
-    const [cx, cy] = centers[Math.floor(random() * centers.length)];
-    return [
-      Math.fround(Math.min(columns, Math.max(0, cx + (random() - 0.5) * 8))),
-      Math.fround(Math.min(columns, Math.max(0, cy + (random() - 0.5) * 8)))
-    ];
-  });
-  // Input order is a shuffle of cluster membership, i.e. incoherent, the case the sort targets.
-  const lines: string[] = [];
-  const runs = {
-    off: createPolygonJoinRun(device, squares, points, {
-      spatialSort: true,
-      candidateCapacity: points.length,
-      querySort: false
-    }),
-    on: createPolygonJoinRun(device, squares, points, {
-      spatialSort: true,
-      candidateCapacity: points.length,
-      querySort: true
-    })
+  const features = [createSquareFeature(0, 0, 1), createSquareFeature(0, 0, 1)];
+  const points: Point[] = Array.from({length: 501}, (_, row) => [(row % 11) / 12, (row % 9) / 10]);
+  const options = {
+    spatialSort: true,
+    candidateCapacity: 625,
+    candidateTileCapacity: 128,
+    // Nonempty bases are 0, 240 and 300. Eight-bit truncation moves 300 (44) before 240.
+    pointChunkLengths: [240, 0, 60, 201]
   };
-  const expected = await runs.off.readResult();
-  const actual = await runs.on.readResult();
-  expect(actual).toEqual(expected);
-  for (let index = 0; index < 3; index++) {
-    await runs.off.encodeAndWait();
-    await runs.on.encodeAndWait();
-  }
-  const samples: Record<'off' | 'on', number[]> = {off: [], on: []};
-  for (let repeat = 0; repeat < 5; repeat++) {
-    for (const mode of (repeat % 2 === 0 ? ['off', 'on'] : ['on', 'off']) as ('off' | 'on')[]) {
-      const timings: number[] = [];
-      for (let index = 0; index < 10; index++) {
-        const start = performance.now();
-        await runs[mode].encodeAndWait();
-        timings.push(performance.now() - start);
-      }
-      samples[mode].push(median(timings));
-    }
-  }
-  runs.off.destroy();
-  runs.on.destroy();
-  const off = median(samples.off);
-  const on = median(samples.on);
-  lines.push(
-    `pip 1e6 clustered x ${squares.length} polygons: off ${off.toFixed(2)} ms  on ${on.toFixed(2)} ms  on/off ${(on / off).toFixed(3)}`
-  );
-
-  const segments = createSegments(50000, columns, 142);
-  for (const k of [1, 4]) {
-    const neighborRuns = {
-      off: createNeighborRun(device, segments, points, {k, maxDistance: 2, querySort: false}),
-      on: createNeighborRun(device, segments, points, {k, maxDistance: 2, querySort: true})
-    };
-    const neighborExpected = await neighborRuns.off.read();
-    const neighborActual = await neighborRuns.on.read();
-    expect(neighborActual).toEqual(neighborExpected);
-    const neighborSamples: Record<'off' | 'on', number[]> = {off: [], on: []};
-    for (let repeat = 0; repeat < 5; repeat++) {
-      for (const mode of (repeat % 2 === 0 ? ['off', 'on'] : ['on', 'off']) as ('off' | 'on')[]) {
-        await neighborRuns[mode].encodeAndWait();
-        const timings: number[] = [];
-        for (let index = 0; index < 5; index++) {
-          const start = performance.now();
-          await neighborRuns[mode].encodeAndWait();
-          timings.push(performance.now() - start);
-        }
-        neighborSamples[mode].push(median(timings));
-      }
-    }
-    neighborRuns.off.destroy();
-    neighborRuns.on.destroy();
-    const neighborOff = median(neighborSamples.off);
-    const neighborOn = median(neighborSamples.on);
-    lines.push(
-      `nearest k=${k} 1e6 clustered x 5e4 segments: off ${neighborOff.toFixed(2)} ms  on ${neighborOn.toFixed(2)} ms  on/off ${(neighborOn / neighborOff).toFixed(3)}`
+  const off = createPolygonJoinRun(device, features, points, {...options, querySort: false});
+  const on = createPolygonJoinRun(device, features, points, {...options, querySort: true});
+  try {
+    const expected = await off.readResult();
+    expect(expected.overflow).toBe(1);
+    expect(expected.featureRows[300]).not.toBe(NO_FEATURE);
+    expect(expected.featureRows.at(-1)).toBe(NO_FEATURE);
+    expect(await on.readResult()).toEqual(expected);
+    await expectPagedProbeChunkOrder(
+      device,
+      points,
+      options.pointChunkLengths,
+      options.candidateCapacity,
+      options.candidateTileCapacity
     );
+  } finally {
+    off.destroy();
+    on.destroy();
   }
-  // eslint-disable-next-line no-console
-  console.log(`QUERY-SORT-AB\n${lines.join('\n')}`);
-}, 900000);
+});
+
+it('querySort preserves polygon and nearest joins on clustered points against 50k features', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // The radix histograms still scan in two levels, and the PIP point scan still takes three.
+  const {columns, squares, points} = createClusteredQueryScene(100_000);
+  // This point from the full scene has exactly two segments within radius 2.
+  const paddingProbeRow = points.length;
+  points.push([224, 141.6800994873047]);
+  const options = {spatialSort: true, candidateCapacity: points.length};
+  const plainPolygons = createPolygonJoinRun(device, squares, points, {
+    ...options,
+    querySort: false
+  });
+  const sortedPolygons = createPolygonJoinRun(device, squares, points, {
+    ...options,
+    querySort: true
+  });
+  try {
+    const expected = await plainPolygons.readResult();
+    expect(await sortedPolygons.readResult()).toEqual(expected);
+    expect(expected.overflow).toBe(0);
+    expect(expected.featureRows.some(row => row !== NO_FEATURE)).toBe(true);
+  } finally {
+    plainPolygons.destroy();
+    sortedPolygons.destroy();
+  }
+
+  const segments = createSegments(50_000, columns, 142);
+  for (const neighborCount of [1, 4]) {
+    const options = {neighborCount, maxDistance: 2};
+    const plainNeighbors = createNeighborRun(device, segments, points, {
+      ...options,
+      querySort: false
+    });
+    const sortedNeighbors = createNeighborRun(device, segments, points, {
+      ...options,
+      querySort: true
+    });
+    try {
+      const expected = await plainNeighbors.read();
+      const actual = await sortedNeighbors.read();
+      expect(actual).toEqual(expected);
+      expect(actual.overflow).toBe(0);
+      const firstSlot = paddingProbeRow * neighborCount;
+      if (neighborCount === 1) {
+        expect(actual.counts[paddingProbeRow]).toBe(1);
+        expect(actual.ids[firstSlot]).toBe(39742);
+      } else {
+        expect(actual.counts[paddingProbeRow]).toBe(2);
+        expect(actual.ids.slice(firstSlot, firstSlot + neighborCount)).toEqual([
+          39742,
+          26034,
+          NO_FEATURE,
+          NO_FEATURE
+        ]);
+        const missingDistanceBits = 0xbf800000; // float32 -1.0
+        expect(actual.distanceBits.slice(firstSlot + 2, firstSlot + neighborCount)).toEqual([
+          missingDistanceBits,
+          missingDistanceBits
+        ]);
+      }
+    } finally {
+      plainNeighbors.destroy();
+      sortedNeighbors.destroy();
+    }
+  }
+}, 120000);

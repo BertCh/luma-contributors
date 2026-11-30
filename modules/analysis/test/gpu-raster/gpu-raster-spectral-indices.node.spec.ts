@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {Buffer} from '@luma.gl/core';
+import {Buffer, Texture} from '@luma.gl/core';
 import {expect, it, vi} from 'vitest';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
@@ -99,6 +99,49 @@ it('TYP-13 exposes the constructed spectral properties as readonly', () => {
       evi.props.epsilon = 0.25;
     }).toThrow(TypeError);
     expect(evi.props.epsilon).toBe(0.125);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('gathers EVI textures once, preserving calibration passes and the surviving gather IDs', () => {
+  const {device, graph, props} = createScene();
+  try {
+    const band = (id: string) => ({
+      id,
+      format: 'uint32' as const,
+      noDataValue: 16777217,
+      storage: {
+        kind: 'texture' as const,
+        view: graph.createTextureView(
+          graph.createTransientTexture({
+            id,
+            format: 'r32uint',
+            width: props.width,
+            height: props.height,
+            usage: Texture.SAMPLE
+          })
+        )
+      },
+      validity: createTransientView(graph, `${id}-validity`, 'uint32', 12)
+    });
+    const nodes = new spectralExports.GPURasterEVI({
+      ...props,
+      nearInfrared: band('nir-texture'),
+      red: band('red-texture'),
+      blue: band('blue-texture')
+    }).getCommandNodes(graph);
+    expect(nodes.map(node => node.id)).toEqual([
+      'spectral-source-0-elevation',
+      'spectral-calibrate-red',
+      'spectral-source-2-elevation',
+      'spectral-calibrate-blue',
+      'spectral-source-4-elevation',
+      'spectral-numerator',
+      'spectral-weighted-sum',
+      'spectral-denominator',
+      'spectral'
+    ]);
   } finally {
     device.destroy();
   }

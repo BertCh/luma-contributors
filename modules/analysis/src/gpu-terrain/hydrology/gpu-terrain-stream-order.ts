@@ -6,7 +6,7 @@ import {
   validateTerrainBindings,
   getTerrainGateScratchByteLength
 } from '../terrain-processing/terrain-binding-preflight';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {
   createTransientView,
   GPUScan,

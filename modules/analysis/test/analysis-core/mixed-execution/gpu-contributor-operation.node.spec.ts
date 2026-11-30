@@ -2,8 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUCPUVector, GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
-import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
+import {Buffer} from '@luma.gl/core';
+import {
+  GPUConditionalOperation,
+  GPUGraph,
+  GPUGraphCompiler,
+  GPUUploadOperation,
+  gpuGraph,
+  setGPUComputeDispatchWorkgroups,
+  type GPUCPUVector,
+  type GPUGraphVectorFormat,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
+import {GPUData, getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
@@ -35,6 +46,7 @@ import {
   type GPUContributorOperationViewGetter
 } from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {GPUVariogramModelFitOperation} from '../../../src/dataframe-analysis/pair-statistics/gpu-variogram-model-fit-operation';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 const NO_CONTRIBUTOR = () => ({getCommandNodes: () => []});
 
@@ -324,7 +336,7 @@ it('a contributor operation declares its ports as a contract over graph values',
     },
     createContributor: NO_CONTRIBUTOR
   });
-  expect(operation.type).toBe(GPU_CONTRIBUTOR_OPERATION_TYPE);
+  expect(operation.type).toBe('command-operation');
   expect(GPU_CONTRIBUTOR_OPERATION_LOWERING.type).toBe(GPU_CONTRIBUTOR_OPERATION_TYPE);
   const {contract} = operation;
   expect(contract.values).toEqual([
@@ -337,6 +349,181 @@ it('a contributor operation declares its ports as a contract over graph values',
     fitted: {type: 'vector', format: 'float32x4', length: 3},
     flags: {type: 'vector', format: 'uint32', length: 3}
   });
+});
+
+it.each([
+  false,
+  true
+])('lowers through the built-in command operation with legacy registration enabled=%s', includeLegacyLowering => {
+  const device = createNullWebGPUDevice();
+  const destroyed: number[] = [];
+  let built = 0;
+  const operation = new GPUContributorOperation({
+    id: 'copy',
+    inputs: {source: 'graph-input'},
+    outputs: {result: {value: 'graph-output', format: 'uint32', length: 3}},
+    createContributor: getView => {
+      const serial = built++;
+      const source = getView('source', 'uint32');
+      const result = getView('result');
+      expect(source.length).toBe(3);
+      expect(result.length).toBe(3);
+      return {
+        getCommandNodes: () => [
+          {
+            id: 'copy-rows',
+            type: 'copy',
+            resources: [
+              {buffer: source, usage: 'copy-source'},
+              {buffer: result, usage: 'copy-destination'}
+            ],
+            compile: () => ({encode: () => {}})
+          }
+        ],
+        destroy: () => destroyed.push(serial)
+      };
+    }
+  });
+  const graph = new GPUGraph()
+    .add(
+      new GPUUploadOperation({
+        output: 'graph-input',
+        format: 'uint32',
+        data: Uint32Array.of(7, 19, 31)
+      })
+    )
+    .add(operation);
+  const lowerings = includeLegacyLowering ? [GPU_CONTRIBUTOR_OPERATION_LOWERING] : [];
+  try {
+    const {lowering} = new GPUGraphCompiler(device, lowerings).compile(graph);
+    expect(lowering.nodes).toContainEqual({
+      nodeId: 'copy-rows',
+      nodeType: 'copy',
+      operationPath: ['copy']
+    });
+    expect(built).toBe(1);
+    expect(destroyed).toEqual([]);
+    const compiled = graph.compile(device, {outputs: [], lowerings});
+    try {
+      compiled.prepare({}).destroy();
+    } finally {
+      compiled.destroy();
+    }
+    expect(built).toBe(2);
+    expect(destroyed).toEqual([0]);
+    operation.destroy();
+    operation.destroy();
+    expect(destroyed).toEqual([0, 1]);
+  } finally {
+    operation.destroy();
+    device.destroy();
+  }
+});
+
+it.each([
+  false,
+  true
+])('records one entry for a contributor compute node with a runtime predicate enabled=%s', usePredicate => {
+  const device = createNullWebGPUDevice();
+  const tracedOperations: string[] = [];
+  const operation = new GPUContributorOperation({
+    id: 'contributor',
+    inputs: {},
+    outputs: {},
+    createContributor: () => ({
+      getCommandNodes: () => [
+        setGPUComputeDispatchWorkgroups(
+          {type: 'compute', id: 'work', compile: () => ({encode: () => {}})},
+          [1, 1, 1]
+        )
+      ]
+    })
+  });
+  const program = new GPUGraph();
+  if (usePredicate) {
+    const flag = program.scalar('flag', 'uint32');
+    program.add(
+      new GPUConditionalOperation({
+        id: 'conditional',
+        predicate: {id: 'predicate', source: 'gpu', value: flag},
+        body: operation
+      })
+    );
+  } else {
+    program.add(operation);
+  }
+  const compiler = new GPUGraphCompiler(device, [
+    {
+      type: GPU_CONTRIBUTOR_OPERATION_TYPE,
+      lower(candidate, context) {
+        tracedOperations.push(candidate.id);
+        GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(candidate, context);
+      }
+    }
+  ]);
+  try {
+    const {graph, lowering} = compiler.compile(program, usePredicate ? {scalars: {flag: 1}} : {});
+    expect(tracedOperations).toEqual([]);
+    expect(lowering.nodes).toEqual([
+      {
+        nodeId: 'work',
+        nodeType: 'compute',
+        operationPath: usePredicate ? ['conditional', 'contributor'] : ['contributor']
+      }
+    ]);
+    // The conditional graph's dispatch gate needs a real compute pipeline.
+    if (!usePredicate) {
+      const commands = graph.compile();
+      try {
+        expect(commands.preflight.nodes.map(node => node.id)).toEqual(['work']);
+      } finally {
+        commands.destroy();
+      }
+    }
+  } finally {
+    operation.destroy();
+    device.destroy();
+  }
+});
+
+it('passes a strided single chunk to the contributor with its existing layout', () => {
+  const device = createNullWebGPUDevice();
+  const buffer = device.createBuffer({byteLength: 16, usage: Buffer.STORAGE});
+  const input = new GPUData({buffer, format: 'uint32', length: 2, byteStride: 8});
+  const resolvedViews: GraphDataView<'uint32'>[] = [];
+  const operation = new GPUContributorOperation({
+    id: 'strided-input',
+    inputs: {source: 'values'},
+    outputs: {},
+    createContributor: getView => {
+      resolvedViews.push(getView('source', 'uint32'));
+      return NO_CONTRIBUTOR();
+    }
+  });
+  const program = new GPUGraph();
+  program.addInput('values', gpuGraph.vector('uint32', {length: 2}));
+  program.add(operation);
+  try {
+    const {vectors} = new GPUGraphCompiler(device).compile(program, {vectors: {values: input}});
+    const vector = vectors.get('values')!;
+    GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, {
+      resolveVector: () => vector,
+      lower: () => {}
+    } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1]);
+    expect(resolvedViews).toHaveLength(2);
+    expect(resolvedViews[0]).toBe(vector.data[0]);
+    expect(resolvedViews[1]).toBe(vector.data[0]);
+    expect(resolvedViews[0]).toMatchObject({
+      format: 'uint32',
+      length: 2,
+      byteStride: 8,
+      rowByteLength: 4
+    });
+  } finally {
+    operation.destroy();
+    buffer.destroy();
+    device.destroy();
+  }
 });
 
 it('a contributor operation rejects ports that cannot be planned, naming the port', () => {

@@ -46,7 +46,8 @@ const PACKER_ENTRIES = [
   '@luma-contributors/analysis/raster-analysis',
   '@luma-contributors/analysis/dataframe-analysis',
   '@luma-contributors/analysis/geospatial-analysis',
-  '@luma-contributors/analysis/pointcloud-analysis'
+  '@luma-contributors/analysis/pointcloud-analysis',
+  '@luma-contributors/analysis/splat-analysis'
 ] as const;
 
 const PACKER_NAME = /^get(GPU\w+?)ParameterValues$/;
@@ -500,13 +501,20 @@ function getSettingsParameterIndex(
   checker: typescript.TypeChecker,
   declaration: typescript.SignatureDeclaration
 ): number {
-  return declaration.parameters.findIndex(parameter => {
+  const isSettingsParameter = (parameter: typescript.ParameterDeclaration): boolean => {
     const text = parameter.type?.getText();
     return (
       text !== 'GPURasterMetadata' &&
       isSettingsObject(checker, checker.getTypeAtLocation(parameter))
     );
-  });
+  };
+  const namedSettings = declaration.parameters.findIndex(
+    parameter =>
+      typescript.isIdentifier(parameter.name) &&
+      parameter.name.text === 'settings' &&
+      isSettingsParameter(parameter)
+  );
+  return namedSettings >= 0 ? namedSettings : declaration.parameters.findIndex(isSettingsParameter);
 }
 
 function describePacker(
@@ -550,7 +558,7 @@ function describePacker(
       return;
     }
     shown.push(optional ? `${parameterName}?` : parameterName);
-    // Raster metadata (`grid`) is a shared contract documented once, not a settings object.
+    // Other arguments, such as a grid or compile-time criteria, stay in the signature.
     if (index === settingsIndex) {
       fields = getFields(checker, parameterType);
       return;

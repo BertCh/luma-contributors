@@ -12,6 +12,7 @@ import {
   createTransientView,
   doGraphDataViewsOverlap,
   getViewBindingRange,
+  getViewElementOffset,
   getBoundedDispatchLayout,
   GPUGroupAggregation,
   GPUGather,
@@ -93,7 +94,7 @@ const GPU_FLOW_AGGREGATION_MAXIMUM_HEXAGON_AXIS_SIZE = 2 ** 31 - 128;
 /** Output capacity literals and aggregate hash-probe counters are represented as uint32. */
 const GPU_FLOW_AGGREGATION_MAXIMUM_UINT32_COUNT = 0xffffffff;
 
-/** Upper bound for the fixed sorts, scans and reductions, including published primitive internals. */
+/** Allowance for sorts, scans and reductions, including published primitive internals. */
 const FLOW_COMMAND_NODE_ALLOWANCE = 4096;
 
 /** Dispatch parameter slots use the published 256-byte storage binding alignment. */
@@ -189,11 +190,8 @@ export type GPUFlowAggregationTimeWindow = {
  * - `'sorted'` (default): rows are stably sorted by key and reduced per key in a fixed tree, so sums
  *   are bitwise identical across runs and devices. Costs extra sort, scan, and gather passes; about
  *   13-24 ms for 1M rows whether flows are concentrated or spread over 4096 pairs.
- * - `'atomic'`: compare-exchange float addition, rounding order depends on GPU scheduling. Skips the
- *   sorts, and was about 4x faster (21 ms against 85 ms for 1M rows) only when almost every row has
- *   its own pair (about 600k distinct pairs). Lanes that share a pair or zone retry on one address
- *   and serialize: 1M rows over 4096 pairs took 70 ms against 13 ms, and 1M rows with 90% on one
- *   pair took 12-17 seconds against 22 ms.
+ * - `'atomic'`: delegates to `GPUGroupAggregation`, which reduces row-block partials and combines
+ *   them in a fixed order. Skips the full per-sum sorts and uses graph-owned partial buffers.
  */
 export type GPUFlowAggregationSumOrder = 'atomic' | 'sorted';
 
@@ -308,12 +306,11 @@ export type GPUFlowAggregationOutput = GPUCompactOutput & {
  * Counts are exact. With `sumOrder: 'sorted'` (default) every float sum (`flowWeights`, `zoneOutWeights`, `zoneInWeights`) is accumulated in source row
  * order within each key by a fixed tree, so it is bitwise identical across runs and devices, at the
  * cost of a stable sort, a scan, and gather passes per sum (about 3 sorts for pair and zone sums).
- * With `sumOrder: 'atomic'` float sums use compare-exchange atomic addition, so their rounding order
- * is not deterministic (small integer weights stay exact), and rows that share a pair or zone
- * serialize on one address; use it only when nearly every row has a distinct pair.
+ * With `sumOrder: 'atomic'` float sums use the grouped reducer's fixed row blocks and combine order.
+ * The same inputs and device give repeatable sums, which can round differently from sorted sums.
  * Both routes pack finite weight contributions once from source chunks into one row-aligned view,
- * shared by the pair, origin and destination sums. Chunked atomic input therefore adds one pack
- * dispatch per chunk, rather than three separately specialized aggregation passes.
+ * shared by the pair, origin and destination sums. Each grouped sum consumes one packed input
+ * and schedules a partial pass and a combine pass per key partition.
  * Weight ranking uses the final float sum either way.
  *
  * The time gate accepts float timestamps (optionally double-single) or exact Int64 word timestamps
@@ -341,7 +338,7 @@ export class GPUFlowAggregation implements GPUCommandNodeProducer {
   /** Float weight sum order. */
   readonly sumOrder: GPUFlowAggregationSumOrder;
 
-  /** Upper bound including one weight-pack dispatch per chunk, shared by every requested sum. */
+  /** Construction estimate for the total command nodes. */
   readonly estimatedCommandNodeCount: number;
 
   constructor(props: GPUFlowAggregationProps) {
@@ -350,8 +347,8 @@ export class GPUFlowAggregation implements GPUCommandNodeProducer {
     this.props = props;
     const id = this.id;
     const {zones, output, weights} = props;
-    // Atomic and sorted routes pack each weight chunk once. All requested atomic aggregations
-    // then consume the packed view, so their fixed passes are covered by the allowance.
+    // Both routes pack each weight chunk once. Graph declaration checks the final node count,
+    // including all partitions scheduled by the grouped reducer.
     this.estimatedCommandNodeCount =
       FLOW_COMMAND_NODE_ALLOWANCE +
       [props.origins, props.destinations, props.weights].reduce(
@@ -685,6 +682,8 @@ export class GPUFlowAggregation implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, zoneCount, rowCount} = this;
     const {zones, weights, output} = props;
+    const {maxBufferSize, maxStorageBufferBindingSize} = graph.device.limits;
+    const maxReductionScratchBytes = Math.min(maxBufferSize, maxStorageBufferBindingSize);
     const capacity = props.pairCapacity;
     const maxProbeCount = props.maximumProbeCount ?? capacity;
     const topCount = output.ids.length;
@@ -699,7 +698,7 @@ export class GPUFlowAggregation implements GPUCommandNodeProducer {
       for (const [index, view] of views.entries()) {
         values[index * wordsPerSlot] = rowBase;
         values[index * wordsPerSlot + 1] = view.length;
-        values[index * wordsPerSlot + 2] = (view.byteOffset - getViewBindingRange(view).offset) / 4;
+        values[index * wordsPerSlot + 2] = getViewElementOffset(view);
         const layout = getBoundedDispatchLayout(
           id,
           view.length,
@@ -1040,7 +1039,8 @@ export class GPUFlowAggregation implements GPUCommandNodeProducer {
           keys: representativeRows,
           values: contributions ?? weights,
           output: rowWeights,
-          operation: 'sum'
+          operation: 'sum',
+          maxReductionScratchBytes
         }).getCommandNodes(graph)
       );
     }
@@ -1191,10 +1191,14 @@ export class GPUFlowAggregation implements GPUCommandNodeProducer {
             keys,
             values: contributions ?? weights,
             output: sums,
-            operation: 'sum'
+            operation: 'sum',
+            maxReductionScratchBytes
           }).getCommandNodes(graph)
         );
       }
+    }
+    if (weights && !useSortedSums) {
+      validateCommandNodeBudget(id, nodes.length);
     }
     return nodes;
   }

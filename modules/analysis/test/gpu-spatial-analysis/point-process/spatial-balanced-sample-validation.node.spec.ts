@@ -2,10 +2,62 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {GPUSpatialBalancedSample} from '../../../src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+
+it.each([
+  1, 256, 257
+])('uses identity sort keys and ranks explicit strata or tickets (%i rows)', rows => {
+  const device = createNullWebGPUDevice();
+  try {
+    for (const route of ['direct', 'strata', 'tickets'] as const) {
+      const graph = new GPUCommandGraph(device);
+      const allocations = vi.spyOn(graph, 'createTransientBuffer');
+      const nodes = new GPUSpatialBalancedSample({
+        id: 'sample',
+        positions: createTransientView(graph, 'positions', 'float32x2', rows),
+        frameIds: createTransientView(graph, 'frame-ids', 'uint32', rows),
+        strata:
+          route === 'strata' ? createTransientView(graph, 'strata', 'uint32', rows) : undefined,
+        inclusionTickets:
+          route === 'tickets' ? createTransientView(graph, 'tickets', 'uint32', rows) : undefined,
+        allocations: [{stratumId: 0, sampleCount: 1}],
+        bounds: [0, 0, 1, 1],
+        seed: 1,
+        output: {
+          frameIds: createTransientView(graph, 'selected', 'uint32', 1),
+          status: createTransientView(graph, 'status', 'uint32', 2),
+          inclusionProbabilities: createTransientView(graph, 'probabilities', 'float32', 1),
+          designWeights: createTransientView(graph, 'weights', 'float32', 1)
+        }
+      }).getCommandNodes(graph);
+      const ids = nodes.map(node => node.id);
+      const ranked = route !== 'direct';
+      const resources = allocations.mock.calls.map(([descriptor]) => descriptor.id);
+      for (const suffix of ['ranks', 'sorted-ranks', 'ticket-values', 'segment-flags']) {
+        expect(resources.includes(`sample-${suffix}`)).toBe(ranked);
+      }
+      allocations.mockRestore();
+      expect(ids).toContain('sample-row-indices');
+      expect(ids.some(id => id.startsWith('sample-order-pass-0-sort'))).toBe(true);
+      expect(ids.some(id => id.startsWith('sample-order-pass-0-gather'))).toBe(false);
+      expect(ids.some(id => id.startsWith('sample-order-pass-1-gather'))).toBe(route === 'strata');
+      expect(ids.includes('sample-sorted-tickets')).toBe(ranked);
+      expect(ids.some(id => id.startsWith('sample-rank-scan'))).toBe(ranked);
+      expect(ids.includes('sample-rank')).toBe(ranked);
+      expect(nodes.find(node => node.id === 'sample-select-0')?.workload).toMatchObject({
+        operation: 'GPUSpatialBalancedSample',
+        variant: 'circular-systematic',
+        maximumInvocationCount: 1,
+        readByteLength: rows * 4 * (ranked ? 3 : 2)
+      });
+    }
+  } finally {
+    device.destroy();
+  }
+});
 
 it('rejects aliasing between sampling status and later-published frame IDs', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());

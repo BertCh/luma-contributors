@@ -229,7 +229,7 @@ it('bounded raster iterations accept the documented largest maximumIterations an
         output: {skeleton: view('uint32'), status: status()}
       })
   };
-  const largest = {walkingCost: 26196, reconstruction: 26209, fillHoles: 26207, skeleton: 10920};
+  const largest = {walkingCost: 26207, reconstruction: 26209, fillHoles: 26207, skeleton: 10920};
   for (const [name, create] of Object.entries(classes) as [
     keyof typeof classes,
     (maximumIterations: number) => unknown

@@ -13,7 +13,7 @@ import {
 import {createOverlaySourceIdentityNodes} from './overlay-source-identities';
 
 import {snapshotOverlayStatusFields, getOverlayOutputViews} from './overlay-storage-validation';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createTransientView,

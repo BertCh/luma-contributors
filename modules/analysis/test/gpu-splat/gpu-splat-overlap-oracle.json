@@ -1,0 +1,16 @@
+[
+  {"first": 0, "second": 97, "weightedOverlap": 0.12093010470986154},
+  {"first": 0, "second": 67, "weightedOverlap": 0.1389876027825694},
+  {"first": 5, "second": 87, "weightedOverlap": 0.14998567005943292},
+  {"first": 5, "second": 63, "weightedOverlap": 0.29096256068917437},
+  {"first": 17, "second": 29, "weightedOverlap": 0.33039625191178706},
+  {"first": 17, "second": 52, "weightedOverlap": 0.25438060420884073},
+  {"first": 39, "second": 28, "weightedOverlap": 0.43171609484679585},
+  {"first": 39, "second": 79, "weightedOverlap": 0.15867234156842502},
+  {"first": 63, "second": 87, "weightedOverlap": 0.11588394371040808},
+  {"first": 63, "second": 5, "weightedOverlap": 0.29096256068917437},
+  {"first": 81, "second": 82, "weightedOverlap": 0.14833509839855905},
+  {"first": 81, "second": 92, "weightedOverlap": 0.05663741254262476},
+  {"first": 99, "second": 60, "weightedOverlap": 0.386324417339379},
+  {"first": 99, "second": 45, "weightedOverlap": 0.1993520168552941}
+]

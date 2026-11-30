@@ -27,6 +27,7 @@ Dependencies and peers retain their own licences and notices in their respective
 | `src/gpu-spatial-analysis/spatial-clustering/cpu-optics-operation.ts` | `BSD-3-Clause` | scikit-learn; see below |
 | `src/gpu-spatial-analysis/spatial-clustering/gpu-optics-xi.ts` | `BSD-3-Clause` | scikit-learn; see below |
 | `src/raster-analysis/raster-contrast-equalization/contrast-equalization-wgsl.ts` | `MIT AND BSD-3-Clause` | scikit-image; see below |
+| `src/splat-analysis/operations/splat-mesh-table.ts` | `BSD-3-Clause` | scikit-image; see below |
 
 ## H3
 
@@ -64,4 +65,6 @@ redistribution conditions and disclaimers:
   retained in `src/gpu-spatial-analysis/spatial-clustering/optics-xi-license.txt`.
 - Histogram clipping: Copyright (c) 2009-2022 the scikit-image team. Adapted from
   scikit-image 0.24 `clip_histogram` redistribution.
+- Marching cubes case table: Copyright (c) 2009-2022 the scikit-image team. The classic case rows
+  are decoded from scikit-image 0.24.0 `_marching_cubes_lewiner_luts.py` and repacked for WGSL.
 - Adaptations: Copyright (c) vis.gl contributors.

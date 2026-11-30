@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createClassificationKernelNode as createWGSLKernelNode} from './classification-kernel-node';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {
   createTransientView,
   type GPUCommandGraph,

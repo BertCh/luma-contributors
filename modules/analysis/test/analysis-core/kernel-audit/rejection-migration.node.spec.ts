@@ -3,14 +3,41 @@
 
 import {expect, it} from 'vitest';
 import {KERNEL_AUDIT_CASES} from './kernel-audit-cases';
-import {KERNEL_AUDIT_REJECTIONS} from './kernel-audit-rejections';
+import {KERNEL_AUDIT_REJECTIONS, type KernelAuditRejection} from './kernel-audit-rejections';
 import {KERNEL_AUDIT_REJECTION_CONTRACTS} from './kernel-audit-rejection-contracts';
 import {auditKernelCase, formatKernelAuditFindings} from './kernel-audit-runner';
 
-it('VAL-12/13 has an exact reviewed phase and structured contract for every rejection', () => {
-  const labels = KERNEL_AUDIT_REJECTIONS.map(
-    rejection => `${rejection.exportName} ${rejection.name}`
+const rejectionLabel = ({exportName, name}: KernelAuditRejection) => `${exportName} ${name}`;
+const splatRejectionModules = import.meta.glob<Record<string, readonly KernelAuditRejection[]>>(
+  './rejections-splat-*.ts',
+  {eager: true}
+);
+const splatRejections = Object.entries(splatRejectionModules).flatMap(([path, exports]) => {
+  const area = path.slice('./rejections-'.length, -'.ts'.length);
+  const exportName = `${area.toUpperCase().replaceAll('-', '_')}_REJECTIONS`;
+  return exports[exportName];
+});
+const splatLabels = new Set(splatRejections.map(rejectionLabel));
+
+it('registers each splat refusal with its owner’s matcher and a structured contract', () => {
+  expect(splatLabels.size).toBe(splatRejections.length);
+  const registered = KERNEL_AUDIT_REJECTIONS.filter(({exportName}) =>
+    exportName.startsWith('GPUSplat')
   );
+  expect(registered.map(rejectionLabel).sort()).toEqual([...splatLabels].sort());
+
+  const registeredByLabel = new Map(registered.map(row => [rejectionLabel(row), row]));
+  for (const rejection of splatRejections) {
+    const label = rejectionLabel(rejection);
+    const registeredRejection = registeredByLabel.get(label);
+    expect(registeredRejection, label).toMatchObject(rejection);
+    expect(registeredRejection?.phase, label).toBeDefined();
+    expect(registeredRejection?.validation, label).toBeDefined();
+  }
+});
+
+it('VAL-12/13 has an exact reviewed phase and structured contract for every rejection', () => {
+  const labels = KERNEL_AUDIT_REJECTIONS.map(rejectionLabel);
   expect(Object.keys(KERNEL_AUDIT_REJECTION_CONTRACTS).sort()).toEqual(labels.sort());
   // The four exact-trace command-budget refusals were reviewed after the original migration.
   const reviewedTraceLabels = [
@@ -20,10 +47,14 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
     'GPUSpatialWeightsTraces exact gram true binding-limited rows exceed the command limit'
   ];
   const structuredLabels = KERNEL_AUDIT_REJECTIONS.filter(rejection => rejection.validation).map(
-    rejection => `${rejection.exportName} ${rejection.name}`
+    rejectionLabel
   );
   expect(structuredLabels).toEqual(expect.arrayContaining(reviewedTraceLabels));
-  expect(structuredLabels.filter(label => !reviewedTraceLabels.includes(label))).toHaveLength(205);
+  expect(
+    structuredLabels.filter(
+      label => !reviewedTraceLabels.includes(label) && !splatLabels.has(label)
+    )
+  ).toHaveLength(205);
 });
 
 const cases = Object.values(KERNEL_AUDIT_CASES).flat();

@@ -12,7 +12,7 @@ import {submitGraph} from '../utils/gpu-contributor-test-utils';
 import {calculateWatershedScanReference} from './watershed-scan-reference';
 import {calculateWatershedReference, createWatershedWorkload} from './backlog-performance-fixtures';
 
-for (const featureLevel of ['core', 'max'] as const)
+for (const featureLevel of ['core', 'core-max'] as const)
   for (const connectivity of [4, 8] as const)
     for (const maximumSteps of [1, 9, 35]) {
       it(`watershed ${featureLevel} parity for ${connectivity} neighbors, ${maximumSteps} steps and changed inputs`, async () => {
@@ -184,7 +184,7 @@ it('watershed maximum supported region agrees with the independent lazy-heap ora
   }
 });
 
-for (const featureLevel of ['core', 'max'] as const)
+for (const featureLevel of ['core', 'core-max'] as const)
   for (const boundaryOffset of [-1, 0, 1]) {
     it(`watershed ${featureLevel} queue capacity boundary ${boundaryOffset}`, async () => {
       const device = await getWebGPUTestDevice(featureLevel);

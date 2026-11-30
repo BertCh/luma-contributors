@@ -109,11 +109,9 @@ export type GPUDBSCANOutput = {
   clusterSizes?: GraphDataView<'uint32'>;
   /**
    * Optional per-cluster mean member position, `(0, 0)` for rows at or beyond the cluster count;
-   * requires `clusters`. With `sumOrder: 'atomic'` sums use f32 atomics, so
-   * the order of accumulation (and the last bits of the result) varies between runs. With the
-   * default `sumOrder: 'sorted'` the sums are bitwise reproducible across repeated encodings on one
-   * device: labels are canonical (independent of GPU scheduling),
-   * so cluster slots and memberships are fixed, and members are summed in a fixed order.
+   * requires `clusters`. Both sum orders are bitwise reproducible across repeated encodings on
+   * one device with the same inputs and reduction plan. Labels are canonical, and each order
+   * has a fixed accumulation order. The two orders can round differently.
    */
   clusterCentroids?: GraphDataView<'float32x2'>;
 };
@@ -197,14 +195,14 @@ export type GPUDBSCANProps = {
    * Accumulation order of the centroid sums. Compile-time; defaults to `'sorted'`.
    *
    * - `'sorted'`: stable sort of members by cluster slot, then a fixed-order segmented tree sum;
-   *   bitwise reproducible on one device for identical inputs (adds a sort and two gathers).
-   *   Reproducibility across different devices or drivers is not promised. Cost is flat whatever
-   *   the cluster sizes.
-   * - `'atomic'`: f32 compare-exchange atomic sums, last bits vary between runs. Members of one
-   *   cluster retry on one address and serialize, so a few large clusters (typical for DBSCAN)
-   *   make it slow; measured about 1.2x slower overall than `'sorted'` on 200k points in 4 blobs.
+   *   shares one sort and segment offsets between two gathers and two reductions.
+   * - `'atomic'`: legacy name for the published `GPUGroupAggregation` route. Each axis uses a
+   *   fixed-order sum that sorts and reduces 256-row tiles into scratch partials, then combines
+   *   the partials. Each group partition adds two passes per axis and rereads the member rows.
+   *   The device's binding and buffer limits bound each axis's partial buffer.
    *
    * Only affects `clusterCentroids`: `clusterSizes` are exact integer counts either way.
+   * The reproducibility guarantee applies to repeated encodings on the same device and driver.
    */
   sumOrder?: 'atomic' | 'sorted';
   /**
@@ -889,8 +887,8 @@ export class GPUDBSCAN implements GPUCommandNodeProducer {
       const sumsX = createTransientView(graph, `${id}-cluster-sum-values-x`, 'float32', capacity);
       const sumsY = createTransientView(graph, `${id}-cluster-sum-values-y`, 'float32', capacity);
       if (props.sumOrder !== 'atomic') {
-        // Labels at or above the capacity (and noise) sort last and never contribute; `sizes`
-        // counts exactly the labels below the capacity, as the segmented sum requires.
+        // Preserve the stable member order and segmented tree's float32 rounding.
+        // Labels at or above capacity, including noise, sort after the reduced segments.
         nodes.push(
           ...getSortedSegmentSumNodes<Parameters>(graph, {
             id: `${id}-cluster-sums`,
@@ -904,20 +902,26 @@ export class GPUDBSCAN implements GPUCommandNodeProducer {
           })
         );
       } else {
+        // An explicit budget lets the public reducer trade partial columns for longer row blocks
+        // and partition group capacities above its packed sort-key limit.
+        const {maxBufferSize, maxStorageBufferBindingSize} = graph.device.limits;
+        const maxReductionScratchBytes = Math.min(maxBufferSize, maxStorageBufferBindingSize);
         nodes.push(
           ...new GPUGroupAggregation({
             id: `${id}-cluster-sums-x`,
             keys: props.output.labels,
             values: memberXs,
             output: sumsX,
-            operation: 'sum'
+            operation: 'sum',
+            maxReductionScratchBytes
           }).getCommandNodes(graph),
           ...new GPUGroupAggregation({
             id: `${id}-cluster-sums-y`,
             keys: props.output.labels,
             values: memberYs,
             output: sumsY,
-            operation: 'sum'
+            operation: 'sum',
+            maxReductionScratchBytes
           }).getCommandNodes(graph)
         );
       }

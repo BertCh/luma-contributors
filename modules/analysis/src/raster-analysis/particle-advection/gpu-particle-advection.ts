@@ -139,7 +139,7 @@ export type GPUParticleAdvectionProps = {
  * Precision: positions and the field extent are f32; use field-local or tile-local coordinates for
  * large worlds.
  *
- * Relation to `FlowParticleSimulation` (`@luma.gl/graph/experimental/simulation`): this contributor only
+ * Relation to `FlowParticleSimulation` (`@luma.gl/graph/experimental-simulation`): this contributor only
  * declares its resources and command nodes into a caller-owned `GPUCommandGraph`, so the caller
  * owns the device, the particle and velocity buffers, compilation, submission and the frame loop,
  * and can chain it after other contributors (for example `GPUTerrainFlowField`). The

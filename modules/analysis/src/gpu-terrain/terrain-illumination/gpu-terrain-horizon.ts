@@ -28,7 +28,7 @@ export {
   type GPUTerrainHorizonSettings
 } from './terrain-horizon-parameters';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {getPackedUint32Values} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   createTransientView,

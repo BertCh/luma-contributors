@@ -16,6 +16,45 @@ import {
 
 import {createRasterContributorFixture} from '../raster-grid/raster-contributor-test-fixture';
 
+it.each([
+  {bandCount: 2, maximumIterations: 26207, expectedNodes: 32767},
+  {bandCount: 1, maximumIterations: 26207, expectedNodes: 32766},
+  {bandCount: 0, maximumIterations: 26207, expectedNodes: 32765},
+  {bandCount: 2, maximumIterations: 26208, expectedNodes: 32769},
+  {bandCount: 1, maximumIterations: 26208, expectedNodes: 32768},
+  {bandCount: 0, maximumIterations: 26208, expectedNodes: 32767}
+])('budgets $bandCount reconstruction bands at $maximumIterations iterations', ({
+  bandCount,
+  maximumIterations,
+  expectedNodes
+}) => {
+  const {graph, grid, view, band} = createRasterContributorFixture(1, 1);
+  try {
+    const props = {
+      grid,
+      marker: bandCount > 0 ? band : view('float32'),
+      mask: bandCount > 1 ? {...band, id: 'constraint'} : view('float32'),
+      maximumIterations,
+      output: {
+        values: view('float32'),
+        validity: view('uint32'),
+        status: {converged: view('uint32', 1)}
+      }
+    };
+    if (expectedNodes > 32768) {
+      expect(() => new GPURasterReconstruction(props)).toThrow(
+        /estimated command node count must be at most 32768/
+      );
+    } else {
+      const contributor = new GPURasterReconstruction(props);
+      expect(contributor.estimatedCommandNodeCount).toBe(expectedNodes);
+      expect(contributor.getCommandNodes(graph)).toHaveLength(expectedNodes);
+    }
+  } finally {
+    graph.device.destroy();
+  }
+});
+
 it('R2 keeps its validated eight-node budget and output ports after caller mutation', () => {
   const {graph, grid, view} = createRasterContributorFixture();
   const output = {

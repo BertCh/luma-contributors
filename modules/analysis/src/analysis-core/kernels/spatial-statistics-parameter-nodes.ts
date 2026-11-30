@@ -10,7 +10,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {GPUParameterBuffer} from './gpu-contributor-utils';
+import {getTypedArrayName, GPUParameterBuffer} from './gpu-contributor-utils';
 
 /**
  * Uses a borrowed runtime parameter view, or uploads validated numeric defaults with the same
@@ -33,14 +33,17 @@ export function createSpatialStatisticsParameterNodes<Parameters>(
   id: string,
   values: GraphDataView<'float32' | 'uint32'> | Float32Array | Uint32Array
 ): {parameters: GraphDataView<'float32' | 'uint32'>; nodes: GPUCommandNode<Parameters>[]} {
-  if (!(values instanceof Float32Array) && !(values instanceof Uint32Array))
-    return {parameters: values, nodes: []};
-  const format = values instanceof Uint32Array ? 'uint32' : 'float32';
+  const arrayName = getTypedArrayName(values);
+  if (arrayName !== 'Float32Array' && arrayName !== 'Uint32Array') {
+    return {parameters: values as GraphDataView<'float32' | 'uint32'>, nodes: []};
+  }
+  const hostValues = values as Float32Array | Uint32Array;
+  const format = arrayName === 'Uint32Array' ? 'uint32' : 'float32';
   const parameters = createTransientView(
     graph,
     id,
     format,
-    values.length,
+    hostValues.length,
     Buffer.STORAGE | Buffer.COPY_DST
   );
   return {
@@ -50,11 +53,12 @@ export function createSpatialStatisticsParameterNodes<Parameters>(
         id: `${id}-upload`,
         resources: [{buffer: parameters, usage: 'copy-destination'}],
         compile: ({device}) => {
+          const copyByteLength = hostValues.byteLength;
           const defaults = new GPUParameterBuffer(device, {
             id: `${id}-defaults`,
             format,
-            length: values.length,
-            values
+            length: hostValues.length,
+            values: hostValues
           });
           return {
             encode: ({commandEncoder, getBuffer}) => {
@@ -63,7 +67,7 @@ export function createSpatialStatisticsParameterNodes<Parameters>(
                 sourceOffset: 0,
                 destinationBuffer: getBuffer(parameters),
                 destinationOffset: parameters.byteOffset,
-                size: values.byteLength
+                size: copyByteLength
               });
             },
             destroy: () => defaults.destroy()

@@ -52,6 +52,7 @@ const ANALYSIS_LAYERS = [
   'dataframe-analysis',
   'raster-analysis',
   'pointcloud-analysis',
+  'splat-analysis',
   'gpu-terrain',
   'gpu-spatial-analysis',
   'gpu-network'
@@ -146,6 +147,20 @@ const STATUS_CANONICAL = 'status.<word> (for example output.status.overflow)';
 
 /** Status ports themselves (`GPUCardinalityPort`, `GPUIterationStatusPort`, ...) define the words. */
 const STATUS_PORT_TYPE = /^GPU\w*(Status|StatusPort|CardinalityPort)$/;
+
+// These count columns have one value per output pixel or voxel. GraphDataView does not encode
+// that length in its type, so identify the fields by their declaring type instead.
+const SPLAT_GRID_COUNT_OUTPUTS = new Set(['GPUSplatCoverageOutput', 'GPUSplatToVoxelGridOutput']);
+
+function isSplatGridCount(
+  layer: string,
+  memberName: string,
+  declaration: typescript.Declaration
+): boolean {
+  if (layer !== 'splat-analysis' || memberName !== 'count') return false;
+  const owner = declaration.parent.parent;
+  return typescript.isTypeAliasDeclaration(owner) && SPLAT_GRID_COUNT_OUTPUTS.has(owner.name.text);
+}
 
 /** True when `path` (`<Type>.<member>...`) places a status word outside a `status` member. */
 function isMisplacedStatus(
@@ -376,6 +391,7 @@ function getVocabularyFindings(sourceRoot: string = SOURCE_ROOT): VocabularyFind
           }
         if (
           ownsOutput &&
+          !isSplatGridCount(layer, memberName, location) &&
           isMisplacedStatus(
             typeName,
             typeName + memberPath,

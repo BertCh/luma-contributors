@@ -4,7 +4,7 @@
 
 import {validateRequirement} from '../kernels/gpu-contributor-utils';
 import {snapshotConstructionSpatialContext} from '../kernels/construction-snapshot';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {log} from '@luma.gl/core';
 import {getKnownGPUSpatialFrameUnit} from './spatial-frame';
 import type {

@@ -450,3 +450,52 @@ it('auto SCC switches on slot capacity independently of vertex count (DOC-104)',
     }
   }
 });
+
+it('preserves the zero-edge tour workloads when alternating resilience scratch', () => {
+  const {graph, device, props} = createViews(1, 0);
+  try {
+    const {bridges, articulationPoints, biconnectedComponents} = props.output;
+    const nodes = new GPUNetworkStructure({
+      ...props,
+      output: {bridges, articulationPoints, biconnectedComponents}
+    }).getCommandNodes(graph);
+    for (const pass of ['tour-minimum', 'tour-rank']) {
+      const node = nodes.find(({id}) => id === `structure-capacity-resilience-${pass}-0`);
+      expect(node?.workload).toMatchObject({
+        operation: 'GPUNetworkStructure',
+        variant: pass,
+        maximumInvocationCount: 0,
+        readByteLength: 8,
+        writeByteLength: 4
+      });
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('bounds the 1024-vertex, 4096-slot resilience schedule and physical scratch', () => {
+  const {graph, device, props} = createViews(1024, 4096);
+  try {
+    const contributor = new GPUNetworkStructure({
+      ...props,
+      output: {
+        bridges: props.output.bridges,
+        articulationPoints: props.output.articulationPoints,
+        biconnectedComponents: props.output.biconnectedComponents
+      }
+    });
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes).toHaveLength(1148);
+    expect(contributor.estimatedCommandNodeCount).toBeGreaterThanOrEqual(nodes.length);
+    graph.add(nodes.map(node => ({...node, compile: () => ({encode() {}})})));
+    const compiled = graph.compile();
+    try {
+      expect(compiled.stats.physicalTransientBytes).toBe(483404);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});

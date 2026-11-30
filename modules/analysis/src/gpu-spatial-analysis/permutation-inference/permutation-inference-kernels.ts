@@ -326,7 +326,6 @@ export function getPermutationInputNodes<Parameters>(
   });
   const flags = createTransientView(graph, `${id}-flags`, 'uint32', rows);
   const analysisFlags = createTransientView(graph, `${id}-analysis-flags`, 'uint32', rows);
-  const scanned = createTransientView(graph, `${id}-scanned`, 'uint32', rows);
   const rowPositions = createTransientView(graph, `${id}-row-positions`, 'uint32', rows + 1);
   const compactX = createTransientView(graph, `${id}-compact-x`, 'float32', rows);
   const compactY = createTransientView(graph, `${id}-compact-y`, 'float32', rows);
@@ -543,28 +542,32 @@ fn getPermutationInverseScale(maximum: f32) -> f32 {
     ...new GPUScan({
       id: `${id}-scan`,
       input: analysisFlags,
-      output: scanned,
+      output: rowPositions,
       mode: 'exclusive'
-    }).getCommandNodes(graph),
-    createWGSLKernelNode<Parameters>(graph, {
-      id: `${id}-positions`,
-      operation,
-      variant: 'positions',
-      bindings: [
-        {name: 'analysisFlags', view: analysisFlags, type: 'u32', access: 'read'},
-        {name: 'scanned', view: scanned, type: 'u32', access: 'read'},
-        {name: 'rowPositions', view: rowPositions, type: 'u32', access: 'read_write'}
-      ],
-      invocationCount: rows + 1,
-      declarations: constantsWGSL,
-      body: `if (index < ROWS) {
-    rowPositions[rowPositionsOffset + index] =
-      select(INVALID_POSITION, scanned[scannedOffset + index], analysisFlags[analysisFlagsOffset + index] != 0u);
-  } else {
-    rowPositions[rowPositionsOffset + ROWS] =
-      scanned[scannedOffset + ROWS - 1u] + analysisFlags[analysisFlagsOffset + ROWS - 1u];
-  }`
-    }),
+    }).getCommandNodes(graph)
+  ];
+  const positions = createWGSLKernelNode<Parameters>(graph, {
+    id: `${id}-positions`,
+    operation,
+    variant: 'positions',
+    bindings: [
+      {name: 'analysisFlags', view: analysisFlags, type: 'u32', access: 'read'},
+      {name: 'rowPositions', view: rowPositions, type: 'u32', access: 'read_write'}
+    ],
+    invocationCount: rows + 1,
+    declarations: constantsWGSL,
+    body: `if (index >= ROWS) { return; }
+  let flag = analysisFlags[analysisFlagsOffset + index];
+  let position = rowPositions[rowPositionsOffset + index];
+  // The last real row owns its prefix and the total, so no other lane reads a replaced prefix.
+  if (index == ROWS - 1u) { rowPositions[rowPositionsOffset + ROWS] = position + flag; }
+  rowPositions[rowPositionsOffset + index] = select(INVALID_POSITION, position, flag != 0u);`
+  });
+  // The kernel builder counts writes to rowPositions. Include each lane's prefix read as well.
+  if (positions.workload)
+    positions.workload.readByteLength = rows * 2 * Uint32Array.BYTES_PER_ELEMENT;
+  nodes.push(
+    positions,
     createWGSLKernelNode<Parameters>(graph, {
       id: `${id}-deviations`,
       operation,
@@ -710,7 +713,7 @@ ${PERMUTATION_FLOAT_WGSL}`,
   totals[totalsOffset + 7u] = meanY;
   totals[totalsOffset + 8u] = totalsC[totalsCOffset + 3u];`
     })
-  ];
+  );
   if (props.orderedPairMass)
     nodes.push(
       ...getOrderedPairMassNodes<Parameters>(graph, {

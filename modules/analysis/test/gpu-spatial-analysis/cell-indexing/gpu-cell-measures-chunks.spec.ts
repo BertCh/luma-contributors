@@ -19,6 +19,9 @@ import {
   isPentagon,
   latLngToCell
 } from 'h3-js';
+import {GPUS2CellMeasures} from '../../../src/gpu-spatial-analysis/cell-topology/gpu-s2-cell-measures';
+import {createOutputOracleFixture} from '../cell-topology/output-oracle-test-utils';
+import {quadbinTileToCell} from '../cell-aggregation/cell-aggregation-oracle';
 import {H3_MEASURES_FIXTURES} from './h3-measures-fixtures';
 import {expect, it} from 'vitest';
 import {GPU_EARTH_AUTHALIC_RADIUS_METERS} from '../../../src/analysis-core/contracts/earth';
@@ -40,7 +43,7 @@ async function runMeasures(
   lengths: number[],
   precision: 'float32' | 'double-single',
   wordOrder: 'little-endian' | 'high-low',
-  options: {family?: 'h3' | 's2'; maximumEdgeCount?: number} = {}
+  options: {family?: 'h3' | 's2' | 'quadbin'; maximumEdgeCount?: number} = {}
 ) {
   const maximumEdgeCount = options.maximumEdgeCount ?? 6;
   const graph = new GPUCommandGraph(device);
@@ -423,4 +426,78 @@ it.each([
       }
     }
   });
+});
+
+it('Quadbin measures preserve nonaligned output words across an empty middle chunk', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const keys = [quadbinTileToCell(2 ** 26 - 1, 4, 26), 0n, quadbinTileToCell(0, 4, 26)];
+  for (const precision of ['float32', 'double-single'] as const) {
+    for (const wordOrder of ['little-endian', 'high-low'] as const) {
+      const options = {family: 'quadbin', maximumEdgeCount: 4} as const;
+      const packed = await runMeasures(device, keys, [3], precision, wordOrder, options);
+      expect(await runMeasures(device, keys, [1, 0, 2], precision, wordOrder, options)).toEqual(
+        packed
+      );
+      expect(packed.edgeCounts).toEqual([4, 0, 4]);
+      expect(packed.edgeLengths.slice(4, 8)).toEqual([0, 0, 0, 0]);
+    }
+  }
+});
+
+it('standalone S2 measures preserve status and output words across an empty middle chunk', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const packedKeys = Uint32Array.of(0, 0x10000000, 0, 0, 1, 0x10000000);
+  for (const precision of ['float32', 'double-single'] as const) {
+    const run = async (lengths: number[]) => {
+      const fixture = createOutputOracleFixture(device);
+      let rowBase = 0;
+      const cells = lengths.map((length, chunk) => {
+        const view = fixture.input(
+          `cells-${chunk}`,
+          'uint32x2',
+          packedKeys.subarray(2 * rowBase, 2 * (rowBase + length))
+        );
+        rowBase += length;
+        return view;
+      });
+      const measures = lengths.map((length, chunk) =>
+        fixture.output(`measures-${chunk}`, 'float32x2', length)
+      );
+      const status = lengths.map((length, chunk) =>
+        fixture.output(`status-${chunk}`, 'uint32', length)
+      );
+      fixture.graph.add(
+        new GPUS2CellMeasures({
+          precision,
+          cells: lengths.length === 1 ? cells[0] : createVectorView('cells', 'uint32x2', cells),
+          output: {
+            measures:
+              lengths.length === 1
+                ? measures[0]
+                : createVectorView('measures', 'float32x2', measures),
+            status: lengths.length === 1 ? status[0] : createVectorView('status', 'uint32', status)
+          }
+        })
+      );
+      const compiled = fixture.graph.compile();
+      try {
+        return await fixture.submitTwice(compiled, async () => ({
+          measures: (await Promise.all(measures.map(fixture.readWords))).flat(),
+          status: await fixture.readRows(status)
+        }));
+      } finally {
+        compiled.destroy();
+        fixture.destroy();
+      }
+    };
+    const packed = await run([3]);
+    expect(await run([1, 0, 2])).toEqual(packed);
+    expect(packed.status).toEqual([0, 1, 0]);
+    const values = new Float32Array(Uint32Array.from(packed.measures).buffer);
+    expect(values.slice(2, 4).every(Number.isNaN)).toBe(true);
+    expect(values[4]).toBeGreaterThan(0);
+    expect(values[5]).toBeGreaterThan(0);
+  }
 });

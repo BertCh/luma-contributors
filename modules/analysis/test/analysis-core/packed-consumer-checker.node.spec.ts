@@ -598,7 +598,7 @@ describe('packed consumer checker', () => {
     const directory = createFixture();
     const result = runChecker(directory);
     expect(result.exitCode, result.output).toBe(0);
-    expect(result.output).toContain('verified 11 packed entry points');
+    expect(result.output).toContain('verified 12 packed entry points');
     expect(result.output).toContain(
       `resolved 0 relative references in ${countFixtureDeclarations(directory)} packed declaration files`
     );

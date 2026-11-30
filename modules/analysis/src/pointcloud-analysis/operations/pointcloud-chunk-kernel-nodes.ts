@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getPlatformInfo, Kernel} from '@luma.gl/graph';
-import {fp64arithmetic, WGSLShaderAssembler} from '@luma.gl/shaders';
+import {WGSLShaderAssembler} from '@luma.gl/shaders';
+import {POINT_CLOUD_NORM_FP64_MODULE} from './pointcloud-norm-comparison-wgsl';
 import {
   registerWGSLKernelNodeRecord,
   registerCompiledWGSLKernelNodeRecord,
@@ -129,9 +130,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
     source = new WGSLShaderAssembler().assembleWGSLShader({
       platformInfo: getPlatformInfo(graph.device),
       source,
-      // The integer path uses the published WGSL without the classic path's uniform metadata.
-      modules: [{name: fp64arithmetic.name, source: fp64arithmetic.source}],
-      defines: {LUMA_FP64_INTEGER_ARITHMETIC: true},
+      modules: [POINT_CLOUD_NORM_FP64_MODULE],
       shaderStage: 'compute',
       computeEntryPoint: 'main',
       scanVertexAttributes: false

@@ -462,7 +462,7 @@ export const QUERY_SORT_MINIMUM_QUERIES = 4096;
  * sort of the queries, and it pays back only when neighboring invocations then walk the same BVH
  * nodes: that needs enough queries to fill many workgroups, and a tree deep enough that the nodes
  * do not all stay in cache (the same reason `spatialSort` waits for 256 features). The threshold is
- * a provisional round number; `spatial-join-query-order.spec.ts` carries the A/B harness that
+ * a provisional round number; `spatial-join-query-order-bench.spec.ts` carries the A/B harness that
  * should refine it.
  *
  * @internal
@@ -545,6 +545,11 @@ ${HILBERT_INDEX_WGSL}`,
   return {nodes, order};
 }
 
+/** Whole radix digits reuse the Hilbert sort's full-width bucket configuration. @internal */
+export function getSpatialJoinRegroupKeyBits(maximumKey: number): number {
+  return 4 * Math.max(1, Math.ceil((32 - Math.clz32(maximumKey)) / 4));
+}
+
 /**
  * Builds chunk-local Hilbert order through two global stable sorts. The first sorts spatial keys;
  * the second groups by original chunk row base, preserving the first sort's order within each
@@ -578,8 +583,10 @@ function getSpatialJoinQueryOrderNodes<Parameters>(
   const order = createTransientView(graph, `${id}-order`, 'uint32', points.length);
   const nodes: GPUCommandNode<Parameters>[] = [];
   let firstRow = 0;
+  let maximumRowBase = 0;
   for (const [chunkIndex, chunk] of getGraphViewChunks(points).entries()) {
-    if (chunk.length > 0)
+    if (chunk.length > 0) {
+      maximumRowBase = firstRow;
       nodes.push(
         createSpatialJoinChunkNode(graph, {
           id: `${id}-keys-${chunkIndex}`,
@@ -610,6 +617,7 @@ function getSpatialJoinQueryOrderNodes<Parameters>(
   keys[keysOffset + row] = key;`
         })
       );
+    }
     firstRow += chunk.length;
   }
   nodes.push(
@@ -640,6 +648,7 @@ function getSpatialJoinQueryOrderNodes<Parameters>(
     ...new GPUSort({
       id: `${id}-chunk-sort`,
       keys: chunkKeys,
+      keyBits: getSpatialJoinRegroupKeyBits(maximumRowBase),
       values: spatialRows,
       outputKeys: sortedChunkKeys,
       outputValues: order,
@@ -1431,7 +1440,7 @@ export const EDGE_SLABS_MINIMUM_WORK = 4_000_000;
  * y-slab. The index costs a few passes over the vertices, so it defaults on from
  * {@link EDGE_SLABS_MINIMUM_WORK} (the same threshold as polygon cell cover) and only when features
  * average at least 8 vertices, below which the slab module leaves features unslabbed anyway.
- * Provisional: `spatial-join-edge-slabs.spec.ts` carries the A/B harness that should refine it.
+ * Provisional: `spatial-join-edge-slabs-bench.spec.ts` carries the A/B harness that should refine it.
  *
  * @internal
  */

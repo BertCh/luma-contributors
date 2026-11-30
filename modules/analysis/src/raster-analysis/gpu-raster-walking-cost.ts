@@ -170,7 +170,7 @@ export type GPURasterWalkingCostProps = {
   cellSizeMode?: GPURasterCellSizeMode;
   /** Movement model. Default Tobler. The kind is compile-time; the numbers are packed into `parameters`. */
   model?: GPURasterWalkingCostModel;
-  /** Relaxation rounds before the run stops unconverged. Default 128; at most 26,196 (the command node budget). */
+  /** Relaxation rounds before the run stops unconverged. Default 128; at most 26,207 (the command node budget). */
   maximumIterations?: number;
   output: {
     costs: GraphDataView<'float32'>;

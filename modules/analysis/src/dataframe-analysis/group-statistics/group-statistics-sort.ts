@@ -81,6 +81,8 @@ export function getKeyOrderNodes<Parameters>(
   permutation: GraphDataView<'uint32'>;
   /** `keyLow` in sorted order when there is no `keyHigh` and no `initialRows`. */
   sortedKeyLow?: GraphDataView<'uint32'>;
+  /** `keyHigh` in sorted order when sorting two-word keys. */
+  sortedKeyHigh?: GraphDataView<'uint32'>;
 } {
   const {id, keyLow, keyHigh, rowIds} = props;
   const sorted = createStableLexicographicIndexSortNodes(graph, {
@@ -91,7 +93,12 @@ export function getKeyOrderNodes<Parameters>(
     keys: [...(keyHigh ? [{view: keyHigh}] : []), {view: keyLow, keyBits: props.lowKeyBits ?? 32}]
   });
   const sortedKeyLow = keyHigh || props.initialRows ? undefined : sorted.sortedPrimaryKeys;
-  return {nodes: [...sorted.nodes], permutation: sorted.sortedIndices, sortedKeyLow};
+  return {
+    nodes: [...sorted.nodes],
+    permutation: sorted.sortedIndices,
+    sortedKeyLow,
+    sortedKeyHigh: keyHigh ? sorted.sortedPrimaryKeys : undefined
+  };
 }
 
 /**
@@ -201,17 +208,7 @@ export function getGroupStructureNodes<Parameters>(
       }).getCommandNodes(graph)
     );
   }
-  const sortedHigh = twoWords ? u32('sorted-high', rowCount) : undefined;
-  if (sortedHigh && keyHigh) {
-    nodes.push(
-      ...new GPUUint32Gather({
-        id: `${id}-gather-sorted-high`,
-        source: keyHigh,
-        indices: permutation,
-        output: sortedHigh
-      }).getCommandNodes(graph)
-    );
-  }
+  const sortedHigh = order.sortedKeyHigh;
   const sortedBindings = () => [
     readBinding('sortedLow', sortedLow),
     ...(sortedHigh ? [readBinding('sortedHigh', sortedHigh)] : [])

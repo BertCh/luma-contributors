@@ -47,7 +47,20 @@ it.each([
     }
   });
   try {
-    const kernels = getParsedKernelSources(contributor.getCommandNodes(graph));
+    const nodes = contributor.getCommandNodes(graph);
+    expect(contributor.estimatedCommandNodeCount).toBe(5);
+    expect(nodes).toHaveLength(4);
+    const sample = nodes.find(node => node.id === 'raster-tile-reprojection-sample-sample')!;
+    const sourceIds = sample.resources?.flatMap(resource =>
+      'buffer' in resource && 'buffer' in resource.buffer ? [resource.buffer.buffer.id] : []
+    );
+    expect(sourceIds).toEqual(
+      expect.arrayContaining([
+        'raster-tile-reprojection-mosaic-values',
+        'raster-tile-reprojection-mosaic-validity'
+      ])
+    );
+    const kernels = getParsedKernelSources(nodes);
     expect(kernels.get('raster-tile-reprojection-route-0')).toContain(
       `source: array<${format === 'uint32' ? 'u32' : 'i32'}>`
     );

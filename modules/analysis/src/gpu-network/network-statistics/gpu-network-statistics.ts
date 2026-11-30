@@ -283,8 +283,8 @@ export type GPUNetworkStatisticsProps = {
    */
   degreeBinning?: 'linear' | 'log2';
   /**
-   * Cap on the component relaxation iterations, compile-time, default 32. The labelling may stop
-   * earlier; `componentsConverged` reports whether it reached a fixed point.
+   * Cap on the component relaxation iterations, compile-time, default 32.
+   * `componentsConverged` reports whether the last round changed no labels.
    */
   maximumComponentIterations?: number;
   /** Packed `uint32` summary with exactly {@link getGPUNetworkStatisticsLength} rows. */
@@ -323,7 +323,7 @@ const MAXIMUM_PRIVATE_HISTOGRAM_WORDS = 1024;
  *
  * Components run a bounded minimum-label propagation over a graph-owned masked copy of the
  * neighbors (dead slots become `0xffffffff`), so masked nodes are isolated and excluded from
- * counts. Published luma.gl connected components only accept physical GPU topology, not graph views.
+ * counts. The component counts use the labels from the final round, even if they are still changing.
  *
  * Modularity uses exact `u32` atomic sums (intra-community slots and per-label degree sums) and a
  * two-stage f32 finish (per-workgroup partials, then one workgroup over the partials) in a fixed

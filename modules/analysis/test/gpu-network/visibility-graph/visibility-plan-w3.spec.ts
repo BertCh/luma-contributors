@@ -98,3 +98,90 @@ it('W5-01 writes caller-owned degree and metrics destinations on a three-node pa
     for (const buffer of [positions, segments, degree, metrics]) buffer.destroy();
   }
 });
+
+it.each([
+  false,
+  true
+])('matches multi-batch visibility metrics and statuses across round budgets (overflow=%s)', async overflow => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const count = 8;
+  const positions = createInputBuffer(
+    device,
+    Float32Array.of(0, 0, 1, 0, 2, 0, 3, 0, 10, 0, 11, 0, 12, 0, 20, 0)
+  );
+  const segments = createInputBuffer(device, Float32Array.of(100, 100, 101, 100));
+  try {
+    const run = async (maximumIterations: number) => {
+      const graph = new GPUCommandGraph(device);
+      const buffers = new Map<string, ReturnType<typeof createOutputBuffer>>();
+      const output = <Format extends 'uint32' | 'float32' | 'float32x4'>(
+        name: string,
+        format: Format,
+        length: number
+      ) => {
+        const buffer = createOutputBuffer(device, length * (format === 'float32x4' ? 4 : 1));
+        buffers.set(name, buffer);
+        return importGraphBuffer(graph, name, buffer, format, length);
+      };
+      const status = (name: string) => output(name, 'uint32', 1);
+      let compiled: ReturnType<typeof graph.compile> | undefined;
+      try {
+        addVisibilityGraphRecipe(graph, {
+          mode: 'csr',
+          positions: importGraphBuffer(graph, 'positions', positions, 'float32x2', count),
+          segments: importGraphBuffer(graph, 'segments', segments, 'float32x4', 1),
+          maximumDistance: 1.1,
+          edgeCapacity: overflow ? 1 : 16,
+          pivotCount: count,
+          laneCount: 2,
+          localIterations: 1,
+          maximumIterations,
+          output: {
+            degree: output('degree', 'uint32', count),
+            metrics: output('metrics', 'float32x4', count),
+            integration: output('integration', 'float32x4', count),
+            extendedIntegration: output('extended', 'float32x4', count),
+            normalizedChoice: output('choice', 'float32', count),
+            betweenness: output('betweenness', 'float32', count),
+            closeness: output('closeness', 'float32', count),
+            reachedCounts: output('reached', 'uint32', count),
+            status: {
+              count: status('count'),
+              requiredCount: status('requiredCount'),
+              overflow: status('overflow'),
+              candidateOverflow: status('candidateOverflow'),
+              invalidCount: status('invalidCount'),
+              approximation: status('approximation'),
+              converged: status('converged'),
+              iterationLimitReached: status('iterationLimitReached'),
+              zeroWeightCycle: status('zeroWeightCycle')
+            }
+          }
+        });
+        compiled = graph.compile();
+        await submitGraph(device, compiled, undefined);
+        return Object.fromEntries(
+          await Promise.all(
+            Array.from(buffers, async ([name, buffer]) => [name, await readUint32(buffer)] as const)
+          )
+        );
+      } finally {
+        compiled?.destroy();
+        for (const buffer of buffers.values()) buffer.destroy();
+      }
+    };
+    // The longest component is a four-vertex path; both schedules have enough rounds.
+    const shorter = await run(count - 1);
+    const full = await run(count);
+    expect(full).toEqual(shorter);
+    expect(full['overflow']).toEqual([Number(overflow)]);
+    expect(full['converged']).toEqual([Number(!overflow)]);
+    const metrics = new Float32Array(Uint32Array.from(full['metrics']).buffer);
+    expect(Number.isNaN(metrics.at(-1))).toBe(true);
+    if (!overflow) expect(Array.from(metrics.slice(0, 4))).toEqual([1, 3, 6, 0.5]);
+  } finally {
+    positions.destroy();
+    segments.destroy();
+  }
+});

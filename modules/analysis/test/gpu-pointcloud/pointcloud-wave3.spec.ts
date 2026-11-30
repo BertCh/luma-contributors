@@ -393,6 +393,61 @@ for (const upstreamFlags of [
   });
 }
 
+it('reports support loss independently of valid means and suppresses classification without a status output', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const statuses = [
+    [0, 2, 0, 1, 4, 5, 0],
+    [0, 2, 0, 1, 0, 2, 0], // The only lost row has zero neighbors.
+    [0, 2, 4, 0, 0, 2, 0], // The only lost row has a nonfinite mean.
+    [0, 2, 0, 0, 0, 2, 0]
+  ];
+  for (const [hasStatus, publishesCompleteness] of [
+    [true, true],
+    [true, false],
+    [false, true]
+  ]) {
+    const fixture = makeSpatialFixture(device);
+    try {
+      const {view} = fixture;
+      const status = view('uint32', new Uint32Array(statuses[0]), 4);
+      const meanDistances = view('float32', new Float32Array(7).fill(99), 4);
+      const validity = view('uint32', new Uint32Array(7).fill(99), 8);
+      const thresholdComplete = view('uint32', new Uint32Array([99]), 12);
+      fixture.graph.add(
+        new GPUPointCloudStatisticalFilter({
+          squaredDistances: view('float32', new Float32Array([1, 1, NaN, 1, 1, 1, 1])).view,
+          counts: view('uint32', new Uint32Array([1, 1, 1, 0, 0, 1, 0])).view,
+          neighborhoodStatus: hasStatus ? status.view : undefined,
+          capacity: 1,
+          standardDeviations: 0,
+          output: {
+            meanDistances: meanDistances.view,
+            validity: validity.view,
+            thresholdComplete: publishesCompleteness ? thresholdComplete.view : undefined
+          }
+        })
+      );
+      for (const [index, flags] of statuses.entries()) {
+        status.buffer.write(new Uint32Array(flags), 4);
+        await fixture.run();
+        const means = await readFloats(meanDistances.buffer, 4);
+        expect([means[0], means[1], ...means.slice(3)]).toEqual([1, 1, -1, -1, 1, -1]);
+        expect(Number.isFinite(means[2])).toBe(false);
+        const complete = !hasStatus || index === statuses.length - 1;
+        expect(await readIntegers(validity.buffer, 8)).toEqual(
+          complete ? [1, 1, 0, 0, 0, 1, 0] : Array(7).fill(0)
+        );
+        expect(await readIntegers(thresholdComplete.buffer, 12)).toEqual([
+          publishesCompleteness ? Number(complete) : 99
+        ]);
+      }
+    } finally {
+      fixture.destroy();
+    }
+  }
+});
+
 it('UDF-03 scatters query validity to source rows before SMRF', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

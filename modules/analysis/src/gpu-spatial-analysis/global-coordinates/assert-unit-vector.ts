@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {vec3} from '@math.gl/core';
+import {vec3} from '@math.gl/core/matrix';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 /** Strict host bound: finite `abs(length(vector) - 1) < 1e-6`. See {@link validateUnitVector}. */

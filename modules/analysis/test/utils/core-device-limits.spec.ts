@@ -4,9 +4,9 @@
 
 /**
  * Guards contributor kernels against the WebGPU core limits. Most contributor specs run on a
- * `'max'` feature-level device, so a kernel that binds more than 8 storage buffers per stage
+ * `'core-max'` feature-level device, so a kernel that binds more than 8 storage buffers per stage
  * passes there and fails on devices that grant only the core default. These specs run the
- * kernels that came closest to the limit on a `'core'` device and compare with the `'max'` run.
+ * kernels that came closest to the limit on a `'core'` device and compare with the `'core-max'` run.
  */
 
 import type {Buffer, Device} from '@luma.gl/core';
@@ -252,7 +252,7 @@ const KERNELS: [string, (device: Device) => Promise<number[]>][] = [
 for (const [name, run] of KERNELS) {
   it(`${name} runs on a core device and matches the max device bitwise`, async context => {
     const coreDevice = await getWebGPUTestDevice('core');
-    const maxDevice = await getWebGPUTestDevice('max');
+    const maxDevice = await getWebGPUTestDevice('core-max');
     requireTestDevice(coreDevice);
     if (!maxDevice) return context.skip('max WebGPU test device profile is unavailable');
     const coreResult = await run(coreDevice);

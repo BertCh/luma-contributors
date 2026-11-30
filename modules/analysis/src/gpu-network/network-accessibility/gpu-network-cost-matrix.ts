@@ -7,6 +7,7 @@ import {validateNetworkCostMatrixIterations} from './network-cost-matrix-constru
 
 import {
   createTransientView,
+  getViewElementOffset,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView
@@ -431,8 +432,7 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
     // add a copy or gather node, and the first such batch adds the batch info node.
     const batchNodeCount = this.laneCount * this.nodeCount;
     const isAligned =
-      batchNodeCount % ALIGNMENT_ELEMENTS === 0 &&
-      (costs.byteOffset / 4) % ALIGNMENT_ELEMENTS === 0;
+      batchNodeCount % ALIGNMENT_ELEMENTS === 0 && getViewElementOffset(costs) === 0;
     let copiedBatchCount = 0;
     for (let batch = 0; batch < this.batchCount; batch++) {
       const isInPlace =
@@ -596,9 +596,8 @@ const SEEDS_PER_ROW: u32 = ${startsPerRow}u;`,
     // layout) search into one scratch block and a copy kernel moves the live rows into `costs`.
     // The copy binds a 256-byte aligned window of `costs` and reads its shift and length from a
     // per-batch info slot, so one copy pipeline serves every batch.
-    const costsElementOffset = costs.byteOffset / 4;
-    const isAligned =
-      batchNodeCount % ALIGNMENT_ELEMENTS === 0 && costsElementOffset % ALIGNMENT_ELEMENTS === 0;
+    const costsElementOffset = getViewElementOffset(costs);
+    const isAligned = batchNodeCount % ALIGNMENT_ELEMENTS === 0 && costsElementOffset === 0;
     const isInPlace = (batch: number) =>
       !targetNodes && (batch + 1) * laneCount <= rowCount && (batchCount === 1 || isAligned);
     const copiedBatches = [...Array(batchCount).keys()].filter(batch => !isInPlace(batch));
@@ -644,7 +643,7 @@ const SLOT_WORDS: u32 = ${ALIGNMENT_ELEMENTS}u;`,
           declarations: `const ROW_COUNT: u32 = ${rowCount}u;
 const LANE_COUNT: u32 = ${laneCount}u;
 const NODE_COUNT: u32 = ${nodeCount}u;
-const COSTS_ELEMENT_RESIDUE: u32 = ${costsElementOffset % ALIGNMENT_ELEMENTS}u;
+const COSTS_ELEMENT_RESIDUE: u32 = ${costsElementOffset}u;
 const SLOT_WORDS: u32 = ${ALIGNMENT_ELEMENTS}u;`,
           // Word 0: position of the batch's first matrix element inside its aligned window.
           // Word 1: number of matrix elements the batch owns.
@@ -792,7 +791,7 @@ const TARGET_COUNT: u32 = ${targetNodes.length}u;`,
           variant: 'mask-metadata',
           invocationCount: batchCount,
           bindings: [{name: 'metadata', view: maskMetadata, type: 'u32', access: 'read_write'}],
-          declarations: `const RESIDUE: u32 = ${(costs.byteOffset / 4) % ALIGNMENT_ELEMENTS}u;
+          declarations: `const RESIDUE: u32 = ${getViewElementOffset(costs)}u;
 const NODE_COUNT: u32 = ${nodeCount}u;
 const BATCH_NODE_COUNT: u32 = ${batchNodeCount}u;
 const ALIGNMENT: u32 = ${ALIGNMENT_ELEMENTS}u;`,

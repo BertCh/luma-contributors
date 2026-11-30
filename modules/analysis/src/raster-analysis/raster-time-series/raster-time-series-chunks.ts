@@ -198,23 +198,34 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(local_invocation
         data: parameterValues,
         usage: Buffer.UNIFORM | Buffer.COPY_DST
       });
-      const kernel = new Kernel(device, {
-        id: props.id,
-        source,
-        shaderLayout: {
-          bindings: [
-            ...props.bindings.map(
-              (binding, location): BindingDeclaration => ({
-                name: binding.name,
-                type: binding.access === 'read' ? 'read-only-storage' : 'storage',
+      let kernel: Kernel;
+      try {
+        kernel = new Kernel(device, {
+          id: props.id,
+          source,
+          shaderLayout: {
+            bindings: [
+              ...props.bindings.map(
+                (binding, location): BindingDeclaration => ({
+                  name: binding.name,
+                  type: binding.access === 'read' ? 'read-only-storage' : 'storage',
+                  group: 0,
+                  location
+                })
+              ),
+              {
+                name: 'rasterDispatch',
+                type: 'uniform',
                 group: 0,
-                location
-              })
-            ),
-            {name: 'rasterDispatch', type: 'uniform', group: 0, location: props.bindings.length}
-          ]
-        }
-      });
+                location: props.bindings.length
+              }
+            ]
+          }
+        });
+      } catch (error) {
+        parameters.destroy();
+        throw error;
+      }
       return {
         encode: ({computePass, getBuffer}) => {
           const bindings = Object.fromEntries(

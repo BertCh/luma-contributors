@@ -13,6 +13,38 @@ import {
 
 import {createRasterContributorFixture} from '../raster-grid/raster-contributor-test-fixture';
 
+it.each([
+  false,
+  true
+])('budgets one conversion while allowing canonical reuse (%s)', async reuse => {
+  const {GPURasterExtremaPyramid, getGPURasterExtremaPyramidLayout} = await import(
+    '../../../src/raster-analysis/raster-pyramid/gpu-raster-extrema-pyramid'
+  );
+  const {graph, grid, view, band} = createRasterContributorFixture(4, 4);
+  try {
+    const layout = getGPURasterExtremaPyramidLayout(grid, {
+      firstBlockSize: 1
+    });
+    const contributor = new GPURasterExtremaPyramid({
+      grid,
+      firstBlockSize: 1,
+      input: reuse
+        ? {
+            id: 'canonical',
+            format: 'float32',
+            storage: {kind: 'buffer', values: view('float32')},
+            validity: view('uint32')
+          }
+        : band,
+      output: {maximum: view('float32', layout.length)}
+    });
+    expect(contributor.estimatedCommandNodeCount).toBe(4);
+    expect(contributor.getCommandNodes(graph)).toHaveLength(reuse ? 3 : 4);
+  } finally {
+    graph.device.destroy();
+  }
+});
+
 it('uses one fused pyramid pipeline as levels grow and dispatches each batch at its own workgroup count', async () => {
   const {GPURasterExtremaPyramid, getGPURasterExtremaPyramidLayout} = await import(
     '../../../src/raster-analysis/raster-pyramid/gpu-raster-extrema-pyramid'

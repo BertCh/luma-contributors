@@ -27,10 +27,11 @@ import {
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  GPUNetworkTimeRouting,
   validateNetworkTimeRoutingInputs,
   type GPUNetworkTimeRoutingProps
 } from '../network-optimization/gpu-network-time-routing';
+import {createNetworkTimeRoutingElapsedNode} from '../network-optimization/network-time-routing-elapsed';
+import {validateNetworkOptimizationBindings} from '../network-optimization/network-optimization-bindings';
 import {getNetworkTravelTimePercentileRank} from './network-travel-time-percentile-rank';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
@@ -78,7 +79,7 @@ export type GPUNetworkTravelTimePercentilesProps = Pick<
    * Durations and departures share a time unit; slope has duration/time units.
    */
   window: GraphDataView<'float32'>;
-  /** Forwarded to {@link GPUNetworkTimeRouting.props.maximumRelaxations}. */
+  /** Forwarded to `GPUNetworkTimeRouting.props.maximumRelaxations`. */
   maximumRelaxations?: number;
   output: {
     /**
@@ -104,7 +105,7 @@ export type GPUNetworkTravelTimePercentilesProps = Pick<
  * departure-time analogue of r5r's `time_window` (one result per departure, then percentiles of
  * the travel time at each destination).
  *
- * The window is an unrolled batch: one {@link GPUNetworkTimeRouting} per departure, in the same
+ * The window is an unrolled batch: one elapsed routing solve per departure, in the same
  * graph, each over the same restriction automaton. Because the arrival functions are FIFO, the
  * routing is exact for each valid, converged departure. Travel times use the minimum elapsed
  * label over a vertex's states directly, avoiding subtraction of rounded absolute arrivals. The
@@ -112,17 +113,17 @@ export type GPUNetworkTravelTimePercentilesProps = Pick<
  * at most 60 values).
  *
  * Reference tier (contributor contract rule 2): each departure uses one cooperative 64-lane
- * workgroup, committing transitions in input order with a barrier per transition, plus a separate
- * absolute-arrival publication (at most 256 states and 4096 transitions per departure). A window
- * declares `2 + 2 * departureCount` nodes, including preparation and percentile publication. Each
- * departure allows at most 65,536 relaxation rounds (default: the state count), and piecewise models
- * allow at most 256 samples per transition. These shared routing limits are checked before any
- * transient is declared. The window is regular; a list of arbitrary departures is not supported.
+ * workgroup, committing transitions in input order with a barrier per transition (at most
+ * 256 states and 4096 transitions per departure). A window declares `2 + departureCount` nodes,
+ * including preparation and percentile publication. Each departure allows at most 65,536
+ * relaxation rounds (default: the state count), and piecewise models allow at most 256 samples
+ * per transition. These routing limits are checked before any transient is declared. The window
+ * is regular; a list of arbitrary departures is not supported.
  */
 export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUNetworkTravelTimePercentilesProps;
-  /** One window node, an elapsed solve and absolute publication per departure, and percentiles. */
+  /** One window node, one elapsed solve per departure, and percentiles. */
   readonly estimatedCommandNodeCount: number;
 
   constructor(originalProps: GPUNetworkTravelTimePercentilesProps) {
@@ -156,8 +157,10 @@ export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
     validateNetworkWritableViews(this.id, props.output);
     const {id} = this;
     validateNetworkTimeRoutingInputs(id, props);
-    this.estimatedCommandNodeCount = 2 + 2 * props.departureCount;
-    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    this.estimatedCommandNodeCount = 2 + props.departureCount;
+    // Keep the historical budget diagnostic for invalid, oversized departure counts.
+    // Every valid departure count fits both the old bound and the elapsed-only schedule.
+    validateCommandNodeBudget(id, 2 + 2 * props.departureCount);
     validateCapacity(
       id,
       'departureCount',
@@ -253,18 +256,7 @@ export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
       'float32',
       departureCount * stateStride
     );
-    const absoluteArrivals = createTransientView(
-      graph,
-      `${id}-absolute-arrivals`,
-      'float32',
-      departureCount * stateStride
-    );
-    const predecessors = createTransientView(
-      graph,
-      `${id}-predecessors`,
-      'uint32',
-      departureCount * stateStride
-    );
+    const predecessors = createTransientView(graph, `${id}-predecessors`, 'uint32', stateCount);
     const summaries = createTransientView(
       graph,
       `${id}-summaries`,
@@ -301,26 +293,32 @@ export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
 if (index == 0u) { endpoints[endpointsOffset] = initialState[initialStateOffset]; endpoints[endpointsOffset + 1u] = 0u; }`
       })
     ];
-    for (let departure = 0; departure < departureCount; departure++) {
+    for (let departureIndex = 0; departureIndex < departureCount; departureIndex++) {
+      const routingId = `${id}-routing-${departureIndex}`;
+      const departure = slice(departures, departureIndex * parameterStride, 1);
+      const elapsed = slice(arrivals, departureIndex * stateStride, stateCount);
+      const summary = slice(summaries, departureIndex * parameterStride, ROUTING_SUMMARY_LENGTH);
+      // Keep the standalone router's aligned-range and physical STORAGE checks on its inputs.
+      validateNetworkOptimizationBindings(graph, routingId, {
+        'view 0': props.stateVertices,
+        'view 1': props.transitions,
+        'view 2': props.costs,
+        'view 3': endpoints,
+        'view 4': departure,
+        'view 6': elapsed,
+        'view 7': predecessors,
+        'view 8': summary
+      });
       nodes.push(
-        ...new GPUNetworkTimeRouting({
-          id: `${id}-routing-${departure}`,
-          stateVertices: props.stateVertices,
-          transitions: props.transitions,
-          costModel: props.costModel,
-          samplesPerTransition: props.samplesPerTransition,
-          waitingPolicy: props.waitingPolicy,
-          costs: props.costs,
-          endpoints,
-          departure: slice(departures, departure * parameterStride, 1),
-          maximumRelaxations: props.maximumRelaxations,
-          output: {
-            arrivals: slice(absoluteArrivals, departure * stateStride, stateCount),
-            elapsedTimes: slice(arrivals, departure * stateStride, stateCount),
-            predecessorTransitions: slice(predecessors, departure * stateStride, stateCount),
-            summary: slice(summaries, departure * parameterStride, ROUTING_SUMMARY_LENGTH)
-          }
-        }).getCommandNodes(graph)
+        createNetworkTimeRoutingElapsedNode(
+          graph,
+          routingId,
+          {...props, endpoints, departure},
+          predecessors,
+          elapsed,
+          summary,
+          false
+        )
       );
     }
     const percentileCount = props.percentiles.length;

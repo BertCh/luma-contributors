@@ -83,7 +83,7 @@ export function getCellGridPathGridKernel(
     : '';
   if (family === 'quadbin')
     return {
-      declarations: `${dggs.source}\n${CELL_KEY_WGSL}\n${QUADBIN_TILE_WGSL}`,
+      declarations: `${CELL_KEY_WGSL}\n${QUADBIN_TILE_WGSL}`,
       body: `${initial}
   isValid = isValid && cellIsValidQuadbin(origin) && cellIsValidQuadbin(destination) && ((origin.x >> 20u) & 31u) == ((destination.x >> 20u) & 31u);
   let level = (origin.x >> 20u) & 31u;

@@ -4,8 +4,15 @@
 
 import {WGSL_RESERVED_WORDS} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {addCellChunkNodes} from '../cell-topology/gpu-cell-chunks.test-utils';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {WGSLShaderAssembler} from '@luma.gl/shaders';
 import {afterAll, afterEach, expect, it, vi} from 'vitest';
+import {GPUS2CellMeasures} from '../../../src/gpu-spatial-analysis/cell-topology/gpu-s2-cell-measures';
+import {
+  getCompiledWGSLKernelNodeRecord,
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUCellMeasures} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-measures';
 import {
   createNullWebGPUDevice,
@@ -16,6 +23,12 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 
 const device = createNullWebGPUDevice();
+Object.defineProperty(device, 'props', {
+  value: {...device.props, _cacheShaders: false, _cachePipelines: false}
+});
+Object.defineProperty(device, 'createComputePipeline', {
+  value: (props: {id?: string}) => ({id: props.id ?? '', hash: '', destroy: () => {}})
+});
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => device.destroy());
 
@@ -329,4 +342,142 @@ it('permits consecutive area chunks in the same aligned storage window', () => {
       })
     )
   ).toHaveLength(4);
+});
+
+it.each([
+  'h3',
+  's2',
+  'quadbin',
+  'standalone-s2'
+] as const)('%s reuses one source while keeping per-chunk bindings and capture policy', family => {
+  for (const precision of ['float32', 'double-single'] as const) {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const standalone = family === 'standalone-s2';
+    const stride = family === 'quadbin' ? 4 : family === 'h3' ? 10 : 6;
+    const fields = createFields(graph, [1, 0, 2], stride);
+    const measures = createVectorView(
+      'measures',
+      'float32x2',
+      fields.cells.data.map(view =>
+        graph.createDataView(
+          createTransientView(graph, `measures-${view.buffer.id}`, 'uint32', 68).buffer,
+          {
+            format: 'float32x2',
+            length: view.length,
+            byteOffset: view.byteOffset
+          }
+        )
+      )
+    );
+    const contributor = standalone
+      ? new GPUS2CellMeasures({
+          id: 'unit',
+          precision,
+          cells: fields.cells,
+          output: {measures, status: fields.output.edgeCounts}
+        })
+      : new GPUCellMeasures({id: 'unit', precision, family, maximumEdgeCount: stride, ...fields});
+    const assemble = vi.spyOn(WGSLShaderAssembler.prototype, 'assembleWGSLShader');
+    const nodes = addCellChunkNodes(graph, contributor);
+    expect(assemble).toHaveBeenCalledTimes(precision === 'double-single' ? 1 : 0);
+    assemble.mockRestore();
+    const ids = standalone ? ['unit-0', 'unit-2'] : ['unit-measures-0', 'unit-measures-2'];
+    expect(nodes.map(node => node.id)).toEqual(['unit-chunks-upload', ...ids]);
+    const operation = standalone ? 'GPUS2CellMeasures' : 'GPUCellMeasures';
+    const variant = `${standalone ? 'unit-sphere' : family}${precision === 'double-single' ? '-fp64' : ''}`;
+    const names = standalone
+      ? ['chunkParameters', 'cells', 'measures', 'status']
+      : [
+          'chunkParameters',
+          'cells',
+          'areasOut',
+          'perimetersOut',
+          'edgeLengthsOut',
+          'edgeCountsOut',
+          'pentagonsOut'
+        ];
+    const kernels = getGPUCommandNodeKernelSources(nodes);
+    expect(kernels.map(kernel => kernel.id)).toEqual(
+      Array(2).fill(standalone ? operation : `${operation}-${variant}`)
+    );
+    expect(getGPUCommandNodePipelineKeys(nodes, {includeShaderLayout: true}).size).toBe(1);
+    const resourceOffsets = standalone ? [4, 4, 4] : [4, 4, 4, 4, 4, 4];
+    for (const [index, node] of nodes.slice(1).entries()) {
+      expect(node.workload).toEqual({
+        operation,
+        variant,
+        commandCount: 1,
+        maximumInvocationCount: index + 1,
+        maximumWorkgroupCount: 1
+      });
+      if (node.type !== 'compute') throw new Error(`Expected compute node, got ${node.type}`);
+      const bindingViews = node.resources?.map(resource =>
+        'buffer' in resource ? (resource.buffer as GraphDataView) : undefined
+      );
+      expect(bindingViews?.map(view => view?.byteOffset)).toEqual(
+        index === 0 ? [0, ...resourceOffsets] : [512, ...resourceOffsets.map(() => 12)]
+      );
+      const record = getWGSLKernelNodeRecord(graph, node.id);
+      if (standalone) {
+        expect(record).toBeUndefined();
+      } else {
+        expect(record?.bindings.map(binding => binding.name)).toEqual(names);
+        expect(record?.bindings.map(binding => binding.view)).toEqual(bindingViews);
+        expect(record).toMatchObject({operation, variant, invocationCount: index + 1});
+        expect(record?.declarations).toBeUndefined();
+        expect(record?.source).toContain(`arrayLength(&edgeLengthsOut) - rowCount * ${stride}u`);
+      }
+    }
+    expect(kernels[0]?.shaderLayout).toMatchObject({
+      bindings: names.map((name, location) => ({name, group: 0, location}))
+    });
+    const compiled = graph.compile();
+    try {
+      for (const id of ids) {
+        expect(getCompiledWGSLKernelNodeRecord(graph, id)).toEqual(
+          getWGSLKernelNodeRecord(graph, id)
+        );
+      }
+    } finally {
+      compiled.destroy();
+    }
+  }
+});
+
+it('standalone S2 keeps empty topology and binding-budget behavior', () => {
+  for (const lengths of [[], [0], [0, 0]]) {
+    const graph = new GPUCommandGraph(device);
+    const fields = createFields(graph, lengths);
+    const measures = createVectorView(
+      'measures',
+      'float32x2',
+      lengths.map((_, index) => createTransientView(graph, `measures-${index}`, 'float32x2', 0))
+    );
+    const output = {measures, status: fields.output.edgeCounts};
+    expect(
+      new GPUS2CellMeasures({cells: fields.cells, output})
+        .getCommandNodes(graph)
+        .map(node => node.id)
+    ).toEqual(lengths.length > 0 ? ['s2-cell-measures-chunks-upload'] : []);
+    expect(() => new GPUCellMeasures({family: 's2', ...fields})).toThrow(/cells row count/);
+  }
+  const limitedDevice = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(limitedDevice);
+    const fields = createFields(graph, [1]);
+    const measures = createTransientView(graph, 'measures', 'float32x2', 1);
+    const standalone = new GPUS2CellMeasures({
+      cells: fields.cells,
+      output: {measures, status: fields.output.edgeCounts}
+    });
+    const quadbin = new GPUCellMeasures({family: 'quadbin', maximumEdgeCount: 10, ...fields});
+    Object.defineProperty(limitedDevice.limits, 'maxStorageBuffersPerShaderStage', {value: 3});
+    const create = vi.spyOn(graph, 'createTransientBuffer');
+    expect(() => standalone.getCommandNodes(graph)).toThrow(/^s2-cell-measures storage bindings/);
+    expect(() => quadbin.getCommandNodes(graph)).toThrow(/^cell-measures storage bindings/);
+    expect(create).not.toHaveBeenCalled();
+  } finally {
+    limitedDevice.destroy();
+  }
 });

@@ -8,6 +8,7 @@ import {
   type GPUCommandGraph,
   type GPUCommandGraphEncodingStats,
   type GPUCommandGraphNodePreflight,
+  type GPUCommandGraphResourceSummary,
   type GraphBufferHandle,
   type GraphTextureHandle
 } from '@luma.gl/graph/gpu-core';
@@ -24,7 +25,8 @@ import type {
   GPUComputationNode,
   GPUComputationNodeAnnotation,
   GPUComputationResource,
-  GPUComputationSourceRef
+  GPUComputationSourceRef,
+  GPUComputationWorkload
 } from './computation-record-types';
 import type {GPUComputationRecorder} from './computation-recorder';
 import {hashGPUComputationText} from './hash-computation-text';
@@ -77,7 +79,8 @@ const READ_USAGES = new Set([
   'indirect',
   'vertex',
   'index',
-  'sampled'
+  'sampled',
+  'render-attachment'
 ]);
 const WRITE_USAGES = new Set([
   'storage-write',
@@ -85,14 +88,28 @@ const WRITE_USAGES = new Set([
   'copy-destination',
   'render-attachment'
 ]);
+const TEXTURE_ASPECT_MASKS = {'depth-only': 1, 'stencil-only': 2, all: 3};
+
+type TextureRange = {
+  aspects: number;
+  firstMip: number;
+  endMip: number;
+  firstLayer: number;
+  endLayer: number;
+};
+
+type TextureAccess = {
+  nodeId: string;
+  range: TextureRange;
+  writes: boolean;
+};
 
 /**
  * Describes a compiled graph from its public `id`, `stats` and `preflight` report, merged with
  * the annotations a {@link GPUComputationRecorder} collected. Touches no GPU state.
  *
- * Dependency edges are inferred from declared resource usage at buffer or texture granularity, in
- * scheduled order. Texture mip and layer ranges are not distinguished, so a few `war`, `waw` and
- * `raw` edges can be conservative. Explicit `dependsOn` edges are present only for recorded nodes.
+ * Dependency edges are inferred in scheduled order at whole-buffer granularity and by overlapping
+ * texture subresources. Explicit `dependsOn` edges are present only for recorded nodes.
  */
 export function describeGPUCommandGraph(
   compiled: Pick<CompiledGPUCommandGraph, 'id' | 'stats' | 'preflight'>,
@@ -114,9 +131,35 @@ export function buildGPUCommandGraphDescription(
   const recorder = options.recorder;
   const kernelGraph = options.graph;
   const sourceText = options.sourceText ?? recorder?.sourceText ?? false;
+  const preflightById = new Map(compiled.preflight.nodes.map(node => [node.id, node]));
+  const textureDepthIsSpatial = new Map<string, boolean>();
+  for (const node of preflightById.values()) {
+    for (const resource of node.resources ?? []) {
+      const layerCount = resource.arrayLayerCount;
+      if (resource.kind !== 'texture' || layerCount === undefined) continue;
+      // 3D views have one array layer at zero and may have spatial depth beyond that layer.
+      if (layerCount > 1 || (resource.baseArrayLayer ?? 0) > 0) {
+        textureDepthIsSpatial.set(resource.id, false);
+      } else if ((resource.depth ?? 0) > layerCount) {
+        textureDepthIsSpatial.set(resource.id, true);
+      }
+    }
+  }
   /** Handles of resources bound by recorded kernels, so their ownership is stated, not assumed. */
   const kernelHandles = new Map<string, GraphBufferHandle | GraphTextureHandle>();
-  const preflightById = new Map(compiled.preflight.nodes.map(node => [node.id, node]));
+  const kernels = new Map<string, WGSLKernelNodeRecord>();
+  if (kernelGraph) {
+    for (const nodeId of compiled.stats.nodeOrder) {
+      if (!preflightById.has(nodeId)) continue;
+      const kernel = getCompiledWGSLKernelNodeRecord(kernelGraph, nodeId);
+      if (!kernel) continue;
+      kernels.set(nodeId, kernel);
+      for (const binding of kernel.bindings)
+        kernelHandles.set(binding.view.buffer.id, binding.view.buffer);
+      for (const binding of kernel.textures)
+        kernelHandles.set(binding.texture.texture.id, binding.texture.texture);
+    }
+  }
   const sources = new Map<string, GPUComputationSourceRef>();
   const lifetimes = new Map<string, {firstNode: string; lastNode: string}>();
   const summaries = new Map<
@@ -139,18 +182,13 @@ export function buildGPUCommandGraphDescription(
   };
   const lastWriter = new Map<string, string>();
   const readersSinceWrite = new Map<string, string[]>();
+  const textureAccesses = new Map<string, TextureAccess[]>();
   const nodes: GPUComputationNode[] = [];
 
   for (const nodeId of compiled.stats.nodeOrder) {
     const node = preflightById.get(nodeId) as GPUCommandGraphNodePreflight | undefined;
     if (!node) continue;
-    const kernel = kernelGraph && getCompiledWGSLKernelNodeRecord(kernelGraph, nodeId);
-    if (kernel) {
-      for (const binding of kernel.bindings)
-        kernelHandles.set(binding.view.buffer.id, binding.view.buffer);
-      for (const binding of kernel.textures)
-        kernelHandles.set(binding.texture.texture.id, binding.texture.texture);
-    }
+    const kernel = kernels.get(nodeId);
     let record = mergeKernelAnnotation(
       recorder?.getNodeRecord(nodeId),
       mergeKernelAnnotation(
@@ -179,6 +217,7 @@ export function buildGPUCommandGraphDescription(
       entryPoint = undefined;
     const reads = new Set<string>();
     const writes = new Set<string>();
+    let nodeTextureAccesses: Map<string, TextureAccess[]> | undefined;
     for (const resource of node.resources ?? []) {
       const id = resource.id;
       const usage: string = resource.usage;
@@ -205,6 +244,26 @@ export function buildGPUCommandGraphDescription(
       const lifetime = lifetimes.get(id);
       if (lifetime) lifetime.lastNode = nodeId;
       else lifetimes.set(id, {firstNode: nodeId, lastNode: nodeId});
+      if (resource.kind === 'texture') {
+        if (isRead || isWrite) {
+          const handle = recorder?.getResource(id) ?? kernelHandles.get(id);
+          const range = getTextureRange(
+            resource,
+            handle && 'mipLevels' in handle ? handle : undefined,
+            textureDepthIsSpatial.get(id)
+          );
+          for (const previous of textureAccesses.get(id) ?? []) {
+            if (!intersectTextureRanges(previous.range, range)) continue;
+            if (previous.writes) addEdge(previous.nodeId, nodeId, isRead ? 'raw' : 'waw', id);
+            else if (isWrite) addEdge(previous.nodeId, nodeId, 'war', id);
+          }
+          nodeTextureAccesses ??= new Map();
+          const accesses = nodeTextureAccesses.get(id) ?? [];
+          accesses.push({nodeId, range, writes: isWrite});
+          nodeTextureAccesses.set(id, accesses);
+        }
+        continue;
+      }
       const writer = lastWriter.get(id);
       if (isRead && writer) addEdge(writer, nodeId, 'raw', id);
       if (isWrite) {
@@ -214,12 +273,30 @@ export function buildGPUCommandGraphDescription(
     }
     // Update hazard state after the node's own resource uses, so a node never depends on itself.
     for (const id of reads) {
-      if (!writes.has(id))
+      if (!nodeTextureAccesses?.has(id) && !writes.has(id))
         readersSinceWrite.set(id, [...(readersSinceWrite.get(id) ?? []), nodeId]);
     }
     for (const id of writes) {
+      if (nodeTextureAccesses?.has(id)) continue;
       lastWriter.set(id, nodeId);
       readersSinceWrite.set(id, []);
+    }
+    for (const [id, accesses] of nodeTextureAccesses ?? []) {
+      // A write replaces older writers and consumes intervening reads only where it overlaps.
+      const writers = accesses.filter(access => access.writes);
+      let pending = [
+        ...(textureAccesses.get(id) ?? []),
+        ...accesses.filter(access => !access.writes)
+      ];
+      for (const {range} of writers) {
+        pending = pending.flatMap(access =>
+          subtractTextureRange(access.range, range).map(remaining => ({
+            ...access,
+            range: remaining
+          }))
+        );
+      }
+      textureAccesses.set(id, [...pending, ...writers]);
     }
     for (const dependency of record?.dependsOn ?? []) addEdge(dependency, nodeId, 'explicit');
 
@@ -575,18 +652,88 @@ export function describeGPUCommandGraphEncoding(
   };
 }
 
-function getWorkload(node: GPUCommandGraphNodePreflight) {
-  // Preflight fills unannotated nodes with zeros; only nodes naming an operation carry a workload.
-  if (node.operation === undefined) return undefined;
+function getTextureRange(
+  resource: GPUCommandGraphResourceSummary,
+  handle: GraphTextureHandle | undefined,
+  viewDepthIsSpatial: boolean | undefined
+): TextureRange {
+  const firstMip = resource.baseMipLevel ?? 0;
+  const firstLayer = resource.baseArrayLayer ?? 0;
+  const depthIsSpatial = handle ? handle.dimension === '3d' : viewDepthIsSpatial;
+  // A whole-texture summary omits the mip count and dimension. Depth is a spatial extent
+  // only for 3D textures, so array layer evidence rules it out of the mip bound.
+  const maximumExtent = Math.max(
+    resource.width ?? 0,
+    resource.height ?? 0,
+    depthIsSpatial === false ? 0 : (resource.depth ?? 0)
+  );
+  const maximumMipCount = maximumExtent > 0 ? 1 + Math.floor(Math.log2(maximumExtent)) : Infinity;
+  const maximumLayerCount = depthIsSpatial ? 1 : (handle?.depth ?? resource.depth ?? Infinity);
   return {
+    aspects: getTextureAspectMask(resource.aspect ?? 'all', resource.format ?? handle?.format),
+    firstMip,
+    endMip: firstMip + (resource.mipLevelCount ?? handle?.mipLevels ?? maximumMipCount),
+    firstLayer,
+    endLayer: firstLayer + (resource.arrayLayerCount ?? maximumLayerCount)
+  };
+}
+
+function getTextureAspectMask(aspect: keyof typeof TEXTURE_ASPECT_MASKS, format?: string): number {
+  if (aspect === 'all' && format) {
+    try {
+      const {attachment} = textureFormatDecoder.getInfo(format as TextureFormat);
+      if (attachment === 'depth') return TEXTURE_ASPECT_MASKS['depth-only'];
+      if (attachment === 'stencil') return TEXTURE_ASPECT_MASKS['stencil-only'];
+    } catch {
+      // A description based on incomplete metadata can still use the declared aspect.
+    }
+  }
+  return TEXTURE_ASPECT_MASKS[aspect];
+}
+
+function hasTextureSubresources(range: TextureRange): boolean {
+  return range.aspects !== 0 && range.firstMip < range.endMip && range.firstLayer < range.endLayer;
+}
+
+function intersectTextureRanges(left: TextureRange, right: TextureRange): TextureRange | undefined {
+  const overlap = {
+    aspects: left.aspects & right.aspects,
+    firstMip: Math.max(left.firstMip, right.firstMip),
+    endMip: Math.min(left.endMip, right.endMip),
+    firstLayer: Math.max(left.firstLayer, right.firstLayer),
+    endLayer: Math.min(left.endLayer, right.endLayer)
+  };
+  return hasTextureSubresources(overlap) ? overlap : undefined;
+}
+
+/** Retains the part of a previous access outside a write, without enumerating mips or layers. */
+function subtractTextureRange(range: TextureRange, write: TextureRange): TextureRange[] {
+  const overlap = intersectTextureRanges(range, write);
+  if (!overlap) return [range];
+  return [
+    {...range, aspects: range.aspects & ~overlap.aspects},
+    {...range, aspects: overlap.aspects, endMip: overlap.firstMip},
+    {...range, aspects: overlap.aspects, firstMip: overlap.endMip},
+    {...overlap, firstLayer: range.firstLayer, endLayer: overlap.firstLayer},
+    {...overlap, firstLayer: overlap.endLayer, endLayer: range.endLayer}
+  ].filter(hasTextureSubresources);
+}
+
+function getWorkload(node: GPUCommandGraphNodePreflight): GPUComputationWorkload | undefined {
+  // Preflight normalizes missing numeric fields to zero. For an anonymous estimate, each
+  // nonzero field is independent evidence; a command count doesn't establish an invocation bound.
+  const evidenced = (value: number) =>
+    node.operation !== undefined || value !== 0 ? value : undefined;
+  const workload: GPUComputationWorkload = {
     operation: node.operation,
     variant: node.variant,
-    commandCount: node.commandCount,
-    maximumWorkgroupCount: node.maximumWorkgroupCount,
-    maximumInvocationCount: node.maximumInvocationCount,
-    readByteLength: node.readByteLength,
-    writeByteLength: node.writeByteLength
+    commandCount: evidenced(node.commandCount),
+    maximumWorkgroupCount: evidenced(node.maximumWorkgroupCount),
+    maximumInvocationCount: evidenced(node.maximumInvocationCount),
+    readByteLength: evidenced(node.readByteLength),
+    writeByteLength: evidenced(node.writeByteLength)
   };
+  return Object.values(workload).some(value => value !== undefined) ? workload : undefined;
 }
 
 function validateGraphId(id: string): void {

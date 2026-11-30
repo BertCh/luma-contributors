@@ -2,6 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUProfilePeaks} from '../../../src/gpu-terrain/terrain-features/gpu-profile-peaks';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   computeProfilePeaksOnCPU,
   CPUProfilePeaksOperation
@@ -13,6 +16,63 @@ import {
   PROFILE_EMPTY_STATUS,
   createProfileStatusProps
 } from './profile-peaks-status-oracles-fixtures';
+
+it('accepts compact-profile dependencies on pending state without a candidate overflow output', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const variants = [false, true].map(hasCandidateOutput => {
+      const graph = new GPUCommandGraph(device);
+      const contributor = new GPUProfilePeaks({
+        values: createTransientView(graph, 'values', 'float32', 5),
+        offsets: createTransientView(graph, 'offsets', 'uint32', 2),
+        parameters: createTransientView(graph, 'parameters', 'float32', 1),
+        window: 2,
+        maximumSuppressionIterations: 0,
+        output: {
+          peaks: {
+            ids: createTransientView(graph, 'ids', 'uint32', 1),
+            status: {
+              count: createTransientView(graph, 'count', 'uint32', 1),
+              overflow: createTransientView(graph, 'overflow', 'uint32', 1),
+              candidateOverflow: hasCandidateOutput
+                ? createTransientView(graph, 'candidate', 'uint32', 1)
+                : undefined
+            }
+          }
+        }
+      });
+      const nodes = contributor.getCommandNodes(graph);
+      const compile = () => ({encode() {}, destroy() {}});
+      for (const node of nodes) graph.add(node.type === 'compute' ? {...node, compile} : node);
+      graph.addComputePass({
+        id: 'readout',
+        dependsOn: ['profile-peaks-incomplete'],
+        resources: [],
+        compile
+      });
+      const compiled = graph.compile();
+      try {
+        const order = compiled.stats.nodeOrder;
+        expect(order).toContain('profile-peaks-incomplete');
+        expect(order.indexOf('profile-peaks-incomplete')).toBeLessThan(order.indexOf('readout'));
+      } finally {
+        compiled.destroy();
+      }
+      return nodes.map(node => node.id);
+    });
+    const [withoutCandidateOutput, withCandidateOutput] = variants;
+    expect(withoutCandidateOutput.slice(-2)).toEqual([
+      'profile-peaks-incomplete-clear',
+      'profile-peaks-incomplete'
+    ]);
+    expect(withCandidateOutput).toEqual([
+      ...withoutCandidateOutput,
+      'profile-peaks-publish-unconverged'
+    ]);
+  } finally {
+    device.destroy();
+  }
+});
 
 for (const testCase of PROFILE_STATUS_CASES) {
   it(`CPU profile status has an independent two-peak oracle: ${testCase.name}`, async () => {

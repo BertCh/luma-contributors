@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {spawnSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -17,6 +17,11 @@ import {
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const GUARD_SCRIPT = 'scripts/check-upstream-first.mjs';
 const GUARD_TIMEOUT_MILLISECONDS = 120_000;
+const INTERNAL_BASELINE = 'scripts/upstream-first-internal-baseline.json';
+const GPU_CORE_ENTRY = '@luma.gl/graph/gpu-core';
+const IMPORT_FIXTURE = 'modules/analysis/test/tagged-import.ts';
+const TAGGED_IMPORT_TOTALS =
+  /^luma\.gl @internal imports by name:\n(?: {2}\d+ \w+ <- @luma\.gl\/\S+\n)+/;
 
 const PUBLIC_FIXTURE = [
   "import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
@@ -55,11 +60,11 @@ type GuardRun = {exitCode: number | null; output: string};
 
 let fixtureDirectory = '';
 
-function runGuard(fixtureName: string, fixtureText: string): GuardRun {
+function runGuard(fixtureName: string, fixtureText: string, directory = REPOSITORY_ROOT): GuardRun {
   const fixturePath = join(fixtureDirectory, fixtureName);
   writeFileSync(fixturePath, fixtureText);
-  const result = spawnSync(process.execPath, [GUARD_SCRIPT], {
-    cwd: REPOSITORY_ROOT,
+  const result = spawnSync(process.execPath, [join(REPOSITORY_ROOT, GUARD_SCRIPT)], {
+    cwd: directory,
     encoding: 'utf8',
     env: {...process.env, UPSTREAM_FIRST_SCRATCH_FILE: fixturePath},
     timeout: GUARD_TIMEOUT_MILLISECONDS
@@ -67,7 +72,204 @@ function runGuard(fixtureName: string, fixtureText: string): GuardRun {
   return {exitCode: result.status, output: `${result.stdout}${result.stderr}`};
 }
 
+function withImportWorkspace<Result>(check: (directory: string) => Result): Result {
+  const directory = mkdtempSync(join(tmpdir(), 'upstream-first-tags-'));
+  try {
+    mkdirSync(join(directory, 'modules/analysis/src'), {recursive: true});
+    mkdirSync(join(directory, dirname(IMPORT_FIXTURE)), {recursive: true});
+    mkdirSync(join(directory, 'scripts'));
+    symlinkSync(join(REPOSITORY_ROOT, 'node_modules'), join(directory, 'node_modules'), 'dir');
+    writeFileSync(join(directory, 'modules/analysis/src/index.ts'), 'export {};');
+    writeFileSync(join(directory, INTERNAL_BASELINE), '{}');
+    return check(directory);
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+}
+
+function runImportWorkspace(
+  directory: string,
+  source: string,
+  {file = IMPORT_FIXTURE, arguments_ = []}: {file?: string; arguments_?: string[]} = {}
+) {
+  writeFileSync(join(directory, file), source);
+  const result = spawnSync(process.execPath, [join(REPOSITORY_ROOT, GUARD_SCRIPT), ...arguments_], {
+    cwd: directory,
+    encoding: 'utf8',
+    timeout: GUARD_TIMEOUT_MILLISECONDS
+  });
+  return {
+    exitCode: result.status,
+    output: `${result.stdout}${result.stderr}`
+  };
+}
+
+function writeInternalAllowance(directory: string, name: string) {
+  writeFileSync(
+    join(directory, INTERNAL_BASELINE),
+    JSON.stringify({[GPU_CORE_ENTRY]: {[name]: [IMPORT_FIXTURE]}})
+  );
+}
+
+const GUARD_INVENTORIES = [
+  ['repository inventory', runGuard],
+  [
+    'empty inventory',
+    (fixtureName: string, fixtureText: string) =>
+      withImportWorkspace(directory => runGuard(fixtureName, fixtureText, directory))
+  ]
+] as const;
+
 describe('scripts/check-upstream-first.mjs', () => {
+  it.each([
+    [
+      're-exported value',
+      "import {validatePackedView} from '@luma.gl/graph/gpu-core';",
+      'validatePackedView'
+    ],
+    [
+      'renamed type',
+      "import {type GPUBoundedDispatchLayout as DispatchLayout} from '@luma.gl/graph/gpu-core';",
+      'GPUBoundedDispatchLayout'
+    ],
+    [
+      'type-only declaration',
+      "import type {GPUBoundedDispatchLayout} from '@luma.gl/graph/gpu-core';",
+      'GPUBoundedDispatchLayout'
+    ],
+    [
+      'value from an escaped entry after a regex literal',
+      String.raw`const quote = /'/; import {validatePackedView} from '\u0040luma.gl/graph/gpu-core';`,
+      'validatePackedView'
+    ]
+  ])('rejects a new @internal import of a %s', (_, source, name) => {
+    withImportWorkspace(directory => {
+      const run = runImportWorkspace(directory, source);
+      expect(run.exitCode, run.output).toBe(1);
+      expect(run.output).toContain(
+        `NEW ${IMPORT_FIXTURE}: luma.gl @internal import '${name}' from '${GPU_CORE_ENTRY}'`
+      );
+    });
+  });
+
+  it.each([
+    [
+      'ambient module',
+      IMPORT_FIXTURE,
+      `declare module 'my-kernels' {
+        import type {GPUBoundedDispatchLayout as DispatchLayout} from '${GPU_CORE_ENTRY}';
+        export function plan(): DispatchLayout;
+      }`
+    ],
+    [
+      'JavaScript JSDoc',
+      'modules/analysis/test/tagged-import.js',
+      `/** @import {GPUBoundedDispatchLayout as DispatchLayout} from '${GPU_CORE_ENTRY}' */
+      /** @type {DispatchLayout | undefined} */
+      let layout;`
+    ]
+  ])('rejects a new @internal type import in %s', (_, file, source) => {
+    withImportWorkspace(directory => {
+      const run = runImportWorkspace(directory, source, {file});
+      expect(run.exitCode, run.output).toBe(1);
+      expect(run.output).toContain(
+        `NEW ${file}: luma.gl @internal import 'GPUBoundedDispatchLayout' from '${GPU_CORE_ENTRY}'`
+      );
+    });
+  });
+
+  it('rejects non-public specifiers in JavaScript JSDoc imports', () => {
+    withImportWorkspace(directory => {
+      const file = 'modules/analysis/test/jsdoc-import.js';
+      const missingEntry = '@luma.gl/graph/unpublished';
+      const {explicitInternalExportsKey, deepDistributionPath} = VIOLATING_SPECIFIERS;
+      const source = [
+        `/** @import {ArrowPolygonType} from '${explicitInternalExportsKey}' */`,
+        `/** @import * as Deep from '${deepDistributionPath}' */`,
+        `/** @import Unpublished from '${missingEntry}' */`,
+        `/** @import {GPUCommandGraph} from '${GPU_CORE_ENTRY}' */`,
+        'export {};'
+      ].join('\n');
+      const violations = [
+        `${file}: luma.gl internal import '${explicitInternalExportsKey}'`,
+        `${file}: non-public luma.gl import '${deepDistributionPath}'`,
+        `${file}: non-public luma.gl import '${missingEntry}'`
+      ];
+      const run = runImportWorkspace(directory, source, {file});
+      expect(run.exitCode, run.output).toBe(1);
+      expect(run.output.trim().split('\n')).toEqual([...violations, '3 upstream-first violations']);
+      expect(findNonPublicLumaImports(source, file)).toEqual(violations);
+    });
+  });
+
+  it('accepts a baselined import and shows it with --all', () => {
+    withImportWorkspace(directory => {
+      writeInternalAllowance(directory, 'getBoundedDispatchLayout');
+      const source = [
+        "import {getBoundedDispatchLayout} from '@luma.gl/graph/gpu-core';",
+        "import {getBoundedDispatchLayout as planLayout} from '@luma.gl/graph/gpu-core';"
+      ].join('\n');
+      const ordinary = runImportWorkspace(directory, source);
+      expect(ordinary.exitCode, ordinary.output).toBe(0);
+      expect(ordinary.output).toContain(`  1 getBoundedDispatchLayout <- ${GPU_CORE_ENTRY}\n`);
+      expect(ordinary.output).not.toContain(IMPORT_FIXTURE);
+      const all = runImportWorkspace(directory, source, {arguments_: ['--all']});
+      expect(all.exitCode, all.output).toBe(0);
+      expect(all.output).toContain(
+        `\n${IMPORT_FIXTURE}: luma.gl @internal import 'getBoundedDispatchLayout' from '${GPU_CORE_ENTRY}'\n`
+      );
+    });
+  });
+
+  it('rejects a stale allowance and accepts the adjacent untagged declaration', () => {
+    withImportWorkspace(directory => {
+      writeInternalAllowance(directory, 'getViewBindingRange');
+      const source = "import {getViewElementOffset} from '@luma.gl/graph/gpu-core';";
+      const stale = runImportWorkspace(directory, source);
+      expect(stale.exitCode, stale.output).toBe(1);
+      expect(stale.output).toContain(
+        `STALE ${IMPORT_FIXTURE}: luma.gl @internal import 'getViewBindingRange' from '${GPU_CORE_ENTRY}'`
+      );
+      expect(stale.output).not.toContain('getViewElementOffset');
+      const update = runImportWorkspace(directory, source, {
+        arguments_: ['--update-internal-baseline']
+      });
+      expect(update.exitCode, update.output).toBe(0);
+      expect(update.output).toContain(`Wrote ${INTERNAL_BASELINE} with 0 findings.`);
+      const clean = runImportWorkspace(directory, source);
+      expect(clean.exitCode, clean.output).toBe(0);
+      expect(clean.output).toBe('upstream-first: no violations\n');
+    });
+  });
+
+  it('refuses to refresh a stale allowance when a new tagged import exists', () => {
+    withImportWorkspace(directory => {
+      writeInternalAllowance(directory, 'getViewBindingRange');
+      const baselinePath = join(directory, INTERNAL_BASELINE);
+      const original = readFileSync(baselinePath, 'utf8');
+      const file = 'modules/analysis/test/replacement-import.ts';
+      const source = `import {getBoundedDispatchLayout} from '${GPU_CORE_ENTRY}';`;
+      const update = runImportWorkspace(directory, source, {
+        file,
+        arguments_: ['--update-internal-baseline']
+      });
+      expect(update.exitCode, update.output).toBe(1);
+      expect(update.output).toContain(
+        `NEW ${file}: luma.gl @internal import 'getBoundedDispatchLayout' from '${GPU_CORE_ENTRY}'`
+      );
+      expect(readFileSync(baselinePath, 'utf8')).toBe(original);
+    });
+  });
+
+  it('accepts an untagged export whose name matches a different tagged declaration', () => {
+    withImportWorkspace(directory => {
+      const source = "import type {GPUExpression} from '@luma.gl/graph/gpu-dataframe';";
+      const run = runImportWorkspace(directory, source);
+      expect(run.exitCode, run.output).toBe(0);
+      expect(run.output).toBe('upstream-first: no violations\n');
+    });
+  });
+
   it.each([
     [
       "import * as luma from '@luma.gl/core'; const graphics = luma; export default graphics.Device;",
@@ -111,6 +313,8 @@ describe('scripts/check-upstream-first.mjs', () => {
       mkdirSync(join(directory, 'modules/analysis/src'), {recursive: true});
       mkdirSync(join(directory, 'modules/lenses/src'), {recursive: true});
       symlinkSync(join(REPOSITORY_ROOT, 'node_modules'), join(directory, 'node_modules'), 'dir');
+      mkdirSync(join(directory, 'scripts'));
+      writeFileSync(join(directory, INTERNAL_BASELINE), '{}');
       writeFileSync(join(directory, 'modules/analysis/src/index.ts'), 'export {};');
       writeFileSync(
         join(directory, 'modules/lenses/src/embedded-dataset-loaders.js'),
@@ -191,6 +395,8 @@ describe('scripts/check-upstream-first.mjs', () => {
     try {
       mkdirSync(join(directory, 'modules/analysis/src'), {recursive: true});
       symlinkSync(join(REPOSITORY_ROOT, 'node_modules'), join(directory, 'node_modules'), 'dir');
+      mkdirSync(join(directory, 'scripts'));
+      writeFileSync(join(directory, INTERNAL_BASELINE), '{}');
       writeFileSync(join(directory, 'modules/analysis/src/index.ts'), 'export {};');
       writeFileSync(join(directory, 'modules/analysis/src/loose.ts'), 'export const value = 1;');
       const result = spawnSync(process.execPath, [join(REPOSITORY_ROOT, GUARD_SCRIPT)], {
@@ -211,22 +417,22 @@ describe('scripts/check-upstream-first.mjs', () => {
     rmSync(fixtureDirectory, {recursive: true, force: true});
   });
 
-  it(
-    'reports no violations for the tree and a fixture that uses only public entry points',
-    () => {
-      const run = runGuard('public-imports.ts', PUBLIC_FIXTURE);
-      expect(run.output).toBe('upstream-first: no violations\n');
+  it.each(GUARD_INVENTORIES)(
+    'reports no violations for public entry points with %s',
+    (_, runFixture) => {
+      const run = runFixture('public-imports.ts', PUBLIC_FIXTURE);
+      expect(run.output.replace(TAGGED_IMPORT_TOTALS, '')).toBe('upstream-first: no violations\n');
       expect(run.exitCode).toBe(0);
     },
     GUARD_TIMEOUT_MILLISECONDS
   );
 
-  it(
-    'rejects every _internal specifier, including the explicit exports key of @luma.gl/graph',
-    () => {
-      const run = runGuard('internal-imports.ts', VIOLATING_FIXTURE);
+  it.each(GUARD_INVENTORIES)(
+    'rejects every _internal specifier, including the explicit exports key, with %s',
+    (_, runFixture) => {
+      const run = runFixture('internal-imports.ts', VIOLATING_FIXTURE);
       const fixturePath = join(fixtureDirectory, 'internal-imports.ts');
-      const lines = run.output.trimEnd().split('\n');
+      const lines = run.output.replace(TAGGED_IMPORT_TOTALS, '').trimEnd().split('\n');
       expect(run.exitCode).toBe(1);
       for (const specifier of [
         VIOLATING_SPECIFIERS.explicitInternalExportsKey,

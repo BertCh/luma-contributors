@@ -79,7 +79,23 @@ it('GPULocalPermutationTest validates its props and emits deterministic node IDs
       observed: view('float32', 10)
     }
   );
-  const ids = contributor.getCommandNodes(graph).map(node => node.id);
+  const nodes = contributor.getCommandNodes(graph);
+  const ids = nodes.map(node => node.id);
+  expect(nodes.find(node => node.id === 'local-inputs-positions')?.workload).toMatchObject({
+    maximumInvocationCount: 11,
+    readByteLength: 80,
+    writeByteLength: 44
+  });
+  expect(
+    nodes.some(node =>
+      node.resources?.some(
+        resource =>
+          'buffer' in resource &&
+          'buffer' in resource.buffer &&
+          resource.buffer.buffer.id === 'local-inputs-scanned'
+      )
+    )
+  ).toBe(false);
   expect(ids).toContain('local-permute');
   expect(ids.some(id => id.startsWith('local-multiple-testing'))).toBe(true);
   expect(ids).toContain('local-inputs-island-clear');

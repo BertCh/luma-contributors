@@ -245,6 +245,7 @@ export class GPUConformalPredictionIntervals implements GPUCommandNodeProducer {
       id: `${id}-sort`,
       operation: OPERATION,
       indices: scored.indices,
+      indicesAreIdentity: true,
       keys: [
         {view: scored.views.foldKeys, keyBits: Math.max(1, Math.ceil(Math.log2(foldCount + 1)))},
         {view: scored.scoreKeys, keyBits: 32}

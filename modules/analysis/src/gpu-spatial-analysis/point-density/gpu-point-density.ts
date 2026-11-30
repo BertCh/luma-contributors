@@ -21,6 +21,7 @@ import {
   type GPUCommandGraph,
   type GPUCommandNode,
   type GPUConvolutionStrategy,
+  type GPUGridBinningBounds,
   type GraphDataView,
   type GraphTextureView,
   type GraphVectorView
@@ -37,6 +38,7 @@ import {
   captureGraphCommandNodes,
   getCoreBindingElementLimit,
   getGraphViewChunks,
+  GPU_MAXIMUM_COMMAND_NODE_COUNT,
   validateCapacity,
   validateCommandNodeBudget,
   validateFiniteNumber,
@@ -59,8 +61,7 @@ import {
   createPointDensityHexagonKeysNode,
   createPointDensityMaskedPositionsNode,
   createPointDensityWorkgroupSumNode,
-  createPointDensityScaleNodes,
-  type PointDensityResolvedBounds
+  createPointDensityScaleNodes
 } from './point-density-kernels';
 import {
   createFixedPointClearNode,
@@ -113,10 +114,9 @@ export type GPUPointDensityStatistic = 'count' | 'sum' | 'mean';
  * each workgroup, so hotspot cells stay fast (1M points in one cell: tens of milliseconds) and the
  * sums are bitwise reproducible for every run and row order (each sum is the f32 nearest to the
  * exact sum of the quantized weights; weights below `2^(h - 71)` of the largest, with `h` the bit
- * length of the row count, round to the unit). `'atomic'` adds every row with a global
- * compare-exchange float atomic: it skips the key and scale passes but serializes on cells that
- * many points share (seconds at 1M points per cell) and is NOT deterministic: the last float bits
- * depend on the atomic interleaving. Use it only as an explicit opt-in.
+ * length of the row count, round to the unit). With `'atomic'`, grid binning uses
+ * `GPUGridAggregation` with compare-exchange float addition and schedule-dependent rounding.
+ * Hexagon binning uses `GPUGroupAggregation` with fixed-order row-block partials and a combine pass.
  */
 export type GPUPointDensitySumAccumulation = 'auto' | 'workgroup' | 'atomic';
 
@@ -135,6 +135,51 @@ export const GPU_POINT_DENSITY_MAXIMUM_FIXED_POINT_CELL_COUNT = getCoreBindingEl
  * nodes with packed cell outputs. Chunk-dependent point passes are counted separately below.
  */
 const POINT_DENSITY_PRIMITIVE_COMMAND_NODE_ALLOWANCE = 512;
+
+/** luma.gl 10.0.0 grouped-sum sizing, used only to bound point-density preflight costs. */
+const POINT_DENSITY_GROUPED_SUM_MAXIMUM_PARTITION_CELLS = 0xffffff;
+const POINT_DENSITY_GROUPED_SUM_TARGET_PARTIAL_BYTES = 4 * 1024 * 1024;
+const POINT_DENSITY_GROUPED_SUM_MINIMUM_BLOCK_ROWS = 4096;
+const POINT_DENSITY_GROUPED_SUM_MAXIMUM_BLOCK_ROWS = 0xffffff00;
+
+/** Bounds the declared work and largest partial binding without building a graph. */
+function getPointDensityGroupedSumBounds(
+  cells: number,
+  weightChunkLengths: readonly number[],
+  byteLimit: number,
+  tiles?: {count: number; rows: number}
+): {commands: number; scratchBytes: number} {
+  // Untiled hex keys are packed, so the reducer follows the weight chunks. Tiled keys
+  // and weights share a boundary, including the padded tail.
+  const chunkCount =
+    tiles?.count ?? weightChunkLengths.reduce((count, length) => count + Number(length > 0), 0);
+  // The reducer can grow row blocks to reuse fewer columns. Short chunks take one block.
+  const blockCount = tiles
+    ? tiles.count * Math.ceil(tiles.rows / POINT_DENSITY_GROUPED_SUM_MINIMUM_BLOCK_ROWS)
+    : weightChunkLengths.reduce(
+        (count, length) => count + Math.ceil(length / POINT_DENSITY_GROUPED_SUM_MINIMUM_BLOCK_ROWS),
+        0
+      );
+  const largestChunk =
+    tiles?.rows ?? weightChunkLengths.reduce((largest, length) => Math.max(largest, length), 0);
+  // Any feasible cell buffer fits a full column. A chunk needing two columns in
+  // one pass itself requires a binding large enough for two columns at the key cap.
+  const partitionCells = Math.min(cells, POINT_DENSITY_GROUPED_SUM_MAXIMUM_PARTITION_CELLS);
+  const columnBytes = partitionCells * Float32Array.BYTES_PER_ELEMENT;
+  const concurrentColumns = Math.ceil(largestChunk / POINT_DENSITY_GROUPED_SUM_MAXIMUM_BLOCK_ROWS);
+  const targetBytes = Math.max(
+    POINT_DENSITY_GROUPED_SUM_TARGET_PARTIAL_BYTES,
+    columnBytes * Math.max(1, concurrentColumns)
+  );
+  return {
+    commands:
+      Math.ceil(cells / POINT_DENSITY_GROUPED_SUM_MAXIMUM_PARTITION_CELLS) * (chunkCount + 1),
+    scratchBytes: Math.max(
+      Float32Array.BYTES_PER_ELEMENT,
+      Math.min(blockCount, Math.floor(Math.min(byteLimit, targetBytes) / columnBytes)) * columnBytes
+    )
+  };
+}
 
 /** Selects the sum implementation: `'auto'` is the deterministic fixed-point `'workgroup'` path. */
 function resolvePointDensitySumAccumulation(
@@ -306,8 +351,8 @@ export type GPUPointDensityProps<
   /**
    * Weighted sum accumulation. Defaults to `'auto'`, which selects the deterministic
    * `'workgroup'` fixed-point path, which supports at most
-   * {@link GPU_POINT_DENSITY_MAXIMUM_FIXED_POINT_CELL_COUNT} cells; `'atomic'` is a
-   * non-deterministic opt-in. Ignored without `weights`.
+   * {@link GPU_POINT_DENSITY_MAXIMUM_FIXED_POINT_CELL_COUNT} cells. `'atomic'` selects the
+   * published float reducer for the chosen binning. Ignored without `weights`.
    */
   sumAccumulation?: GPUPointDensitySumAccumulation;
   /** Field statistic. Defaults to `'count'`. `'sum'` and `'mean'` require `weights`. */
@@ -364,7 +409,7 @@ export type GPUPointDensityExecutionShape = {
  * Total input rows are limited to 4,294,967,295 on every route. Requested weighted workgroup sums/means
  * additionally limit the whole grid to 11,184,810 cells (three words per cell in 128 MiB);
  * larger weighted grids require explicit atomic sums and must still fit the device binding.
- * The estimated command-node budget is 32,768 across all chunks and tiles.
+ * The command-node budget is 32,768 across all chunks, tiles, and grouped-sum partitions.
  */
 export class GPUPointDensity<
   Positions extends GPUFloat32Positions = GraphDataView<'float32x2'>,
@@ -394,7 +439,8 @@ export class GPUPointDensity<
       maximum: GPU_POINT_DENSITY_MAXIMUM_FIXED_POINT_CELL_COUNT,
       scope: 'binding',
       alternative: "sumAccumulation: 'atomic'",
-      accuracyImplications: 'Atomic sums have order-dependent float32 rounding.',
+      accuracyImplications:
+        'Float32 sums round in the chosen reduction order. Grid binning with atomic sums can vary across encodings.',
       source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts'
     },
     {
@@ -477,13 +523,19 @@ export class GPUPointDensity<
     );
     const positionChunks = shape.positionChunkLengths ?? [shape.pointCount];
     const weightChunks = shape.weighted ? (shape.weightChunkLengths ?? [shape.pointCount]) : [];
+    const tiles = tiled
+      ? {count: Math.ceil(shape.pointCount / tileRows), rows: tileRows}
+      : undefined;
+    const groupedSumBounds =
+      needsSums && binning === 'hexagon' && accumulation === 'atomic'
+        ? getPointDensityGroupedSumBounds(cells, weightChunks, byteLimit, tiles)
+        : undefined;
     const commands =
       POINT_DENSITY_PRIMITIVE_COMMAND_NODE_ALLOWANCE +
       Number(Boolean(shape.boundsView) && binning === 'grid') +
       8 * (positionChunks.length + weightChunks.length) +
-      (tiled
-        ? POINT_DENSITY_TILE_COMMAND_NODE_ALLOWANCE * Math.ceil(shape.pointCount / tileRows)
-        : 0);
+      POINT_DENSITY_TILE_COMMAND_NODE_ALLOWANCE * (tiles?.count ?? 0) +
+      (groupedSumBounds?.commands ?? 0);
     const limits: GPUAnalysisRoute[] = [
       this.limits[0],
       {
@@ -498,11 +550,11 @@ export class GPUPointDensity<
       {
         name: 'cell-scratch',
         kind: 'allocation',
-        quantity: 'cell scratch',
+        quantity: 'largest cell scratch binding',
         unit: 'bytes',
         appliesWhen: 'all routes',
         maximum: byteLimit,
-        byteExpression: 'cells * (weighted workgroup ? 12 : 4)',
+        byteExpression: 'max(cells * (weighted workgroup ? 12 : 4), grouped sum partial bytes)',
         scope: 'binding',
         accuracyImplications: '',
         source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts'
@@ -513,7 +565,7 @@ export class GPUPointDensity<
         quantity: 'estimated command count',
         unit: 'commands',
         appliesWhen: 'all routes',
-        maximum: 32768,
+        maximum: GPU_MAXIMUM_COMMAND_NODE_COUNT,
         scope: 'domain',
         accuracyImplications: '',
         source: 'modules/analysis/src/gpu-spatial-analysis/point-density/gpu-point-density.ts'
@@ -595,7 +647,10 @@ export class GPUPointDensity<
               : needsSums && accumulation === 'workgroup'
                 ? Math.max(0, ...positionChunks) * 4
                 : 0,
-        cells * (needsSums && accumulation === 'workgroup' ? 12 : 4),
+        Math.max(
+          cells * (needsSums && accumulation === 'workgroup' ? 12 : 4),
+          groupedSumBounds?.scratchBytes ?? 0
+        ),
         commands,
         shape.masked ? shape.pointCount * 4 : 0,
         Math.max(
@@ -610,9 +665,11 @@ export class GPUPointDensity<
         ...weightChunks.map(length => length * 4)
       ],
       [
-        accumulation === 'atomic'
-          ? 'Order-dependent float32 sums.'
-          : 'Deterministic fixed-point sums; contributions below the shared quantization unit may round to zero.'
+        accumulation === 'workgroup'
+          ? 'Deterministic fixed-point sums; contributions below the shared quantization unit may round to zero.'
+          : binning === 'hexagon'
+            ? 'Fixed-order float32 grouped sums.'
+            : 'Schedule-dependent float32 atomic sums.'
       ]
     );
   }
@@ -633,10 +690,11 @@ export class GPUPointDensity<
   readonly sumAccumulation: Exclude<GPUPointDensitySumAccumulation, 'auto'>;
   /** `gridSize[0] * gridSize[1]`. */
   readonly cellCount: number;
-  /** Conservative node bound, including published primitives and per-chunk point passes. */
-  readonly estimatedCommandNodeCount: number;
   /** Canonical sampled-surface port for downstream raster and classification contributors. */
   readonly surface: GPUSampledSurfacePort<'float32'>;
+
+  /** Upper bound on command nodes, including grouped-sum partitions. */
+  readonly estimatedCommandNodeCount: number;
 
   constructor(inputProps: GPUPointDensityProps<Positions, Weights>) {
     const props = snapshotDensityConstructionProps(
@@ -676,13 +734,11 @@ export class GPUPointDensity<
     this.sumAccumulation = resolvePointDensitySumAccumulation(props.sumAccumulation);
     this.surface = {values: props.output.values, columns, rows};
     const {output, weights, smoothing, mask} = props;
-    const firstChunk = getGraphViewChunks(props.positions)[0];
-    const limits = firstChunk
-      ? (firstChunk.buffer.graph as GPUCommandGraph).device.limits
-      : undefined;
-    const scratchByteLimit = limits
-      ? Math.min(limits.maxStorageBufferBindingSize, limits.maxBufferSize)
-      : 8;
+    const positionChunks = getGraphViewChunks(props.positions);
+    const {maxStorageBufferBindingSize, maxBufferSize} = (
+      (positionChunks[0] ?? output.values).buffer.graph as GPUCommandGraph
+    ).device.limits;
+    const scratchByteLimit = Math.min(maxStorageBufferBindingSize, maxBufferSize);
     const tileRoute = getPointDensityTileRoute(
       props.positions.length,
       this.binning,
@@ -700,24 +756,12 @@ export class GPUPointDensity<
     );
     validatePowerOfTwo(id, 'scratchTileSize', this.scratchTileSize);
     this.usesTiledScratch = tileRoute.tiled;
-    this.estimatedCommandNodeCount =
-      POINT_DENSITY_PRIMITIVE_COMMAND_NODE_ALLOWANCE +
-      Number(this.binning === 'grid' && needsPointDensityBoundsView(props.bounds)) +
-      8 *
-        (getGraphViewChunks(props.positions).length +
-          (weights ? getGraphViewChunks(weights).length : 0));
-    if (this.usesTiledScratch)
-      this.estimatedCommandNodeCount +=
-        POINT_DENSITY_TILE_COMMAND_NODE_ALLOWANCE *
-        Math.ceil(props.positions.length / this.scratchTileSize);
     validateMaximumCount(
       id,
       'positions.length',
       props.positions.length,
       GPU_POINT_DENSITY_MAXIMUM_POINT_COUNT
     );
-    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
-
     if (!['grid', 'hexagon'].includes(this.binning)) {
       validateRequirement(id, false, `binning must be grid or hexagon`);
     }
@@ -735,15 +779,13 @@ export class GPUPointDensity<
     if (this.cellCount >= 0xffffffff) {
       validateRequirement(id, false, `gridSize cell count must be below 2^32 - 1`);
     }
-    if (
-      needsPointDensitySums(
-        Boolean(weights),
-        this.statistic,
-        Boolean(output.sums),
-        Boolean(output.means)
-      ) &&
-      this.sumAccumulation === 'workgroup'
-    ) {
+    const needsSums = needsPointDensitySums(
+      Boolean(weights),
+      this.statistic,
+      Boolean(output.sums),
+      Boolean(output.means)
+    );
+    if (needsSums && this.sumAccumulation === 'workgroup') {
       validateMaximumCount(
         id,
         'gridSize cells',
@@ -751,11 +793,35 @@ export class GPUPointDensity<
         GPU_POINT_DENSITY_MAXIMUM_FIXED_POINT_CELL_COUNT
       );
     }
-    for (const chunk of getGraphViewChunks(props.positions)) {
+    const weightChunks = weights ? getGraphViewChunks(weights) : [];
+    const tiles = this.usesTiledScratch
+      ? {
+          count: Math.ceil(props.positions.length / this.scratchTileSize),
+          rows: this.scratchTileSize
+        }
+      : undefined;
+    const groupedSumBounds =
+      needsSums && this.binning === 'hexagon' && this.sumAccumulation === 'atomic'
+        ? getPointDensityGroupedSumBounds(
+            this.cellCount,
+            weightChunks.map(chunk => chunk.length),
+            scratchByteLimit,
+            tiles
+          )
+        : undefined;
+    this.estimatedCommandNodeCount =
+      POINT_DENSITY_PRIMITIVE_COMMAND_NODE_ALLOWANCE +
+      Number(this.binning === 'grid' && needsPointDensityBoundsView(props.bounds)) +
+      8 * (positionChunks.length + weightChunks.length) +
+      POINT_DENSITY_TILE_COMMAND_NODE_ALLOWANCE * (tiles?.count ?? 0) +
+      (groupedSumBounds?.commands ?? 0);
+    validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+
+    for (const chunk of positionChunks) {
       validateSinglePackedView(chunk, ['float32x2'], `${id} positions`);
     }
     if (weights) {
-      for (const chunk of getGraphViewChunks(weights)) {
+      for (const chunk of weightChunks) {
         validateSinglePackedView(chunk, ['float32'], `${id} weights`);
       }
       if (weights.length !== props.positions.length) {
@@ -967,6 +1033,7 @@ export class GPUPointDensity<
       Boolean(output.sums),
       Boolean(output.means)
     );
+    const usesGroupedSums = needsSums && this.binning === 'hexagon' && sumAccumulation === 'atomic';
     validateDensityScratchBindings(graph, id, [['grid scratch', cellCount * 4]]);
     if (output.histogram || output.extent) {
       validateDensityScratchBindings(graph, id, [['extent scratch', 8]]);
@@ -1070,14 +1137,14 @@ export class GPUPointDensity<
       weights = pointTiles.weights;
       mask = undefined;
     }
-    let bounds: PointDensityResolvedBounds =
+    let bounds: GPUGridBinningBounds =
       boundsView && boundsView.format === 'float32'
         ? graph.createDataView(boundsView.buffer, {
             format: 'float32x4',
             length: 1,
             byteOffset: boundsView.byteOffset
           })
-        : (props.bounds as PointDensityResolvedBounds);
+        : (props.bounds as GPUGridBinningBounds);
     const counts =
       output.counts ?? createTransientView(graph, `${id}-counts-scratch`, 'uint32', cellCount);
     const sums = needsSums
@@ -1149,14 +1216,16 @@ export class GPUPointDensity<
         )
       );
       if (sums && weights) {
-        if (sumAccumulation === 'atomic') {
+        if (usesGroupedSums) {
+          const {maxBufferSize, maxStorageBufferBindingSize} = graph.device.limits;
           nodes.push(
             ...new GPUGroupAggregation({
               id: `${id}-sums`,
               keys,
               values: weights,
               output: sums,
-              operation: 'sum'
+              operation: 'sum',
+              maxReductionScratchBytes: Math.min(maxBufferSize, maxStorageBufferBindingSize)
             }).getCommandNodes(graph)
           );
         } else {
@@ -1349,6 +1418,9 @@ export class GPUPointDensity<
       );
     }
     nodes.push(...staged.publishNodes);
+    if (usesGroupedSums) {
+      validateCommandNodeBudget(id, nodes.length);
+    }
     return nodes;
   }
 }

@@ -2,8 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, GraphVectorView} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import type {ComputePipeline} from '@luma.gl/core';
+import {
+  addGPUCommandNodes,
+  createTransientView,
+  GPUCommandGraph,
+  GraphVectorView
+} from '@luma.gl/graph/gpu-core';
+import {expect, it, vi} from 'vitest';
+import {createGroupStatisticsKernelNode} from '../../../src/dataframe-analysis/group-statistics/group-statistics-kernel';
 import {
   GPUGroupStatistics,
   type GPUGroupStatistic,
@@ -17,6 +24,44 @@ import {
 } from './group-statistics-oracle';
 
 let serial = 0;
+
+it('destroys the runtime uniform when pipeline construction throws', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const createBuffer = device.createBuffer.bind(device);
+  const destroyUniform = vi.fn();
+  vi.spyOn(device, 'createBuffer').mockImplementation(props => {
+    const buffer = createBuffer(props);
+    if ('id' in props && props.id === 'failing-group-kernel-parameters') {
+      const destroy = buffer.destroy.bind(buffer);
+      vi.spyOn(buffer, 'destroy').mockImplementation(() => {
+        destroyUniform();
+        destroy();
+      });
+    }
+    return buffer;
+  });
+  const pipelineError = new Error('injected group pipeline failure');
+  vi.spyOn(device, 'createComputePipeline').mockImplementation(() => {
+    throw pipelineError;
+  });
+  addGPUCommandNodes(graph, [
+    createGroupStatisticsKernelNode(graph, {
+      id: 'failing-group-kernel',
+      operation: 'GPUGroupStatistics',
+      bindings: [],
+      invocationCount: 1,
+      body: ''
+    })
+  ]);
+  try {
+    expect(() => graph.compile()).toThrow(pipelineError);
+    expect(destroyUniform).toHaveBeenCalledTimes(1);
+  } finally {
+    device.destroy();
+    vi.restoreAllMocks();
+  }
+});
 
 function createProps(
   graph: GPUCommandGraph,
@@ -42,6 +87,81 @@ function createProps(
     ...overrides
   };
 }
+
+it.each([512, 513])('unique-only count keeps the exact workload for %i rows', rowCount => {
+  const device = createNullWebGPUDevice();
+  Object.defineProperty(device, 'props', {
+    value: {...device.props, _cacheShaders: false, _cachePipelines: false}
+  });
+  const createPipeline = vi
+    .spyOn(device, 'createComputePipeline')
+    .mockImplementation(({id}) => ({id, destroy() {}}) as ComputePipeline);
+  const graph = new GPUCommandGraph(device);
+  const capacity = 256;
+  const output = createTransientView(graph, 'offset-counts', 'uint32', capacity + 64);
+  const callerView = graph.createDataView(output.buffer, {format: 'uint32', length: 1});
+  const uniqueCounts = graph.createDataView(output.buffer, {
+    format: 'uint32',
+    length: capacity,
+    byteOffset: 256
+  });
+  const contributor = new GPUGroupStatistics({
+    id: 'distinct',
+    keys: createTransientView(graph, 'keys', 'uint32', rowCount),
+    columns: [
+      {
+        values: createTransientView(graph, 'values', 'float32', rowCount),
+        statistics: ['uniqueCount'],
+        output: {uniqueCounts}
+      }
+    ],
+    output: {
+      keys: createTransientView(graph, 'keys-output', 'uint32', capacity),
+      counts: createTransientView(graph, 'counts-output', 'uint32', capacity),
+      status: {
+        count: createTransientView(graph, 'count', 'uint32', 1),
+        overflow: createTransientView(graph, 'overflow', 'uint32', 1)
+      }
+    }
+  });
+  try {
+    const nodes = contributor.getCommandNodes(graph);
+    const find = (name: string) => nodes.find(node => node.id === `distinct-c0-${name}`);
+    expect(find('run-clear')?.workload).toMatchObject({
+      operation: 'GPUGroupStatistics',
+      variant: 'run-clear',
+      maximumInvocationCount: capacity
+    });
+    expect(find('count-runs')?.workload).toMatchObject({
+      operation: 'GPUGroupStatistics',
+      variant: 'count-runs',
+      maximumInvocationCount: rowCount
+    });
+    graph.addComputePass({
+      id: 'caller',
+      dependsOn: ['distinct-c0-run-clear'],
+      resources: [{buffer: callerView, usage: 'storage-read'}],
+      compile: () => ({encode: () => {}})
+    });
+    addGPUCommandNodes(graph, nodes);
+    const compiled = graph.compile();
+    try {
+      const order = compiled.preflight.nodes.map(node => node.id);
+      expect(order.indexOf('distinct-c0-run-clear')).toBeLessThan(order.indexOf('caller'));
+      expect(order.indexOf('caller')).toBeLessThan(order.indexOf('distinct-c0-finish-unique'));
+    } finally {
+      compiled.destroy();
+    }
+    expect(
+      createPipeline.mock.calls
+        .map(([props]) => props.id)
+        .filter(id => id && /distinct-c0-(run-clear|count-runs)/.test(id))
+    ).toEqual(['distinct-c0-run-clear', 'distinct-c0-count-runs']);
+  } finally {
+    createPipeline.mockRestore();
+    device.destroy();
+  }
+});
 
 function expectThrows(
   overrides: (graph: GPUCommandGraph) => Partial<GPUGroupStatisticsProps>,

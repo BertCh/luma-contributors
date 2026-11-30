@@ -61,6 +61,10 @@ export function createOutputOracleFixture(device: Device) {
       : readFloat32(buffer));
     return values.slice(prefix, prefix + words);
   }
+  async function readWords(view: GraphDataView) {
+    const {buffer, prefix, words} = views.get(view)!;
+    return (await readUint32(buffer)).slice(prefix, prefix + words);
+  }
   async function readRows(chunks: readonly GraphDataView[]) {
     return (await Promise.all(chunks.map(read))).flat();
   }
@@ -106,6 +110,7 @@ export function createOutputOracleFixture(device: Device) {
     },
     read,
     readRows,
+    readWords,
     submitTwice,
     destroy: () => {
       for (const {buffer} of allocations) buffer.destroy();

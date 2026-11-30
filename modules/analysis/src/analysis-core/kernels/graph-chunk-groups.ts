@@ -5,6 +5,7 @@
 import {Buffer} from '@luma.gl/core';
 import {Kernel} from '@luma.gl/graph';
 import {
+  isRecordingWGSLKernelNodes,
   registerWGSLKernelNodeRecord,
   registerCompiledWGSLKernelNodeRecord
 } from './wgsl-kernel-nodes';
@@ -335,23 +336,27 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
   ${props.bindings.map((binding, bindingIndex) => `${binding.name}Offset = getChunkParameter(${4 + bindingIndex}u);`).join('\n  ')}
   ${props.body}
 }`;
-  const record: WGSLKernelNodeRecord = {
-    id: props.id,
-    operation: props.operation,
-    variant: props.variant,
+  // Keep declaration-time facts even if recording is first enabled before compilation.
+  const {id, operation, variant, body, declarations, invocationCount, bindings} = props;
+  const indirect = props.condition?.source === 'gpu' && props.condition.mode === 'indirect';
+  const createRecord = (): WGSLKernelNodeRecord => ({
+    id,
+    operation,
+    variant,
     source,
-    body: props.body,
-    declarations: props.declarations,
+    body,
+    declarations,
     entryPoint: 'main',
     workgroupSize: [workgroupSize, 1, 1],
     workgroups: [layout.x, layout.y, layout.z],
-    invocationCount: props.invocationCount,
+    invocationCount,
     constants: {},
-    bindings: props.bindings,
+    bindings,
     textures: [],
-    indirect: props.condition?.source === 'gpu' && props.condition.mode === 'indirect'
-  };
-  registerWGSLKernelNodeRecord(graph, record);
+    indirect
+  });
+  let record = isRecordingWGSLKernelNodes(graph) ? createRecord() : undefined;
+  if (record) registerWGSLKernelNodeRecord(graph, record);
   return createGPUComputeCommandNode<Parameters>({
     id: props.id,
     condition: props.condition,
@@ -405,7 +410,10 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
             ]
           }
         });
-        registerCompiledWGSLKernelNodeRecord(graph, record, compileRecordedKernel);
+        if (isRecordingWGSLKernelNodes(graph)) {
+          record ??= createRecord();
+          registerCompiledWGSLKernelNodeRecord(graph, record, compileRecordedKernel);
+        }
       } catch (error) {
         parameters.destroy();
         throw error;

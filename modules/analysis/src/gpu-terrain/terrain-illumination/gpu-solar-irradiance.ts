@@ -5,7 +5,7 @@
 import type {TerrainOutputSelection} from './terrain-output-selection';
 
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {
   createTransientView,
   getViewElementOffset,

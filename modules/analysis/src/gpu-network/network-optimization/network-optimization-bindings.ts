@@ -38,12 +38,4 @@ export function validateNetworkOptimizationInputOutputBuffers(
   inputs: readonly (GraphDataView | undefined)[]
 ): void {
   validateGraphOutputsDisjointFromInputs(id, outputs, inputs);
-  const getAllocation = (view: GraphDataView) =>
-    view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
-  const inputAllocations = new Set(inputs.filter(view => view !== undefined).map(getAllocation));
-  validateRequirement(
-    id,
-    outputs.every(view => !view || !inputAllocations.has(getAllocation(view))),
-    'output views must use separate physical buffers from inputs'
-  );
 }

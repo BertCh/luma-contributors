@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {prepareCRSProjection} from '@luma.gl/graph/gpu-project/crs';
+import {prepareCRSProjection} from '@luma.gl/graph/gpu-project-crs';
 import {createNullWebGPUDevice} from '../../src/testing/gpu-contributor-test-utils';
 import {GPUGeometryMeasures} from '../../src/gpu-spatial-analysis/geometry-measures/gpu-geometry-measures';
 import {computeGeodesicPairsOnCPU} from '../../src/gpu-spatial-analysis/geometry-measures/cpu-geodesic-pairs-operation';

@@ -3,6 +3,9 @@
 
 import {afterEach, expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
+import {DynamicBuffer} from '@luma.gl/core/dynamic';
+import {createRequire} from 'node:module';
+import {validateNetworkOptimizationInputOutputBuffers} from '../../../src/gpu-network/network-optimization/network-optimization-bindings';
 import {
   GPUCommandGraph,
   createTransientView,
@@ -383,3 +386,42 @@ for (const [route, limit, expected] of [
     }
   });
 }
+
+it('reports the same indexed error across disjoint imports of raw and dynamic buffers', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const {DynamicBuffer: CommonJSDynamicBuffer} = createRequire(import.meta.url)(
+    '@luma.gl/core/dynamic'
+  ) as {DynamicBuffer: typeof DynamicBuffer};
+  expect(CommonJSDynamicBuffer).not.toBe(DynamicBuffer);
+  const importView = (id: string, buffer: Buffer | DynamicBuffer, byteOffset: number) =>
+    graph.createDataView(graph.importBuffer({id, byteLength: 512, usage: Buffer.STORAGE}, buffer), {
+      format: 'uint32',
+      length: 1,
+      byteOffset
+    });
+  try {
+    for (const [format, Dynamic] of [
+      ['esm', DynamicBuffer],
+      ['cjs', CommonJSDynamicBuffer]
+    ] as const) {
+      const dynamic = new Dynamic(device, {byteLength: 512, usage: Buffer.STORAGE});
+      try {
+        const input = importView(`${format}-raw-input`, dynamic.buffer, 0);
+        const wrapped = importView(`${format}-dynamic-input`, dynamic, 0);
+        const output = importView(`${format}-raw-output`, dynamic.buffer, 256);
+        for (const source of [input, wrapped]) {
+          expect(() =>
+            validateNetworkOptimizationInputOutputBuffers('alias', [undefined, output], [source])
+          ).toThrow(
+            'alias outputs must not share buffers with inputs: outputs[1] conflicts with inputs[0]'
+          );
+        }
+      } finally {
+        dynamic.destroy();
+      }
+    }
+  } finally {
+    device.destroy();
+  }
+});

@@ -15,6 +15,7 @@ import {
 import {
   createInputBuffer,
   createOutputBuffer,
+  createVectorView,
   readFloat32,
   readUint32,
   submitGraph
@@ -51,6 +52,7 @@ export type SpatialJoinRunOptions = {
   candidateTileCapacity?: number;
   leafCapacity?: number;
   spatialSortCurve?: 'morton' | 'hilbert';
+  pointChunkLengths?: readonly number[];
   /** Hilbert processing order of the query points; omitted keeps the join default. */
   querySort?: boolean;
   /** Point-in-polygon exact refine through the y-slab edge index; omitted keeps the join default. */
@@ -84,12 +86,35 @@ export function createPolygonJoinRun(
   const overflow = createOutputBuffer(device, 1);
   const candidateCount = createOutputBuffer(device, 1);
   buffers.push(ids, counts, overflow, candidateCount);
+  const packedPoints = importGraphBuffer(graph, 'points', pointsBuffer, 'float32x2', pointCount);
+  const packedIds = importGraphBuffer(graph, 'ids', ids, 'uint32', pointCount);
+  let rowBase = 0;
+  const pointChunks = options.pointChunkLengths?.map(length => {
+    const positions = graph.createDataView(packedPoints.buffer, {
+      format: 'float32x2',
+      length,
+      byteOffset: rowBase * packedPoints.rowByteLength
+    });
+    const featureIds = graph.createDataView(packedIds.buffer, {
+      format: 'uint32',
+      length,
+      byteOffset: rowBase * packedIds.rowByteLength
+    });
+    rowBase += length;
+    return {positions, featureIds};
+  });
   graph.add(
     new GPUPointInPolygonJoin({
       id: 'pip-sort-join',
       points: {
         kind: 'points',
-        positions: importGraphBuffer(graph, 'points', pointsBuffer, 'float32x2', pointCount)
+        positions: pointChunks
+          ? createVectorView(
+              'points',
+              'float32x2',
+              pointChunks.map(chunk => chunk.positions)
+            )
+          : packedPoints
       },
       polygons: {
         kind: 'polygons',
@@ -132,7 +157,13 @@ export function createPolygonJoinRun(
       // The oracle assigns boundary points to the smallest row, which is the closed rule.
       boundaryRule: options.boundaryRule ?? 'closed',
       output: {
-        pointFeatureIds: importGraphBuffer(graph, 'ids', ids, 'uint32', pointCount),
+        pointFeatureIds: pointChunks
+          ? createVectorView(
+              'ids',
+              'uint32',
+              pointChunks.map(chunk => chunk.featureIds)
+            )
+          : packedIds,
         polygonAssignmentCounts: importGraphBuffer(graph, 'counts', counts, 'uint32', featureCount),
         status: {
           overflow: importGraphBuffer(graph, 'overflow', overflow, 'uint32', 1),

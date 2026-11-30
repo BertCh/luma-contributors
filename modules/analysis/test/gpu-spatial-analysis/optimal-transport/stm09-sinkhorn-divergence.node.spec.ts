@@ -95,6 +95,36 @@ it('GPUSinkhornDivergence estimates its command node count as an upper bound, ex
   }
 });
 
+it('shares the iteration-zero error partials across every marginal-error tile and merge', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    for (const maximumIterations of [1, 100, 1000]) {
+      const graph = new GPUCommandGraph(device);
+      const nodes = createContributor(graph, 64, 64, {
+        id: 'shared',
+        maximumIterations
+      }).getCommandNodes(graph);
+      const partials = nodes
+        .filter(node => /-marginal-error-(tiles|merge)$/.test(node.id))
+        .flatMap(node =>
+          (node.resources ?? []).flatMap(resource =>
+            'buffer' in resource &&
+            'buffer' in resource.buffer &&
+            resource.buffer.buffer.id.endsWith('-error-partials')
+              ? [resource.buffer.buffer]
+              : []
+          )
+        );
+      expect(nodes).toHaveLength(10 + 7 * maximumIterations);
+      expect(partials).toHaveLength(2 * maximumIterations);
+      expect(new Set(partials)).toEqual(new Set([partials[0]]));
+      expect(partials[0].id).toBe('shared-iteration-0-error-partials');
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
 it('GPUSinkhornDivergence rejects inherited blurRadius before capture', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);

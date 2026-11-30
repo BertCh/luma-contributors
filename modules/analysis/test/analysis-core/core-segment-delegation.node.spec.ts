@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer, type ComputePass, type ComputePipeline} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph, GPUSegmentedReduction} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {
@@ -8,6 +9,7 @@ import {
   getSortedSegmentSumNodes
 } from '../../src/analysis-core/kernels/sorted-segment-sums';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
+import * as kernels from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   recordWGSLKernelNodes,
   getWGSLKernelNodeRecord
@@ -152,6 +154,8 @@ it.each([
 it('LUMA-115 delegates active packed prefixes and the ordinary route after gather', () => {
   const device = createNullWebGPUDevice();
   const delegated = vi.spyOn(GPUSegmentedReduction.prototype, 'getCommandNodes');
+  const localDescriptor = vi.spyOn(kernels, 'createPreflightedWGSLKernelNode');
+  const localFactory = vi.spyOn(kernels, 'createWGSLKernelNode');
   try {
     const graph = new GPUCommandGraph(device);
     const inputStorage = createTransientView(graph, 'input', 'float32', 8);
@@ -181,6 +185,8 @@ it('LUMA-115 delegates active packed prefixes and the ordinary route after gathe
       output
     });
     expect(delegated).toHaveBeenCalledTimes(1);
+    expect(localDescriptor).not.toHaveBeenCalled();
+    expect(localFactory).not.toHaveBeenCalled();
     const reducer = delegated.mock.contexts[0] as GPUSegmentedReduction<'float32'>;
     expect(reducer.input).toBe(input);
     expect(reducer.segmentOffsets.length).toBe(3);
@@ -198,6 +204,8 @@ it('LUMA-115 delegates active packed prefixes and the ordinary route after gathe
     });
     expect(delegated).toHaveBeenCalledTimes(2);
   } finally {
+    localFactory.mockRestore();
+    localDescriptor.mockRestore();
     delegated.mockRestore();
     device.destroy();
   }
@@ -219,6 +227,28 @@ it('LUMA-115 retains zero-segment, gated, extra-resource, alias and min routes',
       segmentOffsets,
       output
     };
+    const dispatch = createTransientView(
+      graph,
+      'dispatch',
+      'uint32',
+      3,
+      Buffer.STORAGE | Buffer.INDIRECT
+    );
+    const indirectCondition = {
+      id: 'indirect-gate',
+      source: 'gpu',
+      mode: 'indirect',
+      buffer: dispatch.buffer
+    } as const;
+    const indirectResources = [{buffer: dispatch, usage: 'indirect'}] as const;
+    const indirectNode = createSegmentSumNode(graph, {
+      ...props,
+      condition: indirectCondition,
+      extraResources: indirectResources
+    });
+    expect(indirectNode.condition).toBe(indirectCondition);
+    expect(indirectNode.resources?.at(-1)).toEqual(indirectResources[0]);
+    expect(indirectNode.workload?.variant).toBe('segment-sum');
     for (const options of [
       {segmentCount: 0},
       {condition: {id: 'gate', source: 'cpu' as const, evaluate: () => true}},
@@ -228,6 +258,110 @@ it('LUMA-115 retains zero-segment, gated, extra-resource, alias and min routes',
     ]) {
       expect(createSegmentSumNode(graph, {...props, ...options}).id).toBe('local');
     }
+    expect(delegated).not.toHaveBeenCalled();
+  } finally {
+    delegated.mockRestore();
+    device.destroy();
+  }
+});
+
+it.each([
+  {description: 'one buffer', distinctWrappers: false},
+  {description: 'two wrappers with one native handle', distinctWrappers: true}
+])('admits a separate output override when the imports default to $description', ({
+  distinctWrappers
+}) => {
+  const device = createNullWebGPUDevice();
+  const bufferProps = {byteLength: 80, usage: Buffer.STORAGE};
+  const backing = device.createBuffer(bufferProps);
+  const outputDefault = distinctWrappers ? device.createBuffer(bufferProps) : backing;
+  if (distinctWrappers) {
+    const handle = {};
+    Object.defineProperty(backing, 'handle', {value: handle});
+    Object.defineProperty(outputDefault, 'handle', {value: handle});
+  }
+  const replacement = device.createBuffer(bufferProps);
+  const encoder = device.createCommandEncoder();
+  const dispatch = vi.fn();
+  Object.defineProperty(device, 'props', {
+    value: {...device.props, _cachePipelines: false}
+  });
+  vi.spyOn(device, 'createComputePipeline').mockReturnValue({destroy() {}} as ComputePipeline);
+  vi.spyOn(encoder, 'beginComputePass').mockReturnValue({
+    props: {},
+    setPipeline: vi.fn(),
+    setBindings: vi.fn(),
+    pushDebugGroup: vi.fn(),
+    popDebugGroup: vi.fn(),
+    end: vi.fn(),
+    dispatch
+  } as unknown as ComputePass);
+  try {
+    const graph = new GPUCommandGraph(device);
+    const inputHandle = graph.importBuffer({id: 'input', ...bufferProps}, backing);
+    const outputHandle = graph.importBuffer({id: 'output', ...bufferProps}, outputDefault);
+    expect(inputHandle).not.toBe(outputHandle);
+    const input = graph.createDataView(inputHandle, {format: 'float32', length: 4});
+    const output = graph.createDataView(outputHandle, {
+      format: 'float32',
+      length: 16,
+      byteOffset: 16
+    });
+    const segmentOffsets = createTransientView(graph, 'offsets', 'uint32', 2);
+    const node = createSegmentSumNode(graph, {
+      id: 'aliased',
+      operation: 'AnalysisSum',
+      segmentCount: 1,
+      input,
+      segmentOffsets,
+      output
+    });
+    graph.add(node);
+    const compiled = graph.compile();
+    try {
+      expect(() => compiled.encode(encoder, {parameters: undefined})).toThrow(
+        'GPUCommandGraph imported buffers "input" and "output" resolve to the same physical buffer'
+      );
+      expect(dispatch).not.toHaveBeenCalled();
+      compiled.encode(encoder, {parameters: undefined, buffers: {output: replacement}});
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(
+        compiled.getExecutionPlan({
+          maximumInvocationCount: 256,
+          maximumWriteByteLength: 4
+        }).oversizedStepCount
+      ).toBe(0);
+      expect(node.workload?.writeByteLength).toBe(4);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    encoder.destroy();
+    replacement.destroy();
+    if (distinctWrappers) outputDefault.destroy();
+    backing.destroy();
+    device.destroy();
+  }
+});
+
+it('preflights the full output even when the active prefix would fit', () => {
+  const device = createNullWebGPUDevice();
+  const delegated = vi.spyOn(GPUSegmentedReduction.prototype, 'getCommandNodes');
+  try {
+    device.limits.maxStorageBufferBindingSize = 16;
+    const graph = new GPUCommandGraph(device);
+    expect(() =>
+      createSegmentSumNode(graph, {
+        id: 'spare-tail',
+        operation: 'AnalysisSum',
+        segmentCount: 1,
+        input: createTransientView(graph, 'input', 'float32', 1),
+        segmentOffsets: createTransientView(graph, 'offsets', 'uint32', 2),
+        output: createTransientView(graph, 'output', 'float32', 20)
+      })
+    ).toThrow(
+      'AnalysisSum: kernel spare-tail binding segmentOutput needs 80 bytes, above the device limit of 16'
+    );
     expect(delegated).not.toHaveBeenCalled();
   } finally {
     delegated.mockRestore();

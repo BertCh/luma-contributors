@@ -13,6 +13,7 @@ import {
   type GPUSpaceTimeKrigingNeighborSearch,
   type GPUSpaceTimeKrigingProps
 } from '../../../src/gpu-spatial-analysis/spatial-interpolation/gpu-space-time-kriging';
+import {createSpaceTimeKrigingIndexNodes} from '../../../src/gpu-spatial-analysis/spatial-interpolation/space-time-kriging-index';
 import {
   KRIGING_PIVOT_RATIO_TOLERANCE,
   getGPUKrigingParameterValues,
@@ -789,6 +790,50 @@ for (const neighborSearch of ['metric', 'octant', 'staged'] as const) {
     });
   }
 }
+
+it('reduces negative extents and clears masked extents without overwriting parameter guards', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const geometry = createInputBuffer(device, Float32Array.of(-5, -9, 1, -2, 8, 4, -99, 99, 9));
+  const observations = createInputBuffer(
+    device,
+    Float32Array.of(1, 0, 0, 1, 2, 0, 0, 1, 3, 0, 0, 0)
+  );
+  const expected = new Float32Array(42).fill(111);
+  const parameterBuffer = createOutputBuffer(device, expected.length);
+  const storage = importGraphBuffer(graph, 'parameters', parameterBuffer, 'float32', 42);
+  const parameters = graph.createDataView(storage.buffer, {
+    format: 'float32',
+    byteOffset: 4,
+    length: 40
+  });
+  const index = createSpaceTimeKrigingIndexNodes(
+    graph,
+    'guarded-extents',
+    importGraphBuffer(graph, 'geometry', geometry, 'float32x3', 3),
+    importGraphBuffer(graph, 'observations', observations, 'float32x4', 3),
+    parameters,
+    2
+  );
+  for (const node of index.nodes) graph.add(node);
+  const compiled = graph.compile();
+  try {
+    parameterBuffer.write(expected);
+    expected.set([-5, -2, -9, 8, 1, 4], 33);
+    submitGraph(device, compiled, undefined);
+    expect(await readFloat32(parameterBuffer, 42)).toEqual(Array.from(expected));
+    observations.write(new Float32Array(12));
+    expected.fill(0, 33, 39);
+    submitGraph(device, compiled, undefined);
+    expect(await readFloat32(parameterBuffer, 42)).toEqual(Array.from(expected));
+  } finally {
+    compiled.destroy();
+    geometry.destroy();
+    observations.destroy();
+    parameterBuffer.destroy();
+  }
+});
 
 it('indexed filters exclude invalid samples and publish missing neighborhoods across chunks', async () => {
   const scene = {

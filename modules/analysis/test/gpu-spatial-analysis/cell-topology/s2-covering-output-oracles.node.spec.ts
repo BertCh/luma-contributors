@@ -287,6 +287,16 @@ function createMemoryBackedDevice() {
     };
     buffer.readAsync = async (offset = 0, length = bytes.byteLength - offset) =>
       bytes.slice(offset, offset + length);
+    // Packed readback maps the buffer directly on WebGPU devices; serve the same retained bytes.
+    buffer.mapAndReadAsync = (async (
+      callback: (mappedBytes: ArrayBuffer, lifetime: 'mapped' | 'copied') => unknown,
+      offset = 0,
+      length = bytes.byteLength - offset
+    ) =>
+      callback(
+        bytes.slice(offset, offset + length).buffer,
+        'copied'
+      )) as typeof buffer.mapAndReadAsync;
     return buffer;
   };
   return device;

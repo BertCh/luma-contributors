@@ -5,6 +5,7 @@
 import {expect, it} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {
+  GPUPointCloudNeighborhoods,
   GPUPointCloudNormalScale,
   getGPUPointCloudNormalScaleParameterValues,
   GPUPointCloudChange
@@ -227,5 +228,85 @@ it('updates support eligibility and orientation on the same compiled graph', asy
   } finally {
     fixture.destroy();
     parameters.destroy();
+  }
+});
+
+it('refines support at an exact radius tie and just outside the rounded cutoff', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const positions = fixture.view(
+      'float32x3',
+      new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, 0, 0])
+    );
+    const normalScales = fixture.view('float32', new Float32Array([99]));
+    const status = fixture.view('uint32', new Uint32Array([99]));
+    fixture.graph.add(
+      new GPUPointCloudNormalScale({
+        parameters: fixture.view('float32', getGPUPointCloudNormalScaleParameterValues()).view,
+        positions: positions.view,
+        queryRows: fixture.view('uint32', new Uint32Array([0])).view,
+        radii: [1, 2],
+        capacity: 3,
+        output: {
+          normals: fixture.view('float32x3', new Float32Array(3)).view,
+          normalScales: normalScales.view,
+          normalVariances: fixture.view('float32', new Float32Array(1)).view,
+          status: status.view
+        }
+      })
+    );
+    await fixture.run();
+    expect(await readIntegers(status.buffer)).toEqual([0]);
+    expect(await readFloats(normalScales.buffer)).toEqual([1]);
+
+    // This squared norm is 1 + 2^-26 and its rounded float32 key is still 1.
+    positions.buffer.write(new Float32Array([1, 2 ** -13, 0]), 12);
+    await fixture.run();
+    expect(await readIntegers(status.buffer)).toEqual([0]);
+    expect(await readFloats(normalScales.buffer)).toEqual([2]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('ranks subnormal coordinate differences before breaking a tie by row ID', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const subnormal = 2 ** -149;
+    const positions = fixture.view(
+      'float32x3',
+      new Float32Array([0, 0, 0, 2 * subnormal, 0, 0, subnormal, 0, 0])
+    );
+    const indices = fixture.view('uint32', new Uint32Array([99]));
+    const counts = fixture.view('uint32', new Uint32Array([99]));
+    fixture.graph.add(
+      new GPUPointCloudNeighborhoods({
+        positions: positions.view,
+        queryRows: fixture.view('uint32', new Uint32Array([0])).view,
+        radius: 1,
+        capacity: 1,
+        output: {
+          indices: indices.view,
+          counts: counts.view,
+          squaredDistances: fixture.view('float32', new Float32Array(1)).view
+        }
+      })
+    );
+    // Both squared float32 keys are zero. The exact norm makes row 2 the nearer candidate.
+    await fixture.run();
+    expect(await readIntegers(counts.buffer)).toEqual([2]);
+    expect(await readIntegers(indices.buffer)).toEqual([2]);
+
+    // Zeroing the differences makes the row ID tie-break observable on the same graph.
+    positions.buffer.write(new Float32Array(6), 12);
+    await fixture.run();
+    expect(await readIntegers(counts.buffer)).toEqual([2]);
+    expect(await readIntegers(indices.buffer)).toEqual([1]);
+  } finally {
+    fixture.destroy();
   }
 });

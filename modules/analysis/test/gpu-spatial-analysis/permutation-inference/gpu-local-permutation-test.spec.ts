@@ -360,6 +360,48 @@ it('GPULocalPermutationTest re-standardizes row-standardized weights over the ne
   expect(rescaled).toBeGreaterThan(20);
 });
 
+it('GPULocalPermutationTest resets the 257-row positions when a second encoding masks every row', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rows = 257;
+  const {positions, values} = createClusteredScene(rows, 27);
+  const weights = createKnnWeights(positions, 6, true);
+  const mask = Uint32Array.from({length: rows}, (_, row) => Number(row < rows - 1));
+  const parameters = {seed: 17, permutationCount: 7, significanceLevel: 0.05};
+  const harness = createLocalPermutationHarness(device, {
+    scene: {weights, values, mask, rowStandardized: true},
+    statistic: 'localMoran',
+    parameters,
+    islands: 'keep',
+    maximumPermutations: 7
+  });
+  try {
+    const result = await harness.run();
+    const oracle = computeLocalPermutationOracle({
+      weights,
+      values,
+      mask,
+      statistic: 'localMoran',
+      islands: 'keep',
+      maximumNeighbors: 32,
+      rowStandardized: true,
+      ...parameters
+    });
+    expect(result.analysisCount).toBe(256);
+    expect(result.exceedances[256]).toBe(GPU_LOCAL_PERMUTATION_NOT_TESTED);
+    expectMatchesOracle(result, oracle, 7, 'masked final row');
+
+    const allMasked = await harness.run(undefined, {
+      mask: new Uint32Array(rows)
+    });
+    expect(allMasked.analysisCount).toBe(0);
+    expect(allMasked.exceedances).toEqual(new Array(rows).fill(GPU_LOCAL_PERMUTATION_NOT_TESTED));
+    expect(allMasked.observed.every(Number.isNaN)).toBe(true);
+  } finally {
+    harness.destroy();
+  }
+});
+
 it('GPULocalPermutationTest never clamps an invalid permutation count', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

@@ -472,6 +472,30 @@ it('coarsening checks maxBufferSize for derived group scratch before declaring r
   device.destroy();
 });
 
+it('coarsening rejects disjoint input and output ranges imported over one allocation', () => {
+  const device = createNullWebGPUDevice();
+  const {graph, props} = createContext(device);
+  const buffer = device.createBuffer({byteLength: 512, usage: Buffer.STORAGE});
+  try {
+    const labels = importGraphBuffer(graph, 'aliased-labels', buffer, 'uint32', NODE_COUNT);
+    const outputBuffer = graph.importBuffer(
+      {id: 'aliased-group-counts', byteLength: 512, usage: Buffer.STORAGE},
+      buffer
+    );
+    const groupNodeCount = graph.createDataView(outputBuffer, {
+      format: 'uint32',
+      length: GROUP_CAPACITY,
+      byteOffset: 256
+    });
+    expect(() => new GPUNetworkCoarsening(props({labels, output: {groupNodeCount}}))).toThrow(
+      /network-coarsening outputs must not share buffers with inputs: outputs\[0\] conflicts with inputs\[\d+\]/
+    );
+  } finally {
+    buffer.destroy();
+    device.destroy();
+  }
+});
+
 it('coarsening refuses physical output aliases hidden behind distinct imported handles', () => {
   const device = createNullWebGPUDevice();
   const {graph, props} = createContext(device);

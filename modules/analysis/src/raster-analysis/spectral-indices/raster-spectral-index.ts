@@ -186,11 +186,28 @@ export abstract class RasterSpectralIndex<Properties extends SpectralIndexProps>
     const length = this.props.width * this.props.height;
     const values = createTransientView(graph, `${id}-values`, 'float32', length);
     const validity = createTransientView(graph, `${id}-validity`, 'uint32', length);
+    const leftBand = this.resolveBand(graph, left);
+    const converted = this.convertedBands.get(graph)!;
+    if (
+      operation === 'add' &&
+      !converted.has(right) &&
+      left.storage.kind === 'texture' &&
+      right.storage === left.storage &&
+      right.format === left.format &&
+      right.validity === left.validity &&
+      Object.is(right.noDataValue, left.noDataValue) &&
+      Object.is(right.scale, 0) &&
+      Object.is(right.offset, 0)
+    ) {
+      // The first gather already screened the raw texel and supplied canonical validity.
+      // Keep the cache slot so subsequent source resource and node IDs remain stable.
+      converted.set(right, {...leftBand, scale: 0, offset: 0});
+    }
     new GPURasterBandMath({
       id,
       width: this.props.width,
       height: this.props.height,
-      left: this.resolveBand(graph, left),
+      left: leftBand,
       right: this.resolveBand(graph, right),
       operation,
       output: values,

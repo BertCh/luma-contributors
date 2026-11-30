@@ -431,7 +431,7 @@ it('regular-grid paths preserve every key word, row boundary and zero tail in pa
       {origin: stepCell(0), destination: stepCell(3), isMasked: true},
       {origin: 0n, destination: stepCell(0)}
     ];
-    for (const stride of [1, 3, 5])
+    for (const stride of family === 'quadbin' ? [1, 3, 5, 256] : [1, 3, 5])
       for (const wordOrder of ['little-endian', 'high-low'] as const) {
         const result = await runGridPath(device, pairs, stride, wordOrder, family, undefined, true);
         expect(result.distances).toEqual([0, 3, 0xffffffff, 0xffffffff]);

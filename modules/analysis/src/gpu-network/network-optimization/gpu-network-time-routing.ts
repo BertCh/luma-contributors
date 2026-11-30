@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createNetworkTimeRoutingElapsedNode} from './network-time-routing-elapsed';
+import {
+  createNetworkTimeRoutingElapsedNode,
+  preflightNetworkTimeRouting
+} from './network-time-routing-elapsed';
 import {
   validateNetworkOptimizationBindings,
   validateNetworkOptimizationInputOutputBuffers
@@ -32,7 +35,6 @@ import {
   validateSinglePackedView,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUNetworkEdgeEndpoints} from './prepare-flow-demands';
 
 import {
@@ -252,104 +254,20 @@ export class GPUNetworkTimeRouting implements GPUCommandNodeProducer {
           SUMMARY_WORD_COUNT + 1
         )
       : props.output.summary;
+    preflightNetworkTimeRouting(graph, id, props, summary);
+    const elapsed =
+      props.output.elapsedTimes ??
+      createTransientView(graph, `${id}-elapsed-times`, 'float32', props.stateVertices.length);
     const nodes = [
-      createWGSLKernelNode<Parameters>(graph, {
+      createNetworkTimeRoutingElapsedNode(
+        graph,
         id,
-        operation: 'GPUNetworkTimeRouting',
-        variant: props.costModel === 'piecewise-arrival' ? 'piecewise-fifo-wait' : 'affine-fifo',
-        invocationCount: 1,
-        workgroupSize: 2,
-        bindings: [
-          {name: 'vertices', view: props.stateVertices, type: 'u32', access: 'read'},
-          {name: 'transitions', view: props.transitions, type: 'u32', access: 'read'},
-          {name: 'costs', view: props.costs, type: 'f32', access: 'read'},
-          {name: 'endpoints', view: props.endpoints, type: 'u32', access: 'read'},
-          {name: 'departure', view: props.departure, type: 'f32', access: 'read'},
-          {name: 'arrivals', view: props.output.arrivals, type: 'f32', access: 'read_write'},
-          {
-            name: 'predecessors',
-            view: props.output.predecessorTransitions,
-            type: 'u32',
-            access: 'read_write'
-          },
-          {name: 'summary', view: summary, type: 'u32', access: 'read_write'}
-        ],
-        declarations: `const STATE_COUNT: u32 = ${props.stateVertices.length}u;
-const TRANSITION_COUNT: u32 = ${props.transitions.length}u;
-${IS_FINITE_VALUE_WGSL}
-fn arrival(edge: u32, time: f32) -> f32 {
-${
-  props.costModel === 'piecewise-arrival'
-    ? `
-  let base = costsOffset + 2u * edge * ${props.samplesPerTransition}u;
-  let firstTime = costs[base]; let firstArrival = costs[base + 1u];
-  if (time <= firstTime) { return firstArrival; }
-  for (var sample = 1u; sample < ${props.samplesPerTransition}u; sample++) {
-    let rightTime = costs[base + 2u * sample]; let rightArrival = costs[base + 2u * sample + 1u];
-    if (time <= rightTime) {
-      let leftTime = costs[base + 2u * (sample - 1u)]; let leftArrival = costs[base + 2u * (sample - 1u) + 1u];
-      return mix(leftArrival, rightArrival, (time - leftTime) / (rightTime - leftTime));
-    }
-  }
-  // Preserve the nonnegative held duration before addition; max also prevents fast-math
-  // reassociation into time + absoluteArrival - departure, whose partial sum can overflow.
-  let duration = max(0.0, costs[base + 2u * (${props.samplesPerTransition}u - 1u) + 1u] - costs[base + 2u * (${props.samplesPerTransition}u - 1u)]);
-  return time + duration;
-`
-    : 'return time + costs[costsOffset + 2u * edge] + costs[costsOffset + 2u * edge + 1u] * time;'
-}
-}`,
-
-        body: `${countsIterations ? 'summary[summaryOffset + 4u] = 0u;' : ''}
-var infinityBits = 0x7f800000u; let infinity = bitcast<f32>(infinityBits);
-summary[summaryOffset] = 0u; summary[summaryOffset + 1u] = 0u; summary[summaryOffset + 2u] = 0xffffffffu; summary[summaryOffset + 3u] = bitcast<u32>(infinity);
-for (var state = 0u; state < STATE_COUNT; state++) { arrivals[arrivalsOffset + state] = infinity; predecessors[predecessorsOffset + state] = 0xffffffffu; }
-let initial = endpoints[endpointsOffset];
-let destination = endpoints[endpointsOffset + 1u];
-let startTime = departure[departureOffset];
-if (initial >= STATE_COUNT || !isFiniteValue(startTime) || startTime < 0.0) { return; }
-for (var edge = 0u; edge < TRANSITION_COUNT; edge++) {
-  let source = transitions[transitionsOffset + 2u * edge]; let destination = transitions[transitionsOffset + 2u * edge + 1u];
-  if (source >= STATE_COUNT || destination >= STATE_COUNT) { return; }
-  ${
-    props.costModel === 'piecewise-arrival'
-      ? `
-  var previousDeparture = -1.0; var previousArrival = -1.0;
-  for (var sample = 0u; sample < ${props.samplesPerTransition}u; sample++) {
-    let offset = costsOffset + 2u * (edge * ${props.samplesPerTransition}u + sample);
-    let sampleDeparture = costs[offset]; let sampleArrival = costs[offset + 1u];
-    if (!isFiniteValue(sampleDeparture) || !isFiniteValue(sampleArrival) || sampleDeparture < 0.0 || sampleDeparture <= previousDeparture || sampleArrival < sampleDeparture || sampleArrival < previousArrival) { return; }
-    previousDeparture = sampleDeparture; previousArrival = sampleArrival;
-  }`
-      : `let base = costs[costsOffset + 2u * edge]; let slope = costs[costsOffset + 2u * edge + 1u];
-  if (!isFiniteValue(base) || !isFiniteValue(slope) || base < 0.0 || slope < 0.0) { return; }`
-  }
-}
-summary[summaryOffset] = 1u;
-arrivals[arrivalsOffset + initial] = startTime;
-for (var round = 0u; round < ${props.maximumRelaxations ?? props.stateVertices.length}u; round++) {
-  ${countsIterations ? 'summary[summaryOffset + 4u]++;' : ''}
-  var changed = false;
-  for (var edge = 0u; edge < TRANSITION_COUNT; edge++) {
-    let source = transitions[transitionsOffset + 2u * edge]; let destination = transitions[transitionsOffset + 2u * edge + 1u];
-    let time = arrivals[arrivalsOffset + source];
-    if (!isFiniteValue(time)) { continue; }
-    let candidate = arrival(edge, time);
-    if (!isFiniteValue(candidate)) { summary[summaryOffset] = 0u; return; }
-    if (candidate < arrivals[arrivalsOffset + destination]) {
-      arrivals[arrivalsOffset + destination] = candidate; predecessors[predecessorsOffset + destination] = edge; changed = true;
-    }
-  }
-  if (!changed) { summary[summaryOffset + 1u] = 1u; break; }
-}
-var best = infinity;
-var bestState = 0xffffffffu;
-for (var state = 0u; state < STATE_COUNT; state++) {
-  if (vertices[verticesOffset + state] == destination && arrivals[arrivalsOffset + state] < best) { best = arrivals[arrivalsOffset + state]; bestState = state; }
-}
-summary[summaryOffset + 2u] = bestState;
-summary[summaryOffset + 3u] = bitcast<u32>(best);`
-      })
+        props,
+        props.output.predecessorTransitions,
+        elapsed,
+        summary,
+        countsIterations
+      )
     ];
     if (countsIterations) {
       nodes.push(
@@ -380,19 +298,6 @@ summary[summaryOffset + 3u] = bitcast<u32>(best);`
           iterationLimitReached: 'summary[summaryOffset] * (1u - summary[summaryOffset + 1u])'
         }
       )
-    );
-    // Keep the fingerprinted legacy reference text above intact; execute the separate
-    // cooperative implementation, whose barriers preserve each transition's commit order.
-    const elapsed =
-      props.output.elapsedTimes ??
-      createTransientView(graph, `${id}-elapsed-times`, 'float32', props.stateVertices.length);
-    nodes[0] = createNetworkTimeRoutingElapsedNode(
-      graph,
-      id,
-      props,
-      elapsed,
-      summary,
-      countsIterations
     );
     nodes.push(
       createWGSLKernelNode<Parameters>(graph, {

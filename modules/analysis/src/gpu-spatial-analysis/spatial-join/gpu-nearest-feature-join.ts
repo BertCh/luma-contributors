@@ -33,6 +33,7 @@ import type {
   GPUCompactOutput,
   GPUUint32Rows
 } from '../../analysis-core/kernels/gpu-contributor-types';
+import type {GPUScalarRows} from '@luma.gl/graph/geospatial';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
   getGraphViewChunks,
@@ -121,14 +122,13 @@ import {
   getNearestFeatureJoinViews,
   getNearestFeatureJoinInputViews as getInputs,
   getNearestFeatureJoinOutputViews as getOutputs,
-  type NearestFeatureJoinViews,
-  type NearestDistanceRows
+  type NearestFeatureJoinViews
 } from './nearest-feature-views';
 
 /** Caller-owned outputs of {@link GPUNearestFeatureJoin}. */
 export type GPUNearestFeatureJoinOutput<
   IdRows extends GPUUint32Rows = GraphDataView<'uint32'>,
-  DistanceRows extends NearestDistanceRows = GraphDataView<'float32'>
+  DistanceRows extends GPUScalarRows = GraphDataView<'float32'>
 > = {
   /**
    * Nearest-feature mode: per-query nearest feature ID or row, or `GPU_SPATIAL_JOIN_NO_FEATURE`.
@@ -261,7 +261,7 @@ export function getGPUNearestFeatureJoinMaximumLeafCapacity(device: Device): num
  */
 export type GPUNearestFeatureJoinProps<
   IdRows extends GPUUint32Rows = GraphDataView<'uint32'>,
-  DistanceRows extends NearestDistanceRows = GraphDataView<'float32'>,
+  DistanceRows extends GPUScalarRows = GraphDataView<'float32'>,
   QueryGeometry extends GPUNearestQueryGeometry = GPUNearestQueryGeometry,
   Parameters = unknown
 > = {
@@ -390,7 +390,7 @@ export type GPUNearestFeatureJoinProps<
    * Defaults off for line and polygon queries: bounds, centers and radix sorting cost more than
    * traversal saves in the measured 8192-line and polygon workloads. Explicit `true` still enables
    * it. Point queries default to on from 4096 queries and 256 features (see
-   * `spatial-join-query-order.spec.ts` for the A/B harness), and off below, where the sort cannot
+   * `spatial-join-query-order-bench.spec.ts` for the A/B harness), and off below, where the sort cannot
    * pay for itself.
    */
   querySort?: boolean;
@@ -424,7 +424,7 @@ export type GPUNearestFeatureJoinProps<
  */
 export class GPUNearestFeatureJoin<
   IdRows extends GPUUint32Rows = GraphDataView<'uint32'>,
-  DistanceRows extends NearestDistanceRows = GraphDataView<'float32'>,
+  DistanceRows extends GPUScalarRows = GraphDataView<'float32'>,
   QueryGeometry extends GPUNearestQueryGeometry = GPUNearestQueryGeometry,
   Parameters = unknown
 > implements GPUCommandNodeProducer

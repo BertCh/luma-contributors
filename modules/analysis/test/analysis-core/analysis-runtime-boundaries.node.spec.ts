@@ -14,6 +14,7 @@ const ANALYSIS_ENTRIES = [
   'dataframe-analysis',
   'raster-analysis',
   'pointcloud-analysis',
+  'splat-analysis',
   'gpu-terrain',
   'gpu-spatial-analysis',
   'gpu-network'

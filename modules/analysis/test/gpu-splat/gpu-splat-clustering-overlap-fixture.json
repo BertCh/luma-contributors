@@ -1,0 +1,107 @@
+[
+  {
+    "label": "opposite signs on the same normal axis",
+    "separation": 1,
+    "scale": [
+      1,
+      2,
+      2
+    ],
+    "rotation": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "classes": [
+      2,
+      2
+    ],
+    "coefficient": 0.8824969025845955,
+    "retained": true
+  },
+  {
+    "label": "perpendicular shortest axes",
+    "separation": 1,
+    "scale": [
+      1,
+      2,
+      2
+    ],
+    "rotation": [
+      0.7071067811865476,
+      0,
+      0,
+      0.7071067811865476
+    ],
+    "classes": [
+      2,
+      2
+    ],
+    "coefficient": 0.7609835396005711,
+    "retained": false
+  },
+  {
+    "label": "disjoint short axes",
+    "separation": 1,
+    "scale": [
+      0.2,
+      2,
+      2
+    ],
+    "rotation": [
+      1,
+      0,
+      0,
+      0
+    ],
+    "classes": [
+      2,
+      2
+    ],
+    "coefficient": 0.043936933623407434,
+    "retained": false
+  },
+  {
+    "label": "centres beyond the scale-aware distance",
+    "separation": 2,
+    "scale": [
+      1,
+      2,
+      2
+    ],
+    "rotation": [
+      1,
+      0,
+      0,
+      0
+    ],
+    "classes": [
+      2,
+      2
+    ],
+    "coefficient": 0.6065306597126334,
+    "retained": false
+  },
+  {
+    "label": "different semantic classes",
+    "separation": 1,
+    "scale": [
+      1,
+      2,
+      2
+    ],
+    "rotation": [
+      1,
+      0,
+      0,
+      0
+    ],
+    "classes": [
+      2,
+      3
+    ],
+    "coefficient": 0.8824969025845955,
+    "retained": false
+  }
+]

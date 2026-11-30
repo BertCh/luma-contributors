@@ -15,7 +15,7 @@ import {GUARDED_ATAN2_WGSL} from '../../analysis-core/kernels/wgsl-common';
  * `cellToBoundary`, as `(longitude, latitude)` degrees.
  *
  * Concatenate AFTER `dggs.source` from `@luma.gl/shaders`. It reuses the dggs face/IJK helpers
- * (`dggs_h3_get_center_face_ijk`, `dggs_h3_get_face_neighbor`, `dggs_h3_get_vertex_offset`,
+ * (`dggs_h3_get_center_face_ijk`, `dggs_h3_adjust_substrate_vertex`, `dggs_h3_get_vertex_offset`,
  * `dggs_h3_down_ap3`, `dggs_h3_down_ap3r`, `dggs_h3_down_ap7r`, `dggs_h3_hex2d_to_lnglat`) and
  * defines, all prefixed `cellIndexH3Boundary` or `CELL_INDEX_H3_BOUNDARY_`:
  *
@@ -54,9 +54,7 @@ export function getH3BoundaryWGSL(
   return /* wgsl */ `
 ${GUARDED_ATAN2_WGSL}
 const CELL_INDEX_H3_BOUNDARY_MAX_VERTICES: u32 = 10u;
-const CELL_INDEX_H3_BOUNDARY_NO_OVERAGE: u32 = 0u;
 const CELL_INDEX_H3_BOUNDARY_FACE_EDGE: u32 = 1u;
-const CELL_INDEX_H3_BOUNDARY_NEW_FACE: u32 = 2u;
 
 struct CellIndexH3Boundary {
   count : u32,
@@ -66,65 +64,9 @@ struct CellIndexH3Boundary {
   vertexOffsets : array<u32, 6>,
 };
 
-// H3 _adjustOverageClassII, including the substrate-grid variant used for boundary vertices.
-fn cellIndexH3BoundaryAdjustOverage(
-  input: DggsH3FaceIJK,
-  resolution: u32,
-  pentagonLeading4: bool,
-  substrate: bool
-) -> DggsH3FaceIJKOverage {
-  var faceIJK = input;
-  let unscaledDimension = dggs_h3_get_max_dim_by_cii_resolution(resolution);
-  var maximumDimension = unscaledDimension;
-  if (substrate) {
-    maximumDimension *= 3;
-  }
-  let dimension = faceIJK.coord.x + faceIJK.coord.y + faceIJK.coord.z;
-  if (substrate && dimension == maximumDimension) {
-    return DggsH3FaceIJKOverage(faceIJK, CELL_INDEX_H3_BOUNDARY_FACE_EDGE);
-  }
-  if (dimension <= maximumDimension) {
-    return DggsH3FaceIJKOverage(faceIJK, CELL_INDEX_H3_BOUNDARY_NO_OVERAGE);
-  }
-
-  var quadrant = 1u;
-  if (faceIJK.coord.z > 0) {
-    quadrant = select(2u, 3u, faceIJK.coord.y > 0);
-    if (quadrant == 2u && pentagonLeading4) {
-      let origin = vec3i(maximumDimension, 0, 0);
-      faceIJK.coord = dggs_h3_ijk_rotate_60_cw(faceIJK.coord - origin) + origin;
-    }
-  }
-  let neighbor = dggs_h3_get_face_neighbor(faceIJK.face, quadrant);
-  faceIJK.face = neighbor.face;
-  for (var rotation = 0u; rotation < neighbor.valid; rotation++) {
-    faceIJK.coord = dggs_h3_ijk_rotate_60_ccw(faceIJK.coord);
-  }
-  var unitScale = unscaledDimension / 2;
-  if (substrate) {
-    unitScale *= 3;
-  }
-  faceIJK.coord = dggs_h3_ijk_normalize(faceIJK.coord + neighbor.coord * unitScale);
-  var overage = CELL_INDEX_H3_BOUNDARY_NEW_FACE;
-  if (substrate && faceIJK.coord.x + faceIJK.coord.y + faceIJK.coord.z == maximumDimension) {
-    overage = CELL_INDEX_H3_BOUNDARY_FACE_EDGE;
-  }
-  return DggsH3FaceIJKOverage(faceIJK, overage);
-}
-
-// Quadrant (1 = IJ, 2 = KI, 3 = JK) of the edge of face \`fromFace\` that borders \`toFace\`, or 0.
-fn cellIndexH3BoundaryGetFaceDirection(fromFace: u32, toFace: u32) -> u32 {
-  for (var quadrant = 1u; quadrant <= 3u; quadrant++) {
-    if (dggs_h3_get_face_neighbor(fromFace, quadrant).face == toFace) {
-      return quadrant;
-    }
-  }
-  return 0u;
-}
-
 // True when a substrate coordinate lies exactly on an icosahedron face edge.
-fn cellIndexH3BoundaryIsOnFaceEdge(coord: vec3i, adjustedResolution: u32) -> bool {
-  return coord.x + coord.y + coord.z == 3 * dggs_h3_get_max_dim_by_cii_resolution(adjustedResolution);
+fn cellIndexH3BoundaryIsOnFaceEdge(coord: vec3i, faceDimension: i32) -> bool {
+  return coord.x + coord.y + coord.z == faceDimension;
 }
 
 ${geometry.source}
@@ -163,47 +105,28 @@ fn cellIndexH3BoundaryFromFaceIJK(
   }
 
   var lastFace = 0xffffffffu;
-  var lastOverage = CELL_INDEX_H3_BOUNDARY_NO_OVERAGE;
+  let faceDimension = 3 * dggs_h3_get_max_dim_by_cii_resolution(adjustedResolution);
+  var lastOverage = 0u;
   var lastCoord = vec3i(0);
   // One extra iteration tests the last edge for a distortion vertex.
   for (var vert = 0u; vert <= vertexTotal; vert++) {
     let vertex = vert % vertexTotal;
-    var adjusted = cellIndexH3BoundaryAdjustOverage(
-      DggsH3FaceIJK(center.face, vertexCoords[vertex], 1u),
-      adjustedResolution,
-      false,
-      true
+    let adjusted = dggs_h3_adjust_substrate_vertex(
+      DggsH3FaceIJK(center.face, vertexCoords[vertex], 1u), faceDimension, isPentagon
     );
-    if (isPentagon) {
-      // _adjustPentVertOverage: repeat until the vertex settles on a face.
-      for (var settlePass = 0u; settlePass < 4u && adjusted.overage == CELL_INDEX_H3_BOUNDARY_NEW_FACE; settlePass++) {
-        adjusted = cellIndexH3BoundaryAdjustOverage(
-          adjusted.faceIJK,
-          adjustedResolution,
-          false,
-          true
-        );
-      }
-    }
     let current = adjusted.faceIJK;
 
     if (isClassIII && vert > 0u) {
       if (isPentagon) {
         // All Class III pentagon edges cross an icosahedron edge: re-express the current vertex on
         // the previous vertex's face and intersect with the edge between the two faces.
-        let currentToLast = cellIndexH3BoundaryGetFaceDirection(current.face, lastFace);
-        let lastToCurrent = cellIndexH3BoundaryGetFaceDirection(lastFace, current.face);
+        let currentToLast = dggs_h3_get_shared_edge(current.face, lastFace);
+        let lastToCurrent = dggs_h3_get_shared_edge(lastFace, current.face);
         if (currentToLast != 0u && lastToCurrent != 0u) {
-          let orient = dggs_h3_get_face_neighbor(current.face, currentToLast);
-          var transformed = current.coord;
-          for (var rotation = 0u; rotation < orient.valid; rotation++) {
-            transformed = dggs_h3_ijk_rotate_60_ccw(transformed);
-          }
-          let unitScale = (dggs_h3_get_max_dim_by_cii_resolution(adjustedResolution) / 2) * 3;
-          transformed = dggs_h3_ijk_normalize(transformed + orient.coord * unitScale);
+          let transformed = dggs_h3_substrate_cross_face(current, currentToLast, faceDimension);
           let point = cellIndexH3BoundaryIntersectFaceEdge(
             ${geometry.coordinateToPlane}(lastCoord),
-            ${geometry.coordinateToPlane}(transformed),
+            ${geometry.coordinateToPlane}(transformed.coord),
             adjustedResolution,
             lastToCurrent
           );
@@ -215,12 +138,12 @@ fn cellIndexH3BoundaryFromFaceIJK(
       } else if (current.face != lastFace && lastOverage != CELL_INDEX_H3_BOUNDARY_FACE_EDGE) {
         // The crossed edge borders whichever of the two faces is not the center face.
         let neighborFace = select(lastFace, current.face, lastFace == center.face);
-        let quadrant = cellIndexH3BoundaryGetFaceDirection(center.face, neighborFace);
+        let quadrant = dggs_h3_get_shared_edge(center.face, neighborFace);
         let lastVertex = (vertex + 5u) % 6u;
         // An intersection exactly at a hexagon vertex needs no extra vertex.
         let isAtVertex =
-          cellIndexH3BoundaryIsOnFaceEdge(vertexCoords[vertex], adjustedResolution) ||
-          cellIndexH3BoundaryIsOnFaceEdge(vertexCoords[lastVertex], adjustedResolution);
+          cellIndexH3BoundaryIsOnFaceEdge(vertexCoords[vertex], faceDimension) ||
+          cellIndexH3BoundaryIsOnFaceEdge(vertexCoords[lastVertex], faceDimension);
         if (quadrant != 0u && !isAtVertex) {
           let point = cellIndexH3BoundaryIntersectFaceEdge(
             ${geometry.coordinateToPlane}(vertexCoords[lastVertex]),

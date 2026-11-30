@@ -32,6 +32,17 @@ it.each([
     converged: 1
   },
   {
+    departureCount: 60,
+    percentiles: [100],
+    costs: [0, 1],
+    maximumRelaxations: undefined,
+    // The window [0, 1] samples t = 0 + k * 1 for k = 0 through 59. Duration is t,
+    // so the 100th percentile is the last sample, 59.
+    expected: [59],
+    reached: [60, 60],
+    converged: 1
+  },
+  {
     departureCount: 2,
     percentiles: [50.00000001],
     costs: [5, 85],
@@ -288,4 +299,67 @@ it('counts finite elapsed departures without counting a disconnected vertex', as
   expect(Array.from(result['times'])).toEqual([0, Infinity]);
   expect(Array.from(result['reached'])).toEqual([2, 0]);
   expect(Array.from(result['status'])).toEqual([1, 1, 1, 1]);
+});
+
+it.each([
+  ['complete', true],
+  ['complete', false],
+  ['invalid', true],
+  ['invalid', false],
+  ['truncated', true],
+  ['truncated', false]
+] as const)('publishes elapsed labels at 2^24 for a %s solve (certificate=%s)', async (solve, certificate) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const departureCount = solve === 'complete' ? 60 : 2;
+  const result = await runOperationGraph(device, {
+    inputs: {
+      vertices: {format: 'uint32', values: Uint32Array.of(0, 1, 2)},
+      transitions: {format: 'uint32x2', values: Uint32Array.of(1, 2, 0, 1, 0, 2)},
+      costs: {format: 'float32x2', values: Float32Array.of(1, 0, 1, 0, 10, 0)},
+      initial: {format: 'uint32', values: Uint32Array.of(solve === 'invalid' ? 3 : 0)},
+      window: {format: 'float32', values: Float32Array.of(2 ** 24, 0)}
+    },
+    operations: [
+      new GPUNetworkTravelTimePercentilesOperation({
+        stateCount: 3,
+        transitionCount: 3,
+        vertexCount: 3,
+        departureCount,
+        percentiles: [50],
+        stateVertices: 'vertices',
+        transitions: 'transitions',
+        costs: 'costs',
+        initialState: 'initial',
+        window: 'window',
+        maximumRelaxations: solve === 'truncated' ? 1 : 3,
+        output: {
+          travelTimes: 'times',
+          reachedCounts: 'reached',
+          ...(certificate && {status: 'status'})
+        }
+      })
+    ],
+    outputs: ['times', 'reached', ...(certificate ? ['status'] : [])]
+  });
+  const expected =
+    solve === 'complete'
+      ? [0, 1, 2]
+      : !certificate
+        ? [NaN, NaN, NaN]
+        : solve === 'truncated'
+          ? [0, 1, 10]
+          : [Infinity, Infinity, Infinity];
+  expect(Array.from(result['times'])).toEqual(expected);
+  expect(Array.from(result['reached'])).toEqual(
+    expected.map(value => (Number.isFinite(value) ? departureCount : 0))
+  );
+  if (certificate) {
+    expect(Array.from(result['status'])).toEqual(
+      Array.from({length: departureCount}, () => [
+        Number(solve !== 'invalid'),
+        Number(solve === 'complete')
+      ]).flat()
+    );
+  }
 });

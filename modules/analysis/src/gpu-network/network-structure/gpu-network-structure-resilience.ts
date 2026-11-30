@@ -32,8 +32,8 @@ export function getNetworkStructureResilienceShape(nodeCount: number, edgeCount:
   // includes optional articulation publication, so this remains an upper bound for all outputs.
   const fixedNodeCount = 18;
   const forestNodeCount = treeLevels * (7 + 3 * treeLevels);
-  const tourNodeCount = 4 * edgeRounds;
-  const liftingNodeCount = 6 * treeLevels;
+  const tourNodeCount = 2 * edgeRounds;
+  const liftingNodeCount = 5 * treeLevels;
   const auxiliaryNodeCount = componentRounds * (7 + 3 * componentRounds);
   const estimatedCommandNodeCount =
     fixedNodeCount + forestNodeCount + tourNodeCount + liftingNodeCount + auxiliaryNodeCount;
@@ -333,7 +333,9 @@ parents[parentsOffset + index] = parent;`,
     // once overall, including at high-degree vertices; it does not search once per tree edge.
     const successor = view('successor', edgeCount);
     const tourMinimum = view('tour-minimum', edgeCount);
-    const edgeScratch = view('edge-scratch', edgeCount * 2);
+    // The empty tour still binds a backing word. Its other destination accounts for the
+    // original one-word write workload, so this view only counts actual edge slots.
+    const edgeScratch = createTransientView(graph, `${id}-edge-scratch`, 'uint32', edgeCount);
     const tourDistance = view('tour-distance', edgeCount);
     append(
       'tour-clear',
@@ -364,28 +366,28 @@ for (var edge = begin; edge < end; edge++) {
 }
 if (previous != NONE) { successor[successorOffset + reverse[reverseOffset + previous]] = first; }`
     );
+    // The distance table is unused during the minimum search and supplies its alternate.
+    let currentSuccessor = successor;
+    let nextSuccessor = edgeScratch;
+    let currentMinimum = tourMinimum;
+    let nextMinimum = tourDistance;
     for (let round = 0; round < edgeRounds; round++) {
       append(
         `tour-minimum-${round}`,
         edgeCount,
-        [read('successor', successor), read('minimum', tourMinimum), write('scratch', edgeScratch)],
-        `
-let next = successor[successorOffset + index];
-scratch[scratchOffset + index * 2u] = successor[successorOffset + next];
-scratch[scratchOffset + index * 2u + 1u] = min(minimum[minimumOffset + index], minimum[minimumOffset + next]);`
-      );
-      append(
-        `tour-minimum-copy-${round}`,
-        edgeCount,
         [
-          write('successor', successor),
-          write('minimum', tourMinimum),
-          read('scratch', edgeScratch)
+          read('successor', currentSuccessor),
+          read('minimum', currentMinimum),
+          write('nextSuccessor', nextSuccessor),
+          write('nextMinimum', nextMinimum)
         ],
         `
-successor[successorOffset + index] = scratch[scratchOffset + index * 2u];
-minimum[minimumOffset + index] = scratch[scratchOffset + index * 2u + 1u];`
+let next = successor[successorOffset + index];
+nextSuccessor[nextSuccessorOffset + index] = successor[successorOffset + next];
+nextMinimum[nextMinimumOffset + index] = min(minimum[minimumOffset + index], minimum[minimumOffset + next]);`
       );
+      [currentSuccessor, nextSuccessor] = [nextSuccessor, currentSuccessor];
+      [currentMinimum, nextMinimum] = [nextMinimum, currentMinimum];
     }
     // Rebuild successors, then cut at the component's minimum tour arc. That arc is the tail
     // (distance zero); suffix distances compare opposite arcs and orient the forest consistently.
@@ -416,13 +418,18 @@ for (var edge = begin; edge < end; edge++) {
 }
 if (previous != NONE) { successor[successorOffset + reverse[reverseOffset + previous]] = first; }`
     );
+    currentSuccessor = successor;
+    nextSuccessor = edgeScratch;
+    // The final minimum table is read by the cut, then becomes the alternate distance table.
+    let currentDistance = nextMinimum;
+    let nextDistance = currentMinimum;
     append(
       'tour-cut',
       edgeCount,
       [
         write('successor', successor),
-        read('minimum', tourMinimum),
-        write('distance', tourDistance)
+        read('minimum', currentMinimum),
+        write('distance', currentDistance)
       ],
       `
 if (minimum[minimumOffset + index] == index) { successor[successorOffset + index] = index; distance[distanceOffset + index] = 0u; }
@@ -433,27 +440,18 @@ else { distance[distanceOffset + index] = 1u; }`
         `tour-rank-${round}`,
         edgeCount,
         [
-          read('successor', successor),
-          read('distance', tourDistance),
-          write('scratch', edgeScratch)
+          read('successor', currentSuccessor),
+          read('distance', currentDistance),
+          write('nextSuccessor', nextSuccessor),
+          write('nextDistance', nextDistance)
         ],
         `
 let next = successor[successorOffset + index];
-scratch[scratchOffset + index * 2u] = successor[successorOffset + next];
-scratch[scratchOffset + index * 2u + 1u] = distance[distanceOffset + index] + distance[distanceOffset + next];`
+nextSuccessor[nextSuccessorOffset + index] = successor[successorOffset + next];
+nextDistance[nextDistanceOffset + index] = distance[distanceOffset + index] + distance[distanceOffset + next];`
       );
-      append(
-        `tour-rank-copy-${round}`,
-        edgeCount,
-        [
-          write('successor', successor),
-          write('distance', tourDistance),
-          read('scratch', edgeScratch)
-        ],
-        `
-successor[successorOffset + index] = scratch[scratchOffset + index * 2u];
-distance[distanceOffset + index] = scratch[scratchOffset + index * 2u + 1u];`
-      );
+      [currentSuccessor, nextSuccessor] = [nextSuccessor, currentSuccessor];
+      [currentDistance, nextDistance] = [nextDistance, currentDistance];
     }
     const ancestors = view('ancestors', nodeCount * treeLevels);
     const parentEdges = view('parent-edges', nodeCount);
@@ -474,7 +472,7 @@ depth[depthOffset + index] = 0u;`
       [
         ...edgeBindings,
         read('tree', tree),
-        read('distance', tourDistance),
+        read('distance', currentDistance),
         write('ancestors', ancestors),
         write('parentEdges', parentEdges),
         write('depth', depth)
@@ -524,34 +522,27 @@ ancestors[ancestorsOffset + next + index] = ancestors[ancestorsOffset + previous
       'parents[parentsOffset + index] = ancestors[ancestorsOffset + index];'
     );
     const depthScratch = view('depth-scratch', nodeCount);
+    let currentParents = parents;
+    let nextParents = vertexScratch;
+    let currentDepth = depth;
+    let nextDepth = depthScratch;
     for (let round = 0; round < treeLevels; round++) {
       append(
         `depth-rank-${round}`,
         nodeCount,
         [
-          read('parents', parents),
-          read('depth', depth),
-          write('scratch', vertexScratch),
-          write('depthScratch', depthScratch)
+          read('parents', currentParents),
+          read('depth', currentDepth),
+          write('scratch', nextParents),
+          write('depthScratch', nextDepth)
         ],
         `
 let parent = parents[parentsOffset + index];
 scratch[scratchOffset + index] = parents[parentsOffset + parent];
 depthScratch[depthScratchOffset + index] = depth[depthOffset + index] + depth[depthOffset + parent];`
       );
-      append(
-        `depth-copy-${round}`,
-        nodeCount,
-        [
-          write('parents', parents),
-          write('depth', depth),
-          read('scratch', vertexScratch),
-          read('depthScratch', depthScratch)
-        ],
-        `
-parents[parentsOffset + index] = scratch[scratchOffset + index];
-depth[depthOffset + index] = depthScratch[depthScratchOffset + index];`
-      );
+      [currentParents, nextParents] = [nextParents, currentParents];
+      [currentDepth, nextDepth] = [nextDepth, currentDepth];
     }
     const activeSegments = view('activeSegments', nodeCount * treeLevels);
     const labels = view('labels', auxiliaryCount);
@@ -583,7 +574,7 @@ if (edge != NONE) { labels[labelsOffset + EDGE_COUNT + index] = edge; }`
       ...edgeBindings,
       read('tree', tree),
       read('ancestors', ancestors),
-      read('depth', depth)
+      read('depth', currentDepth)
     ];
     const cycleBody = (visit: string) => `
 ${validEdge}

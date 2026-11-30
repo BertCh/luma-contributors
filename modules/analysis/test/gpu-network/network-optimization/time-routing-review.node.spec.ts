@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {expect, it} from 'vitest';
-import type {GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
 import {CPUNetworkTimeRoutingOperation} from '../../../src/gpu-network/network-optimization/cpu-network-time-routing-operation';
 import {CPUNetworkTravelTimePercentilesOperation} from '../../../src/gpu-network/network-time-geography/cpu-network-travel-time-percentiles-operation';
 const vector = (
@@ -71,43 +71,101 @@ it('B1 lowers both clock models to a bounded cooperative shader with separate el
     '../adjacency-matrix/network-output-oracle-test-utils'
   );
   const {WgslParser} = await import('wgsl_reflect');
+  const {createWGSLKernelNode, getWGSLKernelNodeRecord, recordWGSLKernelNodes} = await import(
+    '../../../src/analysis-core/kernels/wgsl-kernel-nodes'
+  );
   for (const piecewise of [false, true]) {
-    const device = createNullWebGPUDevice();
-    const context = createOracleContext(device);
-    const {graph, input, output} = context;
-    try {
-      const nodes = new GPUNetworkTimeRouting({
-        stateVertices: input('vertices', 'uint32', [0, 1, 2]),
-        transitions: input('transitions', 'uint32x2', [0, 1, 1, 2, 0, 2]),
-        costs: input(
-          'costs',
-          'float32x2',
-          piecewise
-            ? [0, 1.5, 10, 11.5, 0, 1.5, 10, 11.5, 0, 2.5, 10, 12.5]
-            : [1.5, 0, 1.5, 0, 2.5, 0]
-        ),
-        ...(piecewise ? {costModel: 'piecewise-arrival' as const, samplesPerTransition: 2} : {}),
-        endpoints: input('endpoints', 'uint32', [0, 2]),
-        departure: input('departure', 'float32', [2 ** 25]),
-        output: {
-          arrivals: output('arrivals', 'float32', 3),
-          elapsedTimes: output('elapsed', 'float32', 3),
-          predecessorTransitions: output('predecessors', 'uint32', 3),
-          summary: output('summary', 'uint32', 4)
+    for (const countsIterations of [false, true]) {
+      const device = createNullWebGPUDevice();
+      const context = createOracleContext(device);
+      const {graph, input, output} = context;
+      try {
+        const id = 'network-time-routing';
+        recordWGSLKernelNodes(graph);
+        graph.add(
+          createWGSLKernelNode(graph, {
+            id,
+            operation: 'caller-kernel',
+            invocationCount: 1,
+            bindings: [],
+            body: ''
+          })
+        );
+        const nodes = new GPUNetworkTimeRouting({
+          stateVertices: input('vertices', 'uint32', [0, 1, 2]),
+          transitions: input('transitions', 'uint32x2', [0, 1, 1, 2, 0, 2]),
+          costs: input(
+            'costs',
+            'float32x2',
+            piecewise
+              ? [0, 1.5, 10, 11.5, 0, 1.5, 10, 11.5, 0, 2.5, 10, 12.5]
+              : [1.5, 0, 1.5, 0, 2.5, 0]
+          ),
+          ...(piecewise ? {costModel: 'piecewise-arrival' as const, samplesPerTransition: 2} : {}),
+          endpoints: input('endpoints', 'uint32', [0, 2]),
+          departure: input('departure', 'float32', [2 ** 25]),
+          output: {
+            arrivals: output('arrivals', 'float32', 3),
+            elapsedTimes: output('elapsed', 'float32', 3),
+            predecessorTransitions: output('predecessors', 'uint32', 3),
+            summary: output('summary', 'uint32', 4),
+            ...(countsIterations && {
+              status: {iterationCount: output('iterations', 'uint32', 1)}
+            })
+          }
+        }).getCommandNodes(graph);
+        const sources = getParsedKernelSources(nodes);
+        for (const {source: elapsed} of sources.getConfigurations('network-time-routing-elapsed')) {
+          expect(() => new WgslParser().parse(elapsed)).not.toThrow();
+          expect(elapsed).toContain('workgroupUniformLoad(&running)');
+          expect(elapsed.match(/@binding\(/g)).toHaveLength(8);
         }
-      }).getCommandNodes(graph);
-      const sources = getParsedKernelSources(nodes);
-      for (const {source: elapsed} of sources.getConfigurations('network-time-routing-elapsed')) {
-        expect(() => new WgslParser().parse(elapsed)).not.toThrow();
-        expect(elapsed).toContain('workgroupUniformLoad(&running)');
-        expect(elapsed.match(/@binding\(/g)).toHaveLength(8);
+        expect(sources.has('network-time-routing-publish-arrivals')).toBe(true);
+        expect(nodes.map(node => node.id)).toEqual([
+          `${id}-elapsed`,
+          ...(countsIterations ? [`${id}-publish-summary`, `${id}-status`] : []),
+          `${id}-publish-arrivals`
+        ]);
+        for (const node of nodes) graph.add(node);
+        expect(getWGSLKernelNodeRecord(graph, id)?.operation).toBe('caller-kernel');
+      } finally {
+        context.destroy();
+        device.destroy();
       }
-      expect(sources.has('network-time-routing-publish-arrivals')).toBe(true);
-      expect(nodes.some(node => node.id === 'network-time-routing')).toBe(false);
-    } finally {
-      context.destroy();
-      device.destroy();
     }
+  }
+});
+
+it('leaves the elapsed scratch name available after a routing binding-count failure', async () => {
+  const {GPUNetworkTimeRouting} = await import(
+    '../../../src/gpu-network/network-optimization/gpu-network-time-routing'
+  );
+  const {createNullWebGPUDevice} = await import('../../utils/gpu-contributor-test-utils');
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {
+      value: 7
+    });
+    const routing = new GPUNetworkTimeRouting({
+      id: 'r',
+      stateVertices: createTransientView(graph, 'vertices', 'uint32', 1),
+      transitions: createTransientView(graph, 'transitions', 'uint32x2', 0),
+      costs: createTransientView(graph, 'costs', 'float32x2', 0),
+      endpoints: createTransientView(graph, 'endpoints', 'uint32', 2),
+      departure: createTransientView(graph, 'departure', 'float32', 1),
+      output: {
+        arrivals: createTransientView(graph, 'arrivals', 'float32', 1),
+        predecessorTransitions: createTransientView(graph, 'predecessors', 'uint32', 1),
+        summary: createTransientView(graph, 'summary', 'uint32', 4)
+      }
+    });
+    expect(() => routing.getCommandNodes(graph)).toThrow(
+      'GPUNetworkTimeRouting: kernel r binds 8 storage buffers, more than the device limit of 7'
+    );
+    expect(() => createTransientView(graph, 'r-elapsed-times', 'float32', 1)).not.toThrow();
+  } finally {
+    device.destroy();
   }
 });
 

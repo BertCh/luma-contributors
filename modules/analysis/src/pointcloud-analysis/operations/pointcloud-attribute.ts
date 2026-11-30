@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {getGPUVectorFormatInfo, type VertexList} from '@luma.gl/graph/gpu-data';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 export type PointCloudAttributeFormat = 'float32' | 'float32x2' | 'float32x3' | 'float32x4';
@@ -12,7 +13,7 @@ export function flattenPointCloudAttribute<Parameters>(
   view: GraphDataView<PointCloudAttributeFormat>,
   id = 'pointcloud-attribute'
 ) {
-  const components = getPointCloudAttributeComponents(view.format);
+  const components = getPackedPointCloudAttributeComponents(view.format);
   // Attribute rows must be tightly packed; reinterpretation preserves the caller's byte offset.
   validateRequirement(
     id,
@@ -27,6 +28,17 @@ export function flattenPointCloudAttribute<Parameters>(
 }
 
 export function getPointCloudAttributeComponents(format: PointCloudAttributeFormat) {
+  if (/^vertex-list<float32x[234]>$/.test(format)) {
+    return getGPUVectorFormatInfo(format as unknown as VertexList).components;
+  }
+  return getPackedPointCloudAttributeComponents(format);
+}
+
+function getPackedPointCloudAttributeComponents(format: PointCloudAttributeFormat): number {
+  if (/^float32(?:x[234])?$/.test(format)) {
+    return getGPUVectorFormatInfo(format).components;
+  }
+  // The flattener historically treats a JavaScript vertex-list view as one word per row.
   return Number(format.match(/x([234])$/)?.[1] ?? 1);
 }
 

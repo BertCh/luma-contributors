@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {
   validateCapacity,
   validateGPUStorageBindingByteLength

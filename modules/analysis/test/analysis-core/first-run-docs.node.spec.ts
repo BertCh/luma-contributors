@@ -127,7 +127,9 @@ it('both READMEs lead to a first computation and state the integration target', 
     const text = readFileSync(join(REPOSITORY_ROOT, page), 'utf8');
     expect(text).toContain('Run your first computation');
     expect(text).toContain('operation-forms-and-cpu-twins');
-    expect(text).toContain('10.0.0-alpha.16');
+    expect(text).toMatch(
+      /Integration target: published luma\.gl `10\.0\.0`|targets luma\.gl `10\.0\.0`/
+    );
     expect(text.indexOf('Run your first computation')).toBeLessThan(text.indexOf('|'));
   }
 });

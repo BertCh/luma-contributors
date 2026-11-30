@@ -1,31 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {maskWGSLComments} from '@luma.gl/shaders/wgsl';
 import {getWGSLBuiltinMembers, inferWGSLExpressionType} from './wgsl-expression-type';
 
-/** Removes `//` line comments and (possibly nested) block comments, keeping line breaks. */
+/** Masks WGSL comments while preserving source offsets and line endings. */
 export function stripWGSLComments(source: string): string {
-  let output = '';
-  let depth = 0;
-  for (let index = 0; index < source.length; index++) {
-    const pair = source.slice(index, index + 2);
-    if (pair === '/*') {
-      if (depth === 0) output += ' ';
-      depth++;
-      index++;
-    } else if (depth > 0 && pair === '*/') {
-      depth--;
-      index++;
-    } else if (depth > 0) {
-      if (source[index] === '\n') output += '\n';
-    } else if (pair === '//') {
-      while (index < source.length && source[index] !== '\n') index++;
-      output += '\n';
-    } else {
-      output += source[index];
-    }
-  }
-  return output;
+  return maskWGSLComments(source);
 }
 
 // Memory and binding accounting.

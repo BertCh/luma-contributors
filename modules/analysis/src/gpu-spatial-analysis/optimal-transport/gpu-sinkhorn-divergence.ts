@@ -720,6 +720,7 @@ const N: u32 = ${cellCount}u;`,
         body: pass.body,
         ...gate.getGate(gateSlot)
       });
+    const errorPartials = f32('iteration-0-error-partials', layout.tileCount * 3);
     for (let iteration = 0; iteration < maximumIterations; iteration++) {
       const prefix = `iteration-${iteration}`;
       nodes.push(
@@ -739,7 +740,7 @@ fn accumulateRow(row: u32, terms: ptr<function, array<f32, TERM_COUNT>>) {
   (*terms)[1] += errors[errorsOffset + N + row];
   (*terms)[2] += errors[errorsOffset + 2u * N + row];
 }`,
-          partial: f32(`${prefix}-error-partials`, layout.tileCount * 3),
+          partial: errorPartials,
           output: state,
           outputSlot: slots.marginalError,
           tileGate: gate.getGate(2),

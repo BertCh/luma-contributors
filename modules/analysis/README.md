@@ -22,8 +22,8 @@ Find an operation through the [API task chooser](https://github.com/visgl/luma-c
 
 ## Installation contract
 
-Compatibility testing targets luma.gl `10.0.0-alpha.16` and Apache Arrow 17. The required peer
-ranges are `~10.0.0-alpha.16` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`
+Compatibility testing targets luma.gl `10.0.0` and Apache Arrow 17. The required peer
+ranges are `~10.0.0` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`
 and `>=17.0.0` for `apache-arrow`. Install Arrow even when importing only construction helpers
 or network contributors. See the [alpha package contract](https://github.com/visgl/luma-contributors/blob/master/dev-docs/release-package.md)
 for release status and offline verification of the packed package.
@@ -44,6 +44,7 @@ lists the third-party adaptations.
 | `@luma-contributors/analysis/raster-analysis` | Raster algebra, cost distance, zonal statistics, patches, remote sensing | [docs/api/gpu-raster](https://github.com/visgl/luma-contributors/blob/master/docs/api/gpu-raster/README.md) |
 | `@luma-contributors/analysis/dataframe-analysis` | Classification, profiles, pair statistics, temporal reduction, joins, standardization | [dataframe analysis](https://github.com/visgl/luma-contributors/blob/master/docs/api/gpu-dataframe-analysis.md) |
 | `@luma-contributors/analysis/pointcloud-analysis` | Ground filtering, ICP, features and change detection | [point cloud analysis](https://github.com/visgl/luma-contributors/blob/master/docs/api/pointcloud-analysis.md) |
+| `@luma-contributors/analysis/splat-analysis` | Depth, elevation, visibility, geometry and scene measurements from 3D Gaussian splats | [Gaussian splat analysis](https://github.com/visgl/luma-contributors/blob/master/docs/api/splat-analysis.md) and [synthetic analysis lab](https://github.com/visgl/luma-contributors/blob/master/examples/splat/analysis-lab/README.md) |
 | `@luma-contributors/analysis/geospatial-analysis` | Geospatial helpers, including the datum grid transform | [geospatial](https://github.com/visgl/luma-contributors/blob/master/docs/api/geospatial.md) |
 | `@luma-contributors/analysis/computation-record` | Recording and describing command graphs for computation lenses | [computation record](https://github.com/visgl/luma-contributors/blob/master/docs/api/computation-record.md) |
 | `@luma-contributors/analysis/analysis-core` | Shared contracts, kernel helpers and WGSL utilities | [fitting kernels](https://github.com/visgl/luma-contributors/blob/master/docs/api/analysis-core/fitting-kernels.md) |

@@ -809,6 +809,143 @@ const ENTRY_POINT_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[]
     operators: ['GPUPointCloudVoxelMerge']
   },
   {
+    id: 'splat-frame',
+    title: 'Splat frame preparation',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'index',
+    summary: 'Projects a scene into reusable per-camera records and tile lists.',
+    inputs: ['splat-scene', 'parameters'],
+    outputs: ['splat-frame'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'capacity-bounded',
+    operators: ['GPUSplatFrame']
+  },
+  {
+    id: 'splat-image-products',
+    title: 'Splat image products',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'analyze',
+    summary:
+      'Measures per-pixel coverage, depth, normals, dispersion and attributes, and scores individual splat contributions.',
+    inputs: ['splat-frame', 'parameters', 'splat-scene', 'surface', 'attributes'],
+    outputs: ['surface', 'attributes'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'mixed',
+    operators: [
+      'GPUSplatCoverage',
+      'GPUSplatDepth',
+      'GPUSplatNormals',
+      'GPUSplatDepthVariance',
+      'GPUSplatAttributeRaster',
+      'GPUSplatContribution'
+    ]
+  },
+  {
+    id: 'splat-geometry-extraction',
+    title: 'Splat geometry extraction',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'transform',
+    summary:
+      'Extracts point clouds, plane sections, voxel fields and isosurface meshes from splats or camera-depth rasters.',
+    inputs: ['surface', 'parameters', 'splat-scene', 'voxel-grid', 'splat-frame', 'attributes'],
+    outputs: ['points', 'attributes', 'voxel-grid', 'triangle-mesh', 'surface'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'mixed',
+    operators: [
+      'GPUSplatDepthToPointCloud',
+      'GPUSplatToPointCloud',
+      'GPUSplatToVoxelGrid',
+      'GPUSplatTSDFFusion',
+      'GPUSplatToMesh',
+      'GPUSplatCrossSection'
+    ]
+  },
+  {
+    id: 'splat-geospatial-products',
+    title: 'Splat geospatial products',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'analyze',
+    summary:
+      'Produces orthomosaics and surface elevations, profiles paths, tests visibility and measures change between captures.',
+    inputs: ['splat-frame', 'attributes', 'parameters', 'splat-scene', 'points', 'surface'],
+    outputs: ['surface', 'attributes', 'summary'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'mixed',
+    operators: [
+      'GPUSplatOrthomosaic',
+      'GPUSplatToDSM',
+      'GPUSplatViewshed',
+      'GPUSplatChangeDetection',
+      'GPUSplatElevationProfile'
+    ]
+  },
+  {
+    id: 'splat-scene-preparation',
+    title: 'Splat scene preparation',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'transform',
+    summary: 'Georeferences, selects or simplifies Gaussian splat rows for further analysis.',
+    inputs: ['splat-scene', 'parameters', 'voxel-grid', 'regions'],
+    outputs: ['splat-scene', 'attributes'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'mixed',
+    operators: ['GPUSplatTransform', 'GPUSplatSelection', 'GPUSplatVoxelMerge', 'GPUSplatSimplify']
+  },
+  {
+    id: 'splat-gaussian-analysis',
+    title: 'Splat Gaussian analysis',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'analyze',
+    summary:
+      'Measures Gaussian shape and neighborhood support, flags outliers and groups connected splats.',
+    inputs: ['splat-scene', 'parameters', 'attributes'],
+    outputs: ['attributes', 'regions'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'source-sized',
+    operators: [
+      'GPUSplatShapeStatistics',
+      'GPUSplatPrincipalAxes',
+      'GPUSplatOverlap',
+      'GPUSplatDensity',
+      'GPUSplatOutlierDetection',
+      'GPUSplatClustering'
+    ]
+  },
+  {
+    id: 'splat-ray-queries',
+    title: 'Splat ray queries',
+    status: 'available',
+    domain: 'splat-analysis',
+    stage: 'analyze',
+    summary:
+      'Indexes splat support and uses ray segments to estimate hits, scanner returns, sky visibility and sun exposure.',
+    inputs: [
+      'splat-scene',
+      'voxel-grid',
+      'parameters',
+      'splat-ray-grid',
+      'ray-batch',
+      'points',
+      'attributes'
+    ],
+    outputs: ['splat-ray-grid', 'points', 'attributes'],
+    coordinateModels: ['local-cartesian'],
+    outputBound: 'mixed',
+    operators: [
+      'GPUSplatRayGrid',
+      'GPUSplatRaycast',
+      'GPUSplatSimulateLiDAR',
+      'GPUSplatSkyViewFactor',
+      'GPUSplatSolarExposure'
+    ]
+  },
+  {
     id: 'geospatial-transformation',
     title: 'Geospatial transformation',
     status: 'available',

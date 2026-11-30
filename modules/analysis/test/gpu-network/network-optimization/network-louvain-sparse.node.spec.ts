@@ -5,7 +5,11 @@
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  setGPUComputeDispatchWorkgroups
+} from '@luma.gl/graph/gpu-core';
 import {
   WgslReflect,
   WgslParser,
@@ -298,8 +302,10 @@ it('packs per-frame controls and validates finite float32 ranges', async () => {
   }
 });
 
-it('the public dispatch adapter preserves primitive geometry, bindings and pipeline across encodings', async () => {
-  const {Buffer} = await import('@luma.gl/core');
+it.each([
+  false,
+  true
+])('the dispatch adapter preserves primitive geometry, bindings and pipeline (annotated=%s)', async annotated => {
   const {gateNetworkLouvainPrimitive} = await import(
     '../../../src/gpu-network/network-optimization/network-louvain-dispatch'
   );
@@ -343,16 +349,26 @@ it('the public dispatch adapter preserves primitive geometry, bindings and pipel
       }
     })
   };
-  const executable = gateNetworkLouvainPrimitive(
-    command,
+  const createBuffer = vi.spyOn(device, 'createBuffer');
+  const gated = gateNetworkLouvainPrimitive(
+    annotated ? setGPUComputeDispatchWorkgroups(command, [7, 3, 2]) : command,
     state,
     'state[stateOffset] != 0u'
-  ).compile({device});
+  );
+  const executable = gated.compile({device});
+  const geometry: Buffer = createBuffer.mock.results[0].value;
+  const writeGeometry = vi.spyOn(geometry, 'write');
   try {
+    expect(gated).not.toHaveProperty('dispatchWorkgroups');
+    const initialGeometry = await geometry.readAsync();
+    expect(new Uint32Array(initialGeometry.buffer)).toEqual(new Uint32Array(4));
     for (let run = 0; run < 2; run++)
       executable.encode({computePass, getBuffer: () => stateBuffer} as unknown as Parameters<
         typeof executable.encode
       >[0]);
+    const finalGeometry = await geometry.readAsync();
+    expect(new Uint32Array(finalGeometry.buffer)).toEqual(Uint32Array.of(7, 3, 2, 0));
+    expect(writeGeometry).toHaveBeenCalledTimes(1);
     expect(calls).toEqual([
       ['direct', 1, 1, 1],
       ['indirect', 'primitive-pipeline', true],
@@ -360,6 +376,8 @@ it('the public dispatch adapter preserves primitive geometry, bindings and pipel
       ['indirect', 'primitive-pipeline', true]
     ]);
   } finally {
+    writeGeometry.mockRestore();
+    createBuffer.mockRestore();
     executable.destroy?.();
     stateBuffer.destroy();
     device.destroy();

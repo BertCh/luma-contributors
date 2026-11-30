@@ -6,7 +6,7 @@
 // weights producers' `getCapacityPlan` return (see `getGPUSpatialWeightsCapacityPlan`). The generic
 // planners and the recovery policy have no in-tree consumer and are internal (rule 20).
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Inputs to a pure capacity estimate. @internal */
 export type GPUCapacityPlanningOptions = {

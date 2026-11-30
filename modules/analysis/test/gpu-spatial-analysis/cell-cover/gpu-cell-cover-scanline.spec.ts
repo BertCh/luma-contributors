@@ -2,22 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {
-  GPUCellCover,
-  type GPUCellCoverContainment
-} from '../../../src/gpu-spatial-analysis/cell-cover/index';
-import {joinCellKey} from '../cell-aggregation/cell-aggregation-oracle';
-import {
-  createInputBuffer,
-  createOutputBuffer,
-  readUint32,
-  submitGraph
-} from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import fixtureJson from './fixtures/cell-cover-thin.json';
 import {
@@ -27,6 +13,15 @@ import {
   roundFeatures,
   type CoverFeature
 } from './cell-cover-oracle';
+import {
+  createBox,
+  createScanlineComparisonScenes,
+  createStrip,
+  expectSameRun,
+  runCover,
+  type Run,
+  type Vertex
+} from './gpu-cell-cover-scanline-fixtures';
 
 // Oracles
 // - H3: fixtures/cell-cover-thin.json, written by test/oracles/cells-cover-thin.py with h3-py
@@ -38,193 +33,9 @@ import {
 // - 'scanline' and 'auto' must equal 'bounds' exactly (cells, order, feature rows, core flags),
 //   because the scanline stage only prunes candidates (see cell-cover-scanline.ts).
 
-type RunOptions = {
-  family: 'quadbin' | 'h3';
-  resolution: number;
-  containment?: GPUCellCoverContainment;
-  candidateCapacity: number;
-  outputCapacity: number;
-  candidateEnumeration: 'bounds' | 'scanline' | 'auto';
-  scanlineSlotCapacity?: number;
-  edgeSlabs?: boolean;
-};
-
-type Run = {
-  cells: bigint[];
-  featureRows: number[];
-  core: number[];
-  count: number;
-  total: number;
-  overflow: number;
-  candidateOverflow: number;
-  candidateCount: number;
-  /** Wall-clock milliseconds of one submit to read back, for the A/B logs. */
-  milliseconds: number;
-};
-
-async function runCover(
-  device: Device,
-  features: CoverFeature[],
-  options: RunOptions
-): Promise<Run> {
-  const arrays = flattenCoverFeatures(features);
-  const buffers: Buffer[] = [];
-  const input = (values: Float32Array | Uint32Array) => {
-    const buffer = createInputBuffer(device, values.length ? values : new Uint32Array(2));
-    buffers.push(buffer);
-    return buffer;
-  };
-  const output = (length: number) => {
-    const buffer = createOutputBuffer(device, length);
-    buffers.push(buffer);
-    return buffer;
-  };
-  const {outputCapacity} = options;
-  const out = {
-    featureIds: output(outputCapacity),
-    cells: output(2 * outputCapacity),
-    core: output(outputCapacity),
-    count: output(1),
-    overflow: output(1),
-    candidateOverflow: output(1),
-    candidateCount: output(1),
-    total: output(1)
-  };
-  const graph = new GPUCommandGraph(device, {id: 'cell-cover-scanline-graph'});
-  graph.add(
-    new GPUCellCover({
-      family: options.family,
-      resolution: options.resolution,
-      containment: options.containment,
-      positions: importGraphBuffer(
-        graph,
-        'positions',
-        input(arrays.positions),
-        'float32x2',
-        arrays.positions.length / 2
-      ),
-      featureOffsets: importGraphBuffer(
-        graph,
-        'feature-offsets',
-        input(arrays.featureOffsets),
-        'uint32',
-        arrays.featureOffsets.length
-      ),
-      polygonOffsets: importGraphBuffer(
-        graph,
-        'polygon-offsets',
-        input(arrays.polygonOffsets),
-        'uint32',
-        arrays.polygonOffsets.length
-      ),
-      ringOffsets: importGraphBuffer(
-        graph,
-        'ring-offsets',
-        input(arrays.ringOffsets),
-        'uint32',
-        arrays.ringOffsets.length
-      ),
-      candidateCapacity: options.candidateCapacity,
-      candidateEnumeration: options.candidateEnumeration,
-      scanlineSlotCapacity: options.scanlineSlotCapacity,
-      edgeSlabs: options.edgeSlabs,
-      output: {
-        featureIds: importGraphBuffer(graph, 'out-ids', out.featureIds, 'uint32', outputCapacity),
-        cells: importGraphBuffer(graph, 'out-cells', out.cells, 'uint32x2', outputCapacity),
-        core: importGraphBuffer(graph, 'out-core', out.core, 'uint32', outputCapacity),
-        status: {
-          count: importGraphBuffer(graph, 'out-count', out.count, 'uint32', 1),
-          requiredCount: importGraphBuffer(graph, 'out-total', out.total, 'uint32', 1),
-          overflow: importGraphBuffer(graph, 'out-overflow', out.overflow, 'uint32', 1),
-          candidateOverflow: importGraphBuffer(
-            graph,
-            'out-candidate-overflow',
-            out.candidateOverflow,
-            'uint32',
-            1
-          ),
-          candidateCount: importGraphBuffer(
-            graph,
-            'out-candidate-count',
-            out.candidateCount,
-            'uint32',
-            1
-          )
-        }
-      }
-    })
-  );
-  const compiled = graph.compile();
-  const start = performance.now();
-  submitGraph(device, compiled, undefined);
-  const [count] = await readUint32(out.count, 1);
-  const milliseconds = performance.now() - start;
-  const [overflow] = await readUint32(out.overflow, 1);
-  const [candidateOverflow] = await readUint32(out.candidateOverflow, 1);
-  const [candidateCount] = await readUint32(out.candidateCount, 1);
-  const [total] = await readUint32(out.total, 1);
-  const ids = await readUint32(out.featureIds, outputCapacity);
-  const words = await readUint32(out.cells, 2 * outputCapacity);
-  const core = await readUint32(out.core, outputCapacity);
-  const run: Run = {
-    cells: [],
-    featureRows: ids.slice(0, count),
-    core: core.slice(0, count),
-    count,
-    total,
-    overflow,
-    candidateOverflow,
-    candidateCount,
-    milliseconds
-  };
-  for (let row = 0; row < count; row++) {
-    run.cells.push(joinCellKey(words[2 * row], words[2 * row + 1]));
-  }
-  compiled.destroy?.();
-  for (const buffer of buffers) {
-    buffer.destroy();
-  }
-  return run;
-}
-
-function expectSameRun(actual: Run, expected: Run, label: string) {
-  expect(actual.overflow, `${label} overflow`).toBe(expected.overflow);
-  expect(actual.total, `${label} total`).toBe(expected.total);
-  expect(actual.count, `${label} count`).toBe(expected.count);
-  expect(actual.featureRows, `${label} feature rows`).toEqual(expected.featureRows);
-  expect(
-    actual.cells.map(cell => cell.toString(16)),
-    `${label} cells`
-  ).toEqual(expected.cells.map(cell => cell.toString(16)));
-  expect(actual.core, `${label} core`).toEqual(expected.core);
-}
-
 // ---------------------------------------------------------------------------------------------
 // Quadbin: scanline equals bounds equals the CPU oracle.
 // ---------------------------------------------------------------------------------------------
-
-type Vertex = [number, number];
-
-function createStrip(from: Vertex, to: Vertex, width: number): number[][] {
-  const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-  const nx = (-(to[1] - from[1]) / length) * (width / 2);
-  const ny = ((to[0] - from[0]) / length) * (width / 2);
-  return [
-    [from[0] + nx, from[1] + ny],
-    [to[0] + nx, to[1] + ny],
-    [to[0] - nx, to[1] - ny],
-    [from[0] - nx, from[1] - ny]
-  ];
-}
-
-function createBox([west, south, east, north]: number[]): number[][] {
-  return [
-    [west, south],
-    [east, south],
-    [east, north],
-    [west, north]
-  ];
-}
 
 function createComb(
   origin: Vertex,
@@ -519,109 +330,46 @@ it('GPUCellCover scanline fits polygons the bounding box cannot enumerate', asyn
   expect(small.candidateOverflow).toBe(1);
 });
 
-// ---------------------------------------------------------------------------------------------
-// A/B harness (logs only; run by hand): bounds against scanline.
-// ---------------------------------------------------------------------------------------------
-
-function createScatteredMultiPolygon(
-  seed: number,
-  origin: Vertex,
-  extent: number,
-  partCount: number,
-  partSize: number
-): CoverFeature {
-  let state = seed >>> 0;
-  const random = () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-  return Array.from({length: partCount}, () => {
-    const west = origin[0] + random() * extent;
-    const south = origin[1] + random() * extent;
-    return [createBox([west, south, west + partSize, south + partSize * (0.5 + random())])];
-  });
-}
-
-it('GPUCellCover scanline A/B: diagonal strip and scattered multipolygon', async () => {
+it('GPUCellCover scanline and auto agree on diagonal strips and scattered multipolygons', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const rows: string[] = [];
-  const measure = async (
-    label: string,
-    features: CoverFeature[],
-    options: Omit<RunOptions, 'candidateEnumeration'>
-  ) => {
-    const results: Record<string, Run> = {};
-    for (const enumeration of ['bounds', 'scanline', 'auto'] as const) {
-      let best: Run | undefined;
-      // Three runs, the best kept: the first compiles pipelines and warms the buffers.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const run = await runCover(device, features, {
-          ...options,
-          candidateEnumeration: enumeration
-        });
-        if (!best || run.milliseconds < best.milliseconds) {
-          best = run;
-        }
-      }
-      results[enumeration] = best!;
+  const completedSceneLabels: string[] = [];
+  for (const {
+    label,
+    features,
+    options,
+    expectedBoundsCandidateOverflow
+  } of createScanlineComparisonScenes()) {
+    const bounds = await runCover(device, features, {...options, candidateEnumeration: 'bounds'});
+    const scanline = await runCover(device, features, {
+      ...options,
+      candidateEnumeration: 'scanline'
+    });
+    const auto = await runCover(device, features, {...options, candidateEnumeration: 'auto'});
+    expect(bounds.candidateOverflow, `${label} bounds candidate overflow`).toBe(
+      expectedBoundsCandidateOverflow
+    );
+    for (const [enumeration, result] of [
+      ['scanline', scanline],
+      ['auto', auto]
+    ] as const) {
+      expect(result.candidateOverflow, `${label} ${enumeration} candidate overflow`).toBe(0);
+      expect(result.overflow, `${label} ${enumeration} output overflow`).toBe(0);
+      expect(result.count, `${label} ${enumeration} written count`).toBeGreaterThan(0);
     }
-    const {bounds, scanline, auto} = results;
-    if (bounds.candidateOverflow === 0) {
+    if (expectedBoundsCandidateOverflow === 0) {
       expectSameRun(scanline, bounds, `${label} scanline`);
       expectSameRun(auto, bounds, `${label} auto`);
+    } else {
+      expectSameRun(auto, scanline, `${label} auto`);
     }
-    rows.push(
-      `${label}: bounds ${bounds.candidateCount} candidates ${bounds.milliseconds.toFixed(1)} ms` +
-        `${bounds.candidateOverflow ? ' (overflow)' : ''}; scanline ${scanline.candidateCount} ` +
-        `candidates ${scanline.milliseconds.toFixed(1)} ms; auto ${auto.candidateCount} ` +
-        `candidates ${auto.milliseconds.toFixed(1)} ms; cells ${scanline.total}`
-    );
-  };
-  // Strip 0.01 degrees wide. At Quadbin z14 the 20 degree diagonal fits the bounding box (about 0.4M
-  // tiles); at H3 res 9 only a 1.5 degree strip does (about 5M points), so the full 20 degree strip
-  // runs scanline only (the bounds run reports its candidate overflow).
-  const strip20 = roundFeatures([[[createStrip([0.1, 0.1], [14.2, 14.2], 0.01)]]]);
-  const strip15 = roundFeatures([[[createStrip([0.1, 0.1], [1.2, 1.2], 0.01)]]]);
-  await measure('quadbin z14 strip 0.01 x 20', strip20, {
-    family: 'quadbin',
-    resolution: 14,
-    candidateCapacity: 2_000_000,
-    outputCapacity: 200_000,
-    scanlineSlotCapacity: 1 << 16
-  });
-  await measure('h3 res 9 strip 0.01 x 1.5', strip15, {
-    family: 'h3',
-    resolution: 9,
-    candidateCapacity: 12_000_000,
-    outputCapacity: 200_000,
-    scanlineSlotCapacity: 1 << 14
-  });
-  await measure('h3 res 9 strip 0.01 x 20', strip20, {
-    family: 'h3',
-    resolution: 9,
-    candidateCapacity: 12_000_000,
-    outputCapacity: 400_000,
-    scanlineSlotCapacity: 1 << 17
-  });
-  // 1000 small parts scattered over a few degrees.
-  const scatteredQuadbin = roundFeatures([createScatteredMultiPolygon(11, [2, 2], 5, 1000, 0.02)]);
-  const scatteredH3 = roundFeatures([createScatteredMultiPolygon(11, [2, 2], 1.4, 1000, 0.004)]);
-  await measure('quadbin z14 1000 parts in 5 x 5', scatteredQuadbin, {
-    family: 'quadbin',
-    resolution: 14,
-    candidateCapacity: 2_000_000,
-    outputCapacity: 400_000,
-    scanlineSlotCapacity: 1 << 16
-  });
-  await measure('h3 res 9 1000 parts in 1.4 x 1.4', scatteredH3, {
-    family: 'h3',
-    resolution: 9,
-    candidateCapacity: 12_000_000,
-    outputCapacity: 400_000,
-    scanlineSlotCapacity: 1 << 16
-  });
-  // eslint-disable-next-line no-console
-  console.log(`GPUCellCover scanline A/B (wall clock, best of 3):\n${rows.join('\n')}`);
-  expect(rows.length).toBe(5);
+    completedSceneLabels.push(label);
+  }
+  expect(completedSceneLabels).toEqual([
+    'quadbin z14 strip 0.01 x 20',
+    'h3 res 9 strip 0.01 x 1.5',
+    'h3 res 9 strip 0.01 x 20',
+    'quadbin z14 1000 parts in 5 x 5',
+    'h3 res 9 1000 parts in 1.4 x 1.4'
+  ]);
 });

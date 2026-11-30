@@ -375,6 +375,23 @@ export function createWGSLKernelNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: WGSLKernelProps<Parameters>
 ): GPUCommandNode<Parameters> {
+  return createPreflightedWGSLKernelNode(graph, props, preflightWGSLKernelNode(graph, props));
+}
+
+/** Checks the binding namespace and device limits without assembling a shader. @internal */
+export function preflightWGSLKernelNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: Pick<
+    WGSLKernelProps<Parameters>,
+    | 'id'
+    | 'operation'
+    | 'bindings'
+    | 'textures'
+    | 'invocationCount'
+    | 'workgroupSize'
+    | 'guardIndex'
+  >
+) {
   validateKernelNamespace(props.id, props.bindings, props.textures ?? [], [
     'main',
     'INVOCATION_COUNT',
@@ -421,6 +438,15 @@ export function createWGSLKernelNode<Parameters>(
     workgroupSize,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
+  return {textures, workgroupSize, layout};
+}
+
+/** Assembles a node after preflight with the same bindings and dispatch props. @internal */
+export function createPreflightedWGSLKernelNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: WGSLKernelProps<Parameters>,
+  {textures, workgroupSize, layout}: ReturnType<typeof preflightWGSLKernelNode>
+): GPUCommandNode<Parameters> {
   const storageDeclarations = props.bindings
     .map(
       (
@@ -547,11 +573,13 @@ fn main(
           ]
         }
       });
-      registerCompiledWGSLKernelNodeRecord(
-        graph,
-        resolveWGSLKernelNodeRecord(recordEntry),
-        compileRecordedKernel
-      );
+      if (isRecordingWGSLKernelNodes(graph)) {
+        registerCompiledWGSLKernelNodeRecord(
+          graph,
+          resolveWGSLKernelNodeRecord(recordEntry),
+          compileRecordedKernel
+        );
+      }
       // The binding record is rebuilt only when a resolved buffer or texture view changes. That
       // saves the JavaScript allocation of the `getViewBinding` records on every encode, nothing
       // more: `Kernel.dispatch` passes the bindings to `ComputePass.setBindings`, which asks the

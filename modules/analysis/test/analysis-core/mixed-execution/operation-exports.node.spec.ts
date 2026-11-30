@@ -15,6 +15,7 @@ import * as spatialAnalysis from '../../../src/gpu-spatial-analysis/index';
 import * as terrainAnalysis from '../../../src/gpu-terrain/index';
 import * as pointcloudAnalysis from '../../../src/pointcloud-analysis/index';
 import * as rasterAnalysis from '../../../src/raster-analysis/index';
+import * as splatAnalysis from '../../../src/splat-analysis/index';
 
 const FAMILIES: Record<string, Record<string, unknown>> = {
   'analysis-core': analysisCore,
@@ -24,7 +25,8 @@ const FAMILIES: Record<string, Record<string, unknown>> = {
   'gpu-spatial-analysis': spatialAnalysis,
   'gpu-terrain': terrainAnalysis,
   'raster-analysis': rasterAnalysis,
-  'pointcloud-analysis': pointcloudAnalysis
+  'pointcloud-analysis': pointcloudAnalysis,
+  'splat-analysis': splatAnalysis
 };
 
 // Independent expected complete-form stems from the reviewed operation matrix (FRM-14), plus
@@ -34,6 +36,7 @@ const COMPLETE_FORMS: Record<string, readonly string[]> = {
   'analysis-core': [],
   'geospatial-analysis': [],
   'pointcloud-analysis': [],
+  'splat-analysis': [],
   'dataframe-analysis': `
     ClassBreaks ColumnQuantiles CoregionalizationFit Inequality RipleyEnvelope SpaceTimeDiggleTest
     VariogramModelFit
@@ -241,7 +244,12 @@ it('rejects an arbitrary function in place of a complete-form GPU contributor', 
 });
 
 it('checks public families with no expected forms for unexpected operations', () => {
-  for (const family of ['analysis-core', 'geospatial-analysis', 'pointcloud-analysis']) {
+  for (const family of [
+    'analysis-core',
+    'geospatial-analysis',
+    'pointcloud-analysis',
+    'splat-analysis'
+  ]) {
     expect(Object.hasOwn(FAMILIES, family), family).toBe(true);
     const families = Object.fromEntries(
       Object.entries(FAMILIES).map(([name, exports]) => [name, {...exports}])

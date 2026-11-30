@@ -7,7 +7,7 @@ import {
   validateCellDispatchBindings,
   validateCellDispatchOutputs
 } from '../cell-indexing/cell-dispatch-validation';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import type {Device} from '@luma.gl/core';
 import {
   createTransientView,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-/** The nine public entry points whose contributors the operator catalog covers. */
+/** The ten public entry points whose contributors the operator catalog covers. */
 export type GPUAnalysisPackage =
   | '@luma-contributors/analysis/computation-record'
   | '@luma-contributors/analysis/gpu-spatial-analysis'
@@ -10,6 +10,7 @@ export type GPUAnalysisPackage =
   | '@luma-contributors/analysis/raster-analysis'
   | '@luma-contributors/analysis/dataframe-analysis'
   | '@luma-contributors/analysis/pointcloud-analysis'
+  | '@luma-contributors/analysis/splat-analysis'
   | '@luma-contributors/analysis/geospatial-analysis'
   | '@luma-contributors/analysis/analysis-core';
 

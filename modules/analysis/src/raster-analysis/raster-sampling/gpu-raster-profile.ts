@@ -4,7 +4,7 @@
 
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {validateRasterWritableBuffers} from '../raster-algebra/raster-algebra-utils';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import type {Device} from '@luma.gl/core';
 import {
   createTransientView,

@@ -263,6 +263,7 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
       id: `${id}-sort`,
       operation: OPERATION,
       indices,
+      indicesAreIdentity: true,
       keys: [{view: keys, keyBits: 32}]
     });
     const weightBinding = props.weights

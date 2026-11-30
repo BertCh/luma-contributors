@@ -2,18 +2,25 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {
   chmodSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {afterEach, expect, it} from 'vitest';
+import {HEADLESS_LOCK_ENV} from '../../../../scripts/test-selection/headless-lock.mjs';
 import * as policy from '../../../../scripts/verification-policy.mjs';
 import {CHECKED_TARBALL_BASE64} from '../analysis-core/checked-release-archive-fixture';
 
@@ -49,9 +56,16 @@ afterEach(() => {
   for (const root of directories.splice(0)) rmSync(root, {recursive: true, force: true});
 });
 const nodeFile = 'modules/analysis/test/value.node.spec.ts';
+const headlessFile = 'modules/analysis/test/value.spec.ts';
 function report(root: string, statuses = ['passed']) {
   return {
     success: true,
+    numTotalTestSuites: 1,
+    numTotalTests: statuses.length,
+    numPassedTests: statuses.filter(status => status === 'passed').length,
+    numFailedTests: statuses.filter(status => status === 'failed').length,
+    numPendingTests: statuses.filter(status => status === 'skipped').length,
+    numTodoTests: statuses.filter(status => status === 'todo').length,
     testResults: [
       {
         name: join(root, nodeFile),
@@ -104,6 +118,49 @@ it('TOOL-111 records explicit Node skips but requires a passing case in every he
     policy.reconcileTestReport(root, [nodeFile], report(root, ['skipped', 'todo']), 'headless')
   ).toThrow('No passing test');
 });
+
+it('requires explicit success and rejects contradictory pass counts and pending suites', () => {
+  const root = fixture();
+  const {testResults} = report(root);
+  expect(() => policy.reconcileTestReport(root, [nodeFile], {testResults}, 'headless')).toThrow(
+    'failed run'
+  );
+  expect(() =>
+    policy.reconcileTestReport(
+      root,
+      [nodeFile],
+      {
+        success: true,
+        testResults,
+        numPassedTests: 0
+      },
+      'headless'
+    )
+  ).toThrow('passed count does not match');
+  testResults[0].status = 'pending';
+  expect(() =>
+    policy.reconcileTestReport(
+      root,
+      [nodeFile],
+      {
+        success: true,
+        testResults
+      },
+      'headless'
+    )
+  ).toThrow('pending suite records passed tests');
+});
+
+it('requires Vitest totals to match every file and assertion row', () => {
+  const root = fixture();
+  const valid = report(root, ['passed', 'skipped', 'todo']);
+  expect(policy.reconcileTestReport(root, [nodeFile], valid, 'node').suites[0].passed).toBe(1);
+  for (const mismatch of [{numTotalTests: 0}, {numPendingTests: 2, numTodoTests: 0}]) {
+    expect(() =>
+      policy.reconcileTestReport(root, [nodeFile], {...valid, ...mismatch}, 'node')
+    ).toThrow(/count.*does not match|counts do not match/);
+  }
+});
 it.each([
   'source',
   'test',
@@ -139,6 +196,13 @@ function verificationFixture() {
     write(root, `scripts/${file}`, '');
     copyFileSync(join(ROOT, 'scripts', file), join(root, 'scripts', file));
   }
+  const selectionDirectory = 'scripts/test-selection';
+  mkdirSync(join(root, selectionDirectory));
+  for (const file of readdirSync(join(ROOT, selectionDirectory)).filter(file =>
+    file.endsWith('.mjs')
+  )) {
+    copyFileSync(join(ROOT, selectionDirectory, file), join(root, selectionDirectory, file));
+  }
   write(
     root,
     'disk.cjs',
@@ -147,7 +211,19 @@ function verificationFixture() {
   write(
     root,
     'node_modules/.bin/ps',
-    `#!${process.execPath}\nprocess.stdout.write(process.ppid + ' 1 1024\\n');`
+    `#!${process.execPath}
+const fs = require('node:fs');
+process.stdout.write(process.ppid + ' 1 ' + process.ppid + ' 1024 Fri Nov 20 00:00:00 2026\\n');
+const file = '.typecheck/verification-process.json';
+if (fs.existsSync(file)) {
+ const {pid, parent, startTime} = JSON.parse(fs.readFileSync(file, 'utf8'));
+ if (parent === process.ppid) {
+   try {
+     process.kill(pid, 0);
+     process.stdout.write(pid + ' ' + parent + ' ' + pid + ' 100 ' + startTime + '\\n');
+   } catch {}
+ }
+}`
   );
   write(
     root,
@@ -160,20 +236,83 @@ function verificationFixture() {
     root,
     'runner.cjs',
     `
-const fs = require('node:fs'); const path = require('node:path'); const args = process.argv.slice(2);
-if (args[0] === '--version') { process.stdout.write('4.13.0'); process.exit(0); }
-if (args[0] === 'lint' && process.env.MODE === 'fail') process.exit(7);
-if (args[0] === 'lint' && process.env.MODE === 'interrupt') { process.kill(process.ppid, 'SIGTERM'); setInterval(() => {}, 1000); }
-if (args[0] === 'build' && process.env.MODE === 'drift') fs.appendFileSync('modules/analysis/src/value.ts', '// drift');
-if (args[0] === 'test-node' || args[0] === 'test-headless') {
- const files = args[0] === 'test-node' ? ['${nodeFile}'] : args.filter(value => value.endsWith('.spec.ts'));
+const fs = require('node:fs'); const path = require('node:path'); const arguments_ = process.argv.slice(2);
+const step = arguments_[0];
+if (step === '--version') { process.stdout.write('4.13.0'); process.exit(0); }
+if (fs.existsSync('.typecheck/verify')) {
+ const file = '.typecheck/verification-process.json';
+ const temporary = file + '.' + process.pid + '.tmp';
+ fs.writeFileSync(temporary, JSON.stringify({
+   pid: process.pid, parent: process.ppid, startTime: new Date().toUTCString().replace(/ GMT$/, '')
+ }));
+ fs.renameSync(temporary, file);
+}
+if (step === 'lint' && process.env.MODE === 'fail') process.exit(7);
+if (step === 'lint' && process.env.MODE === 'interrupt') { process.kill(process.ppid, 'SIGTERM'); setInterval(() => {}, 1000); }
+if (step === 'build' && process.env.MODE === 'drift') fs.appendFileSync('modules/analysis/src/value.ts', '// drift');
+if (step === 'vitest') {
+ const kind = arguments_[arguments_.indexOf('--project') + 1];
+ const files = require('./scripts/verification-policy.mjs').listTestFiles(process.cwd(), kind, process.env);
+ if (process.env.MODE === kind + '-discovery-extra')
+   files.push('modules/analysis/test/dist/unlisted' + (kind === 'node' ? '.node' : '') + '.spec.ts');
+ const output = arguments_.find(argument => argument.startsWith('--json=')).slice('--json='.length);
+ const projectName = kind === 'node' ? 'node' : 'headless (chromium)';
+ fs.writeFileSync(output, JSON.stringify(files.map(file => ({file: path.resolve(file), projectName}))));
+}
+if (step === 'typecheck-tests' && process.env.MODE !== 'summary-missing') {
+ const summaryFile = arguments_[arguments_.indexOf('--summary-file') + 1];
+ const noSkip = arguments_.includes('--no-skip');
+ const failed = process.env.MODE === 'summary-failed';
+ const ordinary = 'modules/analysis/test/value.node.spec.ts';
+ const example = 'examples/test/example.node.spec.ts';
+ const website = 'website/test/website.node.spec.ts';
+ const inventory = [{label: 'tests: analysis', configuration: '.typecheck/test-families/analysis.json', files: [ordinary]}];
+ fs.writeFileSync('.typecheck/test-family-stages.json', JSON.stringify(inventory));
+ fs.writeFileSync('.typecheck/tsconfig.example-specs.json', JSON.stringify({
+   include: ['shims/untyped-modules.d.ts', '../' + example]
+ }));
+ fs.writeFileSync('.typecheck/tsconfig.website-specs.json', JSON.stringify({
+   include: ['../website/src/env.d.ts', '../' + website]
+ }));
+ const stages = [
+   [inventory[0].label, inventory[0].configuration],
+   ['example-backed specs', '.typecheck/tsconfig.example-specs.json'],
+   ['website-backed specs', '.typecheck/tsconfig.website-specs.json']
+ ].map(([name, configuration]) => ({name, configuration, seconds: 0, status: 'passed', reason: null}));
+ if (failed) stages[0].status = 'failed';
+ const exclusionFile = 'test/kepler-compute-example-specs.json';
+ const exclusions = fs.existsSync(exclusionFile)
+   ? JSON.parse(fs.readFileSync(exclusionFile, 'utf8')).excludedFromTypecheck ?? {} : {};
+ const droppedRoots = Object.keys(exclusions).map(path => ({path, reason: 'excluded from typecheck'}));
+ fs.writeFileSync(summaryFile, process.env.MODE === 'summary-corrupt' ? '{' : JSON.stringify({
+   schemaVersion: 1, mode: 'full', noSkip, skipEnabled: !noSkip,
+   exitCode: Number(failed), total: stages.length, skipped: 0,
+   passed: stages.length - Number(failed), failed: Number(failed), notRun: 0, stages,
+   acceptedRoots: [example, ordinary, website], acceptedSourceRoots: [], droppedRoots
+ }));
+}
+if (step === 'test-node' || step === 'test-headless') {
+ const files = arguments_.slice(1).filter(value => /\\.spec\\.(?:ts|js)$/.test(value));
  const suites = files.map(file => ({name:path.resolve(file), status:process.env.MODE === 'failed-report' ? 'failed' : 'passed', assertionResults:[{title:'fixture',status:process.env.MODE === 'failed-report' ? 'failed' : 'passed'}]}));
- const output = args.find(value => value.startsWith('--outputFile.json='));
- if (output && process.env.MODE !== 'stale') fs.writeFileSync(output.slice('--outputFile.json='.length), JSON.stringify({success:process.env.MODE !== 'failed-report',testResults:suites}));
- if (args[0] === 'test-node' && process.env.MODE === 'failed-report') process.exit(1);
- if (args[0] === 'test-node' && process.env.MODE === 'edit-restore') fs.writeFileSync('modules/analysis/src/value.ts', 'temporary edit');
- if (args[0] === 'test-headless' && process.env.MODE === 'edit-restore') fs.writeFileSync('modules/analysis/src/value.ts', 'export const value = 1;');
- if (args[0] === 'test-node' && process.env.MODE === 'membership') fs.writeFileSync('modules/analysis/test/added.node.spec.ts', '');
+ const output = arguments_.find(value => value.startsWith('--outputFile.json='));
+ if (output && process.env.MODE !== 'stale') {
+   const passed = process.env.MODE !== 'failed-report';
+   fs.writeFileSync(output.slice('--outputFile.json='.length), JSON.stringify({
+     success: passed, numTotalTestSuites: suites.length, numTotalTests: suites.length,
+     numPassedTests: passed ? suites.length : 0, numFailedTests: passed ? 0 : suites.length,
+     numPendingTests: 0, numTodoTests: 0, testResults: suites
+   }));
+ }
+ if (step === 'test-node' && process.env.MODE === 'failed-report') process.exit(1);
+ if (step === 'test-node' && process.env.MODE === 'edit-restore') fs.writeFileSync('modules/analysis/src/value.ts', 'temporary edit');
+ if (step === 'test-headless' && process.env.MODE === 'edit-restore') fs.writeFileSync('modules/analysis/src/value.ts', 'export const value = 1;');
+ if (step === 'test-node' && process.env.MODE === 'restore-mtime') {
+   const source = 'modules/analysis/src/value.ts';
+   const original = fs.statSync(source);
+   fs.writeFileSync(source, 'export const value = 2;');
+   fs.utimesSync(source, original.atime, original.mtime);
+ }
+ if (step === 'test-node' && process.env.MODE === 'membership') fs.writeFileSync('modules/analysis/test/added.node.spec.ts', '');
 }
 `
   );
@@ -188,7 +327,8 @@ function run(root: string, mode = '', arguments_: string[] = []) {
       ...process.env,
       NODE_OPTIONS: `--require=${join(root, 'disk.cjs')} --max-old-space-size=256`,
       PATH: `${join(root, 'node_modules/.bin')}:${process.env['PATH']}`,
-      MODE: mode
+      MODE: mode,
+      [HEADLESS_LOCK_ENV]: join(root, '.typecheck/headless.lock')
     }
   });
 }
@@ -461,6 +601,26 @@ it('B3 refuses an edit later restored by the next test project', () => {
   expect(`${result.stdout}${result.stderr}`).toContain('inputs changed');
   expect(receipt(root).qualification).toBe('failed');
 });
+it('detects a same-length source edit during a Node chunk even when its mtime is restored', () => {
+  const root = verificationFixture();
+  const source = join(root, 'modules/analysis/src/value.ts');
+  const originalTime = new Date('2026-11-01T00:00:00Z');
+  utimesSync(source, originalTime, originalTime);
+  const original = statSync(source, {bigint: true});
+  const result = run(root, 'restore-mtime');
+  expect(result.status, `${result.stdout}${result.stderr}`).toBe(1);
+  expect(`${result.stdout}${result.stderr}`).toContain('inputs changed');
+  expect(statSync(source, {bigint: true})).toMatchObject({
+    size: original.size,
+    mtimeNs: original.mtimeNs
+  });
+  const record = receipt(root);
+  expect(record.qualification).toBe('failed');
+  expect(record.inputChanges).toEqual([
+    expect.objectContaining({checkpoint: 'after test-node analysis-terrain-utils'})
+  ]);
+  expect(record.finishedIdentity.identitySha256).not.toBe(record.startedIdentity.identitySha256);
+});
 it.each([
   '@vis.gl/dev-tools',
   'adapter playwright',
@@ -551,6 +711,455 @@ it('B6 requires every headless chunk and safely rejects malformed nested receipt
     ).toEqual({kind: 'build-package'});
   }
 });
+
+it('qualifies two Node areas and packed headless chunks using the recorded membership', () => {
+  const root = verificationFixture();
+  const networkFile = 'modules/analysis/test/gpu-network/example.node.spec.js';
+  write(root, networkFile, '');
+  const smallFiles = ['first', 'second', 'third'].map(
+    directory => `modules/analysis/test/${directory}/example.spec.ts`
+  );
+  for (const file of smallFiles) write(root, file, '');
+  const [slowFile, ...ordinaryFiles] = smallFiles;
+  const unselectedSlowFile = 'modules/analysis/test/dist/slow.spec.ts';
+  ordinaryFiles.push(headlessFile);
+  write(
+    root,
+    'test/test-tiers.json',
+    JSON.stringify({
+      schemaVersion: 1,
+      slowThresholdSeconds: 8,
+      leaveThresholdSeconds: 5,
+      slow: [slowFile, unselectedSlowFile].map(file => ({
+        file,
+        project: 'headless',
+        seconds: 10,
+        reason: 'fixture'
+      }))
+    })
+  );
+  const result = run(root);
+  expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+  expect(result.stdout).toContain('matched 4 files in 2 packed chunks');
+  expect(result.stdout).toMatch(/typecheck-tests: PASS .*; checked all 3 stages \(--no-skip\);/);
+  const valid = receipt(root);
+  expect(valid.qualification).toBe('full');
+  expect(valid.options).toMatchObject({
+    headlessChunking: 'packed',
+    typecheckNoSkip: true,
+    nodeAreas: policy.NODE_TEST_AREAS,
+    identityCheckpoints: 'stat-memo',
+    identityStartFinish: 'exact'
+  });
+  expect(valid.inventories.node.plan).toEqual([
+    {name: 'analysis-network-raster', files: [networkFile], maxWorkers: 1},
+    {name: 'analysis-terrain-utils', files: [nodeFile], maxWorkers: 1}
+  ]);
+  for (const [index, [name, file]] of [
+    ['analysis-network-raster', networkFile],
+    ['analysis-terrain-utils', nodeFile]
+  ].entries()) {
+    expect(valid.commands[9 + index]).toMatchObject({
+      label: `test-node ${name}`,
+      selectedFiles: [file],
+      arguments: [
+        'test-node',
+        file,
+        '--maxWorkers=1',
+        '--reporter=default',
+        '--reporter=json',
+        `--outputFile.json=${join(root, '.typecheck/verify', `${valid.id}-node-${index + 1}.json`)}`
+      ]
+    });
+  }
+  expect(valid.inventories.headless.plan).toMatchObject([
+    {files: ordinaryFiles, directories: ordinaryFiles.map(file => dirname(file)).sort()},
+    {label: `slow 1: ${slowFile}`, files: [slowFile], directories: [dirname(slowFile)]}
+  ]);
+  expect(valid.inventories.headless.selected).toEqual([...ordinaryFiles, slowFile]);
+  expect(valid.typecheckTests).toMatchObject({
+    noSkip: true,
+    total: 3,
+    skipped: 0,
+    passed: 3,
+    skippedStages: []
+  });
+  for (const [kind, index, count] of [
+    ['node', 8, 2],
+    ['headless', 11, 4]
+  ] as const) {
+    const file = join(root, '.typecheck/verify', `${valid.id}-${kind}-discovery.json`);
+    expect(valid.commands[index]).toMatchObject({
+      label: `test-${kind} discovery`,
+      arguments: ['vitest', 'list', '--project', kind, '--filesOnly', `--json=${file}`]
+    });
+    expect(valid.inventories[kind].discovery).toEqual({
+      file,
+      count,
+      sha256: createHash('sha256').update(readFileSync(file)).digest('hex')
+    });
+  }
+  expect(policy.isFullQualificationReceipt(valid, valid.startedIdentity)).toBe(true);
+  for (const mutation of [
+    'dropped plan chunk',
+    'file moved between chunks',
+    'reordered plan',
+    'wrong directories',
+    'multi-file slow chunk',
+    'missing discovery evidence',
+    'wrong discovery count',
+    'extra discovery argument',
+    'contradictory report summary',
+    'wrong report byte length',
+    'passed command with a failure',
+    'contradictory device evidence',
+    'contradictory backend evidence',
+    'relabeled Node command',
+    'changed Node workers',
+    'extra Node workers',
+    'Node test name filter',
+    'missing headless JSON reporter',
+    'wrong Node plan',
+    'wrong Node policy',
+    'wrong slow-file policy',
+    'unbound slow-file policy',
+    'duplicate slow-file policy',
+    'arbitrary packed label',
+    'wrong packed duration',
+    'missing typecheck summary',
+    'inconsistent typecheck counts',
+    'forged typecheck counts',
+    'extra typecheck argument',
+    'missing no-skip argument',
+    'low disk floor',
+    'high RSS ceiling',
+    'wrong RSS sampling interval',
+    'invalid heap',
+    'high sampled RSS',
+    'missing GPU lock',
+    'invalid GPU lock wait',
+    'tier kind',
+    'focused tier',
+    'null tier',
+    'undefined tier'
+  ]) {
+    const broken = structuredClone(valid);
+    const plan = broken.inventories.headless.plan;
+    const headlessCommand = broken.commands[12];
+    const nodeCommand = broken.commands[9];
+    if (mutation === 'dropped plan chunk') plan.pop();
+    if (mutation === 'file moved between chunks') plan[1].files.unshift(plan[0].files.pop());
+    if (mutation === 'reordered plan') plan.reverse();
+    if (mutation === 'wrong directories') plan[0].directories.reverse();
+    if (mutation === 'multi-file slow chunk') {
+      plan[0].label = 'slow 0: ordinary files';
+      headlessCommand.label = `test-headless ${plan[0].label}`;
+    }
+    if (mutation === 'missing discovery evidence') delete broken.inventories.node.discovery;
+    if (mutation === 'wrong discovery count') broken.inventories.headless.discovery.count--;
+    if (mutation === 'extra discovery argument')
+      broken.commands[8].arguments.push('--testNamePattern=one');
+    if (mutation === 'contradictory report summary')
+      broken.inventories.headless.reports[0].summary.success = false;
+    if (mutation === 'wrong report byte length') broken.inventories.node.reports[0].byteLength++;
+    if (mutation === 'passed command with a failure')
+      headlessCommand.failure = 'RSS ceiling exceeded';
+    if (mutation === 'contradictory device evidence')
+      broken.inventories.headless.reports[0].deviceEvidence = {adapter: 'invented'};
+    if (mutation === 'contradictory backend evidence')
+      broken.inventories.headless.reports[0].backendEvidence = 'invented';
+    if (mutation === 'relabeled Node command') nodeCommand.label = 'test-node';
+    if (mutation === 'changed Node workers') nodeCommand.arguments[2] = '--maxWorkers=2';
+    if (mutation === 'extra Node workers') nodeCommand.arguments.push('--maxWorkers=2');
+    if (mutation === 'Node test name filter') nodeCommand.arguments.push('--testNamePattern=one');
+    if (mutation === 'missing headless JSON reporter')
+      headlessCommand.arguments = headlessCommand.arguments.filter(
+        (argument: string) => argument !== '--reporter=json'
+      );
+    if (mutation === 'wrong Node plan') broken.inventories.node.plan = [];
+    if (mutation === 'wrong Node policy') broken.options.nodeAreas = [];
+    if (mutation === 'wrong slow-file policy')
+      broken.inventories.headless.planSource.slowFiles = [ordinaryFiles[0]];
+    if (mutation === 'unbound slow-file policy')
+      broken.inventories.headless.planSource.slowFiles = [slowFile];
+    if (mutation === 'duplicate slow-file policy')
+      broken.inventories.headless.planSource.slowFiles.push(slowFile);
+    if (mutation === 'arbitrary packed label') {
+      plan[0].label = 'arbitrary';
+      headlessCommand.label = 'test-headless arbitrary';
+    }
+    if (mutation === 'wrong packed duration') plan[0].predictedSeconds = 200;
+    if (mutation === 'missing typecheck summary') delete broken.typecheckTests;
+    if (mutation === 'inconsistent typecheck counts') broken.typecheckTests.passed++;
+    if (mutation === 'forged typecheck counts') {
+      broken.typecheckTests.total = 2;
+      broken.typecheckTests.passed = 2;
+    }
+    if (mutation === 'extra typecheck argument') broken.commands[4].arguments.push('--no-skip');
+    if (mutation === 'missing no-skip argument') broken.commands[4].arguments.pop();
+    if (mutation === 'low disk floor') broken.options.minimumFreeDiskGiB = 0;
+    if (mutation === 'high RSS ceiling') broken.options.maximumRSSGiB = 99;
+    if (mutation === 'wrong RSS sampling interval') broken.options.rssSamplingMilliseconds = 2000;
+    if (mutation === 'invalid heap') broken.options.nodeOptions = '--max-old-space-size=64000';
+    if (mutation === 'high sampled RSS') headlessCommand.peakRSSBytes = 13 * 1024 ** 3;
+    if (mutation === 'missing GPU lock') delete headlessCommand.headlessLock;
+    if (mutation === 'invalid GPU lock wait') headlessCommand.headlessLock.waitedSeconds = -1;
+    if (mutation === 'tier kind') broken.kind = policy.PARTIAL_TIER_RECEIPT_KIND;
+    if (mutation === 'focused tier') broken.tier = 'focused';
+    if (mutation === 'null tier') broken.tier = null;
+    if (mutation === 'undefined tier') broken.tier = undefined;
+    expect(policy.isFullQualificationReceipt(broken, valid.startedIdentity), mutation).toBe(false);
+  }
+
+  for (const kind of ['node', 'headless']) {
+    const incomplete = structuredClone(valid);
+    const inventory = incomplete.inventories[kind];
+    const dropped = inventory.plan.pop();
+    const files = new Set(dropped.files);
+    inventory.selected = inventory.selected.filter((file: string) => !files.has(file));
+    inventory.suites = inventory.suites.filter((suite: {file: string}) => !files.has(suite.file));
+    const removedReport = inventory.reports.pop().file;
+    incomplete.commands = incomplete.commands.filter(
+      (command: {reportFile?: string}) => command.reportFile !== removedReport
+    );
+    if (kind === 'headless') {
+      for (const file of files) delete inventory.planSource.durations[String(file)];
+    }
+    const discovery = inventory.discovery;
+    const original = readFileSync(discovery.file);
+    const remaining = Buffer.from(
+      JSON.stringify(
+        inventory.selected.map((file: string) => ({
+          file: join(root, file),
+          projectName: kind === 'node' ? 'node' : 'headless (chromium)'
+        }))
+      )
+    );
+    try {
+      writeFileSync(discovery.file, remaining);
+      discovery.count = inventory.selected.length;
+      discovery.sha256 = createHash('sha256').update(remaining).digest('hex');
+      expect(
+        policy.isFullQualificationReceipt(incomplete, valid.startedIdentity),
+        `removed complete ${kind} chunk`
+      ).toBe(false);
+    } finally {
+      writeFileSync(discovery.file, original);
+    }
+  }
+});
+
+it('requires original discovery, test reports, and typecheck bytes and reconciles matching-digest reports', () => {
+  const root = verificationFixture();
+  write(
+    root,
+    'test/kepler-compute-example-specs.json',
+    JSON.stringify({
+      excludedFromTypecheck: {
+        'modules/analysis/test/excluded-first.spec.ts': 'fixture',
+        'modules/analysis/test/excluded-second.spec.ts': 'fixture'
+      }
+    })
+  );
+  const result = run(root);
+  expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+  const valid = receipt(root);
+  const identity = valid.startedIdentity;
+  expect(policy.isFullQualificationReceipt(valid, identity)).toBe(true);
+  const wrongIdentityFields = structuredClone(valid);
+  wrongIdentityFields.startedIdentity.revision = 'contradictory revision';
+  wrongIdentityFields.finishedIdentity.slowHeadlessFilesSha256 = 'contradictory slow-file hash';
+  expect(policy.isFullQualificationReceipt(wrongIdentityFields, identity)).toBe(false);
+  const forgedIdentity = {...identity, identitySha256: '0'.repeat(64)};
+  const forgedReceipt = structuredClone(valid);
+  forgedReceipt.startedIdentity = forgedIdentity;
+  forgedReceipt.finishedIdentity = forgedIdentity;
+  for (const command of forgedReceipt.commands) {
+    command.inputIdentityBefore = forgedIdentity.identitySha256;
+    command.inputIdentityAfter = forgedIdentity.identitySha256;
+  }
+  expect(policy.isFullQualificationReceipt(forgedReceipt, forgedIdentity)).toBe(false);
+  for (const file of [
+    valid.inventories.node.discovery.file,
+    valid.inventories.headless.reports[0].file,
+    valid.typecheckTests.summaryFile
+  ]) {
+    const original = readFileSync(file);
+    try {
+      rmSync(file);
+      expect(policy.isFullQualificationReceipt(valid, identity)).toBe(false);
+      writeFileSync(file, Buffer.concat([original, Buffer.from('\n')]));
+      expect(policy.isFullQualificationReceipt(valid, identity)).toBe(false);
+    } finally {
+      writeFileSync(file, original);
+    }
+  }
+
+  const wrongReport = structuredClone(valid);
+  const evidence = wrongReport.inventories.headless.reports[0];
+  const originalReport = readFileSync(evidence.file);
+  const reportBytes = JSON.parse(originalReport.toString('utf8'));
+  for (const mutation of [{testResults: []}, {numTotalTests: 0}]) {
+    const mutated = {...reportBytes, ...mutation};
+    const changed = Buffer.from(JSON.stringify(mutated));
+    try {
+      writeFileSync(evidence.file, changed);
+      Object.assign(evidence, {
+        sha256: createHash('sha256').update(changed).digest('hex'),
+        byteLength: changed.byteLength,
+        summary: policy.getTestReportSummary(mutated)
+      });
+      expect(
+        policy.isFullQualificationReceipt(wrongReport, identity),
+        JSON.stringify(mutation)
+      ).toBe(false);
+    } finally {
+      writeFileSync(evidence.file, originalReport);
+    }
+  }
+
+  const skippedNode = structuredClone(valid);
+  const nodeEvidence = skippedNode.inventories.node.reports[0];
+  const originalNodeReport = readFileSync(nodeEvidence.file);
+  const skippedReport = JSON.parse(originalNodeReport.toString('utf8'));
+  skippedReport.testResults[0].assertionResults = [
+    {title: 'explicit skip', status: 'skipped'},
+    {title: 'explicit todo', status: 'todo'}
+  ];
+  Object.assign(skippedReport, {
+    numPassedTests: 0,
+    numTotalTests: 2,
+    numPendingTests: 1,
+    numTodoTests: 1
+  });
+  const skippedBytes = Buffer.from(JSON.stringify(skippedReport));
+  try {
+    writeFileSync(nodeEvidence.file, skippedBytes);
+    Object.assign(nodeEvidence, {
+      sha256: createHash('sha256').update(skippedBytes).digest('hex'),
+      byteLength: skippedBytes.byteLength,
+      summary: policy.getTestReportSummary(skippedReport)
+    });
+    expect(policy.isFullQualificationReceipt(skippedNode, identity)).toBe(false);
+    // The default reconciler is also used by tier runs and still permits explicit Node skips.
+    skippedNode.inventories.node.suites = policy.reconcileTestReport(
+      root,
+      [nodeFile],
+      skippedReport,
+      'node'
+    ).suites;
+    expect(skippedNode.inventories.node.suites[0].passed).toBe(0);
+    expect(policy.isFullQualificationReceipt(skippedNode, identity)).toBe(false);
+  } finally {
+    writeFileSync(nodeEvidence.file, originalNodeReport);
+  }
+
+  for (const mutation of [
+    'duplicate',
+    'scoped',
+    'truncated',
+    'zero roots',
+    'missing accounting',
+    'unlisted drop',
+    'missing root',
+    'missing one dropped root',
+    'missing all dropped roots'
+  ]) {
+    const broken = structuredClone(valid);
+    const {typecheckTests} = broken;
+    const originalSummary = readFileSync(typecheckTests.summaryFile);
+    const summary = JSON.parse(originalSummary.toString('utf8'));
+    if (mutation === 'duplicate') summary.stages.push(summary.stages[0]);
+    if (mutation === 'scoped') summary.mode = 'scoped';
+    if (mutation === 'truncated') summary.stages.pop();
+    if (mutation === 'zero roots') summary.acceptedRoots = [];
+    if (mutation === 'missing accounting') {
+      delete summary.acceptedRoots;
+      delete summary.acceptedSourceRoots;
+      delete summary.droppedRoots;
+    }
+    if (mutation === 'unlisted drop')
+      summary.droppedRoots = [
+        {path: 'modules/not-excluded.spec.ts', reason: 'excluded from typecheck'}
+      ];
+    if (mutation === 'missing root') summary.acceptedRoots.pop();
+    if (mutation === 'missing one dropped root') summary.droppedRoots.pop();
+    if (mutation === 'missing all dropped roots') summary.droppedRoots = [];
+    summary.total = summary.passed = summary.stages.length;
+    const changedSummary = Buffer.from(JSON.stringify(summary));
+    try {
+      writeFileSync(typecheckTests.summaryFile, changedSummary);
+      Object.assign(typecheckTests, {
+        sha256: createHash('sha256').update(changedSummary).digest('hex'),
+        byteLength: changedSummary.byteLength,
+        total: summary.total,
+        passed: summary.passed
+      });
+      expect(policy.isFullQualificationReceipt(broken, identity), mutation).toBe(false);
+    } finally {
+      writeFileSync(typecheckTests.summaryFile, originalSummary);
+    }
+  }
+  const discoveryEdit = structuredClone(valid);
+  const discovery = discoveryEdit.inventories.headless.discovery;
+  const originalDiscovery = readFileSync(discovery.file);
+  const rows = JSON.parse(originalDiscovery.toString('utf8'));
+  const duplicate = Buffer.from(JSON.stringify([...rows, rows[0]]));
+  try {
+    writeFileSync(discovery.file, duplicate);
+    discovery.sha256 = createHash('sha256').update(duplicate).digest('hex');
+    expect(policy.isFullQualificationReceipt(discoveryEdit, identity)).toBe(false);
+  } finally {
+    writeFileSync(discovery.file, originalDiscovery);
+  }
+
+  expect(policy.isFullQualificationReceipt({...valid, id: 'verify'}, identity)).toBe(false);
+  const anotherRoot = fixture();
+  const wrongLocations = [
+    join(anotherRoot, '.typecheck/verify', `${valid.id}-typecheck-tests-summary.json`),
+    join(root, '.typecheck/verify', `${valid.id}-unrelated-summary.json`)
+  ];
+  for (const path of wrongLocations) {
+    mkdirSync(dirname(path), {recursive: true});
+    copyFileSync(valid.typecheckTests.summaryFile, path);
+    const moved = structuredClone(valid);
+    moved.typecheckTests.summaryFile = path;
+    moved.commands[4].arguments[2] = path;
+    expect(policy.isFullQualificationReceipt(moved, identity)).toBe(false);
+  }
+  const reportDirectory = join(root, '.typecheck/verify');
+  const movedDirectory = join(root, '.typecheck/moved-verify');
+  renameSync(reportDirectory, movedDirectory);
+  try {
+    symlinkSync(movedDirectory, reportDirectory);
+    expect(policy.isFullQualificationReceipt(valid, identity)).toBe(false);
+  } finally {
+    rmSync(reportDirectory, {force: true});
+    renameSync(movedDirectory, reportDirectory);
+  }
+  expect(policy.isFullQualificationReceipt(valid, identity)).toBe(true);
+});
+
+it('qualifies legacy directory chunks even when child paths interleave with parent files', () => {
+  const root = verificationFixture();
+  const parentFile = 'modules/analysis/test/a.spec.ts';
+  const childFile = 'modules/analysis/test/second/second.spec.ts';
+  write(root, parentFile, '');
+  write(root, childFile, '');
+  const result = run(root, '', ['--chunking', 'directory']);
+  expect(result.status, `${result.stdout}${result.stderr}`).toBe(0);
+  expect(result.stdout).toContain('matched 3 files in 2 directory chunks');
+  const valid = receipt(root);
+  expect(valid.options.headlessChunking).toBe('directory');
+  expect(valid.options.typecheckNoSkip).toBe(true);
+  expect(valid.typecheckTests).toMatchObject({noSkip: true, skipped: 0, passed: 3});
+  expect(valid.inventories.headless.selected).toEqual([parentFile, headlessFile, childFile]);
+  expect(valid.commands.slice(-2)).toMatchObject([
+    {label: 'test-headless modules/analysis/test', selectedFiles: [parentFile, headlessFile]},
+    {label: 'test-headless modules/analysis/test/second', selectedFiles: [childFile]}
+  ]);
+  expect(policy.isFullQualificationReceipt(valid, valid.startedIdentity)).toBe(true);
+});
 it('B7 retains selection, attempted steps and a failed fresh report after a subsequent run', () => {
   const root = verificationFixture();
   expect(run(root, 'failed-report').status).toBe(1);
@@ -559,7 +1168,8 @@ it('B7 retains selection, attempted steps and a failed fresh report after a subs
   expect(failed.inventories.node.selected).toEqual([nodeFile]);
   const failedReport = failed.inventories.node.reports[0].file;
   expect(JSON.parse(readFileSync(failedReport, 'utf8')).success).toBe(false);
-  expect(run(root).status).toBe(0);
+  const next = run(root);
+  expect(next.status, `${next.stdout}${next.stderr}`).toBe(0);
   expect(receipt(root).inventories.node.reports[0].file).not.toBe(failedReport);
   expect(JSON.parse(readFileSync(failedReport, 'utf8')).success).toBe(false);
 });

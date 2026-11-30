@@ -15,6 +15,41 @@ import {
   CPURasterWalkingCostOperation
 } from '../../src/raster-analysis/cost-distance/cpu-raster-walking-cost-operation';
 import {getGPURasterWalkingCostParameterValues} from '../../src/raster-analysis/gpu-raster-walking-cost';
+import {createRasterContributorFixture} from '../gpu-raster/raster-grid/raster-contributor-test-fixture';
+
+it.each([
+  false,
+  true
+])('admits 26,207 walking rounds with optional invalidCount (%s)', reportInvalid => {
+  const {graph, grid, view, band} = createRasterContributorFixture(1, 1);
+  try {
+    const props = {
+      grid,
+      elevation: band,
+      friction: {...band, id: 'friction'},
+      sources: view('uint32'),
+      parameters: view('float32', 16),
+      maximumIterations: 26207,
+      output: {
+        costs: view('float32'),
+        validity: view('uint32'),
+        status: {
+          converged: view('uint32'),
+          ...(reportInvalid ? {invalidCount: view('uint32')} : {})
+        }
+      }
+    };
+    const contributor = new GPURasterWalkingCost(props);
+    const expectedNodeCount = reportInvalid ? 32768 : 32767;
+    expect(contributor.estimatedCommandNodeCount).toBe(expectedNodeCount);
+    expect(contributor.getCommandNodes(graph)).toHaveLength(expectedNodeCount);
+    expect(() => new GPURasterWalkingCost({...props, maximumIterations: 26208})).toThrow(
+      /estimated command node count must be at most 32768/
+    );
+  } finally {
+    graph.device.destroy();
+  }
+});
 
 for (const Operation of [CPURasterWalkingCostOperation, GPURasterWalkingCostOperation]) {
   it.each([

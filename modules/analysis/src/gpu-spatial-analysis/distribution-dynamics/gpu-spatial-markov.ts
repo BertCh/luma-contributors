@@ -384,9 +384,9 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
       output.lagValues ?? createTransientView(graph, `${id}-lag-values`, 'float32', total);
     const lagClasses =
       output.lagClasses ?? createTransientView(graph, `${id}-lag-classes`, 'uint32', total);
-    // The per-period lag chains read and write 64-aligned padded transients so every period view
-    // has the same offset residue and the period loop adds no pipelines (rule 12); one pack and
-    // one unpack kernel convert from and to the contiguous period-major layout.
+    // Padded transients give every period the same binding offset residue. Packing also
+    // snapshots the input panel before any lag pass, and unpacking publishes the lag panel after
+    // all period writes.
     const stride = getPaddedPeriodStride(rows);
     const paddedValues = createTransientView(
       graph,

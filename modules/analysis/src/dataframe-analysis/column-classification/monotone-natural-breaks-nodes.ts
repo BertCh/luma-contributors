@@ -12,7 +12,6 @@ import {
   getBoundedDispatchLayout,
   GPUScan,
   GPUScanUint64,
-  GPUSort,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView
@@ -27,6 +26,10 @@ import {
 } from './class-breaks-kernels';
 import {GPU_CLASS_BREAKS_METHOD_CODES} from './class-breaks-parameters';
 import {COLUMN_ORDERED_KEY_WGSL} from './column-classification-shared';
+import {
+  createClassBreaksInputSortViews,
+  getClassBreaksInputSortNodes
+} from './class-breaks-input-sort';
 import {NATURAL_BREAKS_NORMALIZATION_WGSL} from './exact-natural-breaks-nodes';
 
 /**
@@ -43,6 +46,7 @@ export function getMonotoneNaturalBreaksNodes<Parameters>(
     id: string;
     values: GraphDataView<'float32'>;
     mask?: GraphDataView<'uint32'>;
+    sortedKeys?: GraphDataView<'uint32'>;
     state: GraphDataView<'uint32'>;
     extremes: GraphDataView<'uint32'>;
     edges: GraphDataView<'float32'>;
@@ -85,10 +89,8 @@ export function getMonotoneNaturalBreaksNodes<Parameters>(
   }
   const make = (name: string, length: number) =>
     createTransientView(graph, `${id}-${name}`, 'uint32', length);
-  const keys = make('keys', rowCount);
-  const sortedKeys = make('sorted-keys', rowCount);
-  const rows = make('rows', rowCount);
-  const sortedRows = make('sorted-rows', rowCount);
+  const inputSort = props.sortedKeys ?? createClassBreaksInputSortViews(graph, id, rowCount, true);
+  const sortedKeys = 'sortedKeys' in inputSort ? inputSort.sortedKeys : inputSort;
   // At the 2^18-row cap, 20-bit positions give sum < 2^38 and squares < 2^58.
   // The recentered intermediate terms remain below 2^59, inside the signed wide-cost helpers.
   const moments = make('moments', rowCount * 5);
@@ -120,32 +122,20 @@ export function getMonotoneNaturalBreaksNodes<Parameters>(
       ],
       body: `if (index < (arrayLength(&scores) - scoresOffset)) { scores[scoresOffset + index] = select(1e30, 0.0, index == 0u); }
   if (index < 5u) { cursor[cursorOffset + index] = 0u; }`
-    }),
-    createWGSLKernelNode(graph, {
-      id: `${id}-keys`,
-      operation: 'GPUClassBreaks',
-      variant: 'monotone-keys',
-      invocationCount: rowCount,
-      bindings: [
-        binding('values', values, 'f32'),
-        ...(mask ? [binding('rowMask', mask)] : []),
-        binding('keys', keys, 'u32', 'read_write'),
-        binding('rows', rows, 'u32', 'read_write')
-      ],
-      declarations: COLUMN_ORDERED_KEY_WGSL,
-      body: `let value = values[valuesOffset + index];
-  let include = (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u ${mask ? '&& rowMask[rowMaskOffset + index] != 0u' : ''};
-  keys[keysOffset + index] = select(0xffffffffu, getOrderedKey(value), include);
-  rows[rowsOffset + index] = index;`
-    }),
-    ...new GPUSort({
-      id: `${id}-sort`,
-      keys,
-      values: rows,
-      outputKeys: sortedKeys,
-      outputValues: sortedRows,
-      algorithm: 'radix'
-    }).getCommandNodes(graph),
+    })
+  ];
+  if ('sortedKeys' in inputSort) {
+    nodes.push(
+      ...getClassBreaksInputSortNodes(graph, createWGSLKernelNode, inputSort, {
+        id,
+        variant: 'monotone-keys',
+        values,
+        mask,
+        declarations: COLUMN_ORDERED_KEY_WGSL
+      })
+    );
+  }
+  nodes.push(
     createWGSLKernelNode(graph, {
       id: `${id}-quantize`,
       operation: 'GPUClassBreaks',
@@ -185,7 +175,7 @@ export function getMonotoneNaturalBreaksNodes<Parameters>(
   moments[momentsOffset + 3u * getReferenceRowCount() + index] = square.y;
   moments[momentsOffset + 4u * getReferenceRowCount() + index] = u32(distinct);`
     })
-  ];
+  );
   const momentView = (view: GraphDataView<'uint32'>, field: number) =>
     graph.createDataView(view.buffer, {
       format: 'uint32',

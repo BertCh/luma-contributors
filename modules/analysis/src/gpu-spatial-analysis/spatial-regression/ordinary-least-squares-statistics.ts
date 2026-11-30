@@ -7,7 +7,7 @@ import {
   type RegressionStatusReadback
 } from './regression-status-readback';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {
   createGPURegressionModelResult,
   getGPURegressionPredictorNames,

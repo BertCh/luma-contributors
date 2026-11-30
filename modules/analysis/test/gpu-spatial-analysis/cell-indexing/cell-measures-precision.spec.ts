@@ -81,18 +81,24 @@ it('H3 fp64 subtracts outside fan triangles at concave face-distortion vertices'
       new GPUCellMeasuresOperation({
         family: 'h3',
         precision: 'double-single',
+        maximumEdgeCount: 10,
         rowCount: 1,
         cells: 'cells',
-        output: {areas: 'areas', edgeCounts: 'edgeCounts'}
+        output: {areas: 'areas', edgeCounts: 'edgeCounts', edgeLengths: 'edgeLengths'}
       })
     ],
-    outputs: ['areas', 'edgeCounts']
+    outputs: ['areas', 'edgeCounts', 'edgeLengths']
   });
   // Compiled H3 supplies an independent spherical-area oracle, beyond the CPU twin.
   const expected = cellArea(key, 'm2');
   expect(expected).toBeCloseTo(1301.5418132545, 6);
   expect(result['edgeCounts'][0]).toBe(7);
   expect(Math.abs(result['areas'][0] / expected - 1)).toBeLessThan(2e-5);
+  const edges = computeCellMeasuresOnCPU(cells, {family: 'h3', maximumEdgeCount: 10}).edgeLengths;
+  for (let edge = 0; edge < 7; edge++) {
+    expect(Math.abs(result['edgeLengths'][edge] / edges[edge] - 1)).toBeLessThan(2e-5);
+  }
+  expect(Array.from(result['edgeLengths'].slice(7))).toEqual([0, 0, 0]);
 }, 180_000);
 
 for (const family of ['h3', 's2', 'quadbin'] as const)

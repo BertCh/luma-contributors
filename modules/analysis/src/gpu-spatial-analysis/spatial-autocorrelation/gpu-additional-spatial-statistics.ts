@@ -6,7 +6,7 @@ import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-
 
 import {snapshotSpatialAutocorrelationProps} from './spatial-autocorrelation-construction';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 import {
   createTransientView,

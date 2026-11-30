@@ -155,7 +155,13 @@ export function createSpaceTimeKrigingIndexNodes<Parameters>(
   const cellKeys = createTransientView(graph, `${id}-cell-keys`, 'uint32', rowCount);
   for (let axis = 0; axis < 3; axis++) {
     const coordinates = createTransientView(graph, `${id}-axis-${axis}`, 'float32', rowCount);
-    const extent = createTransientView(graph, `${id}-extent-${axis}`, 'float32', 2);
+    const extent = graph.createDataView(parameters.buffer, {
+      format: 'float32',
+      byteOffset:
+        parameters.byteOffset +
+        (SPACE_TIME_KRIGING_EXTENT_OFFSET + axis * 2) * Float32Array.BYTES_PER_ELEMENT,
+      length: 2
+    });
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-extract-${axis}`,
@@ -182,18 +188,6 @@ validity[index] = select(0u, 1u, usable);`
         output: extent,
         operation: 'extent'
       }).getCommandNodes(graph)
-    );
-    nodes.push(
-      createWGSLKernelNode(graph, {
-        id: `${id}-publish-extent-${axis}`,
-        operation: 'GPUSpaceTimeKriging',
-        invocationCount: 2,
-        bindings: [
-          {name: 'extent', view: extent, type: 'f32', access: 'read'},
-          {name: 'params', view: parameters, type: 'f32', access: 'read_write'}
-        ],
-        body: `params[${SPACE_TIME_KRIGING_EXTENT_OFFSET + axis * 2}u + index] = extent[index];`
-      })
     );
   }
   const sourceRows = createTransientView(graph, `${id}-source-rows`, 'uint32', rowCount);

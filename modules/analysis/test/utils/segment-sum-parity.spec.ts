@@ -7,8 +7,10 @@ import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
+import {recordWGSLKernelNodes} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {createSegmentSumNode} from '../../src/analysis-core/kernels/sorted-segment-sums';
 import {createInputBuffer, createOutputBuffer, submitGraph} from './gpu-contributor-test-utils';
+import {AnalysisRig} from '../gpu-spatial-analysis/catchment-accessibility/rig';
 import {requireTestDevice} from './require-test-device';
 
 const WORKGROUP_SIZE = 256;
@@ -150,4 +152,58 @@ it('createSegmentSumNode: offsets beyond the input stay clamped', async () => {
   offsets[offsets.length - 1] += 1000;
   const result = await runSegmentSum(device, {...base, offsets});
   expectSameBits(result.bits, sumSegmentsOnCpu(base.values, offsets));
+});
+
+it.each([
+  false,
+  true
+])('preserves fixed-order words and spare output around offset subviews, recording=%s', async recording => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rig = new AnalysisRig(device);
+  try {
+    if (recording) recordWGSLKernelNodes(rig.graph);
+    const values = Float32Array.of(-0, 0, 1e20, -1e20, 3.5);
+    const offsets = Uint32Array.of(0, 2, 2, 5);
+    const inputStorage = rig.input(Float32Array.of(99, ...values, 99), 'float32');
+    const offsetStorage = rig.input(Uint32Array.of(99, ...offsets, 99), 'uint32');
+    const outputStorage = rig.output('uint32', 6);
+    const input = rig.graph.createDataView(inputStorage.buffer, {
+      format: 'float32',
+      length: values.length,
+      byteOffset: 4
+    });
+    const segmentOffsets = rig.graph.createDataView(offsetStorage.buffer, {
+      format: 'uint32',
+      length: offsets.length + 1,
+      byteOffset: 4
+    });
+    const output = rig.graph.createDataView(outputStorage.buffer, {
+      format: 'float32',
+      length: 4,
+      byteOffset: 4
+    });
+    const segmentCount = offsets.length - 1;
+    rig.run({
+      getCommandNodes: graph => [
+        createSegmentSumNode(graph, {
+          id: 'sum',
+          operation: 'SegmentSumParity',
+          input,
+          segmentOffsets,
+          output,
+          segmentCount
+        })
+      ]
+    });
+    const expected = new Uint32Array(sumSegmentsOnCpu(values, offsets).buffer);
+    expect(await rig.readUint(outputStorage)).toEqual([
+      0x7f7f7f7f,
+      ...expected,
+      0x7f7f7f7f,
+      0x7f7f7f7f
+    ]);
+  } finally {
+    rig.destroy();
+  }
 });

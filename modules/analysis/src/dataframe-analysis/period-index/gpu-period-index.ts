@@ -12,6 +12,7 @@ import {
   validateGraphChunkGroupKernelSupport
 } from '../../analysis-core/kernels/graph-chunk-groups';
 
+import {getDggsUint64Words} from '@luma.gl/graph/arrow';
 import {
   getBoundedDispatchLayout,
   GraphDataView,
@@ -383,7 +384,7 @@ export class GPUPeriodIndex<
           ? 'addUint64(multiplyUint64ByUint32(calendarStepWords(daysFromCivil(year, month, day)), 24u), vec2<u32>(0u, u32(hour)))'
           : `calendarStepWords(${stepExpression})`;
         const originStep = getGPUPeriodIndexStepIndex(calendarUnit, periods.origin);
-        const [originLow, originHigh] = getWords(BigInt(originStep));
+        const [originLow, originHigh] = getDggsUint64Words(BigInt(originStep));
         declarations = `${CALENDAR_WGSL}\n${UINT64_WGSL}
 const ORIGIN_STEP_WORDS = vec2<u32>(${originHigh}u, ${originLow}u);`;
         periodSource = `let year = calendarYear[calendarYearBase + index];
@@ -405,8 +406,8 @@ const ORIGIN_STEP_WORDS = vec2<u32>(${originHigh}u, ${originLow}u);`;
     }
   }`;
       } else {
-        const [originLow, originHigh] = getWords(periods.origin);
-        const [widthLow, widthHigh] = getWords(BigInt(periods.width));
+        const [originLow, originHigh] = getDggsUint64Words(periods.origin);
+        const [widthLow, widthHigh] = getDggsUint64Words(BigInt(periods.width));
         bindings.push(read('timestamps', chunk.views['timestamps'], 'u32'));
         declarations = `${TIME_WORDS_WGSL}\n${TEMPORAL_REDUCTION_WORD_DIVISION_WGSL}
 const ORIGIN_WORDS = vec2<u32>(${originLow}u, ${originHigh}u);
@@ -565,12 +566,6 @@ const WIDTH_WORDS = vec2<u32>(${widthLow}u, ${widthHigh}u);`;
       | GraphVectorView
     )[];
   }
-}
-
-/** `(low, high)` words of a signed Int64 as unsigned 32-bit numbers. */
-function getWords(value: bigint): [number, number] {
-  const unsigned = BigInt.asUintN(64, value);
-  return [Number(unsigned & 0xffffffffn), Number(unsigned >> 32n)];
 }
 
 // Hinnant's days_from_civil in i32 arithmetic with truncating division.

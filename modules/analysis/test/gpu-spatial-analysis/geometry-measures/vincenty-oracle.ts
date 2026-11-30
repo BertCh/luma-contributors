@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {EllipsoidGeodesicExact} from '@math.gl/geospatial';
+import {EllipsoidGeodesicExact} from '@math.gl/geospatial/geodesics';
 import type {GPUSpatialEllipsoid} from '../../../src/analysis-core/contracts/spatial-context';
 import {wrapLongitudeDelta} from './geodesic-oracle';
 

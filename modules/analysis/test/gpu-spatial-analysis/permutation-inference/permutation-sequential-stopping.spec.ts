@@ -4,6 +4,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
+import {BLOCK_ROWS} from '../../../src/gpu-spatial-analysis/permutation-inference/permutation-inference-kernels';
 import {
   GPU_GLOBAL_PERMUTATION_SUMMARY,
   GPU_LOCAL_PERMUTATION_NOT_TESTED
@@ -16,7 +17,8 @@ import {
 import {
   computeLocalPermutationOracle,
   createKnnWeights,
-  createSeededRandom
+  createSeededRandom,
+  createWeights
 } from './permutation-oracle';
 import {requireTestDevice} from '../../utils/require-test-device';
 
@@ -352,62 +354,100 @@ it('GPUGlobalPermutationTest: a clustered scene never stops under greater and st
   expect(lesser.results[R.pseudoPValue]).toBe(1);
 });
 
-/**
- * A/B on one GPU: the same 10k-row lattice-like scene (P = 999) with stopping off and h = 10,
- * same run, logging both timings. Local test (a LISA map) first, then the global test. No timing
- * assertion: the correctness checks above are the gate; the log is the evidence.
- */
-it('A/B: sequential stopping versus the full permutation run (10k rows, P = 999, h = 10)', async () => {
+it('sequential stopping preserves exact counts across permutation row blocks', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const {positions, values} = createScene(10000, 21);
-  const weights = createKnnWeights(positions, 6, true);
-  const parameters = {seed: 1, permutationCount: 999, significanceLevel: 0.05};
-  const time = async <Result>(run: () => Promise<Result>) => {
-    await run();
-    const start = performance.now();
-    const result = await run();
-    return {result, milliseconds: performance.now() - start};
-  };
-  const localOptions = {
-    scene: {weights, values, rowStandardized: true},
-    statistic: 'localMoran' as const,
-    parameters,
-    maximumPermutations: 999
-  };
-  const localOld = createLocalPermutationHarness(device, localOptions);
-  const localNew = createLocalPermutationHarness(device, {
-    ...localOptions,
-    stopAfterExceedances: 10
+  // One row past the shared 4096-row input reduction block also uses multiple 2048-row global pair blocks.
+  const rows = BLOCK_ROWS + 1;
+  const lastRow = rows - 1;
+  const values = Float32Array.from({length: rows}, (_, row) => {
+    if (row === 0) return 0;
+    return row % 2 === 0 ? 1 : -1;
   });
-  const oldLocal = await time(() => localOld.run());
-  const newLocal = await time(() => localNew.run());
-  const savedLocal =
-    newLocal.result.permutationCounts.reduce((total, used) => total + used, 0) / (10000 * 999);
-  console.log(
-    `A/B local LISA map: old ${oldLocal.milliseconds.toFixed(1)} ms, new ${newLocal.milliseconds.toFixed(1)} ms, ` +
-      `mean fraction of permutations used ${savedLocal.toFixed(3)}`
+  const weights = createWeights(
+    Array.from({length: rows}, (_, row) => [[(row + 2) % lastRow, 1]] as const)
   );
+  const scene = {weights, values, rowStandardized: true};
+  const target = 10;
+  const local = createLocalPermutationHarness(device, {
+    scene,
+    statistic: 'localMoran',
+    parameters: {seed: 1, permutationCount: 23, significanceLevel: 0.05},
+    maximumPermutations: 23,
+    alternative: 'lesser',
+    stopAfterExceedances: target
+  });
+  try {
+    const result = await local.run();
+    // The last row and its one neighbor are both +1 around a zero mean. Every simulated lag
+    // is at most its observed lag, so the lesser tail reaches the target at permutation h.
+    expect(result.overflow).toBe(0);
+    expect(result.permutationCounts[lastRow]).toBe(target);
+    expect(result.exceedances[lastRow]).toBe(target);
+    expect(result.pseudoPValues[lastRow]).toBe(1);
+  } finally {
+    local.destroy();
+  }
+
+  const permutations = 79;
   const globalOptions = {
-    scene: {weights, values, rowStandardized: true},
+    scene,
     statistic: 'moran' as const,
-    parameters: {seed: 1, permutationCount: 999},
-    maximumPermutations: 999
+    parameters: {seed: 1, permutationCount: permutations},
+    maximumPermutations: permutations,
+    alternative: 'lesser' as const
   };
-  const globalOld = createGlobalPermutationHarness(device, globalOptions);
-  const globalNew = createGlobalPermutationHarness(device, {
+  const plain = createGlobalPermutationHarness(device, globalOptions);
+  const sequential = createGlobalPermutationHarness(device, {
     ...globalOptions,
-    stopAfterExceedances: 10
+    stopAfterExceedances: target
   });
-  const oldGlobal = await time(() => globalOld.run());
-  const newGlobal = await time(() => globalNew.run());
-  console.log(
-    `A/B global Moran: old ${oldGlobal.milliseconds.toFixed(1)} ms, new ${newGlobal.milliseconds.toFixed(1)} ms, ` +
-      `L = ${newGlobal.result.results[R.permutationCount]}`
-  );
-  expect(newGlobal.result.results[R.permutationCount]).toBeLessThanOrEqual(999);
-  localOld.destroy();
-  localNew.destroy();
-  globalOld.destroy();
-  globalNew.destroy();
+  try {
+    const expected = await plain.run();
+    const actual = await sequential.run();
+    const {permutations: used} = findStoppingIndex(expected, permutations, target, 'lesser');
+    expect(actual.analysisCount).toBe(rows);
+    expect(used).toBe(target);
+    expect(actual.results[R.permutationCount]).toBe(target);
+    // Two observed products are zero and all others are one. The sum of squares is the
+    // number of nonzero rows.
+    expect(actual.results[R.observed]).toBeCloseTo((rows - 2) / (rows - 1), 6);
+    expect(actual.results[R.observed]).toBe(expected.results[R.observed]);
+    expect(actual.referenceDistribution.slice(0, used)).toEqual(
+      expected.referenceDistribution.slice(0, used)
+    );
+  } finally {
+    plain.destroy();
+    sequential.destroy();
+  }
+
+  const fullPermutations = 257;
+  const twoSided = createGlobalPermutationHarness(device, {
+    scene,
+    statistic: 'moran',
+    parameters: {seed: 1, permutationCount: fullPermutations},
+    maximumPermutations: fullPermutations,
+    stopAfterExceedances: target
+  });
+  try {
+    // Finish a short submission first so the second must reset the stop state and fill the tail.
+    const first = await twoSided.run({seed: 1, permutationCount: 1});
+    expect(first.results[R.permutationCount]).toBe(1);
+    expect(first.referenceDistribution[fullPermutations - 1]).toBeNaN();
+
+    // All simulated values are below observed. The default two-sided test exhausts all batches
+    // and the last value falls in the finalizer's second 256-lane stride.
+    const second = await twoSided.run({seed: 1, permutationCount: fullPermutations});
+    expect(second.results[R.permutationCount]).toBe(fullPermutations);
+    expect(second.results[R.exceedances]).toBe(0);
+    // The CPU oracle gives a final pair sum of -79 and scale 2^-12. Four f32 ULPs here
+    // cover WGSL's 2.5-ULP division allowance propagated through the rounded multiply.
+    const finalMoran = Math.fround(-79 / 4096);
+    const finalMoranTolerance = 4 * 2 ** -29;
+    expect(
+      Math.abs(second.referenceDistribution[fullPermutations - 1] - finalMoran)
+    ).toBeLessThanOrEqual(finalMoranTolerance);
+  } finally {
+    twoSided.destroy();
+  }
 });

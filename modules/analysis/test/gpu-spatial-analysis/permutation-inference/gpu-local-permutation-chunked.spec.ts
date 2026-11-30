@@ -9,7 +9,8 @@ import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   GPULocalPermutationTest,
-  getGPUPermutationParameterValues
+  getGPUPermutationParameterValues,
+  GPU_LOCAL_PERMUTATION_NOT_TESTED
 } from '../../../src/gpu-spatial-analysis/permutation-inference/index';
 import {
   planGPUSpatialWeightsChunks,
@@ -48,6 +49,7 @@ async function runLocalMoran(
   device: Device,
   options: {
     values: Float32Array;
+    mask?: Uint32Array;
     weights: CPUSpatialWeights;
     chunkRowCounts?: readonly number[];
     rowStandardized: boolean;
@@ -126,6 +128,9 @@ async function runLocalMoran(
         'float32',
         rows
       ),
+      mask:
+        options.mask &&
+        importGraphBuffer(graph, 'mask', createInputBuffer(device, options.mask), 'uint32', rows),
       parameters: parameters.importToGraph(graph),
       statistic: 'localMoran',
       maximumPermutations: 99,
@@ -178,5 +183,29 @@ it('chunked CSR matches whole CSR for local Moran (binary and row-standardized)'
     expect(Array.from(chunked.exceedances)).toEqual(Array.from(whole.exceedances));
     expect(Array.from(chunked.observed)).toEqual(Array.from(whole.observed));
     expect(Array.from(chunked.pseudoPValues)).toEqual(Array.from(whole.pseudoPValues));
+  }
+});
+
+it('publishes the same 257-row results with masked terminal rows and chunked weights', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rows = 257;
+  const random = createSeededRandom(17);
+  const positions = Float64Array.from({length: rows * 2}, () => random());
+  const values = Float32Array.from({length: rows}, () => random());
+  const weights = createKnnWeights(positions, 6, true);
+  for (const allMasked of [false, true]) {
+    const mask = Uint32Array.from({length: rows}, (_, row) => Number(!allMasked && row < rows - 1));
+    const options = {values, weights, mask, rowStandardized: true};
+    const whole = await runLocalMoran(device, options);
+    const chunked = await runLocalMoran(device, {
+      ...options,
+      chunkRowCounts: [127, 129, 1]
+    });
+    expect(chunked).toEqual(whole);
+    expect(chunked.exceedances[256]).toBe(GPU_LOCAL_PERMUTATION_NOT_TESTED);
+    expect(
+      chunked.exceedances.filter(value => value === GPU_LOCAL_PERMUTATION_NOT_TESTED)
+    ).toHaveLength(allMasked ? rows : 1);
   }
 });

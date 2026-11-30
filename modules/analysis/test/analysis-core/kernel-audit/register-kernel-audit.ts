@@ -4,6 +4,7 @@
 
 import {describe, expect, it} from 'vitest';
 import type {KernelAuditCase} from './kernel-audit-context';
+import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 import {selectAnalysisCases} from './analysis-contributors';
 import {
   auditKernelCase,
@@ -18,12 +19,16 @@ export function registerKernelAudit(
   registration: {
     describe: (name: string, define: () => void) => unknown;
     it: (name: string, run: () => void) => unknown;
+    rejections?: readonly KernelAuditRejection[];
   } = {describe, it}
 ): void {
   registration.describe(`kernel audit: ${area}`, () => {
     for (const auditCase of selectAnalysisCases(cases)) {
       registration.it(`${auditCase.exportName} ${auditCase.name}`, () => {
-        const result = auditKernelCase(auditCase);
+        const rejection = registration.rejections?.find(
+          row => row.exportName === auditCase.exportName && row.name === auditCase.name
+        );
+        const result = auditKernelCase(auditCase, rejection);
         const failures = getKernelAuditResultFailures(result);
         expect(failures, formatKernelAuditFindings(failures)).toEqual([]);
         if (!result.rejected) {

@@ -11,6 +11,7 @@ it('derives weak-component convergence from an unresolved chain edge and isolate
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const harness = createStatusOracleHarness(device);
+  const offsets = harness.input('uint32', Uint32Array.of(0, 1, 3, 5, 6));
   const neighbors = harness.input('uint32', Uint32Array.of(1, 0, 2, 1, 3, 2));
   const labels = harness.output('uint32', 4);
   const converged = harness.output('uint32', 1);
@@ -19,7 +20,7 @@ it('derives weak-component convergence from an unresolved chain edge and isolate
   // labels regardless of invocation order. Removing all edges leaves labels stable.
   await harness.run(
     new GPUNetworkAnalyticsColumns({
-      topology: {offsets: harness.input('uint32', Uint32Array.of(0, 1, 3, 5, 6)), neighbors},
+      topology: {offsets, neighbors},
       components: {output: labels, maximumIterations: 1, status: {converged}}
     }),
     [
@@ -30,6 +31,13 @@ it('derives weak-component convergence from an unresolved chain edge and isolate
       read => {
         expect(read(converged)).toEqual([1]);
         expect(read(labels)).toEqual([0, 1, 2, 3]);
+        harness.rewrite(offsets, Uint32Array.of(0, 1, 3, 5, 7));
+        harness.rewrite(neighbors, Uint32Array.of(1, 0, 99, 99, 99, 99));
+      },
+      read => {
+        // The truncated last row has no live edge. Only rows 0 and 1 are joined.
+        expect(read(converged)).toEqual([0]);
+        expect(read(labels)).toEqual([0, 0, 2, 3]);
       }
     ]
   );

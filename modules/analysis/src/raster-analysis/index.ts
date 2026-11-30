@@ -13,7 +13,17 @@ export * from './gpu-raster-fractional-coverage';
 export * from './gpu-raster-fractional-zonal-distribution';
 export * from './gpu-raster-rank-filter';
 export * from './gpu-raster-reconstruction';
-export * from './gpu-raster-reprojection';
+export {
+  GPURasterReprojection,
+  getGPURasterReprojectionParameterValues,
+  GPU_RASTER_REPROJECTION_PARAMETER_LENGTH,
+  GPU_RASTER_REPROJECTION_PARAMETER_VERSION
+} from './gpu-raster-reprojection';
+export type {
+  GPURasterReprojectionOutput,
+  GPURasterReprojectionProps,
+  GPURasterReprojectionSettings
+} from './gpu-raster-reprojection';
 export * from './gpu-raster-skeleton';
 export * from './gpu-raster-spectral-indices';
 export * from './gpu-raster-tile-reprojection';

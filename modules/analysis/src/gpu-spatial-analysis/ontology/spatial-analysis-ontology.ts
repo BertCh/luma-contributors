@@ -30,7 +30,13 @@ export const GPU_SPATIAL_ANALYSIS_DATA_KINDS = Object.freeze([
   'surface',
   'network',
   'summary',
-  'render-geometry'
+  'render-geometry',
+  'splat-scene',
+  'splat-frame',
+  'splat-ray-grid',
+  'ray-batch',
+  'voxel-grid',
+  'triangle-mesh'
 ] as const);
 
 /** A logical data shape, independent of its concrete `GraphDataView` storage. */
@@ -70,7 +76,8 @@ export const GPU_SPATIAL_ANALYSIS_DOMAINS = [
   'raster-analysis',
   'terrain-analysis',
   'point-cloud-analysis',
-  'dataframe-analysis'
+  'dataframe-analysis',
+  'splat-analysis'
 ] as const;
 
 /** A subject area within the spatial-analysis ontology. */
@@ -80,6 +87,7 @@ export type GPUSpatialAnalysisDomain = (typeof GPU_SPATIAL_ANALYSIS_DOMAINS)[num
 export const GPU_SPATIAL_ANALYSIS_COORDINATE_MODELS = [
   'none',
   'planar',
+  'local-cartesian',
   'spherical',
   'ellipsoidal',
   'grid',
@@ -216,6 +224,39 @@ export const GPU_SPATIAL_ANALYSIS_DATA_ONTOLOGY: readonly GPUSpatialAnalysisData
     id: 'render-geometry',
     title: 'Render geometry',
     description: 'GPU-written vertices, indices or indirect counts intended for visualization.'
+  },
+  {
+    id: 'splat-scene',
+    title: 'Gaussian splat scene',
+    description:
+      'Packed Gaussian centers, scales, orientations and opacities with optional color, class and mask columns.'
+  },
+  {
+    id: 'splat-frame',
+    title: 'Gaussian splat frame',
+    description: 'Projected or sectioned Gaussian records and ordered tile lists for one camera.'
+  },
+  {
+    id: 'splat-ray-grid',
+    title: 'Gaussian splat ray grid',
+    description: 'Regular 3D cell lists that index Gaussian support for ray traversal.'
+  },
+  {
+    id: 'ray-batch',
+    title: 'Ray batch',
+    description:
+      'Parallel rows of ray origins and directions or endpoint pairs, with optional segment bounds.'
+  },
+  {
+    id: 'voxel-grid',
+    title: 'Voxel grid',
+    description: 'A regular 3D lattice with optional cell-aligned scalar fields.'
+  },
+  {
+    id: 'triangle-mesh',
+    title: 'Triangle mesh',
+    description:
+      'A surface represented by 3D triangle positions and optional normals and source references.'
   }
 ];
 
@@ -304,7 +345,24 @@ export type GPUSpatialAnalysisStatusKind =
   | 'requiredVertexCount'
   | 'ringCount'
   | 'requiredRingCount'
-  | 'nodedSegmentRequiredCount';
+  | 'nodedSegmentRequiredCount'
+  | 'ambiguousCount'
+  | 'changedCount'
+  | 'clusterCount'
+  | 'firstReturnCount'
+  | 'flaggedCount'
+  | 'gainCount'
+  | 'gainVolume'
+  | 'invalidDepthCount'
+  | 'keptCount'
+  | 'lossCount'
+  | 'lossVolume'
+  | 'maskedCount'
+  | 'nonfiniteDepthCount'
+  | 'nonfinitePixelCount'
+  | 'stationOverflow'
+  | 'validCount'
+  | 'visibleCount';
 
 /** All-entry family membership, including identities when export names overlap. */
 export type GPUAnalysisCapability = GPUSpatialAnalysisCapability &

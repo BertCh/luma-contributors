@@ -3,6 +3,8 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
+import {GPUCellMeasures} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-measures';
+import {quadbinTileToCell} from '../cell-aggregation/cell-aggregation-oracle';
 import {GPUCellMeasuresOperation} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-measures-operation';
 import {createOutputOracleFixture} from '../cell-topology/output-oracle-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
@@ -91,3 +93,80 @@ for (const optional of ['perimeters', 'edgeLengths', 'pentagons', undefined] as 
     });
   }
 }
+
+it.each([
+  's2',
+  'quadbin'
+] as const)('%s count and pentagon outputs overwrite prefilled subviews', async family => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const validKey = family === 's2' ? 1n << 60n : quadbinTileToCell(2, 2, 26);
+  for (const precision of ['float32', 'double-single'] as const) {
+    for (const selection of ['counts', 'pentagons', 'both', 'metric'] as const) {
+      const fixture = createOutputOracleFixture(device);
+      const cells = fixture.input(
+        'cells',
+        'uint32x2',
+        Uint32Array.of(Number(validKey & 0xffffffffn), Number(validKey >> 32n), 0, 0)
+      );
+      const edgeCounts =
+        selection !== 'pentagons' ? fixture.output('counts', 'uint32', 2) : undefined;
+      const pentagons =
+        selection !== 'counts' ? fixture.output('pentagons', 'uint32', 2) : undefined;
+      const areas = selection === 'metric' ? fixture.output('areas', 'float32', 2) : undefined;
+      fixture.graph.add(
+        new GPUCellMeasures({
+          family,
+          precision,
+          cells,
+          output: edgeCounts ? {edgeCounts, pentagons, areas} : {pentagons: pentagons!}
+        })
+      );
+      const compiled = fixture.graph.compile();
+      try {
+        const result = await fixture.submitTwice(compiled, async () => ({
+          counts: edgeCounts ? await fixture.read(edgeCounts) : undefined,
+          pentagons: pentagons ? await fixture.read(pentagons) : undefined,
+          areas: areas ? await fixture.read(areas) : undefined
+        }));
+        if (edgeCounts) expect(result.counts).toEqual([4, 0]);
+        if (pentagons) expect(result.pentagons).toEqual([0, 0]);
+        if (areas) {
+          expect(result.areas?.[0]).toBeGreaterThan(0);
+          expect(result.areas?.[1]).toBe(0);
+        }
+      } finally {
+        compiled.destroy();
+        fixture.destroy();
+      }
+    }
+  }
+});
+
+it('H3 count-only outputs retain distortion counts beyond the edge stride', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createOutputOracleFixture(device);
+  const key = 0x81083ffffffffffn; // Distorted Class III pentagon, ten boundary vertices.
+  const cells = fixture.input(
+    'cells',
+    'uint32x2',
+    Uint32Array.of(Number(key & 0xffffffffn), Number(key >> 32n), 0, 0)
+  );
+  const counts = fixture.output('counts', 'uint32', 2);
+  fixture.graph.add(
+    new GPUCellMeasures({
+      family: 'h3',
+      maximumEdgeCount: 6,
+      cells,
+      output: {edgeCounts: counts}
+    })
+  );
+  const compiled = fixture.graph.compile();
+  try {
+    expect(await fixture.submitTwice(compiled, () => fixture.read(counts))).toEqual([10, 0]);
+  } finally {
+    compiled.destroy();
+    fixture.destroy();
+  }
+});

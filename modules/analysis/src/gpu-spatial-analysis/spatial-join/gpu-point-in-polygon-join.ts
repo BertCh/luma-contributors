@@ -348,7 +348,7 @@ export type GPUPointInPolygonJoinProps<
    * Each chunk's key pass dispatches only its own rows.
    *
    * Defaults to on from 4096 points and 256 features (provisional; see
-   * `spatial-join-query-order.spec.ts` for the A/B harness), and off below, where the sort cannot
+   * `spatial-join-query-order-bench.spec.ts` for the A/B harness), and off below, where the sort cannot
    * pay for itself.
    */
   querySort?: boolean;
@@ -373,7 +373,7 @@ export type GPUPointInPolygonJoinProps<
    * (done once in a {@link GPUSpatialJoinPrepared} created with `edgeSlabs: true`, which this join
    * then reuses) and changes the candidate buffer layout (four words per candidate). Defaults to
    * on when `polygons.positions.length * candidateCapacity` is at least 4,000,000 and features
-   * average 8 vertices (provisional; see `spatial-join-edge-slabs.spec.ts`), or when `prepared`
+   * average 8 vertices (provisional; see `spatial-join-edge-slabs-bench.spec.ts`), or when `prepared`
    * carries the index; pass `false` to refine by walking.
    */
   edgeSlabs?: boolean;

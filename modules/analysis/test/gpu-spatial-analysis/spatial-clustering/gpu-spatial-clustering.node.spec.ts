@@ -8,6 +8,7 @@ import {expect, it} from 'vitest';
 import {
   getGPUDBSCANParameterValues,
   GPUDBSCAN,
+  GPU_DBSCAN_MAXIMUM_SORTED_CLUSTER_COUNT,
   GPU_DBSCAN_NOISE,
   GPU_DBSCAN_PARAMETER_LENGTH,
   type GPUDBSCANOutput,
@@ -197,8 +198,10 @@ it('GPUDBSCAN orders cluster outputs and publishes last', () => {
     'labels',
     'cluster-roots',
     'cluster-sizes',
-    'cluster-sums-x',
-    'cluster-sums-y',
+    'cluster-sums-x-sum',
+    'cluster-sums-x-finalize',
+    'cluster-sums-y-sum',
+    'cluster-sums-y-finalize',
     'cluster-centroids',
     'publish'
   ];
@@ -209,6 +212,52 @@ it('GPUDBSCAN orders cluster outputs and publishes last', () => {
     previous = index;
   }
   device.destroy();
+});
+
+it.each([
+  {rows: 16384, capacity: 16384, partialWorkgroups: 2, suffixes: ['sum', 'finalize']},
+  {
+    rows: 16,
+    capacity: GPU_DBSCAN_MAXIMUM_SORTED_CLUSTER_COUNT + 1,
+    partialWorkgroups: 1,
+    suffixes: [
+      'partition-0-sum',
+      'partition-0-finalize',
+      'partition-16777215-sum',
+      'partition-16777215-finalize'
+    ]
+  }
+])('GPUDBSCAN budgets grouped centroid partials for $rows rows and capacity $capacity', scenario => {
+  const {rows, capacity, partialWorkgroups, suffixes} = scenario;
+  const device = createNullWebGPUDevice();
+  try {
+    Object.assign(device.limits, {maxStorageBufferBindingSize: capacity * 8});
+    const graph = new GPUCommandGraph(device);
+    const nodes = new GPUDBSCAN(
+      createProps(
+        graph,
+        {
+          id: 'dbscan',
+          sumOrder: 'atomic',
+          clusters: createCluster(graph, capacity),
+          clusterCentroids: createTransientView(graph, 'centroids', 'float32x2', capacity)
+        },
+        rows
+      )
+    ).getCommandNodes(graph);
+    const sums = nodes.filter(node => node.id.startsWith('dbscan-cluster-sums-'));
+    expect(sums.map(node => node.id)).toEqual(
+      ['x', 'y'].flatMap(axis => suffixes.map(suffix => `dbscan-cluster-sums-${axis}-${suffix}`))
+    );
+    expect(sums.map(node => node.workload?.commandCount)).toEqual(new Array(sums.length).fill(1));
+    const partialPasses = sums.filter(node => node.id.endsWith('-sum'));
+    expect(partialPasses.map(node => node.workload?.maximumWorkgroupCount)).toEqual(
+      new Array(partialPasses.length).fill(partialWorkgroups)
+    );
+    expect(nodes.at(-1)?.id).toBe('dbscan-publish');
+  } finally {
+    device.destroy();
+  }
 });
 
 it('GPUDBSCAN schedules only scalar and cluster nodes for empty input', () => {
@@ -346,20 +395,24 @@ it('GPUDBSCAN schedules sort nodes for centroids only with sumOrder sorted', () 
       .getCommandNodes(graph)
       .map(node => node.id);
   };
-  const defaults = getIds({sumOrder: 'atomic'});
+  const grouped = getIds({sumOrder: 'atomic'});
   expect(getIds({})).toEqual(getIds({sumOrder: 'sorted'}));
   const sorted = getIds({});
   expect(new Set(sorted).size).toBe(sorted.length);
   expect(sorted.at(-1)).toBe('dbscan-publish');
-  expect(defaults.some(id => id.startsWith('dbscan-cluster-sums-sort'))).toBe(false);
+  expect(grouped.some(id => id.startsWith('dbscan-cluster-sums-sort'))).toBe(false);
   expect(sorted.some(id => id.startsWith('dbscan-cluster-sums-sort'))).toBe(true);
   expect(sorted.some(id => id === 'dbscan-cluster-sums-reduce-x')).toBe(true);
   expect(sorted.some(id => id === 'dbscan-cluster-sums-reduce-y')).toBe(true);
-  expect(sorted.some(id => id === 'dbscan-cluster-sums-x')).toBe(false);
+  for (const axis of ['x', 'y']) {
+    const prefix = `dbscan-cluster-sums-${axis}`;
+    expect(grouped.some(id => id.startsWith(`${prefix}-`))).toBe(true);
+    expect(sorted.some(id => id === prefix || id.startsWith(`${prefix}-`))).toBe(false);
+  }
   expect(sorted.indexOf('dbscan-cluster-sums-reduce-y')).toBeLessThan(
     sorted.indexOf('dbscan-cluster-centroids')
   );
-  expect(sorted.length).toBeGreaterThan(defaults.length);
+  expect(sorted.length).toBeGreaterThan(grouped.length);
   const graph = new GPUCommandGraph(device);
   expect(
     () => new GPUDBSCAN(createProps(graph, {sumOrder: 'fast' as unknown as 'sorted'}))

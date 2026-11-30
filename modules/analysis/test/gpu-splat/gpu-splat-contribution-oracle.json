@@ -1,0 +1,11 @@
+{
+  "width": 65,
+  "height": 65,
+  "sigma": 5,
+  "amplitude": 0.75,
+  "minimumAlpha": 1e-06,
+  "weights": 117.80956251346592,
+  "pixelCounts": 2121,
+  "maximumWeights": 0.75,
+  "continuousIntegral": 117.80972450961724
+}

@@ -6,6 +6,7 @@ import {
   GPU_GRID_COORDINATE_WGSL,
   type GPUCommandGraph,
   type GPUCommandNode,
+  type GPUGridBinningBounds,
   type GraphDataView,
   type GraphVectorView
 } from '@luma.gl/graph/gpu-core';
@@ -30,11 +31,6 @@ import {getGraphViewChunks} from '../../analysis-core/kernels/gpu-contributor-ut
 import {createDensityPointPass} from './density-point-passes';
 
 const OPERATION = 'GPUPointDensity';
-
-/** Bounds resolved to either a literal or one GPU `float32x4` row. @internal */
-export type PointDensityResolvedBounds =
-  | readonly [number, number, number, number]
-  | GraphDataView<'float32x4'>;
 
 /** Writes `overflow[0] = 0` at the start of every encoding. @internal */
 export function createPointDensityClearOverflowNode<Parameters>(
@@ -65,7 +61,7 @@ export function createPointDensityHexagonKeysNode<Parameters>(
     keys: GraphDataView<'uint32'>;
     keyStart: number;
     gridSize: readonly [number, number];
-    bounds: PointDensityResolvedBounds;
+    bounds: GPUGridBinningBounds;
     radius: number | GraphDataView<'float32'>;
     assignment?: GPUPointDensityHexagonAssignment;
     overflow?: GraphDataView<'uint32'>;
@@ -251,7 +247,7 @@ export function createPointDensityGridKeysNode<Parameters>(
     keys: GraphDataView<'uint32'>;
     keyStart: number;
     gridSize: readonly [number, number];
-    bounds: PointDensityResolvedBounds;
+    bounds: GPUGridBinningBounds;
   }
 ): GPUCommandNode<Parameters> {
   const bindings: WGSLKernelBinding[] = [

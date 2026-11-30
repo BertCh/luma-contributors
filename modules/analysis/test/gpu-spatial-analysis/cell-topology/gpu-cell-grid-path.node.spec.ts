@@ -11,6 +11,7 @@ import {
 } from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {
   createNullWebGPUDevice,
+  createVectorView,
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
 import {expectCellStorageScopes} from '../cell-indexing/cell-dispatch-audit';
@@ -53,6 +54,68 @@ it('Quadbin path source includes tile helpers without undeclared neighborhood de
   const kernel = getPathKernel('quadbin', 3, false, 3);
   expect(kernel.source).not.toMatch(/\bCELL_TOPOLOGY_(CAPACITY|K)\b/);
   expect(kernel.source).not.toContain('var<private> cellTopologyCells');
+  expect(kernel.source).not.toMatch(/\bdggs_/);
+});
+
+it('Quadbin path preserves unaligned output bindings across an empty middle chunk', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const stride = 256;
+    const lengths = [1, 0, 2];
+    const field = <Format extends 'uint32x2' | 'uint32'>(
+      name: string,
+      format: Format,
+      multiplier = 1
+    ) =>
+      createVectorView(
+        name,
+        format,
+        lengths.map((length, chunk) => {
+          const words = length * multiplier * (format === 'uint32x2' ? 2 : 1);
+          const backing = createTransientView(graph, `${name}-${chunk}`, 'uint32', words + 67);
+          return graph.createDataView(backing.buffer, {
+            format,
+            length: length * multiplier,
+            byteOffset: [4, 260, 12][chunk]
+          });
+        })
+      );
+    const nodes = new GPUCellGridPath({
+      id: 'path',
+      family: 'quadbin',
+      origins: field('origins', 'uint32x2'),
+      destinations: field('destinations', 'uint32x2'),
+      maximumPathLength: stride,
+      output: {
+        cells: field('out-cells', 'uint32x2', stride),
+        counts: field('out-counts', 'uint32'),
+        distances: field('out-distances', 'uint32')
+      }
+    }).getCommandNodes(graph);
+    expect(nodes.map(node => node.id)).toEqual([
+      'path-chunks-upload',
+      'path-path-0',
+      'path-path-2'
+    ]);
+    for (const [index, node] of nodes.slice(1).entries()) {
+      if (node.type !== 'compute') throw new Error(`Expected a compute node, got ${node.type}`);
+      const rows = index + 1;
+      const byteOffset = index === 0 ? 4 : 12;
+      const resources = node.resources?.map(resource =>
+        'buffer' in resource ? resource.buffer : undefined
+      );
+      expect(resources).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({format: 'uint32x2', byteOffset, length: rows * stride}),
+          expect.objectContaining({format: 'uint32', byteOffset, length: rows})
+        ])
+      );
+      expect(node.workload?.maximumInvocationCount).toBe(rows);
+    }
+  } finally {
+    device.destroy();
+  }
 });
 
 it.each([

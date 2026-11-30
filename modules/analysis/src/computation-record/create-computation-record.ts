@@ -23,7 +23,7 @@ import type {
 const DEFAULT_IMPLEMENTATION_REVISION = 'analysis-2026-11-18-review-1';
 // Concrete integration target in dev-docs/release-package.md, not the accepted peer range.
 // Update alongside computational dependency upgrades; callers may supply a custom build revision.
-const DEFAULT_DEPENDENCY_REVISION = '@luma.gl/graph@10.0.0-alpha.16';
+const DEFAULT_DEPENDENCY_REVISION = '@luma.gl/graph@10.0.0';
 
 /** A graph, optionally accompanied by the sources returned by its description. */
 export type GPUComputationGraphInput =
@@ -52,7 +52,7 @@ export type CreateGPUComputationRecordProps = {
   parameters?: GPUComputationAttributes;
   /** Implementation revision; defaults to `analysis-2026-11-18-review-1`. Change after correctness fixes. */
   implementationRevision?: string;
-  /** Concrete computational dependency revision; defaults to `@luma.gl/graph@10.0.0-alpha.16`. */
+  /** Concrete computational dependency revision; defaults to `@luma.gl/graph@10.0.0`. */
   dependencyRevision?: string;
   createdAt?: string;
   datasetVersion?: string;
@@ -137,7 +137,7 @@ export function getGPUComputationRunId(props: {
   seed?: string | number;
   parameters?: GPUComputationAttributes;
   implementationRevision?: string;
-  /** Concrete computational dependency revision; defaults to `@luma.gl/graph@10.0.0-alpha.16`. */
+  /** Concrete computational dependency revision; defaults to `@luma.gl/graph@10.0.0`. */
   dependencyRevision?: string;
   choices?: readonly GPUAnalysisChoice[];
 }): string {

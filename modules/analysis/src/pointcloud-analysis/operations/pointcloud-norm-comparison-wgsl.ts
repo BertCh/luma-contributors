@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {fp64arithmetic, preprocess} from '@luma.gl/shaders';
+
+/** The integer predicates have no uniform users. Omit the classic-arithmetic binding. */
+export const POINT_CLOUD_NORM_FP64_MODULE = {
+  name: fp64arithmetic.name,
+  source: preprocess(fp64arithmetic.source ?? '', {
+    defines: {
+      LUMA_FP64_INTEGER_ARITHMETIC: true,
+      LUMA_FP64_PREDICATE_ONLY: true,
+      LUMA_FP64_F32_INPUT_ONLY: true
+    }
+  }).replace(/^@group\(0\) @binding\(auto\) var<uniform> fp64arithmetic\s*:[^;]+;\n/m, '')
+};
+
 /** Coordinate-only boundary refinement; requires published integer fp64 arithmetic. @internal */
 export const POINT_CLOUD_NORM_COMPARISON_WGSL = `
 // For normal values, subtraction/square/dot roundoff is bounded by gamma(5) per norm.

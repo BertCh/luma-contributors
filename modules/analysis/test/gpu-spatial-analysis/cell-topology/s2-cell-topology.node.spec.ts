@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {getS2ChildIndex, getS2IndexFromCell} from '@math.gl/dggs';
+import {getS2ChildIndex, getS2IndexFromCell} from '@math.gl/dggs/s2';
 import {build} from 'esbuild';
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';

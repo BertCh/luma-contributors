@@ -203,7 +203,7 @@ for (const operator of ALL_OPERATORS) {
 }
 
 /**
- * Capability families of all nine entry points. `GPU_SPATIAL_ANALYSIS_CAPABILITIES` keeps
+ * Capability families across the analysis entry points. `GPU_SPATIAL_ANALYSIS_CAPABILITIES` keeps
  * returning the original `gpu-spatial-analysis` families only.
  */
 export function getGPUAnalysisCapabilityCatalog(): readonly GPUAnalysisCapability[] {
@@ -211,7 +211,7 @@ export function getGPUAnalysisCapabilityCatalog(): readonly GPUAnalysisCapabilit
 }
 
 /**
- * Every contributor class and recipe of all nine entry points, with `tier` and `limits`.
+ * Every contributor class and recipe across the analysis entry points, with `tier` and `limits`.
  * `GPU_SPATIAL_ANALYSIS_OPERATORS` keeps returning the original `gpu-spatial-analysis` operators only.
  * Unaudited status is `unknown`; `[]` requires an affirmative audit of the qualified identity.
  */

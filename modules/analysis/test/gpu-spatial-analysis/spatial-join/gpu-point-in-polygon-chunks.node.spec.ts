@@ -381,8 +381,13 @@ it('GPUPointInPolygonJoin rejects co-bound output alignment overlap but allows c
 it('GPUPointInPolygonJoin dispatches query keys at each chunk length and keeps pipeline counts constant as chunks grow', () => {
   const keySets: string[][] = [];
   const shaderSets: string[][] = [];
-  for (const lengths of [[65_537], [65_536, 1], [32_768, 32_768, 1], [1, 255, 256, 65_025]]) {
-    const {device, graph, props} = createFixture(lengths);
+  for (const [lengths, histogramCount] of [
+    [[65_537], 9],
+    [[65_536, 1], 13],
+    [[32_768, 32_768, 1], 13],
+    [[1, 255, 256, 65_025], 11]
+  ] as const) {
+    const {device, graph, props} = createFixture([...lengths]);
     try {
       const nodes = new GPUPointInPolygonJoin({
         ...props,
@@ -396,7 +401,7 @@ it('GPUPointInPolygonJoin dispatches query keys at each chunk length and keeps p
       );
       expect(
         nodes.filter(node => /probe-order-.*sort-radix-digit-\d+-histogram/.test(node.id))
-      ).toHaveLength(16);
+      ).toHaveLength(histogramCount);
       keySets.push([...getGPUCommandNodePipelineKeys(nodes)].sort());
       const sources = getParsedKernelSources(nodes);
       shaderSets.push([...new Set(sources.values())].sort());

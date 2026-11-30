@@ -36,6 +36,7 @@ const SHARED_LAYERS = ['analysis-core'] as const;
  * before it, never one listed after it.
  */
 const ENTRY_ORDER = [
+  'splat-analysis',
   'geospatial-analysis',
   'dataframe-analysis',
   'raster-analysis',
@@ -60,6 +61,7 @@ const DOCUMENTED_ENTRIES = ANALYSIS_DOC_PAGES.map(page => {
     'gpu-raster': 'raster-analysis',
     'gpu-dataframe-analysis.md': 'dataframe-analysis',
     'pointcloud-analysis.md': 'pointcloud-analysis',
+    'splat-analysis.md': 'splat-analysis',
     'geospatial.md': 'geospatial-analysis',
     'forest-inference.md': 'dataframe-analysis',
     'computation-record.md': 'computation-record',
@@ -781,7 +783,8 @@ describe('analysis entry barrels', () => {
 
   it.each([
     'pointcloud-analysis',
-    'geospatial-analysis'
+    'geospatial-analysis',
+    'splat-analysis'
   ])('keeps %s implementations in family folders', entry => {
     expectFamilyFolderStructure(join(SOURCE_ROOT, entry));
   });

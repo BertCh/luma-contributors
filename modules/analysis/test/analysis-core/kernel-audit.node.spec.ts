@@ -16,13 +16,14 @@ import {
   getKernelAuditCaseKey
 } from './kernel-audit/analysis-contributors';
 import {KERNEL_AUDIT_CASES} from './kernel-audit/kernel-audit-cases';
+import type {KernelAuditCase} from './kernel-audit/kernel-audit-context';
 import {KERNEL_AUDIT_REJECTIONS} from './kernel-audit/kernel-audit-rejections';
 import {auditWGSLModule, findUnusedBindings} from './kernel-audit/kernel-audit-wgsl';
-import {auditKernelCase} from './kernel-audit/kernel-audit-runner';
+import {auditKernelCase, getExpectedRejection} from './kernel-audit/kernel-audit-runner';
 import {createWGSLKernelNode} from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 
 // Library-wide kernel audit (quality rule 16 and the BRIEF rule 6 compile traps). Every public
-// contributor of the six analysis entries is built at maximal documented options on a fake 'core'
+// contributor of the analysis entries is built at maximal documented options on a fake 'core'
 // device; every generated WGSL module is checked for core limits (8 storage buffers per stage,
 // 8192 B private and per-function memory, 16384 B workgroup memory, workgroup size), binding and
 // buffer sizes, `capacity x lanes <= 2^32 - 1`, WGSL reserved words used as identifiers, NaN
@@ -302,6 +303,35 @@ describe('kernel audit sources', () => {
 });
 
 describe('kernel audit coverage', () => {
+  it('registers every splat case file under its area and covers the public splat contributors', () => {
+    const modules = import.meta.glob<Record<string, readonly KernelAuditCase[]>>(
+      './kernel-audit/cases-splat-*.ts',
+      {eager: true}
+    );
+    const registered = Object.entries(KERNEL_AUDIT_CASES).filter(([area]) =>
+      area.startsWith('splat-')
+    );
+    const areas = Object.entries(modules).map(([path, exports]) => {
+      const area = path.slice('./kernel-audit/cases-'.length, -'.ts'.length);
+      const exportName = `${area.toUpperCase().replaceAll('-', '_')}_CASES`;
+      expect(KERNEL_AUDIT_CASES[area], path).toBe(exports[exportName]);
+      return area;
+    });
+    expect(registered.map(([area]) => area).sort()).toEqual(areas.sort());
+
+    const covered = new Set(
+      registered
+        .flatMap(([, areaCases]) => areaCases)
+        .filter(auditCase => !getExpectedRejection(auditCase))
+        .map(getKernelAuditCaseKey)
+    );
+    const publicSplatContributors = [...contributors]
+      .filter(([, entry]) => entry === 'splat-analysis')
+      .map(([name]) => name);
+    expect(publicSplatContributors.length).toBeGreaterThan(0);
+    expect([...covered].sort()).toEqual(publicSplatContributors.sort());
+  });
+
   it('discovers inherited contributors while excluding named core helpers', () => {
     class BaseContributor {
       getCommandNodes() {
@@ -338,6 +368,7 @@ describe('kernel audit coverage', () => {
     expect(contributors.get('GPUSnapshotTap')).toBe('computation-record');
     expect(contributors.get('addStopValueCubeRecipe')).toBe('gpu-spatial-analysis');
     expect(contributors.get('GPUPointCloudCoverageValidity')).toBe('pointcloud-analysis');
+    expect(contributors.get('GPUSplatFrame')).toBe('splat-analysis');
     const coreHelpers: Record<string, string> = {
       GPUParameterBuffer: 'owns parameter storage; does not produce command nodes',
       GPUContributorOperation: 'operation lowering adapter; not a command-node contributor'
@@ -366,7 +397,9 @@ describe('kernel audit coverage', () => {
   it('builds every public contributor or records why not', () => {
     expect(contributors.size, 'discovered public contributors').toBeGreaterThan(0);
     expect(cases.length, 'kernel-audit cases').toBeGreaterThan(0);
-    const covered = new Set(cases.map(getKernelAuditCaseKey));
+    const covered = new Set(
+      cases.filter(auditCase => !getExpectedRejection(auditCase)).map(getKernelAuditCaseKey)
+    );
     const missing = [...contributors.keys()].filter(
       name => !covered.has(name) && !(name in SKIPPED_CONTRIBUTORS)
     );

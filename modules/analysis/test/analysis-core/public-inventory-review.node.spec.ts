@@ -285,4 +285,29 @@ it('matches admitted current manifest exports to the actual runtime audit bindin
   expect(
     auditInventory.getRuntimeInventoryIssues(records, auditInventory.ANALYSIS_BARRELS)
   ).toEqual([]);
+  const splatRecords = records.filter(
+    record => record.entryPoint === '@luma-contributors/analysis/splat-analysis'
+  );
+  const splatRuntime = auditInventory.ANALYSIS_BARRELS['splat-analysis'];
+  expect(Object.keys(splatRuntime).sort()).toEqual(
+    [
+      ...new Set(splatRecords.filter(record => record.runtimeKind).map(record => record.exportName))
+    ].sort()
+  );
+  const splatSource = program.getSourceFile(
+    join(REPOSITORY_ROOT, 'modules/analysis/src/splat-analysis/index.ts')
+  )!;
+  const splatExports = checker.getExportsOfModule(checker.getSymbolAtLocation(splatSource)!);
+  expect([...new Set(splatRecords.map(record => record.exportName))].sort()).toEqual(
+    splatExports.map(symbol => symbol.name).sort()
+  );
+  const splatExportNames = new Set(splatExports.map(symbol => symbol.name));
+  expect(splatExportNames.has('getRasterGridAffineFromSplatGrid')).toBe(true);
+  for (const name of [
+    'snapshotSplatFrameStatus',
+    'getGPUSplatToDSMRasterGrid',
+    'getGPUSplatOrthomosaicGeoreference'
+  ]) {
+    expect(splatExportNames.has(name), name).toBe(false);
+  }
 });

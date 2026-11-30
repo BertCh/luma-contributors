@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {Texture} from '@luma.gl/core';
+import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {
@@ -9,6 +11,7 @@ import {
   type GPURasterTileReprojectionProps,
   type GPURasterReprojectionSourceTile
 } from '../../src/raster-analysis/gpu-raster-tile-reprojection';
+import {getGPURasterReprojectionParameterValues} from '../../src/raster-analysis/gpu-raster-reprojection';
 import {importGraphBuffer} from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   createInputBuffer,
@@ -26,6 +29,130 @@ const sourceGrid = {
   affine: [1, 0, 0, 0, -1, 2] as const,
   pixelInterpretation: 'area' as const
 };
+
+it.each([
+  'uint32',
+  'sint32'
+] as const)('reuses the native %s mosaic, including invalid raw labels on repeat encodes', async format => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const grid = {
+    width: 6,
+    height: 1,
+    affine: [1, 0, 0, 0, 1, 0] as const,
+    pixelInterpretation: 'point' as const
+  };
+  const nativeLimit = format === 'uint32' ? 0xffffffff : -2147483648;
+  const nativeArray = (values: number[]) =>
+    format === 'uint32' ? Uint32Array.from(values) : Int32Array.from(values);
+  const base = createInputBuffer(device, nativeArray([nativeLimit, 10, 20, 30]));
+  const overlap = createInputBuffer(device, nativeArray([7, 9]));
+  const mask = createInputBuffer(device, Uint32Array.of(0, 9));
+  const textureFormat = format === 'uint32' ? 'r32uint' : 'r32sint';
+  const texture = device.createTexture({
+    width: 2,
+    height: 1,
+    format: textureFormat,
+    usage: Texture.SAMPLE | Texture.COPY_DST
+  });
+  texture.writeData(nativeArray([9, 0x01000001]));
+  const parameters = createInputBuffer(
+    device,
+    getGPURasterReprojectionParameterValues({
+      sourceGrid: grid,
+      destinationGrid: grid
+    })
+  );
+  const values = createOutputBuffer(device, 6);
+  const validity = createOutputBuffer(device, 6);
+  const labels = createOutputBuffer(device, 6);
+  const contributor = new GPURasterTileReprojection({
+    sourceGrid: grid,
+    destinationGrid: grid,
+    method: 'nearest',
+    parameters: importGraphBuffer(graph, 'parameters', parameters, 'float32', 20),
+    sources: [
+      {
+        pixelBounds: [0, 0, 4, 1],
+        input: {
+          id: 'base',
+          format,
+          storage: {
+            kind: 'buffer',
+            values: importGraphBuffer(graph, 'base', base, format, 4)
+          }
+        } as GPURasterBand
+      },
+      {
+        pixelBounds: [1, 0, 3, 1],
+        input: {
+          id: 'overlap',
+          format,
+          noDataValue: 9,
+          storage: {
+            kind: 'buffer',
+            values: importGraphBuffer(graph, 'overlap', overlap, format, 2)
+          },
+          validity: importGraphBuffer(graph, 'mask', mask, 'uint32', 2)
+        } as GPURasterBand
+      },
+      {
+        pixelBounds: [3, 0, 5, 1],
+        input: {
+          id: 'texture',
+          format,
+          noDataValue: 9,
+          storage: {
+            kind: 'texture',
+            view: graph.createTextureView(
+              graph.importTexture(
+                {
+                  id: 'texture',
+                  width: 2,
+                  height: 1,
+                  format: textureFormat,
+                  usage: texture.props.usage
+                },
+                texture
+              )
+            )
+          }
+        } as GPURasterBand
+      }
+    ],
+    output: {
+      values: importGraphBuffer(graph, 'values', values, 'float32', 6),
+      validity: importGraphBuffer(graph, 'validity', validity, 'uint32', 6),
+      labels: importGraphBuffer(graph, 'labels', labels, format, 6)
+    }
+  });
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    graph.add(contributor);
+    compiled = graph.compile();
+    const expectedLabels = [nativeLimit >>> 0, 7, 9, 0, 0x01000001, 0];
+    const expectedValidity = [1, 0, 0, 0, 1, 0];
+    submitGraph(device, compiled, undefined);
+    expect(await readUint32(labels, 6)).toEqual(expectedLabels);
+    expect(await readUint32(validity, 6)).toEqual(expectedValidity);
+    parameters.write(
+      getGPURasterReprojectionParameterValues({
+        sourceGrid: grid,
+        destinationGrid: {...grid, affine: [1, 0, 1, 0, 1, 0]}
+      })
+    );
+    submitGraph(device, compiled, undefined);
+    expect(await readUint32(labels, 6)).toEqual([...expectedLabels.slice(1), 0]);
+    expect(await readUint32(validity, 6)).toEqual([...expectedValidity.slice(1), 0]);
+  } finally {
+    compiled?.destroy();
+    contributor.destroy();
+    texture.destroy();
+    for (const buffer of [base, overlap, mask, parameters, values, validity, labels])
+      buffer.destroy();
+  }
+});
 
 it.each([
   'source authority',

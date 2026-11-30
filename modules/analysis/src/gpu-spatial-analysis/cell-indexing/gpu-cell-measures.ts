@@ -5,25 +5,21 @@
 import {resolveCellPrecision, type CellPrecision} from './cell-precision';
 import {snapshotCellConstruction} from './cell-construction-snapshot';
 import {
-  createGPUComputeCommandNode,
-  getBoundedDispatchLayout,
-  getViewBinding,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView,
   type GraphVectorView,
   type GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
-import {getPlatformInfo, Kernel} from '@luma.gl/graph';
-import {dggs, fp64, WGSLShaderAssembler} from '@luma.gl/shaders';
+import {dggs, fp64, fp64arithmetic} from '@luma.gl/shaders';
 
+import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  getWGSLFloatLiteral,
-  registerWGSLKernelNodeRecord,
-  registerCompiledWGSLKernelNodeRecord,
-  type WGSLKernelNodeRecord,
-  type WGSLKernelBinding
-} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+  createCellRowKernelNode,
+  getCellRowDispatchLayouts,
+  type CellRowKernelBinding,
+  type CellRowKernelSource
+} from '../cell-aggregation/cell-row-kernel';
 import {
   validateGraphOutputsDisjointFromInputs,
   getGraphViewChunks,
@@ -64,10 +60,6 @@ import {
 const OPERATION = 'GPUCellMeasures';
 /** Storage component indices, including fixed-stride edge records, cannot wrap uint32. */
 const MAXIMUM_CHUNK_COMPONENT_COUNT = 0xffffffff;
-/** Fixed size makes chunk lengths dispatch parameters rather than pipeline topology. */
-const CHUNK_WORKGROUP_SIZE = 256;
-/** Guard padded 3D workgroups before multiplying their linear index by the workgroup size. */
-const MAXIMUM_LINEAR_WORKGROUP_COUNT = 16777216;
 
 /** Most boundary edges an H3 cell has (hexagons 6, pentagons 5, distortion vertices up to 10). */
 export const GPU_CELL_MEASURES_H3_MAXIMUM_EDGE_COUNT = 10;
@@ -340,22 +332,15 @@ export class GPUCellMeasures implements GPUCommandNodeProducer {
     );
     validateGraphChunkDispatchBindings(graph, id, this.chunkPlan);
     validateGraphChunkBindingRanges(graph, id, {edgeLengths: output.edgeLengths});
-    const layouts = this.chunkPlan.chunks.map(chunk =>
-      getBoundedDispatchLayout(
-        id,
-        Math.max(chunk.length, 1),
-        CHUNK_WORKGROUP_SIZE,
-        graph.device.limits.maxComputeWorkgroupsPerDimension
-      )
-    );
-    const needsMeasures = Boolean(
-      output.areas || output.perimeters || output.edgeLengths || output.edgeCounts
-    );
+    const layouts = getCellRowDispatchLayouts(graph, id, this.chunkPlan.chunks);
+    const needsMetricMeasures = Boolean(output.areas || output.perimeters || output.edgeLengths);
+    const needsH3Measures = needsMetricMeasures || Boolean(output.edgeCounts);
+    const needsGeometry = props.family === 'h3' || needsMetricMeasures;
     const h3Body = `let words = vec2u(cells[cellsOffset + 2u * index], cells[cellsOffset + 2u * index + 1u]);
   let key = ${props.wordOrder === 'high-low' ? 'words' : 'words.yx'};
   ${output.pentagons ? 'pentagonsOut[pentagonsOutOffset + index] = select(0u, 1u, cellMeasuresIsPentagon(key));' : ''}
   ${
-    needsMeasures
+    needsH3Measures
       ? `let measures = cellMeasuresGetH3(key);
   ${output.areas ? 'areasOut[areasOutOffset + index] = measures.area * EARTH_RADIUS * EARTH_RADIUS;' : ''}
   ${output.perimeters ? 'perimetersOut[perimetersOutOffset + index] = measures.perimeter * EARTH_RADIUS;' : ''}
@@ -374,13 +359,13 @@ export class GPUCellMeasures implements GPUCommandNodeProducer {
   let key = ${props.wordOrder === 'high-low' ? 'words' : 'words.yx'};
   let valid = ${props.family === 's2' ? 'dggs_s2_is_valid_cell_id(key)' : 'cellIsValidQuadbin(key)'};
   ${output.pentagons ? 'pentagonsOut[pentagonsOutOffset + index] = 0u;' : ''}
+  ${output.edgeCounts ? 'edgeCountsOut[edgeCountsOutOffset + index] = select(0u, 4u, valid);' : ''}
   ${
-    needsMeasures
+    needsMetricMeasures
       ? `var measures: ${props.family === 's2' ? 'S2CellMeasures' : 'QuadbinCellMeasures'};
   if (valid) { measures = ${props.family === 's2' ? 'cellMeasuresGetS2' : 'cellMeasuresGetQuadbin'}(key); }
   ${output.areas ? 'areasOut[areasOutOffset + index] = measures.area * EARTH_RADIUS * EARTH_RADIUS;' : ''}
   ${output.perimeters ? 'perimetersOut[perimetersOutOffset + index] = measures.perimeter * EARTH_RADIUS;' : ''}
-  ${output.edgeCounts ? 'edgeCountsOut[edgeCountsOutOffset + index] = select(0u, 4u, valid);' : ''}
   ${
     output.edgeLengths
       ? `for (var edge = 0u; edge < MAXIMUM_EDGE_COUNT; edge++) {
@@ -410,131 +395,52 @@ export class GPUCellMeasures implements GPUCommandNodeProducer {
       id: `${id}-chunks`,
       plan: this.chunkPlan
     });
-    // Every chunk closes over the same source string, including assembled fp64 modules.
-    let sharedShaderSource: string | undefined;
-    let sharedKernelSource: string | undefined;
+    const variant = `${props.family}${usesFP64 ? '-fp64' : ''}`;
+    const preparedSource: CellRowKernelSource = {
+      fp64Module:
+        usesFP64 && needsGeometry ? (props.family === 'quadbin' ? fp64 : fp64arithmetic) : undefined
+    };
+    const declarations = `const MAXIMUM_EDGE_COUNT: u32 = ${maximumEdgeCount}u;
+const EARTH_RADIUS: f32 = ${getWGSLFloatLiteral(radius)};
+${props.family === 'quadbin' ? CELL_KEY_WGSL : dggs.source}
+${needsGeometry ? geometrySource : ''}`;
     const chunkNodes = this.chunkPlan.chunks
       .filter(chunk => chunk.length > 0)
       .map(chunk => {
         const views = chunk.views;
-        const bindings: WGSLKernelBinding[] = [
-          {name: 'chunkParameters', view: slots[chunk.chunkIndex], type: 'u32', access: 'read'},
-          {name: 'cells', view: views['cells'], type: 'u32', access: 'read'}
+        const bindings: CellRowKernelBinding[] = [
+          {name: 'cells', view: views['cells'], type: 'u32', access: 'read', components: 2}
         ];
-        const addOutput = (name: string, view: GraphDataView | undefined, type: 'f32' | 'u32') => {
-          if (view) bindings.push({name, view, type, access: 'read_write'});
+        const addOutput = (
+          name: string,
+          view: GraphDataView | undefined,
+          type: 'f32' | 'u32',
+          components = 1
+        ) => {
+          if (view) bindings.push({name, view, type, access: 'read_write', components});
         };
         addOutput('areasOut', views['areas'], 'f32');
         addOutput('perimetersOut', views['perimeters'], 'f32');
-        addOutput('edgeLengthsOut', this.edgeLengthChunks[chunk.chunkIndex], 'f32');
+        addOutput(
+          'edgeLengthsOut',
+          this.edgeLengthChunks[chunk.chunkIndex],
+          'f32',
+          maximumEdgeCount
+        );
         addOutput('edgeCountsOut', views['edgeCounts'], 'u32');
         addOutput('pentagonsOut', views['pentagons'], 'u32');
-        const declarations = bindings
-          .map(
-            (binding, location) =>
-              `@group(0) @binding(${location}) var<storage, ${binding.access}> ${binding.name}: array<${binding.type}>;`
-          )
-          .join('\n');
-        const source =
-          sharedShaderSource ??
-          `${declarations}
-const MAXIMUM_EDGE_COUNT: u32 = ${maximumEdgeCount}u;
-const EARTH_RADIUS: f32 = ${getWGSLFloatLiteral(radius)};
-${dggs.source}
-${CELL_KEY_WGSL}
-${geometrySource}
-@compute @workgroup_size(${CHUNK_WORKGROUP_SIZE})
-fn main(
-  @builtin(workgroup_id) workgroupId: vec3u,
-  @builtin(num_workgroups) workgroupCount: vec3u,
-  @builtin(local_invocation_index) localInvocationIndex: u32
-) {
-  let workgroupIndex = (workgroupId.z * workgroupCount.y + workgroupId.y) * workgroupCount.x + workgroupId.x;
-  if (workgroupIndex >= ${MAXIMUM_LINEAR_WORKGROUP_COUNT}u) { return; }
-  let index = workgroupIndex * ${CHUNK_WORKGROUP_SIZE}u + localInvocationIndex;
-  let rowCount = chunkParameters[1];
-  if (index >= rowCount) { return; }
-  // Bound arrays expose prefix + logical components, including unaligned packed subviews.
-  let cellsOffset = arrayLength(&cells) - rowCount * 2u;
-  ${output.areas ? 'let areasOutOffset = arrayLength(&areasOut) - rowCount;' : ''}
-  ${output.perimeters ? 'let perimetersOutOffset = arrayLength(&perimetersOut) - rowCount;' : ''}
-  ${output.edgeLengths ? 'let edgeLengthsOutOffset = arrayLength(&edgeLengthsOut) - rowCount * MAXIMUM_EDGE_COUNT;' : ''}
-  ${output.edgeCounts ? 'let edgeCountsOutOffset = arrayLength(&edgeCountsOut) - rowCount;' : ''}
-  ${output.pentagons ? 'let pentagonsOutOffset = arrayLength(&pentagonsOut) - rowCount;' : ''}
-  ${props.family === 'h3' ? h3Body : rectangularBody}
-}`;
-        sharedShaderSource = source;
-        // The published fp64 integer branch has no live uniform dependency; keep the same
-        // arithmetic choice as createWGSLKernelNode, with a chunk-independent source and layout.
-        const kernelSource =
-          sharedKernelSource ??
-          (usesFP64
-            ? new WGSLShaderAssembler().assembleWGSLShader({
-                platformInfo: getPlatformInfo(graph.device),
-                source,
-                modules: [fp64],
-                defines: {LUMA_FP64_INTEGER_ARITHMETIC: true},
-                shaderStage: 'compute',
-                computeEntryPoint: 'main',
-                scanVertexAttributes: false
-              }).source
-            : source);
-        sharedKernelSource = kernelSource;
-        const layout = layouts[chunk.chunkIndex];
-        const kernelRecord: WGSLKernelNodeRecord = {
+        return createCellRowKernelNode(graph, {
           id: `${id}-measures-${chunk.chunkIndex}`,
+          kernelId: `${OPERATION}-${variant}`,
           operation: OPERATION,
-          variant: `${props.family}${usesFP64 ? '-fp64' : ''}`,
-          source: kernelSource,
-          body: props.family === 'h3' ? h3Body : rectangularBody,
-          entryPoint: 'main',
-          workgroupSize: [CHUNK_WORKGROUP_SIZE, 1, 1],
-          workgroups: [layout.x, layout.y, layout.z],
-          invocationCount: chunk.length,
-          constants: {},
+          variant,
+          length: chunk.length,
+          layout: layouts[chunk.chunkIndex],
+          parameters: slots[chunk.chunkIndex],
           bindings,
-          textures: [],
-          indirect: false
-        };
-        registerWGSLKernelNodeRecord(graph, kernelRecord);
-        return createGPUComputeCommandNode<Parameters>({
-          id: `${id}-measures-${chunk.chunkIndex}`,
-          resources: bindings.map(binding => ({
-            buffer: binding.view,
-            usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
-          })),
-          workload: {
-            operation: OPERATION,
-            variant: `${props.family}${usesFP64 ? '-fp64' : ''}`,
-            commandCount: 1,
-            maximumWorkgroupCount: layout.x * layout.y * layout.z,
-            maximumInvocationCount: chunk.length
-          },
-          compile: function compileRecordedKernel({device}) {
-            const kernel = new Kernel(device, {
-              id: `${OPERATION}-${props.family}${usesFP64 ? '-fp64' : ''}`,
-              source: kernelSource,
-              shaderLayout: {
-                bindings: bindings.map((binding, location) => ({
-                  name: binding.name,
-                  group: 0,
-                  location,
-                  type: binding.access === 'read' ? 'read-only-storage' : 'storage'
-                }))
-              }
-            });
-            registerCompiledWGSLKernelNodeRecord(graph, kernelRecord, compileRecordedKernel);
-            return {
-              encode: ({computePass, getBuffer}) =>
-                kernel.dispatch(computePass, {
-                  bindings: Object.fromEntries(
-                    bindings.map(binding => [binding.name, getViewBinding(binding.view, getBuffer)])
-                  ),
-                  ...layout
-                }),
-              destroy: () => kernel.destroy()
-            };
-          }
+          preparedSource,
+          declarations,
+          body: props.family === 'h3' ? h3Body : rectangularBody
         });
       });
     return [...nodes, ...chunkNodes];

@@ -5,11 +5,24 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import typescript from 'typescript';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, GPUHistogram} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUHistogram,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import * as graphData from '@luma.gl/graph/gpu-data';
-import {GPUGraphAlgorithmsBreadthFirstSearch} from '@luma.gl/graph/gpu-graph-algorithms';
+import {
+  addGPUGraphAlgorithmsDegree,
+  GPUGraphAlgorithmsBreadthFirstSearch
+} from '@luma.gl/graph/gpu-graph-algorithms';
 import {expect, it, vi} from 'vitest';
+import {createMaskedWeakComponentNodes} from '../../src/analysis-core/kernels/masked-weak-components';
 import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {createTopologyFixture} from './upstream-drafts.test-utils';
 
 const REPOSITORY_ROOT = resolve(import.meta.dirname, '../../../..');
@@ -108,14 +121,7 @@ it('R2 reproduces accepted malformed views and requires a format-aware import gu
   }
 });
 
-it('R3 conditions helper deletion on sentinel support', () => {
-  const helper = readFileSync(
-    resolve(
-      REPOSITORY_ROOT,
-      'modules/analysis/src/analysis-core/kernels/masked-weak-components.ts'
-    ),
-    'utf8'
-  );
+it('R3 labels forward CSR with sentinel slots and bounds traversal by stored slots', () => {
   const terrain = readFileSync(
     resolve(
       REPOSITORY_ROOT,
@@ -123,9 +129,80 @@ it('R3 conditions helper deletion on sentinel support', () => {
     ),
     'utf8'
   );
-  expect(helper).toContain('neighbor < NODE_COUNT');
   expect(terrain).toContain("const NO_VERTEX = '0xffffffffu'");
   expect(readDraft('03-caller-csr-and-masks.md')).toContain('Deletion requires sentinel support');
+
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const memory = createCPUGraphMemory();
+    const offsets = createTransientView(graph, 'offsets', 'uint32', 4);
+    const neighbors = createTransientView(graph, 'neighbors', 'uint32', 4);
+    const labels = createTransientView(graph, 'labels', 'uint32', 3);
+    const converged = createTransientView(graph, 'converged', 'uint32', 1);
+    const nodes = createMaskedWeakComponentNodes(graph, {
+      id: 'components',
+      operation: 'test',
+      nodeCount: 3,
+      offsets,
+      neighbors,
+      labels,
+      converged,
+      iterations: 4
+    });
+    expect(nodes.map(node => node.id).slice(0, 3)).toEqual([
+      'components-init',
+      'components-clear-0',
+      'components-step-0'
+    ]);
+    expect(nodes).toHaveLength(2 + 2 * 4);
+
+    // Forward edges 0 -> 1 and 1 -> 2 join all three vertices. The other two slots are absent.
+    memory.write(offsets, Uint32Array.of(0, 2, 4, 4));
+    memory.write(neighbors, Uint32Array.of(1, 0xffffffff, 2, 99));
+    executeCommandNodesOnCPU(nodes, memory);
+    expect(Array.from(memory.readUint32(labels))).toEqual([0, 0, 0]);
+    expect(Array.from(memory.readUint32(converged))).toEqual([1]);
+
+    // The last row claims a fifth slot. The four stored slots now contain only the edge 0 -> 1.
+    memory.write(offsets, Uint32Array.of(0, 2, 4, 5));
+    memory.write(neighbors, Uint32Array.of(1, 0xffffffff, 0xffffffff, 99));
+    executeCommandNodesOnCPU(nodes, memory);
+    expect(Array.from(memory.readUint32(labels))).toEqual([0, 0, 2]);
+    expect(Array.from(memory.readUint32(converged))).toEqual([1]);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('accounts for every command of a single bounded component round in graph preflight', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const nodes = createMaskedWeakComponentNodes(graph, {
+      id: 'components',
+      operation: 'test',
+      nodeCount: 2,
+      offsets: createTransientView(graph, 'offsets', 'uint32', 3),
+      neighbors: createTransientView(graph, 'neighbors', 'uint32', 1),
+      labels: createTransientView(graph, 'labels', 'uint32', 2),
+      converged: createTransientView(graph, 'converged', 'uint32', 1),
+      iterations: 1
+    });
+    for (const node of nodes) {
+      if (node.type !== 'compute') throw new Error('Expected a component compute node');
+      // Preflight uses the declared resources and workload. A null device cannot compile WGSL.
+      graph.add({...node, compile: () => ({encode: () => {}})});
+    }
+    const compiled = graph.compile();
+    try {
+      expect(compiled.preflight.nodes.map(node => node.commandCount)).toEqual([1, 1, 1, 1]);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
 });
 
 it('R4 makes completeness mandatory for each proposed adjacency direction', () => {
@@ -140,8 +217,10 @@ it('R4 makes completeness mandatory for each proposed adjacency direction', () =
   ).toEqual([expect.stringContaining("Property 'completeness' is missing")]);
 });
 
-it('R5 rejects the example on alpha.16 and accepts the identical ports under the proposed types', () => {
-  const [example, proposal] = getExamples('03-caller-csr-and-masks.md');
+it('R5 distinguishes the physical degree class, published helper and proposed view types', () => {
+  const [example, proposal, publishedHelper] = getExamples('03-caller-csr-and-masks.md');
+  expect(publishedHelper).toBeDefined();
+  expect(checkTypes(publishedHelper)).toHaveLength(0);
   expect(checkTypes(example)).toHaveLength(0);
   const unannotated = example.replace(/^\s*\/\/ @ts-expect-error.*\n/gm, '');
   expect(checkTypes(unannotated)).toHaveLength(2);
@@ -157,6 +236,36 @@ it('R5 rejects the example on alpha.16 and accepts the identical ports under the
       typescript.flattenDiagnosticMessageText(diagnostic.messageText, '\n')
     )
   ).toEqual([]);
+
+  const {addMaskedDegree} = executeExample(publishedHelper, {
+    '@luma.gl/graph/gpu-graph-algorithms': {addGPUGraphAlgorithmsDegree}
+  }) as {
+    addMaskedDegree: (
+      graph: GPUCommandGraph,
+      id: string,
+      offsets: GraphDataView<'uint32'>,
+      neighbors: GraphDataView<'uint32'>,
+      vertexMask: GraphDataView<'uint32'>,
+      adjacencyMask: GraphDataView<'uint32'>,
+      output: GraphDataView<'uint32'>
+    ) => void;
+  };
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const addComputePass = vi.spyOn(graph, 'addComputePass');
+    const offsets = createTransientView(graph, 'offsets', 'uint32', 4);
+    const neighbors = createTransientView(graph, 'neighbors', 'uint32', 3);
+    const vertexMask = createTransientView(graph, 'vertex-mask', 'uint32', 3);
+    for (const id of ['degree-a', 'degree-b']) {
+      const adjacencyMask = createTransientView(graph, `${id}-slot-mask`, 'uint32', 3);
+      const output = createTransientView(graph, `${id}-output`, 'uint32', 3);
+      addMaskedDegree(graph, id, offsets, neighbors, vertexMask, adjacencyMask, output);
+    }
+    expect(addComputePass.mock.calls.map(([node]) => node.id)).toEqual(['degree-a', 'degree-b']);
+  } finally {
+    device.destroy();
+  }
 });
 
 function executeExample(source: string, imports: Record<string, unknown>): Record<string, unknown> {

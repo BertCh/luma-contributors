@@ -140,7 +140,10 @@ test.each([
     }).valid
   ).toBe(false);
   expect(() =>
-    getGPUComputationRunId({...identity, adapter: {backend: 'webgpu', description: value as never}})
+    getGPUComputationRunId({
+      ...identity,
+      adapter: {backend: 'webgpu', description: value as never}
+    })
   ).toThrow('adapter.description');
 });
 
@@ -410,4 +413,253 @@ test.each([
   };
   expect(effective('unknown')).toBeUndefined();
   expect(effective('known')).toBe('wet');
+});
+
+test('recorded texture hazards distinguish mips and report attachments as readers', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const texture = graph.createTransientTexture({
+    id: 'mip-chain',
+    format: 'rgba8unorm',
+    width: 4,
+    height: 4,
+    mipLevels: 2,
+    usage: Texture.SAMPLE | Texture.COPY_DST | Texture.RENDER_ATTACHMENT
+  });
+  const firstMip = graph.createTextureView(texture, {baseMipLevel: 0, mipLevelCount: 1});
+  const secondMip = graph.createTextureView(texture, {baseMipLevel: 1, mipLevelCount: 1});
+  graph.addCopyPass({
+    id: 'a',
+    resources: [{texture: firstMip, usage: 'copy-destination'}],
+    compile: () => ({encode: () => {}})
+  });
+  graph.addCopyPass({
+    id: 'b',
+    resources: [{texture: secondMip, usage: 'copy-destination'}],
+    compile: () => ({encode: () => {}})
+  });
+  graph.addRenderPass({
+    id: 'c',
+    resources: [{texture: firstMip, usage: 'sampled'}],
+    compile: () => ({encode: () => {}})
+  });
+  graph.addRenderPass({
+    id: 'd',
+    resources: [{texture: firstMip, usage: 'render-attachment'}],
+    compile: () => ({encode: () => {}})
+  });
+  const compiled = graph.compile();
+  try {
+    const {nodes, edges} = describeGPUCommandGraph(compiled).graph;
+    expect(nodes.map(node => node.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(nodes[3]).toMatchObject({reads: ['mip-chain'], writes: ['mip-chain']});
+    expect(edges).toEqual([
+      {from: 'a', to: 'c', kind: 'raw', resource: 'mip-chain'},
+      {from: 'a', to: 'd', kind: 'raw', resource: 'mip-chain'},
+      {from: 'c', to: 'd', kind: 'war', resource: 'mip-chain'}
+    ]);
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
+});
+
+test('recorded texture hazards distinguish layers and aspects and retain whole-view and explicit dependencies', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const recorder = new GPUComputationRecorder();
+  const texture = graph.createTransientTexture({
+    id: 'depth-stencil',
+    format: 'depth24plus-stencil8',
+    dimension: '2d-array',
+    width: 4,
+    height: 4,
+    depth: 2,
+    usage: Texture.RENDER_ATTACHMENT | Texture.SAMPLE
+  });
+  const firstDepth = graph.createTextureView(texture, {aspect: 'depth-only', arrayLayerCount: 1});
+  const secondDepth = graph.createTextureView(texture, {
+    aspect: 'depth-only',
+    baseArrayLayer: 1,
+    arrayLayerCount: 1
+  });
+  const firstStencil = graph.createTextureView(texture, {
+    aspect: 'stencil-only',
+    arrayLayerCount: 1
+  });
+  for (const [id, view] of [
+    ['first-depth', firstDepth],
+    ['second-depth', secondDepth],
+    ['first-stencil', firstStencil]
+  ] as const) {
+    recorder.addNode(
+      graph,
+      createGPURenderCommandNode({
+        id,
+        resources: [{texture: view, usage: 'render-attachment'}],
+        compile: () => ({encode: () => {}})
+      })
+    );
+  }
+  recorder.addNode(
+    graph,
+    createGPURenderCommandNode({
+      id: 'read-depth',
+      dependsOn: ['first-stencil'],
+      resources: [{texture: firstDepth, usage: 'sampled'}],
+      compile: () => ({encode: () => {}})
+    })
+  );
+  graph.addRenderPass({
+    id: 'read-whole',
+    resources: [{texture, usage: 'sampled'}],
+    compile: () => ({encode: () => {}})
+  });
+  const compiled = graph.compile();
+  try {
+    expect(describeGPUCommandGraph(compiled, {recorder}).graph.edges).toEqual([
+      {from: 'first-depth', to: 'read-depth', kind: 'raw', resource: 'depth-stencil'},
+      {from: 'first-stencil', to: 'read-depth', kind: 'explicit'},
+      {from: 'first-depth', to: 'read-whole', kind: 'raw', resource: 'depth-stencil'},
+      {from: 'second-depth', to: 'read-whole', kind: 'raw', resource: 'depth-stencil'},
+      {from: 'first-stencil', to: 'read-whole', kind: 'raw', resource: 'depth-stencil'}
+    ]);
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
+});
+
+test('partial writes retire only the covered parts of previous writers and readers', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const texture = graph.createTransientTexture({
+    id: 'layered-mips',
+    format: 'rgba8unorm',
+    dimension: '2d-array',
+    width: 4,
+    height: 4,
+    depth: 2,
+    mipLevels: 2,
+    usage: Texture.SAMPLE | Texture.COPY_DST
+  });
+  const corner = graph.createTextureView(texture, {
+    baseMipLevel: 1,
+    mipLevelCount: 1,
+    baseArrayLayer: 1,
+    arrayLayerCount: 1
+  });
+  for (const [id, view, usage] of [
+    ['write-all', texture, 'copy-destination'],
+    ['read-all', texture, 'sampled'],
+    ['write-corner', corner, 'copy-destination'],
+    ['read-corner', corner, 'sampled'],
+    ['replace-corner', corner, 'copy-destination'],
+    ['replace-all', texture, 'copy-destination']
+  ] as const) {
+    graph.addCopyPass({id, resources: [{texture: view, usage}], compile: () => ({encode() {}})});
+  }
+  const compiled = graph.compile();
+  try {
+    const {edges} = describeGPUCommandGraph(compiled).graph;
+    expect(edges).toEqual(
+      expect.arrayContaining([
+        {from: 'write-all', to: 'replace-all', kind: 'waw', resource: texture.id},
+        {from: 'read-all', to: 'replace-all', kind: 'war', resource: texture.id},
+        {from: 'replace-corner', to: 'replace-all', kind: 'waw', resource: texture.id}
+      ])
+    );
+    expect(edges.filter(edge => edge.to === 'read-corner')).toEqual([
+      {from: 'write-corner', to: 'read-corner', kind: 'raw', resource: texture.id}
+    ]);
+    expect(edges.filter(edge => edge.to === 'replace-corner')).toEqual([
+      {from: 'write-corner', to: 'replace-corner', kind: 'waw', resource: texture.id},
+      {from: 'read-corner', to: 'replace-corner', kind: 'war', resource: texture.id}
+    ]);
+    expect(edges.filter(edge => edge.to === 'replace-all')).toHaveLength(3);
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
+});
+
+test.each([
+  {dimension: '2d-array', mipLevels: 1},
+  {dimension: '3d', mipLevels: 2}
+] as const)('a full $dimension view overwrite retires the prior whole-texture writer without a recorder', ({
+  dimension,
+  mipLevels
+}) => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const texture = graph.createTransientTexture({
+    id: 'layered-texture',
+    format: 'rgba8unorm',
+    dimension,
+    width: 1,
+    height: 1,
+    depth: 2,
+    mipLevels,
+    usage: Texture.SAMPLE | Texture.COPY_DST
+  });
+  const view = graph.createTextureView(texture);
+  for (const [id, resource, usage] of [
+    ['initial', texture, 'copy-destination'],
+    ['replace', view, 'copy-destination'],
+    ['sample', texture, 'sampled']
+  ] as const) {
+    graph.addCopyPass({
+      id,
+      resources: [{texture: resource, usage}],
+      compile: () => ({encode() {}})
+    });
+  }
+  const compiled = graph.compile();
+  try {
+    expect(describeGPUCommandGraph(compiled).graph.edges).toEqual([
+      {from: 'initial', to: 'replace', kind: 'waw', resource: texture.id},
+      {from: 'replace', to: 'sample', kind: 'raw', resource: texture.id}
+    ]);
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
+});
+
+test('a depth-only write supersedes a whole write to a texture with no stencil aspect', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const texture = graph.createTransientTexture({
+    id: 'depth',
+    format: 'depth24plus',
+    width: 1,
+    height: 1,
+    usage: Texture.RENDER_ATTACHMENT | Texture.SAMPLE
+  });
+  const depth = graph.createTextureView(texture, {aspect: 'depth-only'});
+  for (const [id, view] of [
+    ['write-all', texture],
+    ['write-depth', depth]
+  ] as const) {
+    graph.addRenderPass({
+      id,
+      resources: [{texture: view, usage: 'render-attachment'}],
+      compile: () => ({encode() {}})
+    });
+  }
+  graph.addRenderPass({
+    id: 'sample-all',
+    resources: [{texture, usage: 'sampled'}],
+    compile: () => ({encode() {}})
+  });
+  const compiled = graph.compile();
+  try {
+    expect(describeGPUCommandGraph(compiled).graph.edges).toEqual([
+      {from: 'write-all', to: 'write-depth', kind: 'raw', resource: texture.id},
+      {from: 'write-depth', to: 'sample-all', kind: 'raw', resource: texture.id}
+    ]);
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
 });

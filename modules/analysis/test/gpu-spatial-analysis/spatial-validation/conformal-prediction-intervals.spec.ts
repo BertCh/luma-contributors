@@ -332,6 +332,25 @@ it('split conformal equals the sorted-score reference, including exact integer r
   }
 });
 
+it.each([
+  256, 257
+])('preserves tied and signed-zero scores across the sort threshold (%i rows)', async rows => {
+  const layout = {rows, queryRows: 1, mask: true};
+  const runner = await createRunner(layout);
+  try {
+    const input = {
+      alpha: 0.25,
+      observations: Array.from({length: rows}, (_, row) => [-0, 0, 2, -2][row % 4]),
+      predictions: new Array(rows).fill(0),
+      mask: Array.from({length: rows}, (_, row) => Number(row % 5 !== 0)),
+      queryPredictions: [4]
+    };
+    expect(await runner.execute(input)).toEqual(referenceIntervals(layout, input));
+  } finally {
+    runner.destroy();
+  }
+});
+
 it('selects interval endpoints from exact packed-alpha ranks at decimal boundaries', async () => {
   const runner = await createRunner({rows: 9, queryRows: 1});
   try {

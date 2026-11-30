@@ -393,7 +393,7 @@ ${weighted ? getCellWeightWGSL(width, height, props.parameterLayoutVersion ?? 2)
   return nodes;
 }
 
-/** Per-zone sums of contributions: sorted segmented sums, or one atomic aggregation each. */
+/** Per-zone sums of contributions using sorted segmented sums or grouped partial reductions. */
 function getSumNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPURasterZonalStatisticsProps,
@@ -419,6 +419,8 @@ function getSumNodes<Parameters>(
       reductions
     });
   }
+  const {maxBufferSize, maxStorageBufferBindingSize} = graph.device.limits;
+  const maxReductionScratchBytes = Math.min(maxBufferSize, maxStorageBufferBindingSize);
   return reductions.flatMap(reduction =>
     new GPUGroupAggregation({
       id: `${atomicPrefix}${reduction.name}`,
@@ -426,7 +428,8 @@ function getSumNodes<Parameters>(
       mask: plan.valueMask!,
       values: reduction.contributions,
       output: reduction.output,
-      operation: 'sum'
+      operation: 'sum',
+      maxReductionScratchBytes
     }).getCommandNodes(graph)
   );
 }

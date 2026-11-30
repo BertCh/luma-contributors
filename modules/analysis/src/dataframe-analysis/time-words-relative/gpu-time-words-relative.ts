@@ -13,6 +13,7 @@ import {
   GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET
 } from '../../analysis-core/kernels/graph-chunk-groups';
 
+import {getDggsUint64Words} from '@luma.gl/graph/arrow';
 import {
   getBoundedDispatchLayout,
   type GraphVectorView,
@@ -204,7 +205,7 @@ export class GPUTimeWordsRelative<
         );
     }
 
-    const unsigned = BigInt.asUintN(64, offsetTicks);
+    const offsetWords = getDggsUint64Words(offsetTicks);
     return [
       ...chunkPlan.chunks
         .filter(chunk => chunk.length > 0)
@@ -221,7 +222,7 @@ export class GPUTimeWordsRelative<
             ] as WGSLKernelBinding[],
             invocationCount: chunk.length,
             workgroupSize: WORKGROUP_SIZE,
-            parameterValues: [Number(unsigned & 0xffffffffn), Number(unsigned >> 32n)],
+            parameterValues: offsetWords,
             declarations: TIME_WORDS_WGSL,
             body: `if (index >= getChunkParameter(1u)) { return; }
   let timestampsBase = timestampsOffset;

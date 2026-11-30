@@ -172,23 +172,40 @@ export async function readPackedBuffer<Format extends GPUPackedReadbackFormat>(
       }
     );
   }
-  const bytes =
-    elementCount === 0 ? new Uint8Array(0) : await buffer.readAsync(byteOffset, byteLength);
-  if (bytes.byteLength !== byteLength) {
-    throw new AnalysisValidationError(
-      name,
-      `returned ${bytes.byteLength} bytes; expected ${byteLength}`,
-      {
-        code: 'VIEW_LENGTH',
-        path: 'readAsync result',
-        received: bytes.byteLength,
-        expected: {bytes: byteLength, source: 'elementCount * 4'}
-      }
-    );
+  type Result = Format extends 'uint32' ? Uint32Array : Float32Array;
+  if (elementCount === 0) {
+    return (format === 'uint32' ? new Uint32Array(0) : new Float32Array(0)) as Result;
   }
-  return (
-    format === 'uint32'
-      ? getPackedUint32Values(bytes, elementCount)
-      : getPackedFloat32Values(bytes, elementCount)
-  ) as Format extends 'uint32' ? Uint32Array : Float32Array;
+  const decode = (bytes: ArrayBuffer | Uint8Array): Result => {
+    if (bytes.byteLength !== byteLength) {
+      throw new AnalysisValidationError(
+        name,
+        `returned ${bytes.byteLength} bytes; expected ${byteLength}`,
+        {
+          code: 'VIEW_LENGTH',
+          path: 'readAsync result',
+          received: bytes.byteLength,
+          expected: {bytes: byteLength, source: 'elementCount * 4'}
+        }
+      );
+    }
+    return getPackedValues(bytes, elementCount, format) as Result;
+  };
+  if (typeof buffer.mapAndReadAsync === 'function' && buffer.device?.type === 'webgpu') {
+    const result = await buffer.mapAndReadAsync(
+      bytes => {
+        // A thrown callback prevents the published direct-mapping path from unmapping.
+        try {
+          return {ok: true as const, values: decode(bytes)};
+        } catch (error) {
+          return {ok: false as const, error};
+        }
+      },
+      byteOffset,
+      byteLength
+    );
+    if (!result.ok) throw result.error;
+    return result.values;
+  }
+  return decode(await buffer.readAsync(byteOffset, byteLength));
 }

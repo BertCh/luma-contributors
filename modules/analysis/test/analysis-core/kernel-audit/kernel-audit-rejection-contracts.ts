@@ -2854,5 +2854,2078 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       id: 'raster-resistance-connectivity',
       contributor: 'raster-resistance-connectivity'
     }
+  },
+  'GPUSplatAttributeRaster width-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-attribute-raster',
+      contributor: 'gpu-splat-attribute-raster'
+    }
+  },
+  'GPUSplatAttributeRaster height-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-attribute-raster',
+      contributor: 'gpu-splat-attribute-raster'
+    }
+  },
+  'GPUSplatAttributeRaster tileSize-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-attribute-raster',
+      contributor: 'gpu-splat-attribute-raster'
+    }
+  },
+  'GPUSplatAttributeRaster maximumTileSplats-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-attribute-raster',
+      contributor: 'gpu-splat-attribute-raster'
+    }
+  },
+  'GPUSplatAttributeRaster components-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'components',
+      received: 5,
+      expected: {minimum: 1, maximum: 4, source: 'MAXIMUM_ATTRIBUTE_COMPONENTS'},
+      id: 'gpu-splat-attribute-raster',
+      contributor: 'gpu-splat-attribute-raster'
+    }
+  },
+  'GPUSplatAttributeRaster first raster row above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'values chunk 0',
+      received: 134348800,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-attribute-raster',
+      contributor: 'gpu-splat-attribute-raster'
+    }
+  },
+  'GPUSplatPrincipalAxes scene row count one above the binding cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene.positions.length',
+      received: 5592406,
+      expected: {minimum: 0, maximum: 5592405, source: 'GPU_SPLAT_PRINCIPAL_AXES_MAXIMUM_ROWS'},
+      id: 'gpu-splat-principal-axes',
+      contributor: 'gpu-splat-principal-axes'
+    }
+  },
+  'GPUSplatChangeDetection width-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-change-detection',
+      contributor: 'gpu-splat-change-detection'
+    }
+  },
+  'GPUSplatChangeDetection height-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-change-detection',
+      contributor: 'gpu-splat-change-detection'
+    }
+  },
+  'GPUSplatChangeDetection pixels-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width * height',
+      received: 4194305,
+      expected: {minimum: 1, maximum: 4194304, source: 'GPU_SPLAT_CHANGE_DETECTION_MAXIMUM_PIXELS'},
+      id: 'gpu-splat-change-detection',
+      contributor: 'gpu-splat-change-detection'
+    }
+  },
+  'GPUSplatClustering scene row count one above the edge binding cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene.positions.length',
+      received: 524289,
+      expected: {minimum: 0, maximum: 524288, source: 'GPU_SPLAT_CLUSTERING_MAXIMUM_ROWS'},
+      id: 'gpu-splat-clustering',
+      contributor: 'gpu-splat-clustering'
+    }
+  },
+  'GPUSplatClustering neighbor capacity one above the walk cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'neighbors.capacity',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY'},
+      id: 'gpu-splat-clustering',
+      contributor: 'gpu-splat-clustering'
+    }
+  },
+  'GPUSplatClustering iteration count one above the unroll cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 65,
+      expected: {minimum: 0, maximum: 64, source: 'GPU_SPLAT_CLUSTERING_MAXIMUM_ITERATIONS'},
+      id: 'gpu-splat-clustering',
+      contributor: 'gpu-splat-clustering'
+    }
+  },
+  'GPUSplatClustering minimum cluster size one above the scene cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'minimumClusterSize',
+      received: 524289,
+      expected: {minimum: 1, maximum: 524288, source: 'GPU_SPLAT_CLUSTERING_MAXIMUM_ROWS'},
+      id: 'gpu-splat-clustering',
+      contributor: 'gpu-splat-clustering'
+    }
+  },
+  'GPUSplatCoverage width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-coverage',
+      contributor: 'gpu-splat-coverage'
+    }
+  },
+  'GPUSplatCoverage height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-coverage',
+      contributor: 'gpu-splat-coverage'
+    }
+  },
+  'GPUSplatCoverage tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-coverage',
+      contributor: 'gpu-splat-coverage'
+    }
+  },
+  'GPUSplatCoverage walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-coverage',
+      contributor: 'gpu-splat-coverage'
+    }
+  },
+  'GPUSplatCoverage first raster row above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.validity chunk 0',
+      received: 134250496,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-coverage',
+      contributor: 'gpu-splat-coverage'
+    }
+  },
+  'GPUSplatContribution width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-contribution',
+      contributor: 'gpu-splat-contribution'
+    }
+  },
+  'GPUSplatContribution height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-contribution',
+      contributor: 'gpu-splat-contribution'
+    }
+  },
+  'GPUSplatContribution tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-contribution',
+      contributor: 'gpu-splat-contribution'
+    }
+  },
+  'GPUSplatContribution walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-contribution',
+      contributor: 'gpu-splat-contribution'
+    }
+  },
+  'GPUSplatContribution frame count one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame count',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_CONTRIBUTION_MAXIMUM_FRAME_COUNT'},
+      id: 'gpu-splat-contribution',
+      contributor: 'gpu-splat-contribution'
+    }
+  },
+  'GPUSplatContribution term count one above uint32': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'sum of frame width * height',
+      received: 4294967296,
+      expected: {
+        minimum: 1,
+        maximum: 4294967295,
+        source: 'GPU_SPLAT_CONTRIBUTION_MAXIMUM_PIXEL_COUNT'
+      },
+      id: 'gpu-splat-contribution',
+      contributor: 'gpu-splat-contribution'
+    }
+  },
+  'GPUSplatContribution row count one above core frame binding': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene rowCount',
+      received: 4194305,
+      expected: {minimum: 0, maximum: 4194304, source: 'GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT'},
+      id: 'gpu-splat-contribution',
+      contributor: 'gpu-splat-contribution'
+    }
+  },
+  'GPUSplatDensity scene row count one above the binding cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene.positions.length',
+      received: 524289,
+      expected: {minimum: 0, maximum: 524288, source: 'GPU_SPLAT_DENSITY_MAXIMUM_ROWS'},
+      id: 'gpu-splat-density',
+      contributor: 'gpu-splat-density'
+    }
+  },
+  'GPUSplatDensity neighbor capacity one above the serial walk cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'neighbors.capacity',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY'},
+      id: 'gpu-splat-density',
+      contributor: 'gpu-splat-density'
+    }
+  },
+  'GPUSplatDensity literal k one above the neighbor capacity': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'k',
+      received: 3,
+      expected: {minimum: 1, maximum: 2, source: 'neighbors.capacity'},
+      id: 'gpu-splat-density',
+      contributor: 'gpu-splat-density'
+    }
+  },
+  'GPUSplatDepth width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-depth',
+      contributor: 'gpu-splat-depth'
+    }
+  },
+  'GPUSplatDepth height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-depth',
+      contributor: 'gpu-splat-depth'
+    }
+  },
+  'GPUSplatDepth tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-depth',
+      contributor: 'gpu-splat-depth'
+    }
+  },
+  'GPUSplatDepth walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-depth',
+      contributor: 'gpu-splat-depth'
+    }
+  },
+  'GPUSplatDepth first raster row above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'depth scratch',
+      received: 134348800,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the image size or select fewer depth products'
+      },
+      id: 'gpu-splat-depth',
+      contributor: 'gpu-splat-depth'
+    }
+  },
+  'GPUSplatToDSM width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-to-dsm',
+      contributor: 'gpu-splat-to-dsm'
+    }
+  },
+  'GPUSplatToDSM height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-to-dsm',
+      contributor: 'gpu-splat-to-dsm'
+    }
+  },
+  'GPUSplatToDSM tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-to-dsm',
+      contributor: 'gpu-splat-to-dsm'
+    }
+  },
+  'GPUSplatToDSM walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-to-dsm',
+      contributor: 'gpu-splat-to-dsm'
+    }
+  },
+  'GPUSplatToDSM first height above the 128 MiB core raster binding': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.elevations chunk 0',
+      received: 134250496,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-to-dsm',
+      contributor: 'gpu-splat-to-dsm'
+    }
+  },
+  'GPUSplatFrame width-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-frame',
+      contributor: 'gpu-splat-frame'
+    }
+  },
+  'GPUSplatFrame height-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-frame',
+      contributor: 'gpu-splat-frame'
+    }
+  },
+  'GPUSplatFrame tileSize-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-frame',
+      contributor: 'gpu-splat-frame'
+    }
+  },
+  'GPUSplatFrame tileCount-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'tile count',
+      received: 33554432,
+      expected: {maximum: 33554431, source: 'GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT'},
+      id: 'gpu-splat-frame',
+      contributor: 'gpu-splat-frame'
+    }
+  },
+  'GPUSplatFrame rowCount-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene rowCount',
+      received: 4194305,
+      expected: {minimum: 0, maximum: 4194304, source: 'GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT'},
+      id: 'gpu-splat-frame',
+      contributor: 'gpu-splat-frame'
+    }
+  },
+  'GPUSplatFrame pairCapacity-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.pairRows.length',
+      received: 33554433,
+      expected: {minimum: 0, maximum: 33554432, source: 'GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT'},
+      id: 'gpu-splat-frame',
+      contributor: 'gpu-splat-frame'
+    }
+  },
+  'GPUSplatSimulateLiDAR ray cells one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumRayCells',
+      received: 24577,
+      expected: {minimum: 1, maximum: 24576, source: 'GPU_SPLAT_MAXIMUM_RAY_CELLS'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR cell list one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumCellSplats',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096, source: 'GPU_SPLAT_MAXIMUM_CELL_SPLATS'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR ordered responses one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumCellResponses',
+      received: 129,
+      expected: {minimum: 1, maximum: 128, source: 'GPU_SPLAT_MAXIMUM_CELL_RESPONSES'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR ray count one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'ray count',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_COUNT'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR scene rows one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene row count',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_SCENE_ROWS'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR grid axis one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR grid volume one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR channelCount one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'channelCount',
+      received: 2097153,
+      expected: {minimum: 1, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_COUNT'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR azimuthStepCount one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'azimuthStepCount',
+      received: 2097153,
+      expected: {minimum: 1, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_COUNT'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR width one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 2097153,
+      expected: {minimum: 1, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_COUNT'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatSimulateLiDAR height one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 2097153,
+      expected: {minimum: 1, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_COUNT'},
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatVoxelMerge scene one above the row limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene row count',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576, source: 'GPU_SPLAT_VOXEL_MERGE_MAXIMUM_SCENE_ROWS'},
+      id: 'gpu-splat-voxel-merge',
+      contributor: 'gpu-splat-voxel-merge'
+    }
+  },
+  'GPUSplatVoxelMerge output capacity one above the row limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'outputCapacity',
+      received: 1048577,
+      expected: {
+        minimum: 0,
+        maximum: 1048576,
+        source: 'GPU_SPLAT_VOXEL_MERGE_MAXIMUM_OUTPUT_CAPACITY'
+      },
+      id: 'gpu-splat-voxel-merge',
+      contributor: 'gpu-splat-voxel-merge'
+    }
+  },
+  'GPUSplatVoxelMerge voxel walk one above the retained source limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumRowsPerVoxel',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096, source: 'GPU_SPLAT_VOXEL_MERGE_MAXIMUM_ROWS_PER_VOXEL'},
+      id: 'gpu-splat-voxel-merge',
+      contributor: 'gpu-splat-voxel-merge'
+    }
+  },
+  'GPUSplatVoxelMerge grid axis one above the cell limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-voxel-merge',
+      contributor: 'gpu-splat-voxel-merge'
+    }
+  },
+  'GPUSplatVoxelMerge grid volume one above the cell limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-voxel-merge',
+      contributor: 'gpu-splat-voxel-merge'
+    }
+  },
+  'GPUSplatVoxelMerge fit scratch one byte above the device binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'fit scratch',
+      received: 120,
+      expected: {
+        maximum: 119,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce scene row count or outputCapacity'
+      },
+      id: 'gpu-splat-voxel-merge',
+      contributor: 'gpu-splat-voxel-merge'
+    }
+  },
+  'GPUSplatToMesh voxel axis one above maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-to-mesh',
+      contributor: 'gpu-splat-to-mesh'
+    }
+  },
+  'GPUSplatToMesh voxel volume one above maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-to-mesh',
+      contributor: 'gpu-splat-to-mesh'
+    }
+  },
+  'GPUSplatToMesh triangle capacity one above maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.positions.length / 3 (triangle capacity)',
+      received: 3728271,
+      expected: {minimum: 0, maximum: 3728270, source: 'GPU_SPLAT_TO_MESH_MAXIMUM_TRIANGLES'},
+      id: 'gpu-splat-to-mesh',
+      contributor: 'gpu-splat-to-mesh'
+    }
+  },
+  'GPUSplatNormals covariance width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-normals',
+      contributor: 'gpu-splat-normals'
+    }
+  },
+  'GPUSplatNormals covariance height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-normals',
+      contributor: 'gpu-splat-normals'
+    }
+  },
+  'GPUSplatNormals covariance tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-normals',
+      contributor: 'gpu-splat-normals'
+    }
+  },
+  'GPUSplatNormals covariance walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-normals',
+      contributor: 'gpu-splat-normals'
+    }
+  },
+  'GPUSplatNormals depth width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-normals',
+      contributor: 'gpu-splat-normals'
+    }
+  },
+  'GPUSplatNormals depth height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-normals',
+      contributor: 'gpu-splat-normals'
+    }
+  },
+  'GPUSplatNormals covariance output one pixel above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.normals chunk 0',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-normals',
+      contributor: 'gpu-splat-normals'
+    }
+  },
+  'GPUSplatNormals depth output one pixel above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.normals chunk 0',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-normals',
+      contributor: 'gpu-splat-normals'
+    }
+  },
+  'GPUSplatOrthomosaic width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-orthomosaic',
+      contributor: 'gpu-splat-orthomosaic'
+    }
+  },
+  'GPUSplatOrthomosaic height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-orthomosaic',
+      contributor: 'gpu-splat-orthomosaic'
+    }
+  },
+  'GPUSplatOrthomosaic tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-orthomosaic',
+      contributor: 'gpu-splat-orthomosaic'
+    }
+  },
+  'GPUSplatOrthomosaic walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-orthomosaic',
+      contributor: 'gpu-splat-orthomosaic'
+    }
+  },
+  'GPUSplatOrthomosaic one raster row above the core RGBA binding maximum': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'colors chunk 0',
+      received: 134348800,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-orthomosaic',
+      contributor: 'gpu-splat-orthomosaic'
+    }
+  },
+  'GPUSplatOutlierDetection row count one above the list binding cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene.positions.length',
+      received: 524289,
+      expected: {minimum: 0, maximum: 524288, source: 'GPU_SPLAT_OUTLIER_DETECTION_MAXIMUM_ROWS'},
+      id: 'gpu-splat-outlier-detection',
+      contributor: 'gpu-splat-outlier-detection'
+    }
+  },
+  'GPUSplatOutlierDetection list capacity one above nearest 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'neighbors.capacity',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY'},
+      id: 'gpu-splat-outlier-detection',
+      contributor: 'gpu-splat-outlier-detection'
+    }
+  },
+  'GPUSplatOutlierDetection literal k one above nearest 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'k',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY'},
+      id: 'gpu-splat-outlier-detection',
+      contributor: 'gpu-splat-outlier-detection'
+    }
+  },
+  'GPUSplatOutlierDetection literal radius count threshold one above the row cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'minimumNeighbors',
+      received: 524289,
+      expected: {minimum: 0, maximum: 524288, source: 'GPU_SPLAT_OUTLIER_DETECTION_MAXIMUM_ROWS'},
+      id: 'gpu-splat-outlier-detection',
+      contributor: 'gpu-splat-outlier-detection'
+    }
+  },
+  'GPUSplatOverlap scene row count one above the binding cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene.positions.length',
+      received: 524289,
+      expected: {minimum: 0, maximum: 524288, source: 'GPU_SPLAT_OVERLAP_MAXIMUM_ROWS'},
+      id: 'gpu-splat-overlap',
+      contributor: 'gpu-splat-overlap'
+    }
+  },
+  'GPUSplatOverlap neighbor capacity one above the walk cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'neighbors.capacity',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY'},
+      id: 'gpu-splat-overlap',
+      contributor: 'gpu-splat-overlap'
+    }
+  },
+  'GPUSplatElevationProfile width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-elevation-profile',
+      contributor: 'gpu-splat-elevation-profile'
+    }
+  },
+  'GPUSplatElevationProfile height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-elevation-profile',
+      contributor: 'gpu-splat-elevation-profile'
+    }
+  },
+  'GPUSplatElevationProfile tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-elevation-profile',
+      contributor: 'gpu-splat-elevation-profile'
+    }
+  },
+  'GPUSplatElevationProfile walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-elevation-profile',
+      contributor: 'gpu-splat-elevation-profile'
+    }
+  },
+  'GPUSplatElevationProfile row count one above 4194304': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.rowCount',
+      received: 4194305,
+      expected: {minimum: 0, maximum: 4194304, source: 'GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT'},
+      id: 'gpu-splat-elevation-profile',
+      contributor: 'gpu-splat-elevation-profile'
+    }
+  },
+  'GPUSplatElevationProfile station count one above 1048576': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'stations.length',
+      received: 1048577,
+      expected: {
+        minimum: 0,
+        maximum: 1048576,
+        source: 'GPU_SPLAT_ELEVATION_PROFILE_MAXIMUM_STATION_COUNT'
+      },
+      id: 'gpu-splat-elevation-profile',
+      contributor: 'gpu-splat-elevation-profile'
+    }
+  },
+  'GPUSplatRaycast ray cells one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumRayCells',
+      received: 24577,
+      expected: {minimum: 1, maximum: 24576, source: 'GPU_SPLAT_MAXIMUM_RAY_CELLS'},
+      id: 'gpu-splat-raycast',
+      contributor: 'gpu-splat-raycast'
+    }
+  },
+  'GPUSplatRaycast cell list one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumCellSplats',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096, source: 'GPU_SPLAT_MAXIMUM_CELL_SPLATS'},
+      id: 'gpu-splat-raycast',
+      contributor: 'gpu-splat-raycast'
+    }
+  },
+  'GPUSplatRaycast ordered responses one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumCellResponses',
+      received: 129,
+      expected: {minimum: 1, maximum: 128, source: 'GPU_SPLAT_MAXIMUM_CELL_RESPONSES'},
+      id: 'gpu-splat-raycast',
+      contributor: 'gpu-splat-raycast'
+    }
+  },
+  'GPUSplatRaycast ray count one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'ray count',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_COUNT'},
+      id: 'gpu-splat-raycast',
+      contributor: 'gpu-splat-raycast'
+    }
+  },
+  'GPUSplatRaycast scene rows one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene row count',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_SCENE_ROWS'},
+      id: 'gpu-splat-raycast',
+      contributor: 'gpu-splat-raycast'
+    }
+  },
+  'GPUSplatRaycast grid axis one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-raycast',
+      contributor: 'gpu-splat-raycast'
+    }
+  },
+  'GPUSplatRaycast grid volume one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-raycast',
+      contributor: 'gpu-splat-raycast'
+    }
+  },
+  'GPUSplatRayGrid columns-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-ray-grid',
+      contributor: 'gpu-splat-ray-grid'
+    }
+  },
+  'GPUSplatRayGrid rows-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.dimensions[1]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-ray-grid',
+      contributor: 'gpu-splat-ray-grid'
+    }
+  },
+  'GPUSplatRayGrid layers-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.dimensions[2]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-ray-grid',
+      contributor: 'gpu-splat-ray-grid'
+    }
+  },
+  'GPUSplatRayGrid cell-count-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'dimensions cell count',
+      received: 33554432,
+      expected: {maximum: 33554431, source: 'GPU_SPLAT_RAY_GRID_MAXIMUM_CELL_COUNT'},
+      id: 'gpu-splat-ray-grid',
+      contributor: 'gpu-splat-ray-grid'
+    }
+  },
+  'GPUSplatRayGrid scene-rows-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene rowCount',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608, source: 'GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_COUNT'},
+      id: 'gpu-splat-ray-grid',
+      contributor: 'gpu-splat-ray-grid'
+    }
+  },
+  'GPUSplatRayGrid pair-capacity-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.pairRows.length',
+      received: 33554433,
+      expected: {minimum: 0, maximum: 33554432, source: 'GPU_SPLAT_RAY_GRID_MAXIMUM_PAIR_COUNT'},
+      id: 'gpu-splat-ray-grid',
+      contributor: 'gpu-splat-ray-grid'
+    }
+  },
+  'GPUSplatRayGrid row-cell-cap-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumRowCells',
+      received: 65537,
+      expected: {minimum: 0, maximum: 65536, source: 'GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_CELLS'},
+      id: 'gpu-splat-ray-grid',
+      contributor: 'gpu-splat-ray-grid'
+    }
+  },
+  'GPUSplatToPointCloud one sample per splat above the sampling cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'samplesPerSplat',
+      received: 4097,
+      expected: {
+        minimum: 1,
+        maximum: 4096,
+        source: 'GPU_SPLAT_TO_POINT_CLOUD_MAXIMUM_SAMPLES_PER_SPLAT'
+      },
+      id: 'gpu-splat-to-point-cloud',
+      contributor: 'gpu-splat-to-point-cloud'
+    }
+  },
+  'GPUSplatToPointCloud one point above the maximum request': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene row count * samplesPerSplat',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608, source: 'GPU_SPLAT_TO_POINT_CLOUD_MAXIMUM_POINTS'},
+      id: 'gpu-splat-to-point-cloud',
+      contributor: 'gpu-splat-to-point-cloud'
+    }
+  },
+  'GPUSplatToPointCloud one sigma above the support cap': {
+    phase: 'construction',
+    validation: {
+      code: 'NUMBER_RANGE',
+      path: 'maximumSigma',
+      received: 9,
+      expected: {minimum: 0, maximum: 8, precision: 'float32'},
+      id: 'gpu-splat-to-point-cloud',
+      contributor: 'gpu-splat-to-point-cloud'
+    }
+  },
+  'GPUSplatToPointCloud seed one above the key word limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'seed',
+      received: 4294967296,
+      expected: {minimum: 0, maximum: 4294967295, source: 'GPU_SPLAT_TO_POINT_CLOUD_MAXIMUM_SEED'},
+      id: 'gpu-splat-to-point-cloud',
+      contributor: 'gpu-splat-to-point-cloud'
+    }
+  },
+  'GPUSplatToPointCloud opacity threshold one above the normalized limit': {
+    phase: 'construction',
+    validation: {
+      code: 'NUMBER_RANGE',
+      path: 'minimumOpacity',
+      received: 2,
+      expected: {minimum: 0, maximum: 1, precision: 'float32'},
+      id: 'gpu-splat-to-point-cloud',
+      contributor: 'gpu-splat-to-point-cloud'
+    }
+  },
+  'GPUSplatToPointCloud fallback flags one byte above the device binding size': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'fallback flag scratch',
+      received: 32,
+      expected: {
+        maximum: 31,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce samplesPerSplat or the scene row count'
+      },
+      id: 'gpu-splat-to-point-cloud',
+      contributor: 'gpu-splat-to-point-cloud'
+    }
+  },
+  'GPUSplatCrossSection width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-cross-section',
+      contributor: 'gpu-splat-cross-section'
+    }
+  },
+  'GPUSplatCrossSection height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-cross-section',
+      contributor: 'gpu-splat-cross-section'
+    }
+  },
+  'GPUSplatCrossSection tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-cross-section',
+      contributor: 'gpu-splat-cross-section'
+    }
+  },
+  'GPUSplatCrossSection walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-cross-section',
+      contributor: 'gpu-splat-cross-section'
+    }
+  },
+  'GPUSplatCrossSection first raster row above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.colors chunk 0',
+      received: 134348800,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-cross-section',
+      contributor: 'gpu-splat-cross-section'
+    }
+  },
+  'GPUSplatShapeStatistics scene row count one above the binding cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene.positions.length',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608, source: 'GPU_SPLAT_SHAPE_STATISTICS_MAXIMUM_ROWS'},
+      id: 'gpu-splat-shape-statistics',
+      contributor: 'gpu-splat-shape-statistics'
+    }
+  },
+  'GPUSplatSimplify scene one above the row cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene row count',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576, source: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_SCENE_ROWS'},
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSimplify output one above the row cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'outputCapacity',
+      received: 1048577,
+      expected: {
+        minimum: 0,
+        maximum: 1048576,
+        source: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_OUTPUT_CAPACITY'
+      },
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSimplify fit walk one above the group cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumRowsPerGroup',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096, source: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_ROWS_PER_GROUP'},
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSimplify colour one above the bin cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'key.colorLevels',
+      received: 257,
+      expected: {minimum: 1, maximum: 256, source: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_COLOR_LEVELS'},
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSimplify normal one above the bin cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'key.normalLevels',
+      received: 257,
+      expected: {minimum: 1, maximum: 256, source: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_NORMAL_LEVELS'},
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSimplify composite key one above the packed bit cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'key combined bit count',
+      received: 63,
+      expected: {minimum: 0, maximum: 62, source: 'GPU_SPLAT_SIMPLIFY_MAXIMUM_KEY_BITS'},
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSimplify grid axis one above the cell cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSimplify grid volume one above the cell cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSimplify fit scratch one byte above the binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'fit scratch',
+      received: 320,
+      expected: {
+        maximum: 319,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce scene row count or outputCapacity'
+      },
+      id: 'gpu-splat-simplify',
+      contributor: 'gpu-splat-simplify'
+    }
+  },
+  'GPUSplatSkyViewFactor directions one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'directionCount',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_SKY_VIEW_MAXIMUM_DIRECTION_COUNT'},
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSkyViewFactor sectors one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'sectorCount',
+      received: 33,
+      expected: {minimum: 1, maximum: 32, source: 'GPU_SPLAT_SKY_VIEW_MAXIMUM_SECTOR_COUNT'},
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSkyViewFactor pairs one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'targets.length * directionCount',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_COUNT'},
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSkyViewFactor ray cells one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumRayCells',
+      received: 24577,
+      expected: {minimum: 1, maximum: 24576, source: 'GPU_SPLAT_MAXIMUM_RAY_CELLS'},
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSkyViewFactor cell candidates one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumCellSplats',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096, source: 'GPU_SPLAT_MAXIMUM_CELL_SPLATS'},
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSkyViewFactor scene rows one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene row count',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_SCENE_ROWS'},
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSkyViewFactor grid axis one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSkyViewFactor grid volume one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSkyViewFactor one target above the openness output binding': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'openness chunk 0',
+      received: 134217856,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSolarExposure direction count one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'directionCount',
+      received: 8193,
+      expected: {minimum: 0, maximum: 8192, source: 'GPU_SPLAT_SOLAR_EXPOSURE_MAXIMUM_DIRECTIONS'},
+      id: 'gpu-splat-solar-exposure',
+      contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatSolarExposure target-direction count one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'targets.length * directionCount',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_COUNT'},
+      id: 'gpu-splat-solar-exposure',
+      contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatSolarExposure ray cells one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumRayCells',
+      received: 24577,
+      expected: {minimum: 1, maximum: 24576, source: 'GPU_SPLAT_MAXIMUM_RAY_CELLS'},
+      id: 'gpu-splat-solar-exposure',
+      contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatSolarExposure cell list one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumCellSplats',
+      received: 4097,
+      expected: {minimum: 1, maximum: 4096, source: 'GPU_SPLAT_MAXIMUM_CELL_SPLATS'},
+      id: 'gpu-splat-solar-exposure',
+      contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatSolarExposure scene rows one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene row count',
+      received: 2097153,
+      expected: {minimum: 0, maximum: 2097152, source: 'GPU_SPLAT_MAXIMUM_RAY_SCENE_ROWS'},
+      id: 'gpu-splat-solar-exposure',
+      contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatSolarExposure grid axis one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-solar-exposure',
+      contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatSolarExposure grid volume one above cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-solar-exposure',
+      contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatTransform one row above the portable row cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene.positions.length',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608, source: 'GPU_SPLAT_TRANSFORM_MAXIMUM_ROWS'},
+      id: 'gpu-splat-transform',
+      contributor: 'gpu-splat-transform'
+    }
+  },
+  'GPUSplatSelection one row above the portable row cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene.positions.length',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608, source: 'GPU_SPLAT_TRANSFORM_MAXIMUM_ROWS'},
+      id: 'gpu-splat-selection',
+      contributor: 'gpu-splat-selection'
+    }
+  },
+  'GPUSplatSelection one entry above the semantic class cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'criteria.classes.capacity',
+      received: 33,
+      expected: {minimum: 0, maximum: 32, source: 'GPU_SPLAT_SELECTION_MAXIMUM_CLASSES'},
+      id: 'gpu-splat-selection',
+      contributor: 'gpu-splat-selection'
+    }
+  },
+  'GPUSplatTSDFFusion image width one above the axis cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-tsdf-fusion',
+      contributor: 'gpu-splat-tsdf-fusion'
+    }
+  },
+  'GPUSplatTSDFFusion image height one above the axis cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-tsdf-fusion',
+      contributor: 'gpu-splat-tsdf-fusion'
+    }
+  },
+  'GPUSplatTSDFFusion grid axis one above the voxel axis cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-tsdf-fusion',
+      contributor: 'gpu-splat-tsdf-fusion'
+    }
+  },
+  'GPUSplatTSDFFusion grid volume one above the voxel cell cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-tsdf-fusion',
+      contributor: 'gpu-splat-tsdf-fusion'
+    }
+  },
+  'GPUSplatDepthToPointCloud width-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-depth-to-point-cloud',
+      contributor: 'gpu-splat-depth-to-point-cloud'
+    }
+  },
+  'GPUSplatDepthToPointCloud height-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-depth-to-point-cloud',
+      contributor: 'gpu-splat-depth-to-point-cloud'
+    }
+  },
+  'GPUSplatDepthToPointCloud stride-above-maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'stride',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-depth-to-point-cloud',
+      contributor: 'gpu-splat-depth-to-point-cloud'
+    }
+  },
+  'GPUSplatDepthToPointCloud capacity-above-sampled-count': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.positions.length',
+      received: 5,
+      expected: {minimum: 0, maximum: 4, source: 'sampled pixel count'},
+      id: 'gpu-splat-depth-to-point-cloud',
+      contributor: 'gpu-splat-depth-to-point-cloud'
+    }
+  },
+  'GPUSplatDepthToPointCloud camera-parameters-one-word-above-length': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'cameraParameters',
+      received: 25,
+      expected: {rows: 24},
+      id: 'gpu-splat-depth-to-point-cloud',
+      contributor: 'gpu-splat-depth-to-point-cloud'
+    }
+  },
+  'GPUSplatDepthToPointCloud rgba-binding-one-word-above-maximum': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'colors chunk 0',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-depth-to-point-cloud',
+      contributor: 'gpu-splat-depth-to-point-cloud'
+    }
+  },
+  'GPUSplatDepthVariance width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-depth-variance',
+      contributor: 'gpu-splat-depth-variance'
+    }
+  },
+  'GPUSplatDepthVariance height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-depth-variance',
+      contributor: 'gpu-splat-depth-variance'
+    }
+  },
+  'GPUSplatDepthVariance tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-depth-variance',
+      contributor: 'gpu-splat-depth-variance'
+    }
+  },
+  'GPUSplatDepthVariance row count one above uint32': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.rowCount',
+      received: 4294967296,
+      expected: {minimum: 0, maximum: 4294967295},
+      id: 'gpu-splat-depth-variance',
+      contributor: 'gpu-splat-depth-variance'
+    }
+  },
+  'GPUSplatDepthVariance walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-depth-variance',
+      contributor: 'gpu-splat-depth-variance'
+    }
+  },
+  'GPUSplatDepthVariance first raster row above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.variance chunk 0',
+      received: 134250496,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-depth-variance',
+      contributor: 'gpu-splat-depth-variance'
+    }
+  },
+  'GPUSplatViewshed target count one above 8388608': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'targets.length',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608, source: 'GPU_SPLAT_VIEWSHED_MAXIMUM_TARGET_COUNT'},
+      id: 'gpu-splat-viewshed',
+      contributor: 'gpu-splat-viewshed'
+    }
+  },
+  'GPUSplatViewshed width one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'width',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-viewshed',
+      contributor: 'gpu-splat-viewshed'
+    }
+  },
+  'GPUSplatViewshed height one above 8192': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'height',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS'},
+      id: 'gpu-splat-viewshed',
+      contributor: 'gpu-splat-viewshed'
+    }
+  },
+  'GPUSplatViewshed tile edge one above 64': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_TILE_SIZE'},
+      id: 'gpu-splat-viewshed',
+      contributor: 'gpu-splat-viewshed'
+    }
+  },
+  'GPUSplatViewshed row count one above uint32': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.rowCount',
+      received: 4294967296,
+      expected: {minimum: 0, maximum: 4294967295},
+      id: 'gpu-splat-viewshed',
+      contributor: 'gpu-splat-viewshed'
+    }
+  },
+  'GPUSplatViewshed walk cap one above 65536': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumTileSplats',
+      received: 65537,
+      expected: {minimum: 1, maximum: 65536, source: 'GPU_SPLAT_MAXIMUM_TILE_SPLATS'},
+      id: 'gpu-splat-viewshed',
+      contributor: 'gpu-splat-viewshed'
+    }
+  },
+  'GPUSplatToVoxelGrid grid axis one above the cell limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.dimensions[0]',
+      received: 8193,
+      expected: {minimum: 1, maximum: 8192, source: 'GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS'},
+      id: 'gpu-splat-to-voxel-grid',
+      contributor: 'gpu-splat-to-voxel-grid'
+    }
+  },
+  'GPUSplatToVoxelGrid grid volume one above the cell limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 33554433,
+      expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
+      id: 'gpu-splat-to-voxel-grid',
+      contributor: 'gpu-splat-to-voxel-grid'
+    }
+  },
+  'GPUSplatToVoxelGrid reach one above the per-axis limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumReachCells',
+      received: 9,
+      expected: {minimum: 1, maximum: 8, source: 'GPU_SPLAT_MAXIMUM_VOXEL_REACH_CELLS'},
+      id: 'gpu-splat-to-voxel-grid',
+      contributor: 'gpu-splat-to-voxel-grid'
+    }
+  },
+  'GPUSplatToVoxelGrid scene one above the row limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'scene row count',
+      received: 8388609,
+      expected: {minimum: 0, maximum: 8388608, source: 'GPU_SPLAT_MAXIMUM_VOXEL_SCENE_ROWS'},
+      id: 'gpu-splat-to-voxel-grid',
+      contributor: 'gpu-splat-to-voxel-grid'
+    }
+  },
+  'GPUSplatToVoxelGrid scratch one byte above the device binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'voxel scratch',
+      received: 56,
+      expected: {
+        maximum: 55,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce grid.dimensions or request fewer voxel fields'
+      },
+      id: 'gpu-splat-to-voxel-grid',
+      contributor: 'gpu-splat-to-voxel-grid'
+    }
+  },
+  'GPUSplatCoverage frame records one row above the core binding maximum': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'records chunk 0',
+      received: 134217760,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-coverage',
+      contributor: 'gpu-splat-coverage'
+    }
+  },
+  'GPUSplatCoverage frame row count metadata one above uint32': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'frame.rowCount',
+      received: 4294967296,
+      expected: {minimum: 0, maximum: 4294967295},
+      id: 'gpu-splat-coverage',
+      contributor: 'gpu-splat-coverage'
+    }
+  },
+  'GPUSplatSimulateLiDAR CSR offset sentinel one word above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'offsets chunk 0',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-simulate-lidar',
+      contributor: 'gpu-splat-simulate-lidar'
+    }
+  },
+  'GPUSplatRaycast CSR offset sentinel one word above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'offsets chunk 0',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-raycast',
+      contributor: 'gpu-splat-raycast'
+    }
+  },
+  'GPUSplatToPointCloud compact capacity one above a single requested sample': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.positions.length',
+      received: 2,
+      expected: {minimum: 0, maximum: 1},
+      id: 'gpu-splat-to-point-cloud',
+      contributor: 'gpu-splat-to-point-cloud'
+    }
+  },
+  'GPUSplatSkyViewFactor CSR offset sentinel one word above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.cellOffsets chunk 0',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-sky-view-factor',
+      contributor: 'gpu-splat-sky-view-factor'
+    }
+  },
+  'GPUSplatSolarExposure CSR offset sentinel one word above the core binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'rayGrid.cellOffsets chunk 0',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'gpu-splat-solar-exposure',
+      contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatDepthToPointCloud compact positions one sampled pixel above the core scratch maximum': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'projected position scratch',
+      received: 134217732,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce width or height or increase stride'
+      },
+      id: 'gpu-splat-depth-to-point-cloud',
+      contributor: 'gpu-splat-depth-to-point-cloud'
+    }
   }
 } satisfies Record<string, Pick<KernelAuditRejection, 'phase' | 'validation'>>;

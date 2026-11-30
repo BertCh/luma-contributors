@@ -35,6 +35,8 @@ import {
 import {createMulberryRandom} from '../terrain-oracle-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {computeProfilePeaksOnCPU} from '../../../src/gpu-terrain/terrain-features/cpu-profile-peaks-operation';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {makeSpatialFixture, readIntegers} from '../../spatial-test-utils';
 
 type PeakOptions = {
   window: number;
@@ -519,6 +521,104 @@ it('GPUProfilePeaks reports converged 0 and nothing undecided when maximumSuppre
   expect(full.converged).toBe(1);
   expect(full.compactIds).toEqual(exact);
   device.destroy();
+});
+
+it('compacts kept rows in order without treating the unresolved mask word as a flag', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const sampleCount = 10;
+  for (const capacity of [0, 1, sampleCount + 1]) {
+    const fixture = makeSpatialFixture(device);
+    const {graph, view} = fixture;
+    try {
+      const makeOutput = (length: number) => {
+        const field = view('uint32', new Uint32Array(length + 2).fill(99));
+        return {
+          ...field,
+          view: graph.createDataView(field.view.buffer, {format: 'uint32', length, byteOffset: 4})
+        };
+      };
+      const ids = makeOutput(capacity);
+      const peakMask = makeOutput(sampleCount);
+      const count = makeOutput(1);
+      const requiredCount = makeOutput(1);
+      const overflow = makeOutput(1);
+      const candidateOverflow = makeOutput(1);
+      const peaks = new GPUProfilePeaks({
+        id: 'mixed-peaks',
+        values: view('float32', new Float32Array(sampleCount)).view,
+        offsets: view('uint32', new Uint32Array([0, sampleCount])).view,
+        parameters: view('float32', new Float32Array([1])).view,
+        window: 2,
+        maximumSuppressionIterations: 0,
+        output: {
+          peakMask: peakMask.view,
+          peaks: {
+            ids: ids.view,
+            status: {
+              count: count.view,
+              requiredCount: requiredCount.view,
+              overflow: overflow.view,
+              candidateOverflow: candidateOverflow.view
+            }
+          }
+        }
+      });
+      const [classify, ...publish] = peaks.getCommandNodes(graph);
+      const state = classify.resources?.find(
+        resource =>
+          'buffer' in resource &&
+          'format' in resource.buffer &&
+          resource.buffer.buffer.id === 'mixed-peaks-candidate-state'
+      );
+      if (!state || !('buffer' in state) || !('format' in state.buffer)) {
+        throw new Error('Missing profile candidate state');
+      }
+      graph.add(classify);
+      // Fix the post-suppression states for this test so the mixed case is independent of workgroup scheduling.
+      graph.add(
+        createWGSLKernelNode(graph, {
+          id: 'force-profile-states',
+          operation: 'ProfilePeaksTest',
+          bindings: [{name: 'states', view: state.buffer, type: 'u32', access: 'read_write'}],
+          invocationCount: sampleCount,
+          body: 'states[statesOffset + index] = select(select(0u, 2u, index == 3u || index == 8u), 1u, index == 1u);'
+        })
+      );
+      for (const node of publish) graph.add(node);
+      await fixture.run();
+      const selected = [3, 8].slice(0, capacity);
+      expect(await readIntegers(ids.buffer)).toEqual([
+        99,
+        ...selected,
+        ...new Array(capacity - selected.length + 1).fill(99)
+      ]);
+      expect(await readIntegers(peakMask.buffer)).toEqual([
+        99,
+        0,
+        GPU_PROFILE_PEAKS_UNRESOLVED_MASK,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        99
+      ]);
+      for (const [field, expected] of [
+        [count, selected.length],
+        [requiredCount, 2],
+        [overflow, Number(capacity < 2)],
+        [candidateOverflow, 1]
+      ] as const) {
+        expect(await readIntegers(field.buffer)).toEqual([99, expected, 99]);
+      }
+    } finally {
+      fixture.destroy();
+    }
+  }
 });
 
 it('GPUProfilePeaks handles many CSR profiles including empty, single and two-sample ones', async () => {

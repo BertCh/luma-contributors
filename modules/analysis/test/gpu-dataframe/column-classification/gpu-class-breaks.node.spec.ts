@@ -63,6 +63,79 @@ function createProps(
   };
 }
 
+it.each([
+  'keys',
+  'sort-radix-scratch-keys'
+])('maximum breaks preserves collision precedence for %s', firstResource => {
+  const graph = createGraph();
+  const rowCount = firstResource === 'keys' ? 6 : 513;
+  try {
+    for (const resource of [firstResource, 'gap-keys']) {
+      createTransientView(graph, `k-maximum-breaks-${resource}`, 'uint32', rowCount);
+    }
+    const contributor = new GPUClassBreaks(
+      createProps(graph, {id: 'k', methods: ['maximum-breaks']}, rowCount, 3)
+    );
+    const expectedResource = firstResource === 'keys' ? 'keys' : 'gap-keys';
+    expect(() => contributor.getCommandNodes(graph)).toThrow(
+      `resource id "k-maximum-breaks-${expectedResource}" is already in use`
+    );
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it.each([
+  {naturalBreaksMode: 'exact', rowCount: 513, sortNodes: 25},
+  {naturalBreaksMode: 'exact', rowCount: 8192, sortNodes: 41},
+  {naturalBreaksMode: 'monotone', rowCount: 513, sortNodes: 25},
+  {naturalBreaksMode: 'monotone', rowCount: 262144, sortNodes: 41}
+] as const)('shares the $naturalBreaksMode input sort at $rowCount rows with the standalone namespaces', ({
+  naturalBreaksMode,
+  rowCount,
+  sortNodes
+}) => {
+  const getNodes = (methods: GPUClassBreaksMethod[]) => {
+    const graph = createGraph();
+    try {
+      if (!methods.includes('maximum-breaks')) {
+        createTransientView(graph, 'k-maximum-breaks-sort-radix-scratch-keys', 'uint32', rowCount);
+      }
+      const contributor = new GPUClassBreaks(
+        createProps(
+          graph,
+          {
+            id: 'k',
+            methods,
+            naturalBreaksMode,
+            values: createTransientView(graph, 'integer-values', 'sint32', rowCount)
+          },
+          rowCount,
+          3
+        )
+      );
+      const nodes = contributor.getCommandNodes(graph);
+      expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
+      return nodes.map(node => node.id);
+    } finally {
+      graph.device.destroy();
+    }
+  };
+
+  const naturalPrefix = `k-${naturalBreaksMode}-natural-breaks`;
+  const natural = getNodes(['natural-breaks']);
+  const maximum = getNodes(['maximum-breaks']);
+  const combined = getNodes(['maximum-breaks', 'natural-breaks']);
+  const isNaturalSort = (id: string) =>
+    id === `${naturalPrefix}-keys` || id.startsWith(`${naturalPrefix}-sort-`);
+  expect(natural.filter(isNaturalSort)).toHaveLength(sortNodes);
+  expect(combined.filter(isNaturalSort)).toEqual([]);
+  expect(combined.filter(id => id.startsWith('k-maximum-breaks-'))).toEqual(
+    maximum.filter(id => id.startsWith('k-maximum-breaks-'))
+  );
+  expect(combined).toEqual(expect.arrayContaining(natural.filter(id => !isNaturalSort(id))));
+});
+
 it('getGPUClassBreaksParameterValues packs the header and method data', () => {
   const maximumClassCount = 8;
   expect(getGPUClassBreaksParameterLength(maximumClassCount)).toBe(17);

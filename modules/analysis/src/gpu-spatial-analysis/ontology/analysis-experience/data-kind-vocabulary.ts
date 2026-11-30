@@ -24,6 +24,7 @@ export const GPU_ANALYSIS_WEBSITE_DATA_TYPES = Object.freeze([
   'time-series',
   'trajectories',
   'point-cloud',
+  'splats',
   'cells',
   'spatial-weights'
 ] as const);
@@ -57,6 +58,8 @@ export type GPUAnalysisCatalogOutputGeometry =
  *   are all `table`.
  * - `parameters` and `render-geometry` are never something a user has or looks for, so they have no
  *   website type.
+ * - `splat-scene`, `splat-frame` and `splat-ray-grid` are all `splats`: a decoded scene and the two
+ *   indexes made from it. `ray-batch`, `voxel-grid` and `triangle-mesh` have no website type.
  * - `point-cloud` has no row here because it has no ontology kind of its own; see
  *   {@link GPU_ANALYSIS_WEBSITE_TYPE_KINDS}.
  */
@@ -78,7 +81,13 @@ const ONTOLOGY_KIND_WEBSITE_TYPES: Record<
   surface: ['raster', 'terrain'],
   network: ['network'],
   summary: ['table'],
-  'render-geometry': []
+  'render-geometry': [],
+  'splat-scene': ['splats'],
+  'splat-frame': ['splats'],
+  'splat-ray-grid': ['splats'],
+  'ray-batch': [],
+  'voxel-grid': [],
+  'triangle-mesh': []
 };
 
 freezeKindLists(ONTOLOGY_KIND_WEBSITE_TYPES);
@@ -92,6 +101,7 @@ freezeKindLists(ONTOLOGY_KIND_WEBSITE_TYPES);
  * - `point-cloud` becomes `points`. The ontology has no point-cloud kind: operators take positions
  *   as a point set, and a lidar cloud is a point set with a height. The return trip is lossy:
  *   `points` maps back to `points` only, so a point cloud cannot be recovered from the ontology kind.
+ * - `splats` becomes the decoded scene first, then the camera frame and the ray grid made from it.
  */
 export const GPU_ANALYSIS_WEBSITE_TYPE_KINDS: Record<
   GPUAnalysisWebsiteDataType,
@@ -107,6 +117,7 @@ export const GPU_ANALYSIS_WEBSITE_TYPE_KINDS: Record<
   'time-series': ['time-series'],
   trajectories: ['trajectories'],
   'point-cloud': ['points'],
+  splats: ['splat-scene', 'splat-frame', 'splat-ray-grid'],
   cells: ['cells'],
   'spatial-weights': ['spatial-weights']
 };
@@ -255,6 +266,42 @@ export const GPU_ANALYSIS_DATA_KIND_RECORDS: readonly GPUAnalysisDataKindRecord[
     label: 'Drawing geometry',
     description: 'Vertices and indices prepared for drawing, not for further analysis.',
     loadable: false
+  },
+  {
+    id: 'splat-scene',
+    label: 'Gaussian splat scene',
+    description: 'Decoded rows of 3D Gaussians that describe a captured scene.',
+    loadable: true
+  },
+  {
+    id: 'splat-frame',
+    label: 'Gaussian splat frame',
+    description: 'Projected splats and tile lists made for a particular camera.',
+    loadable: false
+  },
+  {
+    id: 'splat-ray-grid',
+    label: 'Gaussian splat ray grid',
+    description: 'A 3D index of the splats that a ray might cross.',
+    loadable: false
+  },
+  {
+    id: 'ray-batch',
+    label: 'Ray batch',
+    description: 'Rays or segments used to probe a 3D scene.',
+    loadable: true
+  },
+  {
+    id: 'voxel-grid',
+    label: 'Voxel grid',
+    description: 'A regular 3D grid that can hold values such as density or distance.',
+    loadable: true
+  },
+  {
+    id: 'triangle-mesh',
+    label: 'Triangle mesh',
+    description: 'Triangles describing the boundary of a 3D surface.',
+    loadable: false
   }
 ];
 for (const record of GPU_ANALYSIS_DATA_KIND_RECORDS) Object.freeze(record);
@@ -288,18 +335,18 @@ export function getGPUAnalysisDataKindRecord(
 /**
  * Ontology kinds a user can load directly as a dataset. `spatial-weights` is one of them: weights
  * built elsewhere (a GAL or GWT neighbor list, or a CSR table of focal, neighbor and weight) enter
- * the library as uploaded CSR and are checked by `GPUSpatialWeightsValidation`. The kinds that are
- * only produced by other operations are `pairs`, `regions`, `summary`, `parameters` and
- * `render-geometry`. Returns a new array on every call.
+ * the library as uploaded CSR and are checked by `GPUSpatialWeightsValidation`. Decoded splat
+ * scenes, ray batches and voxel grids can also be supplied by the caller.
+ * Returns a new array on every call.
  */
 export function listGPUAnalysisLoadableDataKinds(): GPUSpatialAnalysisDataKind[] {
   return GPU_ANALYSIS_DATA_KIND_RECORDS.filter(record => record.loadable).map(record => record.id);
 }
 
 /**
- * Website data types that show an ontology kind. Empty for `parameters` and `render-geometry`.
- * `surface` returns `raster` and `terrain`. The returned array is frozen. Throws for a name that
- * is not an ontology kind.
+ * Website data types that show an ontology kind. Returns an empty array when the website
+ * vocabulary has no corresponding type. `surface` returns `raster` and `terrain`.
+ * The returned array is frozen. Throws for an unknown ontology kind.
  */
 export function getGPUAnalysisWebsiteDataTypes(
   kind: GPUSpatialAnalysisDataKind

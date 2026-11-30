@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import type {
+  GPUCommandGraphNodePublication,
+  GPUCommandGraphNodeWorkloadEstimate
+} from '@luma.gl/graph/gpu-graph';
+
 /**
  * Schema of `GPUComputationRecord`: one recorded real execution of a luma computation, drawn by
  * the computation views. Structure (graphs, axes, refs, decisions, choices) is deterministic from
@@ -211,15 +216,7 @@ export type GPUComputationDeclaredBinding = {
 };
 
 /** Upper-bound cost of a node, mirroring `GPUCommandGraphNodeWorkloadEstimate`. */
-export type GPUComputationWorkload = {
-  operation?: string;
-  variant?: string;
-  commandCount?: number;
-  maximumWorkgroupCount?: number;
-  maximumInvocationCount?: number;
-  readByteLength?: number;
-  writeByteLength?: number;
-};
+export type GPUComputationWorkload = GPUCommandGraphNodeWorkloadEstimate;
 
 /** One node in a graph form. */
 export type GPUComputationNode = {
@@ -278,7 +275,7 @@ export type GPUComputationNode = {
   /** Conditional execution: CPU skip or GPU indirect gate. */
   condition?: {id: string; source: 'cpu' | 'gpu'; mode: 'skip' | 'indirect'; resource?: string};
   /** Coherent result boundary declared by this node. */
-  publication?: {id: string; completeness: 'partial' | 'complete'};
+  publication?: GPUCommandGraphNodePublication;
   /** Free-form attributes. */
   attrs: GPUComputationAttributes;
 };

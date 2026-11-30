@@ -237,10 +237,8 @@ it.each([
       'foreign-operation': 'is not a GPUContributorOperation',
       'type-string-impostor': 'Missing expected exception',
       'reverse-zonal': 'require-to-import: zonal aggregation declaration',
-      'reverse-zonal-preparation-only':
-        'require-to-import: zonal accumulation reads chunk 0 and updates sums',
-      'reverse-zonal-missing-second-chunk':
-        'require-to-import: zonal accumulation reads chunk 1 and updates sums',
+      'reverse-zonal-preparation-only': 'require-to-import: zonal accumulation reads chunk 0',
+      'reverse-zonal-missing-second-chunk': 'require-to-import: zonal accumulation reads chunk 1',
       'reverse-operation-ports': 'require-to-import: selected input identity',
       'reverse-foreign-vector': 'require-to-import: ordered chunks',
       'reverse-foreign-record': 'require-to-import: opposite-format kernel was not recorded',
@@ -297,7 +295,7 @@ it.each([
       return;
     }
     expect(result.status, output).toBe(0);
-    expect(output).toContain('verified 11 packed entry points');
+    expect(output).toContain('verified 12 packed entry points');
     expect(output).toContain(
       'native cross-format vectors, recording and lowering passed (both directions)'
     );

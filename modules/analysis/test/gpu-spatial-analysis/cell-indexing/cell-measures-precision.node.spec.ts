@@ -41,6 +41,16 @@ for (const family of ['h3', 's2', 'quadbin'] as const) {
       const ordinary = getSource();
       expect(ordinary).toBe(getSource('float32'));
       expect(ordinary).not.toContain('fn sum_fp64(');
+      if (family === 'quadbin') {
+        expect(ordinary).not.toMatch(/\bdggs_/);
+      } else {
+        expect(ordinary).not.toContain('fn cellIsValidQuadbin(');
+      }
+      if (family === 'h3') {
+        expect(ordinary).toContain('hexagon.center = scale * dggs_h3_ijk_to_hex2d(centerCoord);');
+        expect(ordinary).toContain('scale * dggs_h3_ijk_to_hex2d(hexagon.offsets[vertex])');
+        expect(ordinary).not.toContain('fn cellMeasuresGetHex2d(');
+      }
       const extended = getSource('double-single');
       for (const legacyPrecision of ['fp64', 'extended']) {
         expect(() => getSource(legacyPrecision as never)).toThrow(/precision.*double-single/);
@@ -48,6 +58,27 @@ for (const family of ['h3', 's2', 'quadbin'] as const) {
       expect(extended).toContain('fn fp64_two_sum_integer_bits(');
       expect(extended).not.toContain('fp64arithmetic.SPLIT');
       expect(extended).toContain('fn cellMeasuresInteger64(');
+      for (const name of ['sum', 'sub', 'mul', 'div', 'sqrt']) {
+        expect(extended).toContain(`fn ${name}_fp64(`);
+      }
+      if (family === 'quadbin') {
+        expect(extended).toContain('fn exp_fp64(');
+        expect(extended).not.toMatch(/\bdggs_/);
+      } else {
+        expect(extended).not.toContain('fn exp_fp64(');
+        expect(extended).not.toContain('fn cellIsValidQuadbin(');
+      }
+      for (const source of [ordinary, extended]) {
+        expect(new WgslReflect(source).storage.map(binding => binding.name)).toEqual([
+          'chunkParameters',
+          'cells',
+          'areasOut',
+          'perimetersOut',
+          'edgeLengthsOut',
+          'edgeCountsOut',
+          'pentagonsOut'
+        ]);
+      }
       // Parse the assembled shader, including the published module and all domain helpers.
       expect(() => new WgslReflect(extended)).not.toThrow();
       expect(() => getSource('double' as GPUCellMeasuresProps['precision'])).toThrow(
@@ -99,11 +130,24 @@ it('the unit-sphere S2 compatibility API uses the same fp64 geometry and validat
         status: createTransientView(graph, 'status', 'uint32', 1)
       }
     };
-    for (const precision of ['double-single'] as const) {
+    for (const precision of ['float32', 'double-single'] as const) {
       const selected = new GPUS2CellMeasures({...props, id: `precision-${precision}`, precision});
-      expect(
-        getGPUCommandNodeKernelSources(addCellChunkNodes(graph, selected))[0]!.source
-      ).toContain('fn fp64_two_sum_integer_bits(');
+      const [kernel] = getGPUCommandNodeKernelSources(addCellChunkNodes(graph, selected));
+      const source = kernel!.source;
+      expect(source).toContain('fn cellMeasuresGetS2(');
+      expect(source).not.toContain('fn exp_fp64(');
+      expect(source).not.toMatch(/\b(?:s2Analysis|guardedAtan2)/);
+      expect(new WgslReflect(source).storage.map(binding => binding.name)).toEqual([
+        'chunkParameters',
+        'cells',
+        'measures',
+        'status'
+      ]);
+      if (precision === 'double-single') {
+        expect(source).toContain('fn fp64_two_sum_integer_bits(');
+      } else {
+        expect(source).not.toContain('fn sum_fp64(');
+      }
     }
     const contributor = new GPUS2CellMeasures({...props, precision: 'double-single'});
     const [kernel] = getGPUCommandNodeKernelSources(addCellChunkNodes(graph, contributor));
@@ -112,6 +156,48 @@ it('the unit-sphere S2 compatibility API uses the same fp64 geometry and validat
     expect(() => new GPUS2CellMeasures({...props, precision: 'double' as 'double-single'})).toThrow(
       /s2-cell-measures precision/
     );
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  'quadbin',
+  's2'
+] as const)('%s terminal outputs omit geometric evaluation and keep the cells binding', family => {
+  const device = createNullWebGPUDevice();
+  try {
+    for (const selection of ['counts', 'pentagons', 'both'] as const) {
+      const graph = new GPUCommandGraph(device);
+      const cells = createTransientView(graph, 'cells', 'uint32x2', 2);
+      const edgeCounts =
+        selection !== 'pentagons' ? createTransientView(graph, 'counts', 'uint32', 2) : undefined;
+      const pentagons =
+        selection !== 'counts' ? createTransientView(graph, 'pentagons', 'uint32', 2) : undefined;
+      const nodes = addCellChunkNodes(
+        graph,
+        new GPUCellMeasures({
+          family,
+          precision: 'double-single',
+          cells,
+          output: edgeCounts ? {edgeCounts, pentagons} : {pentagons: pentagons!}
+        })
+      );
+      const [kernel] = getGPUCommandNodeKernelSources(nodes);
+      const source = kernel!.source;
+      expect(source).not.toMatch(/\bcellMeasuresGet(?:S2|Quadbin)\(/);
+      expect(source).not.toContain('fn sum_fp64(');
+      expect(source).toContain('let words = vec2u(cells[');
+      expect(
+        source.includes('edgeCountsOut[edgeCountsOutOffset + index] = select(0u, 4u, valid)')
+      ).toBe(Boolean(edgeCounts));
+      expect(new WgslReflect(source).storage.map(binding => binding.name)).toEqual([
+        'chunkParameters',
+        'cells',
+        ...(edgeCounts ? ['edgeCountsOut'] : []),
+        ...(pentagons ? ['pentagonsOut'] : [])
+      ]);
+    }
   } finally {
     device.destroy();
   }

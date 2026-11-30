@@ -3,7 +3,10 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import {GPUCellGeometry} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry';
+import {
+  GPU_CELL_GEOMETRY_VERTEX_COUNTS,
+  GPUCellGeometry
+} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry';
 import {GPUCellMeasures} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-measures';
 import {GPUCellTopology} from '../../../src/gpu-spatial-analysis/cell-topology/gpu-cell-topology';
 import {
@@ -17,7 +20,13 @@ import {
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
 
-for (const producer of ['geometry', 'measures', 'measures-fp64', 'topology'] as const) {
+for (const producer of [
+  'geometry',
+  'h3-geometry',
+  'measures',
+  'measures-fp64',
+  'topology'
+] as const) {
   it(`LENS-104 records fresh ${producer} chunk declarations and deduplicates their source`, () => {
     const device = createNullWebGPUDevice();
     Object.defineProperty(device, 'props', {
@@ -58,9 +67,29 @@ for (const producer of ['geometry', 'measures', 'measures-fp64', 'topology'] as 
             createTransientView(graph, `parents-${chunk}`, 'uint32x2', length)
           )
         );
+        const boundaries =
+          producer === 'h3-geometry'
+            ? createVectorView(
+                'boundaries',
+                'float32x2',
+                [1, 257].map((length, chunk) =>
+                  createTransientView(
+                    graph,
+                    `boundaries-${chunk}`,
+                    'float32x2',
+                    length * GPU_CELL_GEOMETRY_VERTEX_COUNTS.h3
+                  )
+                )
+              )
+            : undefined;
         const contributor =
-          producer === 'geometry'
-            ? new GPUCellGeometry({id: producer, family: 's2', cells, output: {centers}})
+          producer === 'geometry' || producer === 'h3-geometry'
+            ? new GPUCellGeometry({
+                id: producer,
+                family: producer === 'h3-geometry' ? 'h3' : 's2',
+                cells,
+                output: {centers, boundaries}
+              })
             : producer === 'topology'
               ? new GPUCellTopology({
                   id: producer,
@@ -115,13 +144,29 @@ for (const producer of ['geometry', 'measures', 'measures-fp64', 'topology'] as 
           );
           if (recording) {
             expect(described.sources).toHaveLength(1);
-            for (const node of describedCompute) {
+            for (const [chunk, node] of describedCompute.entries()) {
               expect(node.source).toBe(described.sources[0]!.id);
               expect(node.bindings!.find(binding => binding.name === 'cells')!.resource).toBe(
                 `cells-${node.id.endsWith('-0') ? 0 : 1}`
               );
+              if (producer === 'h3-geometry') {
+                expect(node.dispatch?.workgroups).toEqual([chunk === 0 ? 1 : 2, 1, 1]);
+                expect(node.bindings).toEqual(
+                  expect.arrayContaining([
+                    expect.objectContaining({name: 'centersOut', resource: `centers-${chunk}`}),
+                    expect.objectContaining({
+                      name: 'boundariesOut',
+                      resource: `boundaries-${chunk}`
+                    })
+                  ])
+                );
+              }
             }
             expect(described.sources[0]!.text).toBe(records[0]!.source);
+            if (producer === 'h3-geometry') {
+              expect(described.sources[0]!.text).toContain('geometryGetCenter(key)');
+              expect(described.sources[0]!.text).toContain('cellIndexH3GetBoundary(key)');
+            }
             // Inspect separately only after description: standalone compilation must not be what
             // supplies the selected graph's provenance. This also checks fp64 assembly.
             for (const [chunk, record] of records.entries()) {

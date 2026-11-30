@@ -5,7 +5,7 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {compactCells, getPentagons, polygonToCells, uncompactCells} from 'h3-js';
 import {expect, it, vi} from 'vitest';
-import {getS2ChildIndex, getS2IndexFromCell} from '@math.gl/dggs';
+import {getS2ChildIndex, getS2IndexFromCell} from '@math.gl/dggs/s2';
 import {WgslReflect} from 'wgsl_reflect';
 import {Buffer} from '@luma.gl/core';
 import {createCompactionTestViewImporter} from './cell-compaction-test-views';

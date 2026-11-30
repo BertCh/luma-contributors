@@ -64,12 +64,6 @@ struct CellMeasuresHexagon {
   offsets : array<vec3i, 6>,
 };
 
-fn cellMeasuresGetHex2d(offset: vec3i) -> vec2f {
-  let i = f32(offset.x - offset.z);
-  let j = f32(offset.y - offset.z);
-  return vec2f(i - 0.5 * j, j * DGGS_H3_SQRT3_2);
-}
-
 fn cellMeasuresGetHexagon(cell: vec2u, resolution: u32) -> CellMeasuresHexagon {
   var hexagon: CellMeasuresHexagon;
   hexagon.valid = 0u;
@@ -97,7 +91,7 @@ fn cellMeasuresGetHexagon(cell: vec2u, resolution: u32) -> CellMeasuresHexagon {
     scale *= DGGS_H3_RSQRT7;
   }
   hexagon.scale = scale;
-  hexagon.center = scale * cellMeasuresGetHex2d(centerCoord);
+  hexagon.center = scale * dggs_h3_ijk_to_hex2d(centerCoord);
   hexagon.valid = 1u;
   return hexagon;
 }
@@ -115,7 +109,7 @@ fn cellMeasuresGetExactHexagon(hexagon: CellMeasuresHexagon) -> CellMeasures {
   let centerNorm = cellMeasuresGetPlaneNorm(hexagon.center);
   var points: array<vec2f, 6>;
   for (var vertex = 0u; vertex < 6u; vertex++) {
-    points[vertex] = hexagon.center + scale * cellMeasuresGetHex2d(hexagon.offsets[vertex]);
+    points[vertex] = hexagon.center + scale * dggs_h3_ijk_to_hex2d(hexagon.offsets[vertex]);
   }
   var area = 0.0;
   var perimeter = 0.0;

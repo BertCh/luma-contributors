@@ -302,6 +302,7 @@ it('GPUCellGeometry validates props and emits deterministic nodes', () => {
   expect(nodes.map(node => node.id)).toEqual(['geometry-chunks-upload', 'geometry-geometry-0']);
   expect(nodes.map(node => node.type)).toEqual(['copy', 'compute']);
   expect(nodes[1].workload?.maximumInvocationCount).toBe(8);
+  expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
   for (const node of nodes) graph.add(node);
   expectThrows({family: 'bogus' as never}, /family/);
   expectThrows({wordOrder: 'big' as never}, /wordOrder/);

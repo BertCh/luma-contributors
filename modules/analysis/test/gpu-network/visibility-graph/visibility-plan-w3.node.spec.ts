@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {GPUCommandGraph, createTransientView, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
+import {expect, it, vi} from 'vitest';
 import {addVisibilityGraphRecipe as publicVisibilityRecipe} from '@luma-contributors/analysis/gpu-network';
 import {
   getNetworkVisibilityGraphExecutionPlan,
@@ -139,6 +139,47 @@ it('SCL-04 adapts inferred lanes to device binding bytes and names an impossible
       /smallest candidate pivotCount 1 failed: centrality adjacency needs 18440 binding bytes; limit 16000/
     );
   } finally {
+    device.destroy();
+  }
+});
+
+it('compiles full-bound visibility within a 12 KiB scratch allocation budget', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const allocationBudget = 12 * 1024;
+  let allocated = 0;
+  const createBuffer = device.createBuffer.bind(device);
+  const allocation = vi.spyOn(device, 'createBuffer').mockImplementation(props => {
+    const byteLength = typeof props === 'number' ? props : (props?.byteLength ?? 0);
+    allocated += byteLength;
+    if (allocated > allocationBudget)
+      throw new Error('visibility scratch allocation budget exceeded');
+    return createBuffer(props);
+  });
+  try {
+    const count = 8;
+    addVisibilityGraphRecipe(graph, {
+      mode: 'csr',
+      positions: createTransientView(graph, 'positions', 'float32x2', count),
+      segments: createTransientView(graph, 'segments', 'float32x4', 1),
+      maximumDistance: 1.1,
+      edgeCapacity: 32,
+      metricsMode: 'exact',
+      pivotCount: count,
+      laneCount: count,
+      maximumIterations: count
+    });
+    const {nodes} = graph as unknown as {nodes: GPUCommandNode[]};
+    for (const node of nodes) node.compile = () => ({encode() {}});
+    const compiled = graph.compile();
+    try {
+      expect(compiled.stats.physicalTransientBytes).toBe(11936);
+      expect(allocated).toBe(compiled.stats.physicalTransientBytes);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    allocation.mockRestore();
     device.destroy();
   }
 });

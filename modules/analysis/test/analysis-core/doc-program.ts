@@ -66,6 +66,7 @@ export const ANALYSIS_ENTRIES = [
   '@luma-contributors/analysis/dataframe-analysis',
   '@luma-contributors/analysis/geospatial-analysis',
   '@luma-contributors/analysis/pointcloud-analysis',
+  '@luma-contributors/analysis/splat-analysis',
   '@luma-contributors/analysis/computation-record',
   '@luma.gl/graph/gpu-raster',
   '@luma.gl/graph/gpu-dataframe',

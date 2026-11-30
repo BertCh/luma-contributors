@@ -61,6 +61,11 @@
       "import": "./dist/pointcloud-analysis/index.js",
       "require": "./dist/pointcloud-analysis/index.cjs"
     },
+    "./splat-analysis": {
+      "types": "./dist/splat-analysis/index.d.ts",
+      "import": "./dist/splat-analysis/index.js",
+      "require": "./dist/splat-analysis/index.cjs"
+    },
     "./geospatial-analysis": {
       "types": "./dist/geospatial-analysis/index.d.ts",
       "import": "./dist/geospatial-analysis/index.js",
@@ -84,13 +89,13 @@
   ],
   "sideEffects": false,
   "dependencies": {
-    "@math.gl/core": "5.0.0-beta.8",
-    "@math.gl/geospatial": "5.0.0-beta.8"
+    "@math.gl/core": "^5.0.5",
+    "@math.gl/geospatial": "^5.0.5"
   },
   "peerDependencies": {
-    "@luma.gl/core": "~10.0.0-alpha.16",
-    "@luma.gl/graph": "~10.0.0-alpha.16",
-    "@luma.gl/shaders": "~10.0.0-alpha.16",
+    "@luma.gl/core": "~10.0.0",
+    "@luma.gl/graph": "~10.0.0",
+    "@luma.gl/shaders": "~10.0.0",
     "apache-arrow": ">=17.0.0"
   }
 }

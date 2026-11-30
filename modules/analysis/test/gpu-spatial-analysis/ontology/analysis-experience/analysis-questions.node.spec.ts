@@ -46,6 +46,11 @@ it('W3-01 discovers all qualified building tessellation routes as preparation', 
  * the rules were run against them. The value is the full expected list, primary first.
  */
 const LABELLED_OPERATORS: readonly (readonly [string, readonly GPUAnalysisQuestion[]])[] = [
+  ['GPUSplatFrame', ['prepare-data']],
+  ['GPUSplatDepth', ['shape-of-the-surface']],
+  ['GPUSplatChangeDetection', ['what-changed']],
+  ['GPUSplatClustering', ['which-groups-or-regions']],
+  ['GPUSplatRayGrid', ['prepare-data']],
   // where-concentrated
   ['GPUKernelDensity', ['where-concentrated']],
   ['GPUPointDensity', ['where-concentrated']],

@@ -81,7 +81,8 @@ export type GPUNetworkAnalyticsColumnsProps = {
   inDegree?: GPUNetworkAnalyticsColumn<'uint32'>;
   /**
    * Weak connected component label, the lowest node index of each component once converged.
-   * `maximumIterations` (default 32) is compile-time.
+   * `maximumIterations` (default 32) is compile-time. Offsets beyond neighbor capacity are
+   * clamped to the stored slots.
    */
   components?: {
     output: GraphDataView<'uint32'>;

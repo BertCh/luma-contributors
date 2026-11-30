@@ -405,6 +405,52 @@ it('GPUSinkhornDivergence normalizes masses, counts invalid cells and refuses un
   expect(badParameters.divergence).toBeNaN();
 }, 120000);
 
+it('disarms after early convergence but applies both final blurs at the iteration limit', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const unitCell = {cellWidth: 1, cellHeight: 1, epsilon: 1};
+  const early = await runSinkhornGPU(
+    device,
+    {
+      ...unitCell,
+      width: 1,
+      height: 1,
+      source: [1],
+      target: [1]
+    },
+    {maximumIterations: 3}
+  );
+  expect(early.iterationCount).toBe(1);
+  expect(early.converged).toBe(1);
+  expect(early.iterationLimitReached).toBe(0);
+  expect(early.components).toEqual([0, 0, 0]);
+
+  const splitMass = {
+    ...unitCell,
+    width: 2,
+    height: 2,
+    source: [1, 1, 0, 0],
+    target: [0, 0, 1, 0]
+  };
+  const stopped = await runSinkhornGPU(device, splitMass, {maximumIterations: 3, tolerance: 0.9});
+  expect(stopped.iterationCount).toBe(1);
+  expect(stopped.converged).toBe(1);
+  expect(stopped.iterationLimitReached).toBe(0);
+  // The first blur pair sets the target potential from costs 1 and 2 and leaves the source
+  // potential at zero. If the gate remains armed the second pair changes the cross cost to 1.5,
+  // and subsequent rounds also overwrite the first marginal residual.
+  const firstCrossCost = 1 + Math.log(2 / (1 + Math.exp(-1)));
+  expect(stopped.components[0]).toBeCloseTo(firstCrossCost, 6);
+  expect(stopped.marginalError).toBeCloseTo(1 - Math.exp(-firstCrossCost), 6);
+
+  const limited = await runSinkhornGPU(device, splitMass, {maximumIterations: 1, tolerance: 1e-6});
+  expect(limited.iterationCount).toBe(1);
+  expect(limited.converged).toBe(0);
+  expect(limited.iterationLimitReached).toBe(1);
+  // After both blurs the cross dual cost is the mean squared distance to the single target.
+  expect(limited.components[0]).toBeCloseTo(1.5, 6);
+});
+
 it('GPUSinkhornDivergence reports the iteration budget and applies the epsilon schedule', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

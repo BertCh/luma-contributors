@@ -218,17 +218,17 @@ describe('record construction and references', () => {
     const inputs = {...props, graphs: []};
     const first = createGPUComputationRecord({
       ...inputs,
-      dependencyRevision: '@luma.gl/graph@10.0.0-alpha.16'
+      dependencyRevision: '@luma.gl/graph@10.0.0'
     });
     const same = createGPUComputationRecord({
       ...inputs,
-      dependencyRevision: '@luma.gl/graph@10.0.0-alpha.16'
+      dependencyRevision: '@luma.gl/graph@10.0.0'
     });
     const changed = createGPUComputationRecord({
       ...inputs,
       dependencyRevision: '@luma.gl/graph@10.0.0-alpha.17'
     });
-    expect(first.dependencyRevision).toBe('@luma.gl/graph@10.0.0-alpha.16');
+    expect(first.dependencyRevision).toBe('@luma.gl/graph@10.0.0');
     expect(createGPUComputationRecord(inputs).dependencyRevision).toBe(first.dependencyRevision);
     expect(same.runId).toBe(first.runId);
     expect(same.executionId).not.toBe(first.executionId);

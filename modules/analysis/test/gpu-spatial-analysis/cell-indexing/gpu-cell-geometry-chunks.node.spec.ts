@@ -352,11 +352,52 @@ it('permits consecutive center chunks in the same aligned storage window', () =>
 it('geometry shares the row-dispatch template without specializing unequal chunk shaders (DGGS-115)', () => {
   const graph = new GPUCommandGraph(device);
   const fields = createFields(graph, [1, 4, 2], 6);
-  const nodes = addCellChunkNodes(graph, new GPUCellGeometry({family: 'h3', ...fields}));
+  const contributor = new GPUCellGeometry({family: 'h3', ...fields});
+  const nodes = addCellChunkNodes(graph, contributor);
+  expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
+  expect(nodes.filter(node => node.type === 'compute')).toHaveLength(3);
   expect(getParsedKernelSources(nodes).size).toBe(1);
   expect(
     getGPUCommandNodeKernelSources(nodes).every(kernel =>
       kernel.source.includes('let chunkParametersOffset = 0u;')
     )
   ).toBe(true);
+});
+
+it.each([
+  'geohash',
+  'a5'
+] as const)('%s prepares each boundary from a single row decode', family => {
+  for (const withCenter of [false, true]) {
+    const graph = new GPUCommandGraph(device);
+    const {cells, output} = createFields(graph, [1, 0, 2], 6);
+    const [kernel] = getGPUCommandNodeKernelSources(
+      addCellChunkNodes(
+        graph,
+        new GPUCellGeometry({
+          family,
+          cells,
+          maximumVertexCount: 6,
+          output: {...output, centers: withCenter ? output.centers : undefined}
+        })
+      )
+    );
+    const source = kernel!.source;
+    const main = source.slice(source.indexOf('@compute'));
+    const localGeometry = source.slice(
+      source.indexOf('fn geometryGetCenter'),
+      source.indexOf('@compute')
+    );
+    if (family === 'geohash') {
+      expect(main.match(/dggs_geohash_get_bounds\(/g)).toHaveLength(1);
+      expect(localGeometry).not.toMatch(/dggs_geohash_get_(bounds|boundary_point)\(/);
+    } else {
+      expect(main.match(/dggs_a5_deserialize\(/g)).toHaveLength(1);
+      expect(localGeometry).toContain('dggs_a5_project_boundary_vertex(key, cell, vertex)');
+      expect(localGeometry).not.toContain('dggs_a5_deserialize(');
+      expect(main.includes('geometryGetCenter(key)')).toBe(withCenter);
+      // The optional center retains upstream's resolution-zero quaternion path and its own decode.
+      expect(localGeometry).toContain('return dggs_a5_get_center_lnglat(key)');
+    }
+  }
 });

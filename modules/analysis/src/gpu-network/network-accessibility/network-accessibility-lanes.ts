@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Default budget of lane-expanded nodes searched together in one batch. */
 export const DEFAULT_LANE_EXPANDED_NODE_BUDGET = 1_000_000;

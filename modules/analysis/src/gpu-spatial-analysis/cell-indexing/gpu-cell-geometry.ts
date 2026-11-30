@@ -368,8 +368,20 @@ export class GPUCellGeometry implements GPUCommandNodeProducer {
             type: 'u32',
             access: 'read_write'
           });
+        const prepareGeometry =
+          family === 'a5'
+            ? `let cell = dggs_a5_deserialize(key);
+  let isValid = !dggs_u64_is_zero(key) && cell.valid != 0u;`
+            : `let isValid = geometryIsValid(key);${
+                family === 'geohash' && (output.centers || output.boundaries)
+                  ? '\n  var bounds: vec4f; if (isValid) { bounds = dggs_geohash_get_bounds(key); }'
+                  : ''
+              }`;
+        const centerArgument = family === 'geohash' ? 'bounds' : 'key';
+        const boundaryArguments =
+          family === 'a5' ? 'key, cell' : family === 'geohash' ? 'bounds' : 'key';
         const centerBody = output.centers
-          ? `let center = select(vec2f(getNotANumber(index)), geometryGetCenter(key), isValid);
+          ? `let center = select(vec2f(getNotANumber(index)), geometryGetCenter(${centerArgument}), isValid);
   centersOut[centersOutOffset + 2u * index] = center.x;
   centersOut[centersOutOffset + 2u * index + 1u] = center.y;`
           : '';
@@ -377,7 +389,7 @@ export class GPUCellGeometry implements GPUCommandNodeProducer {
           ? `var points: array<vec2f, 16>;
   var vertexCount = 0u;
   if (isValid) {
-    vertexCount = geometryFillBoundary(key, &points);
+    vertexCount = geometryFillBoundary(${boundaryArguments}, &points);
   }
   vertexCount = min(vertexCount, MAXIMUM_VERTEX_COUNT);
   for (var vertex = 0u; vertex < MAXIMUM_VERTEX_COUNT; vertex++) {
@@ -413,11 +425,11 @@ ${dggs.source}
 ${CELL_KEY_WGSL}
 ${CELL_GEOMETRY_COMMON_WGSL}
 ${FAMILY_GEOMETRY_WGSL[family]}
-${family === 'h3' ? '' : GENERIC_FILL_BOUNDARY_WGSL}
+${family === 'h3' || family === 'geohash' || family === 'a5' ? '' : GENERIC_FILL_BOUNDARY_WGSL}
 `,
           body: `  let words = vec2u(cells[cellsOffset + 2u * index], cells[cellsOffset + 2u * index + 1u]);
   let key = ${props.wordOrder === 'high-low' ? 'words' : 'words.yx'};
-  let isValid = geometryIsValid(key);
+  ${prepareGeometry}
   ${output.validity ? 'validityOut[validityOutOffset + index] = select(0u, 1u, isValid);' : ''}
   ${centerBody}
   ${boundaryBody}`
@@ -446,10 +458,6 @@ fn geometryGetTileCenter(tile: vec3u) -> vec2f {
   );
 }
 
-fn geometryGetRectangleVertex(bounds: vec4f, vertex: u32) -> vec2f {
-  return dggs_bounds_get_boundary_point(bounds, vertex);
-}
-
 /** Even bits of a 32-bit value packed into 16 bits (inverse of the Morton spread). */
 fn geometryCompactEvenBits(value: u32) -> u32 {
   var x = value & 0x55555555u;
@@ -473,7 +481,7 @@ fn geometryIsValid(key: vec2u) -> bool { return cellIsValidQuadbin(key); }
 fn geometryGetCenter(key: vec2u) -> vec2f { return geometryGetTileCenter(geometryGetQuadbinTile(key)); }
 fn geometryGetVertexCount(key: vec2u) -> u32 { return 4u; }
 fn geometryGetVertex(key: vec2u, vertex: u32) -> vec2f {
-  return geometryGetRectangleVertex(geometryGetTileBounds(geometryGetQuadbinTile(key)), vertex);
+  return dggs_bounds_get_boundary_point(geometryGetTileBounds(geometryGetQuadbinTile(key)), vertex);
 }
 `;
 
@@ -487,7 +495,7 @@ fn geometryIsValid(key: vec2u) -> bool {
 fn geometryGetCenter(key: vec2u) -> vec2f { return geometryGetTileCenter(dggs_quadkey_get_tile(key)); }
 fn geometryGetVertexCount(key: vec2u) -> u32 { return 4u; }
 fn geometryGetVertex(key: vec2u, vertex: u32) -> vec2f {
-  return geometryGetRectangleVertex(dggs_quadkey_get_bounds(key), vertex);
+  return dggs_quadkey_get_boundary_point(key, vertex);
 }
 `;
 
@@ -497,13 +505,14 @@ fn geometryIsValid(key: vec2u) -> bool {
   let unused = cellMaskLow(60u) & ~cellMaskLow(5u * length);
   return length >= 1u && length <= DGGS_GEOHASH_MAX_LENGTH && all((key & unused) == vec2u(0u));
 }
-fn geometryGetCenter(key: vec2u) -> vec2f {
-  let bounds = dggs_geohash_get_bounds(key);
+fn geometryGetCenter(bounds: vec4f) -> vec2f {
   return vec2f(0.5 * (bounds.x + bounds.z), 0.5 * (bounds.y + bounds.w));
 }
-fn geometryGetVertexCount(key: vec2u) -> u32 { return 4u; }
-fn geometryGetVertex(key: vec2u, vertex: u32) -> vec2f {
-  return dggs_geohash_get_boundary_point(key, vertex);
+fn geometryFillBoundary(bounds: vec4f, points: ptr<function, array<vec2f, 16>>) -> u32 {
+  for (var vertex = 0u; vertex < 4u; vertex++) {
+    (*points)[vertex] = dggs_bounds_get_boundary_point(bounds, vertex);
+  }
+  return 4u;
 }
 `;
 
@@ -562,15 +571,13 @@ fn geometryFillBoundary(key: vec2u, points: ptr<function, array<vec2f, 16>>) -> 
 `;
 
 const A5_GEOMETRY_WGSL = /* wgsl */ `
-fn geometryIsValid(key: vec2u) -> bool {
-  return !dggs_u64_is_zero(key) && dggs_a5_deserialize(key).valid != 0u;
-}
 fn geometryGetCenter(key: vec2u) -> vec2f { return dggs_a5_get_center_lnglat(key); }
-fn geometryGetVertexCount(key: vec2u) -> u32 {
-  return dggs_a5_get_shape_vertex_count(dggs_a5_deserialize(key));
-}
-fn geometryGetVertex(key: vec2u, vertex: u32) -> vec2f {
-  return dggs_a5_get_boundary_point(key, vertex);
+fn geometryFillBoundary(key: vec2u, cell: DggsA5Cell, points: ptr<function, array<vec2f, 16>>) -> u32 {
+  let count = min(dggs_a5_get_shape_vertex_count(cell), 16u);
+  for (var vertex = 0u; vertex < count; vertex++) {
+    (*points)[vertex] = dggs_a5_project_boundary_vertex(key, cell, vertex);
+  }
+  return count;
 }
 `;
 

@@ -531,6 +531,90 @@ function getCentroidBits(centroids: number[]): number[] {
   });
 }
 
+it.each([
+  ['sorted', 0],
+  ['atomic', 0.25]
+] as const)('GPUDBSCAN %s rounds a cancellation-sensitive centroid in its own order', async (sumOrder, expectedCentroidX) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const magnitude = 2 ** 24;
+  const positions = Float32Array.of(magnitude, 4, -magnitude, 4, 1, 4, 0, 4, 0, 6);
+  const parameters = {
+    bounds: [-magnitude, 0, magnitude, 5],
+    epsilon: 2 ** 26,
+    minimumSamples: 4
+  } as const;
+  const harness = createHarness(device, {
+    positions,
+    parameters,
+    gridSize: [1, 1],
+    capacity: 2,
+    sumOrder
+  });
+  try {
+    const result = await harness.run(parameters);
+    expect(result.labels).toEqual([0, 0, 0, 0, GPU_DBSCAN_NOISE]);
+    expect(result.sizes).toEqual([4, 0]);
+    // The sorted tree pairs lanes 0 and 2 first, losing 1 to rounding. The grouped scan
+    // pairs lanes 0 and 1, so the large terms cancel before adding the small term.
+    expect(result.centroids).toEqual([expectedCentroidX, 4, 0, 0]);
+    expect(getCentroidBits((await harness.run(parameters)).centroids)).toEqual(
+      getCentroidBits(result.centroids)
+    );
+  } finally {
+    harness.destroy();
+  }
+});
+
+it('GPUDBSCAN combines both centroid partials when the scratch budget reduces column count', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rowCount = 16384;
+  const secondMemberRow = 8192;
+  const positions = new Float32Array(rowCount * 2).fill(-1);
+  positions.set([2, 2], 0);
+  positions.set([6, 4], secondMemberRow * 2);
+  const parameters = {
+    bounds: [0, 0, 8, 8],
+    epsilon: 5,
+    minimumSamples: 2
+  } as const;
+  const limits = device.limits;
+  // The planner can fit two columns in this binding, so the members land in separate
+  // 8192-row workgroups. Restore the shared test device limits before submitting work.
+  Object.defineProperty(device, 'limits', {
+    value: new Proxy(limits, {
+      get(target, property) {
+        return property === 'maxStorageBufferBindingSize'
+          ? positions.byteLength
+          : Reflect.get(target, property, target);
+      }
+    })
+  });
+  let harness: ReturnType<typeof createHarness>;
+  try {
+    harness = createHarness(device, {
+      positions,
+      parameters,
+      gridSize: [1, 1],
+      capacity: rowCount,
+      sumOrder: 'atomic'
+    });
+  } finally {
+    Object.defineProperty(device, 'limits', {value: limits});
+  }
+  try {
+    const result = await harness.run(parameters);
+    expect(result.labels[0]).toBe(0);
+    expect(result.labels[secondMemberRow]).toBe(0);
+    expect(result.clusterCount).toBe(1);
+    expect(result.sizes.slice(0, 2)).toEqual([2, 0]);
+    expect(result.centroids.slice(0, 4)).toEqual([4, 3, 0, 0]);
+  } finally {
+    harness.destroy();
+  }
+});
+
 it("GPUDBSCAN sumOrder 'sorted' gives bitwise-identical centroids that match the oracle", async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -577,7 +661,7 @@ it("GPUDBSCAN sumOrder 'sorted' gives bitwise-identical centroids that match the
   );
   const sorted = results['sorted'];
   expect(sorted[0].clusterCount).toBeGreaterThanOrEqual(2);
-  // Long segments, so atomic accumulation order matters; stragglers beyond capacity are excluded.
+  // Long segments make the accumulation order matter; stragglers beyond capacity are excluded.
   expect(Math.max(...sorted[0].sizes)).toBeGreaterThan(2000);
   const firstBits = getCentroidBits(sorted[0].centroids);
   expect(firstBits.length).toBe(capacity * BITS_PER_CENTROID_ROW);
@@ -585,7 +669,7 @@ it("GPUDBSCAN sumOrder 'sorted' gives bitwise-identical centroids that match the
     expect(getCentroidBits(result.centroids)).toEqual(firstBits);
     expect(result.labels).toEqual(sorted[0].labels);
   }
-  // Atomic and sorted agree on labels and sizes, and on centroids within tolerance.
+  // The grouped and sorted routes agree on labels and sizes, and on centroids within tolerance.
   expect(results['atomic'][0].labels).toEqual(sorted[0].labels);
   expect(results['atomic'][0].sizes).toEqual(sorted[0].sizes);
   for (let index = 0; index < sorted[0].centroids.length; index++) {

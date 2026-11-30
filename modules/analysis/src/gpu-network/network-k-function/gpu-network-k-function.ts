@@ -4,7 +4,7 @@
 
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import type {Device} from '@luma.gl/core';
 import {
   resolveGPUSpatialContext,

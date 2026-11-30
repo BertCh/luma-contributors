@@ -274,7 +274,7 @@ it('SKATER validates supplied CPU loss word lengths', () => {
     ).toThrow(`status.${flagName}`);
 });
 
-it('REDCAP forwards original topology and both status words into its forest', () => {
+it('REDCAP forwards guarded offsets, original neighbors and both status words into its forest', () => {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
@@ -305,8 +305,13 @@ it('REDCAP forwards original topology and both status words into its forest', ()
     expect(treeBindings.some(binding => binding.view === weights.status.candidateOverflow)).toBe(
       true
     );
-    expect(treeBindings.some(binding => binding.view === weights.offsets)).toBe(true);
-    expect(nodes.some(node => node.id.endsWith('-guard-topology'))).toBe(false);
+    const guard = getWGSLKernelNodeRecord(graph, 'redcap-single-linkage-guard-offsets');
+    expect(guard?.bindings.find(binding => binding.name === 'offsets')?.view).toBe(weights.offsets);
+    const guardedOffsets = guard?.bindings.find(binding => binding.name === 'guardedOffsets')?.view;
+    expect(guardedOffsets).toBeDefined();
+    expect(treeBindings.find(binding => binding.name === 'offsets')?.view).toBe(guardedOffsets);
+    expect(treeBindings.some(binding => binding.view === weights.offsets)).toBe(false);
+    expect(treeBindings.some(binding => binding.view === weights.neighbors)).toBe(true);
     expect(nodes.length).toBeLessThanOrEqual(contributor.estimatedCommandNodeCount);
   } finally {
     device.destroy();

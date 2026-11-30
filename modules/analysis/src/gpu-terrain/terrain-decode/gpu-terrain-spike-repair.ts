@@ -502,9 +502,7 @@ fn getEdge(pixel: u32, direction: u32) -> u32 {
       })
     );
 
-    // The analysis-domain weak-component helper reads this caller-built CSR directly. The official
-    // `GPUGraphAlgorithmsConnectedComponents` takes only a `GPUGraphAlgorithmsTopology` rebuilt
-    // from source edge columns, whose constructor a caller-built CSR cannot satisfy.
+    // The weak-component pass reads this forward-only CSR directly. Missing neighbors use sentinels.
     nodes.push(
       ...createMaskedWeakComponentNodes(graph, {
         id: `${id}-components`,

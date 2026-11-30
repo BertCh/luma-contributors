@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {addGPUCommandNodes} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUHilbertKeys} from '../../../src/gpu-spatial-analysis/hilbert-keys/gpu-hilbert-keys';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
@@ -45,5 +46,88 @@ it('Hilbert sorted keys are literally 0,1,2,3 on the full order-one grid', async
       compiled.destroy();
       fixture.destroy();
     }
+  }
+});
+
+it.each([
+  {rowCount: 1, layout: 'separate'},
+  {rowCount: 513, layout: 'rows-only'},
+  {rowCount: 513, layout: 'separate'},
+  {rowCount: 513, layout: 'adjacent'}
+])('sorts $rowCount Hilbert rows with $layout destinations and preserves canaries', async ({
+  rowCount,
+  layout
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createOracleFixture(device);
+  const {graph} = fixture;
+  const canary = 12345;
+  const rowStart = 1;
+  const keyStart = layout === 'adjacent' ? rowStart + rowCount : 64;
+  const rows = fixture.output('uint32', rowStart + rowCount + 1);
+  const adjacent =
+    layout === 'adjacent' ? fixture.output('uint32', keyStart + rowCount + 1) : undefined;
+  const sorted =
+    layout === 'rows-only'
+      ? undefined
+      : (adjacent ?? fixture.output('uint32', keyStart + rowCount + 1));
+  const rowDestination = adjacent ?? rows;
+  const keys = fixture.output('uint32', rowCount);
+  const positions = Array.from({length: rowCount}, (_, row) =>
+    row === 0 ? [NaN, 0] : row === 1 ? [1, 0] : [0, 0]
+  ).flat();
+  const contributor = new GPUHilbertKeys({
+    order: 16,
+    positions: fixture.input('float32x2', positions),
+    bounds: fixture.input('float32', [0, 0, 1, 1]),
+    output: {
+      keys: keys.view,
+      sortedRows: graph.createDataView(rowDestination.view.buffer, {
+        format: 'uint32',
+        length: rowCount,
+        byteOffset: 4 * rowStart
+      }),
+      sortedKeys:
+        sorted &&
+        graph.createDataView(sorted.view.buffer, {
+          format: 'uint32',
+          length: rowCount,
+          byteOffset: 4 * keyStart
+        })
+    }
+  });
+  const nodes = contributor.getCommandNodes(graph);
+  expect(nodes.filter(node => node.id.includes('-publish-')).map(node => node.id)).toEqual(
+    layout === 'rows-only'
+      ? ['hilbert-keys-publish-rows']
+      : ['hilbert-keys-publish-rows', 'hilbert-keys-publish-keys']
+  );
+  addGPUCommandNodes(graph, nodes);
+  const compiled = graph.compile();
+  try {
+    submitGraph(device, compiled, undefined);
+    const expectedRows =
+      rowCount === 1 ? [0] : [...Array.from({length: rowCount - 2}, (_, row) => row + 2), 0, 1];
+    const expectedKeys = Array.from({length: rowCount}, (_, index) =>
+      index >= rowCount - 2 ? 0xffffffff : 0
+    );
+    const rowWords = await rowDestination.read();
+    expect(rowWords.slice(rowStart, rowStart + rowCount)).toEqual(expectedRows);
+    expect(rowWords[0]).toBe(canary);
+    expect(rowWords.at(-1)).toBe(canary);
+    expect((await keys.read()).slice(0, Math.min(2, rowCount))).toEqual(
+      Array(Math.min(2, rowCount)).fill(0xffffffff)
+    );
+    if (sorted) {
+      const keyWords = await sorted.read();
+      expect(keyWords.slice(keyStart, keyStart + rowCount)).toEqual(expectedKeys);
+      expect(keyWords[0]).toBe(canary);
+      expect(keyWords.at(-1)).toBe(canary);
+      if (!adjacent) expect(keyWords[keyStart - 1]).toBe(canary);
+    }
+  } finally {
+    compiled.destroy();
+    fixture.destroy();
   }
 });

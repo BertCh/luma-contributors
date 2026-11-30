@@ -80,6 +80,24 @@ function getReviewClasses(): ClassParameters[] {
   return reviewClasses;
 }
 
+it('documents the per-frame splat selection settings separately from compile-time criteria', () => {
+  const selection = getReviewClasses().find(
+    candidate => candidate.className === 'GPUSplatSelection'
+  )!;
+  expect(selection.packers).toHaveLength(1);
+  const [packer] = selection.packers;
+  expect(packer.call).toBe('getGPUSplatSelectionParameterValues(criteria, settings)');
+  expect(packer.arguments).toContainEqual(
+    expect.objectContaining({name: 'criteria', type: 'GPUSplatSelectionCriteria'})
+  );
+  expect(packer.fields).toContainEqual(
+    expect.objectContaining({name: 'sphere', type: expect.stringContaining('radius: number')})
+  );
+  expect(packer.fields.map(field => field.name)).toEqual(
+    expect.arrayContaining(['classIds', 'supportSigma'])
+  );
+});
+
 it('W5-16 reads calibration layout from the implementation and presents both public overloads', () => {
   const entry = getReviewClasses().find(
     candidate => candidate.className === 'GPURasterStandardizedIndexCalibration'

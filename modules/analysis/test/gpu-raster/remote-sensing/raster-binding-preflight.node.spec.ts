@@ -7,6 +7,7 @@ import {Buffer} from '@luma.gl/core';
 import {
   GPUCommandGraph,
   createTransientView,
+  getGPUCommandGraphExecutionPlan,
   type GraphDataView,
   type GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
@@ -15,12 +16,14 @@ import {GPURasterConservativeRemapping} from '../../../src/raster-analysis/remot
 import {GPURasterRegistration} from '../../../src/raster-analysis/remote-sensing/gpu-raster-registration';
 import {GPURasterSpectralUnmixing} from '../../../src/raster-analysis/remote-sensing/gpu-raster-spectral-unmixing';
 import {GPURasterTexture} from '../../../src/raster-analysis/remote-sensing/gpu-raster-texture';
+import {validateRasterRegistrationFFT} from '../../../src/raster-analysis/remote-sensing/raster-binding-validation';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {getBatchedMaskedRegistrationNodes} from './remote-sensing-test-utils';
 
 const CASES = [
   'texture',
@@ -261,6 +264,237 @@ for (const mode of ['periodic', 'masked'] as const) {
     }
   });
 }
+
+it.each([
+  {width: 4, storage: 128, allocation: 128, uniform: 48},
+  {
+    width: 4,
+    storage: 127,
+    allocation: 128,
+    uniform: 48,
+    error: /GPUFFT2D device limits/
+  },
+  {
+    width: 4,
+    storage: 128,
+    allocation: 127,
+    uniform: 48,
+    error: /GPUFFT2D device limits/
+  },
+  {
+    width: 2,
+    storage: 32,
+    allocation: 32,
+    uniform: 48,
+    error: /GPUFFT2D parameter allocation/
+  },
+  {
+    width: 2,
+    storage: 32,
+    allocation: 47,
+    uniform: 48,
+    error: /GPUFFT2D parameter allocation/
+  },
+  {
+    width: 2,
+    storage: 32,
+    allocation: 48,
+    uniform: 47,
+    error: /GPUFFT2D parameter binding/
+  },
+  {width: 2, storage: 32, allocation: 48, uniform: 48}
+])('preflights storage $storage, allocation $allocation and uniform $uniform', limits => {
+  const device = createNullWebGPUDevice();
+  try {
+    Object.defineProperty(device, 'limits', {
+      value: {
+        ...device.limits,
+        maxStorageBufferBindingSize: limits.storage,
+        maxBufferSize: limits.allocation,
+        maxUniformBufferBindingSize: limits.uniform
+      }
+    });
+    const graph = new GPUCommandGraph(device);
+    const check = () =>
+      validateRasterRegistrationFFT(graph, 'registration', limits.width, limits.width);
+    const createBuffer = vi.spyOn(graph, 'createTransientBuffer');
+    const createView = vi.spyOn(graph, 'createDataView');
+    const addPass = vi.spyOn(graph, 'addComputePass');
+    if (limits.error) expect(check).toThrow(limits.error);
+    else expect(check).not.toThrow();
+    expect(createBuffer).not.toHaveBeenCalled();
+    expect(createView).not.toHaveBeenCalled();
+    expect(addPass).not.toHaveBeenCalled();
+  } finally {
+    device.destroy();
+  }
+});
+
+it('keeps masked forward-only plans within the three-plane submission budget', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const {contributor} = createCase(graph, 'masked', undefined, 256);
+    const forwards = contributor
+      .getCommandNodes(graph)
+      .filter(node => /-masked-(reference|moving)-fft-/.test(node.id));
+    for (const node of forwards) graph.add({...node, compile: () => ({encode() {}})});
+    const compiled = graph.compile();
+    try {
+      expect(
+        compiled.getExecutionPlan({maximumInvocationCount: 512 * 512 * 3}).oversizedStepCount
+      ).toBe(0);
+      expect(forwards).toHaveLength(40);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('the masked parity graph substitutes one six-plane forward and exceeds the three-plane cap', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const {contributor} = createCase(graph, 'masked', undefined, 256);
+    if (!(contributor instanceof GPURasterRegistration)) {
+      throw new Error('Expected a masked registration contributor');
+    }
+    const nodes = getBatchedMaskedRegistrationNodes(graph, contributor);
+    const forwards = nodes.filter(node => node.id.includes('-parity-fft-'));
+    expect(forwards).toHaveLength(20);
+    expect(nodes.filter(node => /-masked-(reference|moving)-fft-/.test(node.id))).toHaveLength(0);
+    for (const node of nodes) graph.add({...node, compile: () => ({encode() {}})});
+    const compiled = graph.compile();
+    try {
+      expect(
+        compiled.getExecutionPlan({maximumInvocationCount: 512 * 512 * 6}).oversizedStepCount
+      ).toBe(0);
+      const forwardIds = new Set(forwards.map(node => node.id));
+      const forwardPlan = getGPUCommandGraphExecutionPlan(
+        {
+          nodes: compiled.preflight.nodes.filter(node => forwardIds.has(node.id)),
+          annotatedNodeCount: forwards.length
+        },
+        {maximumInvocationCount: 512 * 512 * 3}
+      );
+      expect(forwardPlan.oversizedStepCount).toBe(20);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it('preserves the periodic reference screen workload', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const {contributor} = createCase(graph, 'periodic', undefined, 256);
+    const node = contributor
+      .getCommandNodes(graph)
+      .find(node => node.id.endsWith('-reference-nonfinite-count'));
+    expect(node?.workload).toMatchObject({
+      maximumInvocationCount: 65536,
+      readByteLength: 262144,
+      writeByteLength: 4
+    });
+  } finally {
+    device.destroy();
+  }
+});
+
+it('keeps complete masked and periodic registration within their existing submission bounds', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const masked = new GPUCommandGraph(device);
+    createTransientView(masked, 'raster-registration-masked-forward-fft-scratch', 'uint32', 1);
+    const {contributor} = createCase(masked, 'masked', undefined, 256);
+    const nodes = contributor.getCommandNodes(masked);
+    const forwards = nodes.filter(node => /-masked-(reference|moving)-fft-/.test(node.id));
+    const inverse = nodes.filter(node => node.id.includes('-inverse-fft-'));
+    expect(forwards.filter(node => node.id.includes('-reference-fft-'))).toHaveLength(20);
+    expect(forwards.filter(node => node.id.includes('-moving-fft-'))).toHaveLength(20);
+    expect(inverse).toHaveLength(20);
+    for (const node of forwards) {
+      expect(node.workload?.maximumInvocationCount).toBe(512 * 512 * 3);
+    }
+    for (const node of nodes) masked.add({...node, compile: () => ({encode() {}})});
+    const compiledMasked = masked.compile();
+    try {
+      expect(
+        compiledMasked.getExecutionPlan({
+          maximumInvocationCount: 512 * 512 * 6,
+          maximumWriteByteLength: 512 * 512 * 6 * 8
+        }).oversizedStepCount
+      ).toBe(0);
+    } finally {
+      compiledMasked.destroy();
+    }
+
+    Object.defineProperty(device, 'limits', {
+      value: {...device.limits, maxStorageBufferBindingSize: 524288}
+    });
+    const periodic = new GPUCommandGraph(device);
+    createTransientView(periodic, 'raster-registration-forward-fft-scratch', 'uint32', 1);
+    const periodicNodes = createCase(
+      periodic,
+      'periodic',
+      undefined,
+      256
+    ).contributor.getCommandNodes(periodic);
+    expect(periodicNodes.filter(node => node.id.includes('-moving-fft-'))).toHaveLength(18);
+    expect(
+      periodicNodes.filter(node => /-(nonfinite|different)-count(-clear)?$/.test(node.id))
+    ).toHaveLength(8);
+    expect(periodicNodes.find(node => node.id.endsWith('-pack'))?.workload?.writeByteLength).toBe(
+      1048576
+    );
+    for (const node of periodicNodes) periodic.add({...node, compile: () => ({encode() {}})});
+    const compiledPeriodic = periodic.compile();
+    try {
+      expect(
+        compiledPeriodic.getExecutionPlan({
+          maximumInvocationCount: 65536,
+          maximumWriteByteLength: 1048576
+        }).oversizedStepCount
+      ).toBe(0);
+    } finally {
+      compiledPeriodic.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  {storage: 768, dispatch: 6},
+  {storage: 767, dispatch: 6, error: /masked correlation fields.*limit 767/},
+  {storage: 768, dispatch: 5, error: /GPUFFT2D workgroup count exceeds/}
+])('keeps masked preflight at six planes (binding $storage, dispatch $dispatch)', limits => {
+  const device = createNullWebGPUDevice();
+  try {
+    Object.defineProperty(device, 'limits', {
+      value: {
+        ...device.limits,
+        maxStorageBufferBindingSize: limits.storage,
+        maxComputeWorkgroupsPerDimension: limits.dispatch
+      }
+    });
+    const graph = new GPUCommandGraph(device);
+    const {contributor} = createCase(graph, 'masked', undefined, 2);
+    if (limits.error) expectUnchanged(graph, contributor, limits.error);
+    else {
+      const nodes = contributor.getCommandNodes(graph);
+      expect(nodes.filter(node => node.id.includes('-reference-fft-'))).toHaveLength(6);
+      expect(nodes.filter(node => node.id.includes('-moving-fft-'))).toHaveLength(6);
+    }
+  } finally {
+    device.destroy();
+  }
+});
 
 it('GPU-01 uses fixed-order parallel means and paired moments, with full WGSL identifier audits', () => {
   const device = createNullWebGPUDevice();

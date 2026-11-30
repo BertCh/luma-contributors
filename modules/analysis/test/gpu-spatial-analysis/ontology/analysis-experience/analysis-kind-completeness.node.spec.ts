@@ -133,6 +133,26 @@ describe('authoritative operator kind completeness', () => {
     expect(recipe?.status).toEqual(['invalidCount', 'complete']);
   });
 
+  it('describes distinct ports for splat image, ray and voxel pipelines', () => {
+    expect(catalogueByName.get('GPUSplatFrame')).toMatchObject({
+      inputs: ['splat-scene', 'parameters'],
+      outputs: ['splat-frame']
+    });
+    expect(catalogueByName.get('GPUSplatDepth')?.inputs).toContain('splat-frame');
+    expect(catalogueByName.get('GPUSplatRayGrid')?.outputs).toEqual(['splat-ray-grid']);
+    expect(catalogueByName.get('GPUSplatRaycast')?.inputs).toEqual([
+      'splat-scene',
+      'splat-ray-grid',
+      'ray-batch',
+      'parameters'
+    ]);
+    expect(catalogueByName.get('GPUSplatTSDFFusion')?.outputs).toEqual(['voxel-grid']);
+    expect(catalogueByName.get('GPUSplatToMesh')).toMatchObject({
+      inputs: ['voxel-grid', 'parameters'],
+      outputs: ['triangle-mesh']
+    });
+  });
+
   it('fails every unexplained empty or unknown side across all entry points, including helpers', () => {
     const failures = findKindCompletenessFailures(catalogue);
     expect(failures, failures.join('\n')).toEqual([]);

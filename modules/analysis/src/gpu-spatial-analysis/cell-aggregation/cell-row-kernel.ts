@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Kernel} from '@luma.gl/graph';
+import {getPlatformInfo, Kernel} from '@luma.gl/graph';
+import {
+  WGSLShaderAssembler,
+  type fp64,
+  type fp64arithmetic,
+  type ShaderModule
+} from '@luma.gl/shaders';
 import {
   createGPUComputeCommandNode,
   getBoundedDispatchLayout,
@@ -30,6 +36,28 @@ export type CellRowKernelBinding = WGSLKernelBinding & {
   scope?: 'chunk' | 'total';
 };
 
+/** Reuse the shader for chunks with identical binding shapes. @internal */
+export type CellRowKernelSource = {
+  source?: string;
+  fp64Module?: typeof fp64 | typeof fp64arithmetic;
+};
+
+/** Preflight every chunk before allocating the parameter slots. @internal */
+export function getCellRowDispatchLayouts<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  chunks: readonly {length: number}[]
+): ReturnType<typeof getBoundedDispatchLayout>[] {
+  return chunks.map(chunk =>
+    getBoundedDispatchLayout(
+      id,
+      Math.max(chunk.length, 1),
+      CELL_ROW_WORKGROUP_SIZE,
+      graph.device.limits.maxComputeWorkgroupsPerDimension
+    )
+  );
+}
+
 /**
  * Declares a cell-row dispatch with chunk-local workgroups and no pipeline overrides. Slots hold
  * [rowBase, length, totalLength]. Every binding prefix is found from arrayLength, so unaligned
@@ -49,62 +77,74 @@ export function createCellRowKernelNode<Parameters>(
     bindings: readonly CellRowKernelBinding[];
     declarations?: string;
     body: string;
+    /** Preflighted layout when the caller checks all chunks before allocating slots. */
+    layout?: ReturnType<typeof getBoundedDispatchLayout>;
+    preparedSource?: CellRowKernelSource;
+    /** Standalone S2 opts out of the analysis kernel recorder. */
+    recordKernel?: boolean;
   }
 ): GPUCommandNode<Parameters> {
-  const bindings: WGSLKernelBinding[] = [
-    {name: 'chunkParameters', view: props.parameters, type: 'u32', access: 'read'},
-    ...props.bindings
-  ];
-  const declarations = bindings
-    .map(
-      (binding, location) =>
-        `@group(0) @binding(${location}) var<storage, ${binding.access}> ${binding.name}: array<${binding.type}>;`
-    )
-    .join('\n');
-  const offsets = props.bindings
-    .map(
-      binding =>
-        `let ${binding.name}Offset = arrayLength(&${binding.name}) - ${binding.scope === 'total' ? 'chunkParameters[2]' : 'rowCount'} * ${binding.components}u;`
-    )
-    .join('\n  ');
-  const source = `${declarations}
-${props.declarations ?? ''}
-@compute @workgroup_size(${CELL_ROW_WORKGROUP_SIZE})
-fn main(@builtin(workgroup_id) workgroupId: vec3u,
-  @builtin(num_workgroups) workgroupCount: vec3u,
-  @builtin(local_invocation_index) localInvocationIndex: u32) {
-  let workgroupIndex = (workgroupId.z * workgroupCount.y + workgroupId.y) * workgroupCount.x + workgroupId.x;
-  if (workgroupIndex >= ${CELL_ROW_MAXIMUM_LINEAR_WORKGROUP_COUNT}u) { return; }
-  let index = workgroupIndex * ${CELL_ROW_WORKGROUP_SIZE}u + localInvocationIndex;
-  let rowCount = chunkParameters[1];
-  if (index >= rowCount) { return; }
-  let chunkParametersOffset = 0u;
-  ${offsets}
-  ${props.body}
-}`;
-  const layout = getBoundedDispatchLayout(
-    props.operation,
-    Math.max(props.length, 1),
-    CELL_ROW_WORKGROUP_SIZE,
-    graph.device.limits.maxComputeWorkgroupsPerDimension
-  );
-  const kernelRecord: WGSLKernelNodeRecord = {
-    id: props.id,
-    operation: props.operation,
-    variant: props.variant,
-    source,
-    body: props.body,
-    declarations: props.declarations,
-    entryPoint: 'main',
-    workgroupSize: [CELL_ROW_WORKGROUP_SIZE, 1, 1],
-    workgroups: [layout.x, layout.y, layout.z],
-    invocationCount: props.length,
-    constants: {},
-    bindings,
-    textures: [],
-    indirect: false
+  const parameterBinding: WGSLKernelBinding = {
+    name: 'chunkParameters',
+    view: props.parameters,
+    type: 'u32',
+    access: 'read'
   };
-  registerWGSLKernelNodeRecord(graph, kernelRecord);
+  const bindings = [parameterBinding, ...props.bindings];
+  const {preparedSource} = props;
+  let source = preparedSource?.source;
+  if (source === undefined) {
+    source = getCellRowKernelSource(
+      parameterBinding,
+      props.bindings,
+      props.declarations,
+      props.body
+    );
+    if (preparedSource?.fp64Module) {
+      source = new WGSLShaderAssembler().assembleWGSLShader({
+        platformInfo: getPlatformInfo(graph.device),
+        source,
+        // WGSL assembly accepts the published module despite its narrower uniform callback type.
+        modules: [preparedSource.fp64Module as ShaderModule],
+        defines: {LUMA_FP64_INTEGER_ARITHMETIC: true},
+        shaderStage: 'compute',
+        computeEntryPoint: 'main',
+        scanVertexAttributes: false
+      }).source;
+    }
+    if (preparedSource) preparedSource.source = source;
+  }
+  const kernelSource = source;
+  const layout =
+    props.layout ??
+    getBoundedDispatchLayout(
+      props.operation,
+      Math.max(props.length, 1),
+      CELL_ROW_WORKGROUP_SIZE,
+      graph.device.limits.maxComputeWorkgroupsPerDimension
+    );
+  const kernelRecord: WGSLKernelNodeRecord | undefined =
+    props.recordKernel === false
+      ? undefined
+      : {
+          id: props.id,
+          operation: props.operation,
+          variant: props.variant,
+          source: kernelSource,
+          body: props.body,
+          ...(!preparedSource ? {declarations: props.declarations} : {}),
+          entryPoint: 'main',
+          workgroupSize: [CELL_ROW_WORKGROUP_SIZE, 1, 1],
+          workgroups: [layout.x, layout.y, layout.z],
+          invocationCount: props.length,
+          constants: {},
+          bindings: preparedSource
+            ? bindings.map(({name, view, type, access}) => ({name, view, type, access}))
+            : bindings,
+          textures: [],
+          indirect: false
+        };
+  if (kernelRecord) registerWGSLKernelNodeRecord(graph, kernelRecord);
   return createGPUComputeCommandNode<Parameters>({
     id: props.id,
     resources: bindings.map(binding => ({
@@ -121,7 +161,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
     compile: function compileRecordedKernel({device}) {
       const kernel = new Kernel(device, {
         id: props.kernelId ?? props.id,
-        source,
+        source: kernelSource,
         shaderLayout: {
           bindings: bindings.map((binding, location) => ({
             name: binding.name,
@@ -131,7 +171,9 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           }))
         }
       });
-      registerCompiledWGSLKernelNodeRecord(graph, kernelRecord, compileRecordedKernel);
+      if (kernelRecord) {
+        registerCompiledWGSLKernelNodeRecord(graph, kernelRecord, compileRecordedKernel);
+      }
       return {
         encode: ({computePass, getBuffer}) =>
           kernel.dispatch(computePass, {
@@ -144,4 +186,39 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
       };
     }
   });
+}
+
+function getCellRowKernelSource(
+  parameterBinding: WGSLKernelBinding,
+  bindings: readonly CellRowKernelBinding[],
+  declarations: string | undefined,
+  body: string
+): string {
+  const storageDeclarations = [parameterBinding, ...bindings]
+    .map(
+      (binding, location) =>
+        `@group(0) @binding(${location}) var<storage, ${binding.access}> ${binding.name}: array<${binding.type}>;`
+    )
+    .join('\n');
+  const offsets = bindings
+    .map(
+      binding =>
+        `let ${binding.name}Offset = arrayLength(&${binding.name}) - ${binding.scope === 'total' ? 'chunkParameters[2]' : 'rowCount'} * ${binding.components}u;`
+    )
+    .join('\n  ');
+  return `${storageDeclarations}
+${declarations ?? ''}
+@compute @workgroup_size(${CELL_ROW_WORKGROUP_SIZE})
+fn main(@builtin(workgroup_id) workgroupId: vec3u,
+  @builtin(num_workgroups) workgroupCount: vec3u,
+  @builtin(local_invocation_index) localInvocationIndex: u32) {
+  let workgroupIndex = (workgroupId.z * workgroupCount.y + workgroupId.y) * workgroupCount.x + workgroupId.x;
+  if (workgroupIndex >= ${CELL_ROW_MAXIMUM_LINEAR_WORKGROUP_COUNT}u) { return; }
+  let index = workgroupIndex * ${CELL_ROW_WORKGROUP_SIZE}u + localInvocationIndex;
+  let rowCount = chunkParameters[1];
+  if (index >= rowCount) { return; }
+  let chunkParametersOffset = 0u;
+  ${offsets}
+  ${body}
+}`;
 }

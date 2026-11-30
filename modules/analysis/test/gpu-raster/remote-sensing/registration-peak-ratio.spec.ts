@@ -3,10 +3,19 @@
 
 import {expect, it} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {GPURasterRegistration} from '../../../src/raster-analysis/remote-sensing/index';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {createRemoteSensingHarness} from './remote-sensing-test-utils';
+import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {
+  createInputBuffer,
+  createOutputBuffer,
+  readFloat32,
+  readUint32,
+  submitGraph
+} from '../../utils/gpu-contributor-test-utils';
 import oracle from '../../oracles/fixtures/raster-spectral-filter.json';
 
 for (const fixture of oracle.registration) {
@@ -96,5 +105,75 @@ it('reports an undefined ratio for masked flat support and nonfinite periodic in
     );
     expect(result['status']).toEqual([mode === 'periodic' ? 1 : 3]);
     expect(result['ratio'][0]).toBeNaN();
+  }
+});
+
+it('resets periodic input counts across valid, signed-zero and nonfinite encodes', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const graph = new GPUCommandGraph(device);
+  const valid = Float32Array.of(1, 19, -4, 9, 13, 2, -3, 3, 14, -7, 8, 12, 16, 4, -1, 5);
+  // A 4×4 input occupies a partial screening workgroup.
+  const reference = createInputBuffer(device, valid);
+  const moving = createInputBuffer(device, valid);
+  const shift = createOutputBuffer(device, 2);
+  const peak = createOutputBuffer(device, 1);
+  const status = createOutputBuffer(device, 1);
+  const ratio = createOutputBuffer(device, 1);
+  let compiled: ReturnType<typeof graph.compile> | undefined;
+  try {
+    graph.add(
+      new GPURasterRegistration({
+        grid: makeGPURasterMetadata({width: 4, height: 4}),
+        reference: importGraphBuffer(graph, 'reference', reference, 'float32', 16),
+        moving: importGraphBuffer(graph, 'moving', moving, 'float32', 16),
+        upsampleFactor: 1,
+        output: {
+          shift: importGraphBuffer(graph, 'shift', shift, 'float32x2', 1),
+          peak: importGraphBuffer(graph, 'peak', peak, 'float32', 1),
+          status: importGraphBuffer(graph, 'status', status, 'uint32', 1),
+          secondPeakRatio: importGraphBuffer(graph, 'ratio', ratio, 'float32', 1)
+        }
+      })
+    );
+    compiled = graph.compile();
+    const flat = Float32Array.from(valid, (_, index) => (index % 2 === 0 ? 0 : -0));
+    const firstNaN = Float32Array.from(valid, (value, index) => (index === 0 ? NaN : value));
+    const infinities = Float32Array.from(valid, (value, index) =>
+      index === 1 ? Infinity : index === 15 ? -Infinity : value
+    );
+    const cases = [
+      [valid, valid],
+      [flat, valid],
+      [valid, valid],
+      [valid, flat],
+      [firstNaN, valid],
+      [valid, infinities],
+      [valid, valid]
+    ] as const;
+    let baseline: number[] | undefined;
+    for (const [referenceValues, movingValues] of cases) {
+      reference.write(referenceValues);
+      moving.write(movingValues);
+      submitGraph(device, compiled, undefined);
+      const hasEvidence = referenceValues === valid && movingValues === valid;
+      expect(await readUint32(status, 1)).toEqual([hasEvidence ? 0 : 1]);
+      if (hasEvidence) {
+        const words = [
+          ...(await readUint32(shift, 2)),
+          ...(await readUint32(peak, 1)),
+          ...(await readUint32(ratio, 1))
+        ];
+        baseline ??= words;
+        expect(words).toEqual(baseline);
+      } else {
+        expect(await readFloat32(shift, 2)).toEqual([NaN, NaN]);
+        expect(await readFloat32(peak, 1)).toEqual([NaN]);
+        expect(await readFloat32(ratio, 1)).toEqual([NaN]);
+      }
+    }
+  } finally {
+    compiled?.destroy();
+    for (const buffer of [reference, moving, shift, peak, status, ratio]) buffer.destroy();
   }
 });

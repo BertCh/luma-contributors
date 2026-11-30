@@ -10,7 +10,6 @@ import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,
   getBoundedDispatchLayout,
-  GPUSort,
   type GPUCommandGraph,
   type GPUCommandNode,
   type GraphDataView
@@ -25,6 +24,10 @@ import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/g
 import {NATURAL_BREAKS_MAXIMUM_MATERIALIZED_ROWS} from './natural-breaks-limits';
 import {GPU_CLASS_BREAKS_METHOD_CODES} from './class-breaks-parameters';
 import {COLUMN_ORDERED_KEY_WGSL} from './column-classification-shared';
+import {
+  createClassBreaksInputSortViews,
+  getClassBreaksInputSortNodes
+} from './class-breaks-input-sort';
 
 /** Divide bounded mantissas, then apply the exponent difference without an extreme reciprocal. */
 export const NATURAL_BREAKS_NORMALIZATION_WGSL = /* wgsl */ `fn getNormalizedValue(value: f32, scale: f32) -> f32 {
@@ -40,6 +43,7 @@ export function getExactNaturalBreaksNodes<Parameters>(
     id: string;
     values: GraphDataView<'float32'>;
     mask?: GraphDataView<'uint32'>;
+    sortedKeys?: GraphDataView<'uint32'>;
     state: GraphDataView<'uint32'>;
     extremes: GraphDataView<'uint32'>;
     edges: GraphDataView<'float32'>;
@@ -77,10 +81,8 @@ export function getExactNaturalBreaksNodes<Parameters>(
     3,
     Buffer.STORAGE | Buffer.INDIRECT
   );
-  const keys = make('keys', rowCount);
-  const rows = make('rows', rowCount);
-  const sortedKeys = make('sorted-keys', rowCount);
-  const sortedRows = make('sorted-rows', rowCount);
+  const inputSort = props.sortedKeys ?? createClassBreaksInputSortViews(graph, id, rowCount);
+  const sortedKeys = 'sortedKeys' in inputSort ? inputSort.sortedKeys : inputSort;
   const materialize =
     props.exactStorage === 'materialized' ||
     (props.exactStorage !== 'recompute' && rowCount <= NATURAL_BREAKS_MAXIMUM_MATERIALIZED_ROWS);
@@ -119,35 +121,17 @@ export function getExactNaturalBreaksNodes<Parameters>(
   const finiteCount = `extremes[extremesOffset + ${CLASS_BREAKS_EXTREMES.finiteCount}u]`;
   const declarations = `${COLUMN_ORDERED_KEY_WGSL}\nfn getReferenceRowCount() -> u32 { return getChunkParameter(36u); }\nfn getReferenceStride() -> u32 { return getChunkParameter(37u); }`;
   const nodes: GPUCommandNode<Parameters>[] = [];
-  nodes.push(
-    createWGSLKernelNode(graph, {
-      id: `${id}-keys`,
-      operation: 'GPUClassBreaks',
-      variant: 'exact-keys',
-      invocationCount: rowCount,
-      bindings: [
-        binding('values', values, 'f32'),
-        ...(mask ? [binding('rowMask', mask)] : []),
-        binding('keys', keys, 'u32', 'read_write'),
-        binding('rows', rows, 'u32', 'read_write')
-      ],
-      declarations,
-      body: `let value = values[valuesOffset + index];
-  let include = (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u ${mask ? '&& rowMask[rowMaskOffset + index] != 0u' : ''};
-  keys[keysOffset + index] = select(0xffffffffu, getOrderedKey(value), include);
-  rows[rowsOffset + index] = index;`
-    })
-  );
-  nodes.push(
-    ...new GPUSort({
-      id: `${id}-sort`,
-      keys,
-      values: rows,
-      outputKeys: sortedKeys,
-      outputValues: sortedRows,
-      algorithm: 'radix'
-    }).getCommandNodes(graph)
-  );
+  if ('sortedKeys' in inputSort) {
+    nodes.push(
+      ...getClassBreaksInputSortNodes(graph, createWGSLKernelNode, inputSort, {
+        id,
+        variant: 'exact-keys',
+        values,
+        mask,
+        declarations
+      })
+    );
+  }
   if (costs)
     nodes.push(
       createWGSLKernelNode(graph, {

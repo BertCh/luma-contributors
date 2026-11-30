@@ -10,9 +10,16 @@ import {
 import type {Buffer, Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {cellToBoundary} from 'h3-js';
 import {expect, it} from 'vitest';
-import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
-import {GPUCellGeometry} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry';
+import {
+  importGraphBuffer,
+  readPackedBuffer
+} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {
+  GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT,
+  GPUCellGeometry
+} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry';
 import {
   createInputBuffer,
   createOutputBuffer,
@@ -22,6 +29,7 @@ import {
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {getAngularDistance, splitKey} from './cell-indexing-oracle';
 
 /** Closed-form zoom-one Web Mercator tile corners, followed by the complete zero padding. */
 function getQuadkeyBoundaryRecord(key: bigint, stride: number): number[] {
@@ -313,6 +321,76 @@ it('writes more boundary records than fit the former single packed 128 MiB bindi
   } finally {
     compiled.destroy();
     for (const buffer of buffers) buffer.destroy();
+  }
+});
+
+it('writes every Class III pentagon vertex at the end of a 128 MiB H3 boundary chunk', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rowCount = 1_677_721; // Ten open vertices fit in 128 MiB. Eleven closed slots do not.
+  const vertexStride = GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT;
+  const boundaryComponents = 2 * vertexStride;
+  const elementBytes = Uint32Array.BYTES_PER_ELEMENT;
+  const penultimateRow = rowCount - 2;
+  const countOffset = penultimateRow * elementBytes;
+  const boundaryOffset = countOffset * boundaryComponents;
+  const classIIIPentagon = 0x830800fffffffffn;
+  const graph = new GPUCommandGraph(device);
+  const cells = createOutputBuffer(device, rowCount * 2);
+  const boundaries = createOutputBuffer(device, rowCount * boundaryComponents);
+  const counts = createOutputBuffer(device, rowCount);
+  try {
+    cells.write(new Uint32Array(splitKey(classIIIPentagon)), (rowCount - 1) * 2 * elementBytes);
+    boundaries.write(new Float32Array(2 * boundaryComponents).fill(-999), boundaryOffset);
+    counts.write(new Uint32Array([99, 99]), countOffset);
+    graph.add(
+      new GPUCellGeometry({
+        family: 'h3',
+        maximumVertexCount: vertexStride,
+        cells: importGraphBuffer(graph, 'cells', cells, 'uint32x2', rowCount),
+        output: {
+          boundaries: importGraphBuffer(
+            graph,
+            'boundaries',
+            boundaries,
+            'float32x2',
+            rowCount * vertexStride
+          ),
+          vertexCounts: importGraphBuffer(graph, 'counts', counts, 'uint32', rowCount)
+        }
+      })
+    );
+    const compiled = graph.compile();
+    try {
+      submitGraph(device, compiled, undefined);
+      const expected = cellToBoundary(classIIIPentagon.toString(16));
+      expect(expected).toHaveLength(vertexStride);
+      expect(Array.from(await readPackedBuffer(counts, countOffset, 'uint32', 2))).toEqual([
+        0,
+        expected.length
+      ]);
+      const coordinates = await readPackedBuffer(
+        boundaries,
+        boundaryOffset,
+        'float32',
+        2 * boundaryComponents
+      );
+      expect(Array.from(coordinates.slice(0, boundaryComponents))).toEqual(
+        Array(boundaryComponents).fill(0)
+      );
+      expected.forEach(([latitude, longitude], vertex) => {
+        const start = boundaryComponents + 2 * vertex;
+        const point = [coordinates[start], coordinates[start + 1]];
+        expect(
+          getAngularDistance(point, [longitude, latitude]),
+          `vertex ${vertex}`
+        ).toBeLessThanOrEqual(3e-6);
+      });
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    for (const buffer of [cells, boundaries, counts]) buffer.destroy();
   }
 });
 

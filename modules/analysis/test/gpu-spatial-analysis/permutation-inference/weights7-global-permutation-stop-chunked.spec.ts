@@ -52,17 +52,21 @@ async function runGlobal(
   device: Device,
   options: {
     values: Float32Array;
+    mask?: Uint32Array;
     weights: CPUSpatialWeights;
     chunkRowCounts?: readonly number[];
     rowStandardized: boolean;
     statistic: 'moran' | 'geary';
     stopAfterExceedances?: number;
     permutationBatchSize?: number;
+    maximumPermutations?: number;
   }
 ) {
   const rows = options.values.length;
-  const maximumPermutations = 499;
-  const graph = new GPUCommandGraph(device, {id: 'chunked-global-permutation'});
+  const maximumPermutations = options.maximumPermutations ?? 499;
+  const graph = new GPUCommandGraph(device, {
+    id: 'chunked-global-permutation'
+  });
   const information = options.rowStandardized
     ? {rowCount: rows, transform: 'row' as const, symmetric: 'unknown' as const}
     : undefined;
@@ -132,6 +136,9 @@ async function runGlobal(
         'float32',
         rows
       ),
+      mask:
+        options.mask &&
+        importGraphBuffer(graph, 'mask', createInputBuffer(device, options.mask), 'uint32', rows),
       parameters: parameters.importToGraph(graph),
       statistic: options.statistic,
       maximumPermutations,
@@ -221,6 +228,41 @@ it('stopAfterExceedances is invariant to the chunk (tile) size of the weights', 
           );
         }
       }
+    }
+  }
+});
+
+it('keeps the 257-row scan total with chunked weights and a masked terminal row', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rows = 257;
+  const random = createSeededRandom(17);
+  const positions = Float64Array.from({length: rows * 2}, () => random());
+  const values = Float32Array.from({length: rows}, () => random());
+  const weights = createKnnWeights(positions, 6, true);
+  for (const allMasked of [false, true]) {
+    const mask = Uint32Array.from({length: rows}, (_, row) => Number(!allMasked && row < rows - 1));
+    const options = {
+      values,
+      weights,
+      mask,
+      rowStandardized: true,
+      statistic: 'moran' as const,
+      maximumPermutations: 7
+    };
+    const whole = await runGlobal(device, options);
+    const chunked = await runGlobal(device, {
+      ...options,
+      chunkRowCounts: [127, 129, 1]
+    });
+    expect(chunked.summary[R.analysisCount]).toBe(allMasked ? 0 : 256);
+    if (allMasked) {
+      expect(chunked.summary[R.observed]).toBeNaN();
+    } else {
+      expect(chunked.summary[R.observed]).toBeCloseTo(whole.summary[R.observed], 4);
+      expect(chunked.reference).toHaveLength(7);
+      for (const [index, value] of chunked.reference.entries())
+        expect(value).toBeCloseTo(whole.reference[index], 4);
     }
   }
 });

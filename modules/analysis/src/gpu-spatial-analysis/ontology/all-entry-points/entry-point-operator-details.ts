@@ -22,6 +22,9 @@ export type EntryPointOperatorDetail = {
 };
 
 const PACKAGE = '@luma-contributors/analysis';
+const SPLAT_PACKAGE = `${PACKAGE}/splat-analysis` as const;
+const SPLAT_DOCUMENTATION = 'docs/api/splat-analysis.md';
+const SPLAT_TEST_DIRECTORY = 'modules/analysis/test/gpu-splat';
 
 /** Operators of the entry points other than `gpu-spatial-analysis`, by export name. */
 export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOperatorDetail>> = {
@@ -1802,6 +1805,372 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: 'modules/analysis/test/gpu-pointcloud/gpu-pointcloud-advanced.spec.ts',
     documentation: 'docs/api/pointcloud-analysis.md',
     dimensionality: '3d'
+  },
+  GPUSplatAttributeRaster: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Projects per-splat attributes, dominant row identities and semantic classes onto a pixel grid.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-attribute-raster.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow'],
+    readback: 'none'
+  },
+  GPUSplatChangeDetection: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Compares aligned elevation or matching camera-z depth statistics for signed change, detection confidence and optional color change and elevation volumes.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-change-detection.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '2d',
+    status: [
+      'candidateOverflow',
+      'changedCount',
+      'gainCount',
+      'gainVolume',
+      'lossCount',
+      'lossVolume',
+      'nonfinitePixelCount'
+    ],
+    readback: 'none'
+  },
+  GPUSplatClustering: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Segments Gaussian neighbors into connected groups using distance and optional overlap, color, class and normal rules, reporting unresolved eligible overlaps.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-clustering.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: [
+      'candidateOverflow',
+      'clusterCount',
+      'converged',
+      'invalidCount',
+      'iterationCount',
+      'iterationLimitReached'
+    ],
+    readback: 'none'
+  },
+  GPUSplatContribution: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Scores each splat by visible blending weight across camera views and produces a keep mask.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-contribution.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'keptCount'],
+    readback: 'none'
+  },
+  GPUSplatCoverage: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Measures opacity, transmittance, summed alpha and contributing splat count per pixel.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-coverage.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow'],
+    readback: 'none'
+  },
+  GPUSplatCrossSection: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Samples uncapped Gaussian field density, capped occupancy and optional color and dominant field contributors on a slice plane.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-cross-section.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow'],
+    readback: 'none'
+  },
+  GPUSplatDensity: {
+    package: SPLAT_PACKAGE,
+    summary: 'Measures Gaussian field support and geometric neighbor density at each splat center.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-density.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatDepth: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Estimates expected, median, first-surface or maximum-weight camera-z depth or perspective range with a final opacity gate and statistic-tagged raster ports.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-depth.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatDepthToPointCloud: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Unprojects camera-z depth at pixel centers into fixed or compact scene-space points with optional attributes and upstream raster loss evidence.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-depth-to-point-cloud.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'count', 'invalidDepthCount', 'overflow', 'requiredCount'],
+    readback: 'none'
+  },
+  GPUSplatDepthVariance: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Measures blended depth dispersion, depth quantiles and multi-surface ambiguity per pixel. The frozen port descriptor has variance set to null when no variance destination is supplied.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-depth-variance.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['ambiguousCount', 'candidateOverflow'],
+    readback: 'none'
+  },
+  GPUSplatElevationProfile: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Samples elevation, opacity and vertical dispersion at exact station coordinates in a nadir frame.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-elevation-profile.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'stationOverflow', 'validCount'],
+    readback: 'none'
+  },
+  GPUSplatFrame: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Projects or sections a Gaussian splat scene and builds stable depth-ordered tile lists for image-space analysis.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-frame.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['count', 'invalidCount', 'overflow', 'requiredCount'],
+    readback: 'none'
+  },
+  GPUSplatNormals: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Estimates camera-facing surface normals from Gaussian covariance or neighboring camera-z depth samples, with loss evidence from the depth route.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-normals.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow'],
+    readback: 'none'
+  },
+  GPUSplatOrthomosaic: {
+    package: SPLAT_PACKAGE,
+    summary: 'Composites splat colors and opacity from a nadir frame into a north-up orthomosaic.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-orthomosaic.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow'],
+    readback: 'none'
+  },
+  GPUSplatOutlierDetection: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Flags isolated or floating Gaussians using neighborhoods, field support, overlap, size and opacity and produces a conservative keep mask.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-outlier-detection.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'flaggedCount', 'invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatOverlap: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Measures Gaussian overlap in listed neighbor pairs and summarizes per-splat redundancy and isolation.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-overlap.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatPrincipalAxes: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Extracts Gaussian covariance eigenvalues, scene-space principal axes and the unique covariance entries.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-principal-axes.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatRayGrid: {
+    package: SPLAT_PACKAGE,
+    summary: 'Indexes Gaussian support boxes into regular 3D cell lists for arbitrary ray queries.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-ray-grid.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: [
+      'candidateOverflow',
+      'complete',
+      'count',
+      'invalidCount',
+      'overflow',
+      'requiredCount',
+      'unresolvedCount'
+    ],
+    readback: 'none'
+  },
+  GPUSplatRaycast: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Queries ray segments for surface hit distance, segment transmittance, opacity and integrated Gaussian density.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-raycast.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow'],
+    readback: 'none'
+  },
+  GPUSplatSelection: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Produces a scene row mask from spatial bounds, opacity, Gaussian size and semantic class filters.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-selection.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['invalidCount', 'keptCount'],
+    readback: 'none'
+  },
+  GPUSplatShapeStatistics: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Measures per-splat shape, one-sigma extent and opacity mass and flags rows for quality control.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-shape-statistics.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['flaggedCount', 'invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatSimplify: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Moment-matches splats that share labels or composite voxel and attribute keys, carrying group completeness into the compact result.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-simplify.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: [
+      'approximation',
+      'candidateOverflow',
+      'complete',
+      'count',
+      'invalidCount',
+      'maskedCount',
+      'overflow',
+      'requiredCount'
+    ],
+    readback: 'none'
+  },
+  GPUSplatSimulateLiDAR: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Simulates beam ranges, first and last returns and an intensity proxy from ordered Gaussian responses.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-simulate-lidar.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'firstReturnCount'],
+    readback: 'none'
+  },
+  GPUSplatSkyViewFactor: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Estimates hemisphere-averaged sky visibility and optional azimuth sectors at each target.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-sky-view-factor.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['approximation', 'candidateOverflow', 'invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatSolarExposure: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Integrates transmittance toward weighted sun directions to estimate exposure at scene-space targets.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-solar-exposure.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatToDSM: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Extracts a north-up digital surface model from a nadir splat frame with selectable surface estimators.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-to-dsm.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'validCount'],
+    readback: 'none'
+  },
+  GPUSplatToMesh: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Extracts capacity-bounded oriented isosurface triangles from a scalar voxel field and reports upstream field loss, approximation and unresolved work through candidateOverflow.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-to-mesh.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'count', 'overflow', 'requiredCount'],
+    readback: 'none'
+  },
+  GPUSplatToPointCloud: {
+    package: SPLAT_PACKAGE,
+    summary: 'Draws reproducible, truncated Gaussian samples as a fixed or compact point cloud.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-to-point-cloud.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['approximation', 'complete', 'count', 'invalidCount', 'overflow', 'requiredCount'],
+    readback: 'none'
+  },
+  GPUSplatToVoxelGrid: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Samples Gaussian density, occupancy and contributor counts at regular 3D voxel centers and reports unresolved rows or invalid live parameters.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-to-voxel-grid.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['approximation', 'candidateOverflow', 'complete', 'invalidCount', 'unresolvedCount'],
+    readback: 'none'
+  },
+  GPUSplatTransform: {
+    package: SPLAT_PACKAGE,
+    summary: 'Applies a similarity transform to Gaussian centers, scales and orientations.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-transform.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['invalidCount'],
+    readback: 'none'
+  },
+  GPUSplatTSDFFusion: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Integrates camera-z depth into a running truncated signed distance volume with optional observation weights and raster loss evidence.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-tsdf-fusion.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'count', 'nonfiniteDepthCount'],
+    readback: 'none'
+  },
+  GPUSplatViewshed: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Measures transmittance and visibility to scene-space targets and carries target loss or approximation into candidateOverflow.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-viewshed.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: ['candidateOverflow', 'visibleCount'],
+    readback: 'none'
+  },
+  GPUSplatVoxelMerge: {
+    package: SPLAT_PACKAGE,
+    summary:
+      'Merges Gaussian centers in each voxel into a masked compact scene using mass-weighted moments.',
+    tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-voxel-merge.spec.ts`,
+    documentation: SPLAT_DOCUMENTATION,
+    dimensionality: '3d',
+    status: [
+      'approximation',
+      'candidateOverflow',
+      'complete',
+      'count',
+      'invalidCount',
+      'maskedCount',
+      'overflow',
+      'requiredCount'
+    ],
+    readback: 'none'
   },
   GPUDatumGridTransform: {
     package: `${PACKAGE}/geospatial-analysis`,

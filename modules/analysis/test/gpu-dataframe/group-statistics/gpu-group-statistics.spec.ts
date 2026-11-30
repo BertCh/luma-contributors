@@ -3,7 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, GraphVectorView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  addGPUCommandNodes,
+  GPUCommandGraph,
+  GraphVectorView,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {
@@ -82,6 +87,7 @@ type ColumnScene = {values: Float32Array; statistics: GPUGroupStatistic[]};
 
 type Scene = {
   scratchTileSize?: number;
+  uniqueCountOffset?: number;
   keyBits: 32 | 64;
   keys: bigint[];
   mask?: Uint32Array;
@@ -257,6 +263,7 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
     buffers: Partial<Record<keyof GPUGroupStatisticsColumnOutput, Buffer>>;
     lengths: Partial<Record<keyof GPUGroupStatisticsColumnOutput, number>>;
   }[] = [];
+  const countOffsets = new Map<Buffer, number>();
   const columns = scene.columns.map((column, columnIndex) => {
     const views: Record<string, GraphDataView> = {};
     const buffers: Partial<Record<keyof GPUGroupStatisticsColumnOutput, Buffer>> = {};
@@ -271,10 +278,22 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
             : field === 'counts' || field === 'uniqueCounts'
               ? 'uint32'
               : 'float32';
-        const buffer = harness.output(length * (field === 'sums' ? 2 : 1));
+        const offset = field === 'uniqueCounts' ? (scene.uniqueCountOffset ?? 0) : 0;
+        const buffer = harness.output(length * (field === 'sums' ? 2 : 1) + offset);
         buffers[field] = buffer;
         lengths[field] = length * (field === 'sums' ? 2 : 1);
-        views[field] = importGraphBuffer(graph, `c${columnIndex}-${field}`, buffer, format, length);
+        const view = importGraphBuffer(graph, `c${columnIndex}-${field}`, buffer, format, length);
+        views[field] = offset
+          ? graph.createDataView(view.buffer, {
+              format,
+              length,
+              byteOffset: offset * 4
+            })
+          : view;
+        if (offset) {
+          countOffsets.set(buffer, offset);
+          buffer.write(new Uint32Array(offset).fill(0x12345678));
+        }
       }
     }
     columnOutputs.push({
@@ -325,7 +344,8 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
       }
     }
   });
-  graph.add(contributor);
+  const nodes = contributor.getCommandNodes(graph);
+  addGPUCommandNodes(graph, nodes);
   const compiled = graph.compile();
   const allOutputs: [Buffer, number][] = [
     [outputBuffers.keys, capacity * keyWordCount],
@@ -341,6 +361,7 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
   }
   return {
     compiled,
+    nodeIds: nodes.map(node => node.id),
     parameters,
     keysBuffer,
     maskBuffer,
@@ -353,14 +374,17 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
     },
     poison(): void {
       for (const [buffer, length] of allOutputs) {
-        buffer.write(new Uint32Array(length).fill(0xa5a5a5a5));
+        buffer.write(new Uint32Array(length).fill(0xa5a5a5a5), (countOffsets.get(buffer) ?? 0) * 4);
       }
     },
     async run(): Promise<Actual> {
       submitGraph(device, compiled, undefined);
       const words: number[] = [];
       for (const [buffer, length] of allOutputs) {
-        words.push(...(await readWords(buffer, length)));
+        const offset = countOffsets.get(buffer) ?? 0;
+        const raw = await readWords(buffer, length + offset);
+        expect(raw.subarray(0, offset).every(word => word === 0x12345678)).toBe(true);
+        words.push(...raw.subarray(offset));
       }
       const [count] = await readWords(outputBuffers.count, 1);
       const [overflow] = await readWords(outputBuffers.overflow, 1);
@@ -380,7 +404,8 @@ async function createRun(harness: Harness, scene: Scene, chunking?: InputChunkin
         const column: ActualColumn = {};
         for (const [field, buffer] of Object.entries(output.buffers)) {
           const name = field as keyof GPUGroupStatisticsColumnOutput;
-          const raw = await readWords(buffer, output.lengths[name]!);
+          const offset = countOffsets.get(buffer) ?? 0;
+          const raw = (await readWords(buffer, output.lengths[name]! + offset)).subarray(offset);
           column[name] =
             name === 'counts' || name === 'uniqueCounts' || name === 'sums'
               ? Array.from(raw)
@@ -1934,6 +1959,100 @@ for (const keyBits of [32, 64] as const)
       harness.destroy();
     }
   });
+
+it.each([
+  undefined,
+  16
+])('uses the sorted high words with scratch tile size %s', async scratchTileSize => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = new Harness(device);
+  const keys = [
+    0xffffffff00000007n,
+    0x00000001ffffffffn,
+    0xffffffffffffffffn,
+    0x8000000000000007n,
+    0x00000001ffffffffn,
+    0x0000000100000007n,
+    0xffffffff00000007n,
+    0x8000000000000007n,
+    0x7fffffffn,
+    0x00000001ffffffffn,
+    0xffffffff00000007n,
+    0x0000000100000007n,
+    0x8000000000000007n,
+    0x7fffffffn,
+    0xffffffffffffffffn,
+    0x00000001ffffffffn,
+    0xffffffff00000007n,
+    0x0000000100000007n,
+    0xffffffff00000008n
+  ];
+  const scene: Scene = {
+    scratchTileSize,
+    keys,
+    mask: Uint32Array.from(keys, (_, row) => (row === 8 || row === 9 ? 0 : 7)),
+    keyBits: 64,
+    columns: [],
+    fractions: [],
+    capacity: 5
+  };
+  const run = await createRun(harness, scene);
+  try {
+    expect(run.nodeIds.filter(id => id.endsWith('-gather-sorted-high'))).toEqual([]);
+    expect(run.nodeIds.filter(id => id.endsWith('-gather-sorted-low'))).toHaveLength(
+      scratchTileSize === undefined ? 1 : 2
+    );
+    expectMatchesOracle(await run.run(), scene, 'wide keys, mask and capacity cut');
+  } finally {
+    run.destroy();
+    harness.destroy();
+  }
+});
+
+it.each([512, 513])('counts distinct finite runs across encodes for %i rows', async rowCount => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = new Harness(device);
+  const values = Float32Array.from(
+    {length: rowCount},
+    (_, row) => [-0, +0, 2, 2, NaN, Infinity, -Infinity, 5, 5][row % 9]
+  );
+  const keys = Array.from(values, (_, row) => BigInt(Math.max(0, row - 8) % 257));
+  const scene: Scene = {
+    keys,
+    keyBits: 32,
+    capacity: 256,
+    uniqueCountOffset: 1,
+    mask: Uint32Array.from(values, (_, row) => (row === 5 ? 0 : 3)),
+    fractions: [],
+    columns: [
+      {values, statistics: ['uniqueCount']},
+      {values, statistics: ['mode']},
+      {values, statistics: ['mode', 'uniqueCount']}
+    ]
+  };
+  const run = await createRun(harness, scene);
+  try {
+    expect(run.nodeIds.filter(id => id.endsWith('-c0-finish-unique'))).toHaveLength(1);
+    expect(run.nodeIds.filter(id => id.endsWith('-c2-finish-unique'))).toHaveLength(1);
+    const first = await run.run();
+    expectMatchesOracle(first, scene, 'selected finite runs and a dropped group');
+    expect(first.overflow).toBe(1);
+    expect(first.columns[0].uniqueCounts).toEqual(first.columns[2].uniqueCounts);
+    expect(first.columns[1].modes).toEqual(first.columns[2].modes);
+    const mask = new Uint32Array(rowCount);
+    mask[0] = mask[1] = mask[2] = 5;
+    run.maskBuffer.write(mask);
+    const second = await run.run();
+    expectMatchesOracle(second, {...scene, mask}, 'rewritten mask');
+    expect(second.columns[0].uniqueCounts).toEqual(second.columns[2].uniqueCounts);
+    expect(second.columns[1].modes).toEqual(second.columns[2].modes);
+  } finally {
+    run.destroy();
+    harness.destroy();
+  }
+});
 
 it('fixed dense group tiles keep empty groups and ignore out-of-domain keys', async () => {
   const device = await getWebGPUTestDevice();

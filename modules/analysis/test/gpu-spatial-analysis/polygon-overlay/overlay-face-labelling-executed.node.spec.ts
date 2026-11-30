@@ -187,6 +187,7 @@ type FixtureCase = {
   lattice: {origin: [number, number]; cell: number};
   operation: GPUPolygonOverlayOperation;
   fillRule: GPUPolygonOverlayFillRule;
+  spatialSort?: boolean;
   method: 'shapely' | 'faces' | 'snap-rounded-faces';
   left: OverlayOperand;
   right: OverlayOperand | null;
@@ -311,6 +312,7 @@ function runOverlayOnCPU(
     right: fixture.right ? upload(fixture.right) : undefined,
     operation: fixture.operation,
     fillRule: fixture.fillRule,
+    spatialSort: fixture.spatialSort,
     capacity: {intersections: CAPACITY.intersections, nodedSegments: CAPACITY.nodedSegments},
     vertexTolerance: fixture.gridSize,
     output
@@ -594,40 +596,88 @@ describe('GPUPolygonOverlay face labelling executed on the CPU', () => {
     );
   }, 600_000);
 
-  it('reproduces the A/B intersection ring-capacity overflow at 1000 vertices per operand', () => {
-    const scene = createOverlayABScene(1000);
+  it('reports sorted A/B intersection ring-capacity overflow at 40 vertices per operand', () => {
+    const scene = createOverlayABScene(40);
+    const capacity = {...LARGE_CAPACITY, intersections: 1_024, nodedSegments: 4_096};
+    const requiredRings = 9;
+    const requiredNodedSegments = 224;
     const fixture: FixtureCase = {
-      name: 'ab-1000',
-      template: 'ab-1000',
+      name: 'ab-40',
+      template: 'ab-40',
       gridSize: 1 / 64,
       lattice: {origin: [0, 0], cell: 1 / 64},
       operation: 'intersection',
       fillRule: 'even-odd',
+      spatialSort: true,
       method: 'shapely',
       left: scene.left,
       right: scene.right,
-      expected: {edges: [], ringCount: 521, area2: 0}
+      expected: {edges: [], ringCount: requiredRings, area2: 0}
     };
-    const result = runOverlayOnCPU(
-      fixture,
-      {
-        intersections: 20000,
-        nodedSegments: 80000,
-        vertices: 20000,
-        boundary: 40000,
-        rings: 512
-      },
-      true
-    );
-    expect(result).toMatchObject({
-      overflow: 1,
+    // Deficits of one and of several rings: a path that reports `written + 1` must fail the second.
+    for (const ringCapacity of [requiredRings - 1, requiredRings - 4]) {
+      const limited = runOverlayOnCPU(fixture, {...capacity, rings: ringCapacity}, true);
+      expect(limited).toMatchObject({
+        overflow: 1,
+        candidateOverflow: 0,
+        boundaryOverflow: 0,
+        ringRequired: requiredRings,
+        nodedRequired: requiredNodedSegments,
+        writtenRingCount: ringCapacity
+      });
+      expect(limited.ringRequired).toBeGreaterThan(ringCapacity);
+      expect(limited.nodedRequired).toBeLessThan(capacity.nodedSegments);
+    }
+
+    const complete = runOverlayOnCPU(fixture, capacity, true);
+    expect(complete).toMatchObject({
+      overflow: 0,
       candidateOverflow: 0,
       boundaryOverflow: 0,
-      ringRequired: 521,
-      writtenRingCount: 512
+      ringRequired: requiredRings,
+      nodedRequired: requiredNodedSegments,
+      writtenRingCount: requiredRings
     });
-    expect(result.nodedRequired).toBeLessThan(80000);
-  }, 1_200_000);
+  }, 30_000);
+
+  it.runIf(process.env['A5_AB'] === '1')(
+    'reproduces the A/B intersection ring-capacity overflow at 1000 vertices per operand',
+    () => {
+      const scene = createOverlayABScene(1000);
+      const fixture: FixtureCase = {
+        name: 'ab-1000',
+        template: 'ab-1000',
+        gridSize: 1 / 64,
+        lattice: {origin: [0, 0], cell: 1 / 64},
+        operation: 'intersection',
+        fillRule: 'even-odd',
+        method: 'shapely',
+        left: scene.left,
+        right: scene.right,
+        expected: {edges: [], ringCount: 521, area2: 0}
+      };
+      const result = runOverlayOnCPU(
+        fixture,
+        {
+          intersections: 20000,
+          nodedSegments: 80000,
+          vertices: 20000,
+          boundary: 40000,
+          rings: 512
+        },
+        true
+      );
+      expect(result).toMatchObject({
+        overflow: 1,
+        candidateOverflow: 0,
+        boundaryOverflow: 0,
+        ringRequired: 521,
+        writtenRingCount: 512
+      });
+      expect(result.nodedRequired).toBeLessThan(80000);
+    },
+    1_200_000
+  );
 
   it('publishes unclamped ring and noded requirements and sizes a complete repeat run', () => {
     const fixture: FixtureCase = {

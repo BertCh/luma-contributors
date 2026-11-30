@@ -112,22 +112,33 @@ fn main(@builtin(local_invocation_index) localInvocationIndex: u32,
         usage: Buffer.UNIFORM | Buffer.COPY_DST,
         data: parameters
       });
-      const kernel = new Kernel(device, {
-        id: props.id,
-        source,
-        shaderLayout: {
-          bindings: [
-            ...props.bindings.map((binding, location) => ({
-              name: binding.name,
-              type:
-                binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const),
-              group: 0,
-              location
-            })),
-            {name: 'groupParameters', type: 'uniform', group: 0, location: props.bindings.length}
-          ]
-        }
-      });
+      let kernel: Kernel;
+      try {
+        kernel = new Kernel(device, {
+          id: props.id,
+          source,
+          shaderLayout: {
+            bindings: [
+              ...props.bindings.map((binding, location) => ({
+                name: binding.name,
+                type:
+                  binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const),
+                group: 0,
+                location
+              })),
+              {
+                name: 'groupParameters',
+                type: 'uniform',
+                group: 0,
+                location: props.bindings.length
+              }
+            ]
+          }
+        });
+      } catch (error) {
+        uniform.destroy();
+        throw error;
+      }
       return {
         encode: ({computePass, getBuffer}) => {
           const bindings: Record<string, Binding> = {groupParameters: uniform};

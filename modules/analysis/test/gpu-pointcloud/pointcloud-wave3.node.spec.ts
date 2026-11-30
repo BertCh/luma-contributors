@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {afterAll, expect, it} from 'vitest';
+import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
   GPUPointCloudNeighborhoods,
@@ -76,6 +77,52 @@ function declaration(rowCount = 3, capacity = 1) {
     neighborhoods: {positions, radius: 1, capacity, output: {counts, indices, squaredDistances}}
   };
 }
+
+it('keeps status-bearing filter dispatches within a one-word-per-row write budget', () => {
+  const rows = 257;
+  const graph = new GPUCommandGraph(device);
+  const view = <Format extends 'uint32' | 'float32'>(id: string, format: Format, length: number) =>
+    graph.createDataView(graph.importBuffer({id, byteLength: length * 4, usage: Buffer.STORAGE}), {
+      format,
+      length
+    });
+  const nodes = new GPUPointCloudStatisticalFilter({
+    id: 'filter',
+    squaredDistances: view('distances', 'float32', rows),
+    counts: view('counts', 'uint32', rows),
+    capacity: 1,
+    neighborhoodStatus: view('status', 'uint32', rows),
+    output: {
+      meanDistances: view('means', 'float32', rows),
+      validity: view('validity', 'uint32', rows),
+      thresholdComplete: view('complete', 'uint32', 1)
+    }
+  }).getCommandNodes(graph);
+  const compile = () => ({encode() {}, destroy() {}});
+  for (const node of nodes) graph.add(node.type === 'compute' ? {...node, compile} : node);
+  graph.addComputePass({
+    id: 'readout',
+    dependsOn: ['filter-support-flags'],
+    resources: [],
+    compile
+  });
+  const compiled = graph.compile();
+  try {
+    const plan = compiled.getExecutionPlan({
+      maximumInvocationCount: 10_000_000,
+      maximumWriteByteLength: rows * 4
+    });
+    expect(plan.oversizedStepCount).toBe(0);
+    const order = compiled.stats.nodeOrder;
+    expect(order).toContain('filter-support-loss-total-level-0');
+    expect(order.indexOf('filter-support-loss-total-level-0')).toBeLessThan(
+      order.indexOf('filter-valid-count-level-0')
+    );
+    expect(order.indexOf('filter-support-flags')).toBeLessThan(order.indexOf('readout'));
+  } finally {
+    compiled.destroy();
+  }
+});
 
 it('OUT-07 initializes missing distances from the exact maximum finite word', () => {
   const {graph, neighborhoods} = declaration();

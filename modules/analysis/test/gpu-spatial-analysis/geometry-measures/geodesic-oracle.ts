@@ -8,7 +8,7 @@
  * `[longitude, latitude]` in degrees; angles in radians unless the name says degrees.
  */
 
-import {EllipsoidGeodesic} from '@math.gl/geospatial';
+import {EllipsoidGeodesic} from '@math.gl/geospatial/geodesics';
 
 const DEGREES_TO_RADIANS = Math.PI / 180;
 const RADIANS_TO_DEGREES = 180 / Math.PI;

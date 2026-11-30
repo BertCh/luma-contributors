@@ -29,6 +29,7 @@ import {computeTerrainSummits} from './terrain-summits-oracle';
 import {computeSummitsPreviousKernel} from './terrain-summits-range-model';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
 import {type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {makeSpatialFixture, readIntegers} from '../../spatial-test-utils';
 import {getOracleWebMercatorY} from '../terrain-oracle-utils';
 
 /** Packs summit settings for a unit-cell grid of `width` by `height`. */
@@ -399,6 +400,111 @@ it('GPUTerrainSummits fills compact output in ascending order and reports capaci
   expect(full.ids).toEqual(expected.ids);
   expect(full.outputDrop.slice(expected.ids.length).every(Number.isNaN)).toBe(true);
   large.destroy();
+});
+
+it('bounds implicit summit IDs and fills only the drop tail inside ID capacity', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const width = 7;
+  const height = 5;
+  const settings = {radius: 1.1, minimumDrop: 1};
+  const grid = makeGPURasterMetadata({width, height});
+  const values = new Float32Array(width * height);
+  values[9] = 10;
+  values[12] = 7;
+  const expected = computeTerrainSummits(
+    values,
+    undefined,
+    width,
+    height,
+    packSummits(settings, width, height)
+  );
+  expect(expected.ids).toEqual([9, 12]);
+  for (const capacity of [0, 1, values.length + 2]) {
+    const fixture = makeSpatialFixture(device);
+    const {graph, view} = fixture;
+    try {
+      const ids = view('uint32', new Uint32Array(capacity + 2).fill(99));
+      const drop = view('float32', new Float32Array(capacity + 4).fill(42));
+      const outputIds = graph.createDataView(ids.view.buffer, {
+        format: 'uint32',
+        length: capacity,
+        byteOffset: 4
+      });
+      const outputDrop = graph.createDataView(drop.view.buffer, {
+        format: 'float32',
+        length: capacity + 2,
+        byteOffset: 4
+      });
+      const scalar = () => {
+        const field = view('uint32', new Uint32Array([91, 99, 92]));
+        return {
+          ...field,
+          view: graph.createDataView(field.view.buffer, {
+            format: 'uint32',
+            length: 1,
+            byteOffset: 4
+          })
+        };
+      };
+      const count = scalar();
+      const requiredCount = scalar();
+      const overflow = scalar();
+      const candidateOverflow = scalar();
+      graph.add(
+        new GPUTerrainSummits({
+          grid,
+          elevation: {
+            id: 'dem',
+            format: 'float32',
+            storage: {kind: 'buffer', values: view('float32', values).view}
+          },
+          parameters: view('float32', getGPUTerrainSummitsParameterValues(settings, grid)).view,
+          output: {
+            summits: {
+              ids: outputIds,
+              status: {
+                count: count.view,
+                requiredCount: requiredCount.view,
+                overflow: overflow.view,
+                candidateOverflow: candidateOverflow.view
+              }
+            },
+            summitDrop: outputDrop
+          }
+        })
+      );
+      await fixture.run();
+      const selected = expected.ids.slice(0, capacity);
+      expect(await readIntegers(ids.buffer)).toEqual([
+        99,
+        ...selected,
+        ...new Array(capacity - selected.length + 1).fill(99)
+      ]);
+      const dropWords = await readIntegers(drop.buffer);
+      const publishedDrops = new Uint32Array(
+        Float32Array.from(selected, row => expected.drop[row]).buffer
+      );
+      expect(dropWords).toEqual([
+        0x42280000,
+        ...publishedDrops,
+        ...new Array(capacity - selected.length).fill(0x7fc00000),
+        0x42280000,
+        0x42280000,
+        0x42280000
+      ]);
+      for (const [field, value] of [
+        [count, selected.length],
+        [requiredCount, 2],
+        [overflow, Number(capacity < 2)],
+        [candidateOverflow, 0]
+      ] as const) {
+        expect(await readIntegers(field.buffer)).toEqual([91, value, 92]);
+      }
+    } finally {
+      fixture.destroy();
+    }
+  }
 });
 
 it('GPUTerrainSummits clamps the radius to maximumRadiusPixels and raises overflow', async () => {

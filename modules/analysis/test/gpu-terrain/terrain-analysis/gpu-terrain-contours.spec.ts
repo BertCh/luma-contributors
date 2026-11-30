@@ -21,6 +21,7 @@ import {
 } from '../../utils/gpu-contributor-test-utils';
 import {countContourSegments, sampleBilinear} from './terrain-analysis-oracle';
 import {requireTestDevice} from '../../utils/require-test-device';
+import {makeSpatialFixture, readIntegers} from '../../spatial-test-utils';
 
 const SIZE = 5;
 const PIXEL_COUNT = SIZE * SIZE;
@@ -192,6 +193,127 @@ it('GPUTerrainContours reports and resets capacity overflow', async () => {
 });
 
 const SENTINEL_COMMAND = {vertexCount: 77, instanceCount: 78, firstVertex: 79, firstInstance: 0};
+
+it('publishes into the first word of a long aggregate view and resets it on replay', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const width of [1, 2]) {
+    const fixture = makeSpatialFixture(device);
+    const {graph, view} = fixture;
+    try {
+      const grid = makeGPURasterMetadata({width, height: 2});
+      const elevation = view('float32', new Float32Array(width === 2 ? [0, 1, 0, 1] : [0, 1]));
+      const aggregate = view('uint32', new Uint32Array([71, 99, 72, 73]));
+      const overflow = graph.createDataView(aggregate.view.buffer, {
+        format: 'uint32',
+        length: 3,
+        byteOffset: 4
+      });
+      const levelValues = [0.5, 100].map(value => view('float32', new Float32Array([value])));
+      graph.add(
+        new GPUTerrainContours({
+          grid,
+          elevation: {
+            id: 'dem',
+            format: 'float32',
+            storage: {kind: 'buffer', values: elevation.view}
+          },
+          levels: levelValues.map(({view: level}) => ({
+            level,
+            vertices: graph.createDataView(view('float32', new Float32Array(4)).view.buffer, {
+              format: 'float32x2',
+              length: 2
+            }),
+            status: {count: view('uint32', new Uint32Array([99])).view},
+            capacity: 0
+          })),
+          output: {status: {overflow}}
+        })
+      );
+      for (const [firstLevel, nextLevel, expected] of [
+        [0.5, 100, 1],
+        [100, 0.5, 1],
+        [100, 100, 0]
+      ]) {
+        levelValues[0].buffer.write(new Float32Array([firstLevel]));
+        levelValues[1].buffer.write(new Float32Array([nextLevel]));
+        await fixture.run();
+        expect(await readIntegers(aggregate.buffer)).toEqual([
+          71,
+          width === 2 ? expected : 0,
+          72,
+          73
+        ]);
+      }
+    } finally {
+      fixture.destroy();
+    }
+  }
+});
+
+it('keeps aggregate publication after default and custom draws sharing its buffer', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  for (const drawLayout of [undefined, 'line-list'] as const) {
+    const fixture = makeSpatialFixture(device);
+    const {graph, view} = fixture;
+    const commands = new DrawCommandBuffer(device, {
+      id: 'shared-draw',
+      type: 'draw',
+      commands: [SENTINEL_COMMAND, SENTINEL_COMMAND]
+    });
+    try {
+      const grid = makeGPURasterMetadata({width: 2, height: 2});
+      const draw = commands.importToGraph(graph);
+      const elevation = view('float32', new Float32Array([0, 1, 0, 1]));
+      const overflow = graph.createDataView(draw.buffer, {
+        format: 'uint32',
+        length: 3,
+        byteOffset: 4
+      });
+      const count = view('uint32', new Uint32Array([99]));
+      const level = view('float32', new Float32Array([0.5]));
+      graph.add(
+        new GPUTerrainContours({
+          grid,
+          elevation: {
+            id: 'dem',
+            format: 'float32',
+            storage: {kind: 'buffer', values: elevation.view}
+          },
+          levels: [
+            {
+              level: level.view,
+              vertices: graph.createDataView(view('float32', new Float32Array(4)).view.buffer, {
+                format: 'float32x2',
+                length: 2
+              }),
+              status: {count: count.view},
+              draw,
+              drawLayout
+            }
+          ],
+          output: {status: {overflow}}
+        })
+      );
+      for (const hasSegment of [true, false]) {
+        level.buffer.write(new Float32Array([hasSegment ? 0.5 : 100]));
+        await fixture.run();
+        expect(await readIntegers(count.buffer)).toEqual([Number(hasSegment)]);
+        expect(await readUint32(commands.buffer, 8)).toEqual([
+          drawLayout && !hasSegment ? 0 : 2,
+          0,
+          0,
+          0,
+          ...SENTINEL_WORDS
+        ]);
+      }
+    } finally {
+      fixture.destroy();
+      commands.destroy();
+    }
+  }
+});
 
 type DrawRun = {record: number[]; neighbors: number[]; count: number};
 

@@ -3,6 +3,8 @@
 
 import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
+import {Buffer} from '@luma.gl/core';
+import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {
   computeNetworkTravelTimePercentilesOnCPU,
   CPUNetworkTravelTimePercentilesOperation
@@ -128,9 +130,37 @@ it('rejects nested routing shapes before any graph mutation (NET-118)', () => {
       maximumRelaxations: 65536
     });
     expect(create).not.toHaveBeenCalled();
-    expect(boundary.getCommandNodes(fixture.graph)).toHaveLength(6);
+    expect(boundary.getCommandNodes(fixture.graph)).toHaveLength(4);
   } finally {
     fixture.device.destroy();
+  }
+});
+
+it('preserves physical STORAGE validation on the routed inputs', () => {
+  const {device, graph, props} = createGPUFixture();
+  const buffer = device.createBuffer({byteLength: 8, usage: Buffer.STORAGE});
+  try {
+    const stateVertices = importGraphBuffer(graph, 'imported-vertices', buffer, 'uint32', 2);
+    Object.defineProperty(buffer, 'usage', {value: Buffer.COPY_SRC});
+    const contributor = new GPUNetworkTravelTimePercentiles({...props, stateVertices});
+    expect(() => contributor.getCommandNodes(graph)).toThrow(
+      'percentile-review-routing-0 view 0 physical buffer usage must include Buffer.STORAGE'
+    );
+  } finally {
+    buffer.destroy();
+    device.destroy();
+  }
+});
+
+it('preserves the routing binding-count diagnostic on a seven-binding device', () => {
+  const {device, graph, props} = createGPUFixture();
+  try {
+    Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {value: 7});
+    expect(() => new GPUNetworkTravelTimePercentiles(props).getCommandNodes(graph)).toThrow(
+      'GPUNetworkTimeRouting: kernel percentile-review-routing-0 binds 8 storage buffers, more than the device limit of 7'
+    );
+  } finally {
+    device.destroy();
   }
 });
 
@@ -502,8 +532,7 @@ it.each([2, 3])('W5-04 estimates all declared routing stages for %i departures',
       departureCount,
       output: {travelTimes: fixture.views.travelTimes}
     });
-    // Preparation + elapsed solve and absolute publication per departure + percentiles.
-    const expected = departureCount === 2 ? 6 : 8;
+    const expected = 2 + departureCount;
     expect(contributor.estimatedCommandNodeCount).toBe(expected);
     expect(contributor.getCommandNodes(fixture.graph)).toHaveLength(expected);
   } finally {
@@ -511,25 +540,37 @@ it.each([2, 3])('W5-04 estimates all declared routing stages for %i departures',
   }
 });
 
-it.each([
-  3, 9, 60
-])('B3 shares one elapsed and one absolute-publication pipeline across %i departures', departureCount => {
+it.each([3, 9, 60])('B3 shares one elapsed solve pipeline across %i departures', departureCount => {
   const fixture = createGPUFixture();
   try {
+    const graph = fixture.graph;
+    const piecewiseBoundary =
+      departureCount === 60
+        ? {
+            stateVertices: createTransientView(graph, 'max-states', 'uint32', 256),
+            transitions: createTransientView(graph, 'max-transitions', 'uint32x2', 4096),
+            costs: createTransientView(graph, 'max-costs', 'float32x2', 4096 * 256),
+            costModel: 'piecewise-arrival' as const,
+            samplesPerTransition: 256
+          }
+        : {};
     const contributor = new GPUNetworkTravelTimePercentiles({
       ...fixture.props,
+      ...piecewiseBoundary,
       departureCount,
       output: {travelTimes: fixture.views.travelTimes}
     });
     const nodes = contributor.getCommandNodes(fixture.graph);
-    expect(nodes).toHaveLength(2 + 2 * departureCount);
-    for (const suffix of ['elapsed', 'publish-arrivals']) {
-      const stage = nodes.filter(node => new RegExp(`-routing-\\d+-${suffix}$`).test(node.id));
-      expect(stage).toHaveLength(departureCount);
-      expect(getGPUCommandNodePipelineKeys(stage, {includeShaderLayout: true}).size).toBe(1);
-    }
-    // Preparation, elapsed solve, absolute publication and percentile publication.
-    expect(getGPUCommandNodePipelineKeys(nodes, {includeShaderLayout: true}).size).toBe(4);
+    expect(nodes).toEqual([
+      expect.objectContaining({id: `${contributor.id}-window`}),
+      ...Array.from({length: departureCount}, (_, index) =>
+        expect.objectContaining({id: `${contributor.id}-routing-${index}-elapsed`})
+      ),
+      expect.objectContaining({id: `${contributor.id}-percentiles`})
+    ]);
+    const solves = nodes.slice(1, -1);
+    expect(getGPUCommandNodePipelineKeys(solves, {includeShaderLayout: true}).size).toBe(1);
+    expect(getGPUCommandNodePipelineKeys(nodes, {includeShaderLayout: true}).size).toBe(3);
   } finally {
     fixture.device.destroy();
   }

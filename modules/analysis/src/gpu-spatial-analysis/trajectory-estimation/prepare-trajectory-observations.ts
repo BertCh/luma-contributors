@@ -8,7 +8,7 @@ import {
   eastNorthUpBasis,
   fixedToLocal,
   spheroidToCartesian
-} from '@math.gl/core';
+} from '@math.gl/core/matrix';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import type {GPUTemporalContext} from '../../analysis-core/contracts/temporal-context';

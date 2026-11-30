@@ -9,7 +9,7 @@ import {
   planCRSProjection,
   planProjectionPipeline,
   type ProjectionPlanningResult
-} from '@luma.gl/graph/gpu-project/crs';
+} from '@luma.gl/graph/gpu-project-crs';
 import {evaluateProjectionProgram, invertProjectionProgram} from '@luma.gl/graph/gpu-project';
 
 function requireReady(result: ProjectionPlanningResult) {

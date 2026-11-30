@@ -2,13 +2,26 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   GPULISAMarkov,
   GPUSpatialMarkov
 } from '../../../src/gpu-spatial-analysis/distribution-dynamics/index';
 import {GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH} from '../../../src/gpu-spatial-analysis/spatial-autocorrelation/spatial-autocorrelation-parameters';
+import {
+  getPaddedPeriodStride,
+  getPeriodView
+} from '../../../src/gpu-spatial-analysis/distribution-dynamics/period-views';
+import {
+  padToAlignedElementCount,
+  getAlignedSubView
+} from '../../../src/gpu-spatial-analysis/spatial-regression/spatial-maximum-likelihood-nodes';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources,
@@ -22,12 +35,11 @@ import {expectValidShaderIdentifiers} from '../../gpu-dataframe/calendar-buckets
 // before the fix (period sub-views at `period * rows`):
 //   GPULISAMarkov    rows 37 and 100: 22 / 27 / 37; rows 64 (already aligned): 12 / 12 / 12
 //   GPUSpatialMarkov rows 37 and 100: 20 / 21 / 23; rows 64 (already aligned): 18 / 18 / 18
-// The current shared kernels use LISA 14 and spatial 18 pipelines at every tested period and row
-// count. Local Moran now separates classification from its neighbor pass to fit eight storage
+// Local Moran separates classification from its neighbor pass to fit eight storage
 // bindings (row-state and integer-count buffers are included). Chunked classification uses runtime
 // view offsets instead of pipeline specializations.
 
-const ROW_COUNTS = [37, 64, 100] as const;
+const ROW_COUNTS = [37, 64, 65, 100] as const;
 
 function createWeights(graph: GPUCommandGraph, rows: number) {
   return {
@@ -132,3 +144,175 @@ for (const rows of ROW_COUNTS) {
     expect(countSpatialPipelines(rows, 6)).toBe(base);
   });
 }
+
+it('packs an aligned spatial Markov panel when two read-only imports share its core buffer', () => {
+  const device = createNullWebGPUDevice();
+  const descriptor = {byteLength: 1024, usage: Buffer.STORAGE};
+  const shared = device.createBuffer(descriptor);
+  try {
+    const graph = new GPUCommandGraph(device);
+    const panel = graph.importBuffer({id: 'panel', ...descriptor}, shared);
+    const edgeWeights = graph.importBuffer({id: 'edge-weights', ...descriptor}, shared);
+    const view = <Format extends 'uint32' | 'float32'>(
+      id: string,
+      format: Format,
+      length: number
+    ) => createTransientView(graph, id, format, length);
+    const nodes = new GPUSpatialMarkov({
+      id: 'm',
+      values: graph.createDataView(panel, {format: 'float32', length: 192}),
+      classes: view('classes', 'uint32', 192),
+      classCount: 3,
+      weights: {
+        offsets: view('offsets', 'uint32', 65),
+        neighbors: view('neighbors', 'uint32', 64),
+        weights: graph.createDataView(edgeWeights, {
+          format: 'float32',
+          byteOffset: 768,
+          length: 64
+        })
+      },
+      periodCount: 3,
+      maximumLagClassCount: 2,
+      lagParameters: view('lag-parameters', 'float32', 16),
+      output: {
+        counts: view('counts', 'uint32', 18),
+        probabilities: view('probabilities', 'float32', 18),
+        rowTotals: view('row-totals', 'uint32', 6),
+        lagBreaks: view('lag-breaks', 'float32', 3),
+        lagClassCount: view('lag-class-count', 'uint32', 1)
+      }
+    }).getCommandNodes(graph);
+    expect(nodes[0].id).toBe('m-pack-values');
+    expect(nodes.some(node => node.id === 'm-unpack-lag-values')).toBe(true);
+    expect(getGPUCommandNodePipelineKeys(nodes).size).toBe(18);
+  } finally {
+    shared.destroy();
+    device.destroy();
+  }
+});
+
+it('stages an aligned Spatial Markov panel and admits a caller reading the lag buffer prefix', () => {
+  const device = createNullWebGPUDevice();
+  const descriptor = {byteLength: 1024, usage: Buffer.STORAGE};
+  const panel = device.createBuffer(descriptor);
+  const lag = device.createBuffer(descriptor);
+  try {
+    const graph = new GPUCommandGraph(device);
+    const panelBuffer = graph.importBuffer({id: 'panel', ...descriptor}, panel);
+    const lagBuffer = graph.importBuffer({id: 'lag', ...descriptor}, lag);
+    const values = graph.createDataView(panelBuffer, {
+      format: 'float32',
+      byteOffset: 256,
+      length: 192
+    });
+    const lagValues = graph.createDataView(lagBuffer, {
+      format: 'float32',
+      byteOffset: 256,
+      length: 192
+    });
+    const prefix = graph.createDataView(lagBuffer, {format: 'float32', length: 1});
+    graph.addComputePass({
+      id: 'read-lag-prefix',
+      dependsOn: ['m-lag-0-lag'],
+      resources: [{buffer: prefix, usage: 'storage-read'}],
+      compile: () => ({encode: () => {}})
+    });
+    const nodes = new GPUSpatialMarkov({
+      id: 'm',
+      values,
+      classes: createTransientView(graph, 'classes', 'uint32', 192),
+      weights: createWeights(graph, 64),
+      periodCount: 3,
+      classCount: 3,
+      maximumLagClassCount: 2,
+      lagParameters: createTransientView(graph, 'lag-parameters', 'float32', 16),
+      output: {
+        counts: createTransientView(graph, 'counts', 'uint32', 18),
+        probabilities: createTransientView(graph, 'probabilities', 'float32', 18),
+        rowTotals: createTransientView(graph, 'row-totals', 'uint32', 6),
+        lagBreaks: createTransientView(graph, 'lag-breaks', 'float32', 3),
+        lagClassCount: createTransientView(graph, 'lag-class-count', 'uint32', 1),
+        lagValues
+      }
+    }).getCommandNodes(graph);
+    // Retain the real scheduling declarations and omit backend pipeline creation on NullDevice.
+    graph.add(nodes.map(node => ({...node, compile: () => ({encode: () => {}})})));
+    graph.compile().destroy();
+    expect(nodes[0].id).toBe('m-pack-values');
+    expect(nodes.map(node => node.id)).toContain('m-unpack-lag-values');
+    expect(getGPUCommandNodePipelineKeys(nodes).size).toBe(18);
+  } finally {
+    panel.destroy();
+    lag.destroy();
+    device.destroy();
+  }
+});
+
+it('packs an aligned caller-owned LISA Markov panel before its per-period Moran passes', () => {
+  const device = createNullWebGPUDevice();
+  const descriptor = {byteLength: 1024, usage: Buffer.STORAGE};
+  const panel = device.createBuffer(descriptor);
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const panelBuffer = graph.importBuffer({id: 'panel', ...descriptor}, panel);
+    const values = graph.createDataView(panelBuffer, {
+      format: 'float32',
+      byteOffset: 256,
+      length: 192
+    });
+    const nodes = new GPULISAMarkov({
+      id: 'm',
+      values,
+      weights: createWeights(graph, 64),
+      periodCount: 3,
+      parameters: createTransientView(
+        graph,
+        'moran-parameters',
+        'float32',
+        GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH
+      ),
+      output: {counts: createTransientView(graph, 'counts', 'uint32', 25)}
+    }).getCommandNodes(graph);
+    expect(nodes[0].id).toBe('m-pack-values');
+    const pack = getWGSLKernelNodeRecord(graph, 'm-pack-values');
+    const secondPeriod = getWGSLKernelNodeRecord(graph, 'm-moran-1-moments-blocks');
+    const source = secondPeriod?.bindings.find(binding => binding.name === 'values')?.view;
+    expect(source?.buffer).toBe(
+      pack?.bindings.find(binding => binding.name === 'padded')?.view.buffer
+    );
+    expect(source?.byteOffset).toBe(256);
+    expect(nodes.map(node => node.id)).toContain('m-states');
+  } finally {
+    panel.destroy();
+    device.destroy();
+  }
+});
+
+it('rounds period and solver slots to 64 words, including empty and exact lengths', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    for (const [length, expected] of [
+      [0, 0],
+      [1, 64],
+      [63, 64],
+      [64, 64],
+      [65, 128]
+    ]) {
+      expect(getPaddedPeriodStride(length)).toBe(expected);
+      expect(padToAlignedElementCount(length)).toBe(expected);
+    }
+    const graph = new GPUCommandGraph(device);
+    const length = 65;
+    const stride = getPaddedPeriodStride(length);
+    const storage = createTransientView(graph, 'slots', 'float32', 3 * stride);
+    const period = getPeriodView(graph, storage, 2, length, stride);
+    const slot = getAlignedSubView(graph, storage, 2 * padToAlignedElementCount(length), length);
+    expect(period.byteOffset).toBe(1024);
+    expect(slot.byteOffset).toBe(period.byteOffset);
+    expect(slot.length).toBe(period.length);
+  } finally {
+    device.destroy();
+  }
+});

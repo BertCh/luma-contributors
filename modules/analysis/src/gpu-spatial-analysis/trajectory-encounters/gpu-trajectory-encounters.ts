@@ -9,7 +9,7 @@ import {
   validateTrajectoryOutputRanges,
   validateTrajectoryWritableDispatches
 } from '../trajectory-analysis/trajectory-binding-validation';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {
   resolveGPUSpatialContext,
   warnGPUShortLongitudeLatitudeDistance,

@@ -69,7 +69,10 @@ describe('data kind records', () => {
         'spatial-weights',
         'surface',
         'time-series',
-        'trajectories'
+        'trajectories',
+        'splat-scene',
+        'ray-batch',
+        'voxel-grid'
       ].sort()
     );
     for (const produced of [
@@ -77,7 +80,10 @@ describe('data kind records', () => {
       'regions',
       'summary',
       'parameters',
-      'render-geometry'
+      'render-geometry',
+      'splat-frame',
+      'splat-ray-grid',
+      'triangle-mesh'
     ] as const) {
       expect(getGPUAnalysisDataKindRecord(produced).loadable, produced).toBe(false);
     }
@@ -85,12 +91,18 @@ describe('data kind records', () => {
 });
 
 describe('vocabulary translation', () => {
-  it('gives every ontology kind a website answer, empty only for internal kinds', () => {
+  it('records which ontology kinds are represented in the website vocabulary', () => {
+    const unsupported: readonly GPUSpatialAnalysisDataKind[] = [
+      'parameters',
+      'render-geometry',
+      'ray-batch',
+      'voxel-grid',
+      'triangle-mesh'
+    ];
     for (const kind of GPU_SPATIAL_ANALYSIS_DATA_KINDS) {
       const types = getGPUAnalysisWebsiteDataTypes(kind);
       for (const type of types) expect(GPU_ANALYSIS_WEBSITE_DATA_TYPES).toContain(type);
-      const isInternal = kind === 'parameters' || kind === 'render-geometry';
-      expect(types.length === 0, kind).toBe(isInternal);
+      expect(types.length === 0, kind).toBe(unsupported.includes(kind));
     }
   });
 
@@ -154,7 +166,13 @@ describe('vocabulary translation', () => {
       'spatial-weights',
       'time-series',
       'parameters',
-      'render-geometry'
+      'render-geometry',
+      'splat-scene',
+      'splat-frame',
+      'splat-ray-grid',
+      'ray-batch',
+      'voxel-grid',
+      'triangle-mesh'
     ] as const) {
       expect(
         getGPUAnalysisCatalogGeometryForDataKind(kind, 'input'),
@@ -218,6 +236,7 @@ describe('operator kind supplements', () => {
         '@luma-contributors/analysis/raster-analysis',
         '@luma-contributors/analysis/dataframe-analysis',
         '@luma-contributors/analysis/pointcloud-analysis',
+        '@luma-contributors/analysis/splat-analysis',
         '@luma-contributors/analysis/geospatial-analysis'
       ])
     );

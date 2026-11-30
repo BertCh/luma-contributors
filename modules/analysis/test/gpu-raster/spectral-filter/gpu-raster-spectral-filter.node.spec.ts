@@ -180,6 +180,17 @@ it('checks device scratch limits before creating any nodes', () => {
   }
 });
 
+it('budgets exactly one canonicalization node for a contiguous 8×8 filter', () => {
+  const {device, graph, props} = createFixture(8, 8);
+  try {
+    const contributor = new GPURasterSpectralFilter(props);
+    expect(contributor.estimatedCommandNodeCount).toBe(22);
+    expect(contributor.getCommandNodes(graph)).toHaveLength(22);
+  } finally {
+    device.destroy();
+  }
+});
+
 it('validates optional peak-ratio outputs for both registration modes', () => {
   const {device, graph, view, props} = createFixture();
   try {

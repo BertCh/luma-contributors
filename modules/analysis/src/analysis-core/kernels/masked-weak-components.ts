@@ -25,11 +25,9 @@ export type MaskedWeakComponentProps = {
 };
 
 /**
- * Weak components of a masked or transient network CSR by bounded minimum-label propagation.
- * Analysis-domain helper: published `GPUGraphAlgorithmsConnectedComponents` only accepts a
- * `GPUGraphAlgorithmsTopology` rebuilt from source graph columns, which cannot wrap a masked CSR.
- * Convergence means the last iteration changed no label; the default is 32 iterations, matching
- * the published primitive.
+ * Weak components of a forward CSR by bounded minimum-label propagation. Kept for consumers that
+ * use the final round's labels or status: luma.gl's hook and jump passes can produce different
+ * results under the same cap. Each row visits only the slots stored up to neighbor capacity.
  */
 export function createMaskedWeakComponentNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,

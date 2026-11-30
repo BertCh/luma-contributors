@@ -13,6 +13,7 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
     './dataframe-analysis',
     './raster-analysis',
     './pointcloud-analysis',
+    './splat-analysis',
     './geospatial-analysis',
     './analysis-core'
   ];

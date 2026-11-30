@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {getWGSLModuleUsage} from '../../src/testing/wgsl-memory-usage';
+import {getWGSLModuleUsage, stripWGSLComments} from '../../src/testing/wgsl-memory-usage';
 import {
   getPrivateMemoryBytes,
   getWorkgroupMemoryBytes,
@@ -100,5 +100,39 @@ it('R5 counts default-read and explicit-access storage declarations identically'
   expect(auditWGSLModule(source)).toContainEqual({
     check: 'storage buffers per stage',
     detail: '9 > 8'
+  });
+});
+
+it.each(['\r', '\r\n'])('counts declarations after line comments ending in %j', newline => {
+  const source = `// var<storage> hidden: u32;${newline}${STORAGE}
+    const/* outer /* nested */ comment */CAPACITY = 4u;
+    var<workgroup> scratch: array<u32, CAPACITY>;
+    // var<private> ignored: array<u32, 999u>;`;
+  const masked = stripWGSLComments(source);
+  expect(masked).toHaveLength(source.length);
+  expect(masked.slice(source.indexOf(newline), source.indexOf(newline) + newline.length)).toBe(
+    newline
+  );
+  expect(masked.endsWith(' '.repeat('// var<private> ignored: array<u32, 999u>;'.length))).toBe(
+    true
+  );
+  expect(getStorageBindingCount(source)).toBe(2);
+  expect(getWGSLModuleUsage(source)).toMatchObject({storageBuffers: 2, workgroupBytes: 16});
+});
+
+it('masks nested comments while preserving the text and offsets of quoted URLs', () => {
+  const quoted = 'diagnostic "https://example.test/*path*/"';
+  const source = `${quoted} /* outer /* nested */ end */ suffix`;
+  const masked = stripWGSLComments(source);
+  expect(masked).toBe(`${quoted}${' '.repeat(source.indexOf('suffix') - quoted.length)}suffix`);
+});
+
+it('uses the original source offsets of reserved identifiers in diagnostic excerpts', () => {
+  const source = `fn main() { let prior = 1u; /* ${'long comment '.repeat(5)}*/ let union = 2u; }`;
+  const masked = stripWGSLComments(source);
+  expect(masked.indexOf('union')).toBe(source.indexOf('union'));
+  expect(auditWGSLModule(source)).toContainEqual({
+    check: 'reserved word',
+    detail: '`union` in "let union = 2u; }"'
   });
 });

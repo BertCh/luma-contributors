@@ -24,9 +24,12 @@ import {
 } from './gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from './graph-chunk-dispatch';
 import {
+  createPreflightedWGSLKernelNode,
   createWGSLKernelNode,
   getAutomaticWGSLKernelWorkgroupSize,
-  isRecordingWGSLKernelNodes
+  isRecordingWGSLKernelNodes,
+  preflightWGSLKernelNode,
+  type WGSLKernelBinding
 } from './wgsl-kernel-nodes';
 import {getSortedSegmentOffsetNodes} from './sorted-segment-offsets';
 
@@ -374,13 +377,28 @@ export function createSegmentSumNode<Parameters>(
     props.segmentOffsets.length
   );
   validateMaximumCount(props.id, 'segmentCount', props.segmentCount, props.output.length);
-  // Keep the local declaration preflight for every route (binding ranges and dispatch limits
-  // included). It reserves no resources. The published sum uses exactly the same
-  // per-lane strided additions and 128..1 tree; gates and extra uses remain analysis-owned.
-  const localNode = createSegmentSumKernelNode(graph, props);
+  const bindings: WGSLKernelBinding[] = [
+    {name: 'segmentInput', view: props.input, type: 'f32', access: 'read'},
+    {name: 'segmentOffsets', view: props.segmentOffsets, type: 'u32', access: 'read'},
+    {name: 'segmentOutput', view: props.output, type: 'f32', access: 'read_write'}
+  ];
+  const kernel = {
+    id: props.id,
+    operation: props.operation,
+    bindings,
+    workgroupSize: SEGMENT_WORKGROUP_SIZE,
+    invocationCount:
+      Math.min(props.segmentCount, MAXIMUM_SEGMENT_WORKGROUPS) * SEGMENT_WORKGROUP_SIZE,
+    guardIndex: false
+  };
+  // Validate the full declared views, even if the selected public reducer uses only active prefixes.
+  const preflight = preflightWGSLKernelNode(graph, kernel);
+  const {layout} = preflight;
   if (
     props.segmentCount > 0 &&
     props.segmentCount <= MAXIMUM_SEGMENT_WORKGROUPS &&
+    // Padding the logical invocation count into a 3D dispatch can exceed uint32.
+    layout.x * layout.y * layout.z * SEGMENT_WORKGROUP_SIZE <= 0xffffffff &&
     !isRecordingWGSLKernelNodes(graph) &&
     (props.reduction ?? 'sum') === 'sum' &&
     props.condition === undefined &&
@@ -394,16 +412,7 @@ export function createSegmentSumNode<Parameters>(
     props.output.buffer !== props.input.buffer &&
     props.output.buffer !== props.segmentOffsets.buffer
   ) {
-    // This public planner gives exactly the published reducer's workgroup layout when the
-    // logical invocation count is segmentCount * 256. Its padded product can exceed uint32
-    // even though the logical count fits. The local kernel guards and strides that case.
-    const layout = getBoundedDispatchLayout(
-      props.id,
-      props.segmentCount * SEGMENT_WORKGROUP_SIZE,
-      SEGMENT_WORKGROUP_SIZE,
-      graph.device.limits.maxComputeWorkgroupsPerDimension
-    );
-    if (layout.x * layout.y * layout.z * SEGMENT_WORKGROUP_SIZE > 0xffffffff) return localNode;
+    // The public sum uses the same per-lane strided additions and 128..1 reduction tree.
     const [node] = new GPUSegmentedReduction({
       id: props.id,
       input: props.input,
@@ -421,45 +430,21 @@ export function createSegmentSumNode<Parameters>(
     }).getCommandNodes(graph);
     return {...node, workload: {...node.workload, operation: props.operation}};
   }
-  return localNode;
-}
 
-function createSegmentSumKernelNode<Parameters>(
-  graph: GPUCommandGraph<Parameters>,
-  props: {
-    id: string;
-    operation: string;
-    segmentCount: number;
-    input: GraphDataView<'float32'>;
-    segmentOffsets: GraphDataView<'uint32'>;
-    output: GraphDataView<'float32'>;
-    reduction?: SegmentReduction;
-    condition?: GPUCommandGraphNodeCondition<Parameters>;
-    extraResources?: readonly GraphBufferUse[];
-  }
-): GPUCommandNode<Parameters> {
   const reduction = props.reduction ?? 'sum';
   const combine = reduction === 'sum' ? 'partialSum + next' : `${reduction}(partialSum, next)`;
-  return createWGSLKernelNode<Parameters>(graph, {
-    id: props.id,
-    operation: props.operation,
-    variant: `segment-${reduction}`,
-    condition: props.condition,
-    extraResources: props.extraResources,
-    bindings: [
-      {name: 'segmentInput', view: props.input, type: 'f32', access: 'read'},
-      {name: 'segmentOffsets', view: props.segmentOffsets, type: 'u32', access: 'read'},
-      {name: 'segmentOutput', view: props.output, type: 'f32', access: 'read_write'}
-    ],
-    workgroupSize: SEGMENT_WORKGROUP_SIZE,
-    invocationCount:
-      Math.min(props.segmentCount, MAXIMUM_SEGMENT_WORKGROUPS) * SEGMENT_WORKGROUP_SIZE,
-    guardIndex: false,
-    declarations: `const INPUT_COUNT: u32 = ${props.input.length}u;
+  return createPreflightedWGSLKernelNode<Parameters>(
+    graph,
+    {
+      ...kernel,
+      variant: `segment-${reduction}`,
+      condition: props.condition,
+      extraResources: props.extraResources,
+      declarations: `const INPUT_COUNT: u32 = ${props.input.length}u;
 const SEGMENT_COUNT: u32 = ${props.segmentCount}u;
 ${SEGMENT_PARTIAL_SUMS_WGSL}`,
-    // No early return: every invocation of a workgroup must reach the barriers.
-    body: `let firstSegment = index / ${SEGMENT_WORKGROUP_SIZE}u;
+      // No early return: every invocation of a workgroup must reach the barriers.
+      body: `let firstSegment = index / ${SEGMENT_WORKGROUP_SIZE}u;
   let segmentStride = INVOCATION_COUNT / ${SEGMENT_WORKGROUP_SIZE}u;
   // Segment counts beyond one dispatch are reduced in strided passes with a uniform trip count.
   for (var segmentPass = 0u; segmentPass < ${Math.ceil(props.segmentCount / MAXIMUM_SEGMENT_WORKGROUPS)}u; segmentPass++) {
@@ -482,5 +467,7 @@ ${SEGMENT_PARTIAL_SUMS_WGSL}`,
   }
   workgroupBarrier();
   }`
-  });
+    },
+    preflight
+  );
 }

@@ -15,6 +15,7 @@ import {
   readUint32,
   submitGraph
 } from '../../utils/gpu-contributor-test-utils';
+import {getBatchedMaskedRegistrationNodes} from './remote-sensing-test-utils';
 
 // Independent two-pass, float64 Pearson correlation of explicitly paired cells. No Welford or
 // reduction-tree code is shared with the contributor. Only integer coarse shifts are needed.
@@ -61,9 +62,9 @@ function computeCorrelation(
 it('GPU-01 reduces masked means and refinement across 65535 workgroups with exact support and packed output sentinels', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
-  const graph = new GPUCommandGraph(device);
   const width = 129;
-  const height = 129;
+  // Odd unequal axes round to different padded FFT dimensions (512 × 256).
+  const height = 127;
   const count = width * height;
   const reference = new Float32Array(count);
   let randomState = 12345;
@@ -102,44 +103,49 @@ it('GPU-01 reduces masked means and refinement across 65535 workgroups with exac
           .score
       );
     }
-  const buffers: Buffer[] = [];
-  let serial = 0;
-  const input = <Format extends 'float32' | 'uint32'>(
-    values: Float32Array | Uint32Array,
-    format: Format,
-    prefix: number
-  ) => {
-    const padded =
-      format === 'float32'
-        ? new Float32Array(prefix + count + 3).fill(-12345)
-        : new Uint32Array(prefix + count + 3).fill(0xa5a5a5a5);
-    padded.set(values, prefix);
-    const buffer = createInputBuffer(device, padded);
-    buffers.push(buffer);
+  const run = async (batchForwards: boolean) => {
+    const graph = new GPUCommandGraph(device);
+    const buffers: Buffer[] = [];
+    let serial = 0;
+    const input = <Format extends 'float32' | 'uint32'>(
+      values: Float32Array | Uint32Array,
+      format: Format,
+      prefix: number
+    ) => {
+      const padded =
+        format === 'float32'
+          ? new Float32Array(prefix + count + 3).fill(-12345)
+          : new Uint32Array(prefix + count + 3).fill(0xa5a5a5a5);
+      padded.set(values, prefix);
+      const buffer = createInputBuffer(device, padded);
+      buffers.push(buffer);
+      const handle = graph.importBuffer(
+        {id: `reduction-input-${serial++}`, byteLength: buffer.byteLength, usage: buffer.usage},
+        buffer
+      );
+      return graph.createDataView(handle, {format, byteOffset: prefix * 4, length: count});
+    };
+    const outputBuffer = createOutputBuffer(device, 320);
+    buffers.push(outputBuffer);
+    outputBuffer.write(new Uint32Array(320).fill(0xa5a5a5a5));
     const handle = graph.importBuffer(
-      {id: `reduction-input-${serial++}`, byteLength: buffer.byteLength, usage: buffer.usage},
-      buffer
+      {
+        id: 'reduction-packed-output',
+        byteLength: outputBuffer.byteLength,
+        usage: outputBuffer.usage
+      },
+      outputBuffer
     );
-    return graph.createDataView(handle, {format, byteOffset: prefix * 4, length: count});
-  };
-  const outputBuffer = createOutputBuffer(device, 320);
-  buffers.push(outputBuffer);
-  outputBuffer.write(new Uint32Array(320).fill(0xa5a5a5a5));
-  const handle = graph.importBuffer(
-    {id: 'reduction-packed-output', byteLength: outputBuffer.byteLength, usage: outputBuffer.usage},
-    outputBuffer
-  );
-  const output = {
-    shift: graph.createDataView(handle, {format: 'float32x2', byteOffset: 4, length: 1}),
-    peak: graph.createDataView(handle, {format: 'float32', byteOffset: 264, length: 1}),
-    status: graph.createDataView(handle, {format: 'uint32', byteOffset: 524, length: 1}),
-    overlap: graph.createDataView(handle, {format: 'uint32', byteOffset: 784, length: 1}),
-    // Ratio and peak use separate dispatches and may share an aligned binding window.
-    secondPeakRatio: graph.createDataView(handle, {format: 'float32', byteOffset: 268, length: 1})
-  };
-  try {
-    graph.add(
-      new GPURasterRegistration({
+    const output = {
+      shift: graph.createDataView(handle, {format: 'float32x2', byteOffset: 4, length: 1}),
+      peak: graph.createDataView(handle, {format: 'float32', byteOffset: 264, length: 1}),
+      status: graph.createDataView(handle, {format: 'uint32', byteOffset: 524, length: 1}),
+      overlap: graph.createDataView(handle, {format: 'uint32', byteOffset: 784, length: 1}),
+      // Ratio and peak use separate dispatches and may share an aligned binding window.
+      secondPeakRatio: graph.createDataView(handle, {format: 'float32', byteOffset: 268, length: 1})
+    };
+    try {
+      const contributor = new GPURasterRegistration({
         mode: 'masked-linear',
         grid: makeGPURasterMetadata({width, height}),
         reference: input(reference, 'float32', 5),
@@ -149,26 +155,31 @@ it('GPU-01 reduces masked means and refinement across 65535 workgroups with exac
         maximumShift: [3, 2],
         upsampleFactor: 32,
         output
-      })
-    );
-    const compiled = graph.compile();
-    try {
-      submitGraph(device, compiled, undefined);
-      const words = Uint32Array.from(await readUint32(outputBuffer, 320));
-      const floats = new Float32Array(words.buffer);
-      expect(floats[1]).toBeCloseTo(2, 5);
-      expect(floats[2]).toBeCloseTo(-1, 5);
-      expect(floats[66]).toBeCloseTo(expected.score, 5);
-      expect(floats[67]).toBeCloseTo(secondary / expected.score, 4);
-      expect(words[131]).toBe(0);
-      expect(words[196]).toBe(expected.count);
-      const written = new Set([1, 2, 66, 67, 131, 196]);
-      for (let word = 0; word < words.length; word++)
-        if (!written.has(word)) expect(words[word], `untouched word ${word}`).toBe(0xa5a5a5a5);
+      });
+      graph.add(
+        batchForwards ? getBatchedMaskedRegistrationNodes(graph, contributor) : contributor
+      );
+      const compiled = graph.compile();
+      try {
+        submitGraph(device, compiled, undefined);
+        return Uint32Array.from(await readUint32(outputBuffer, 320));
+      } finally {
+        compiled.destroy();
+      }
     } finally {
-      compiled.destroy();
+      buffers.forEach(buffer => buffer.destroy());
     }
-  } finally {
-    buffers.forEach(buffer => buffer.destroy());
-  }
+  };
+  const words = await run(false);
+  const floats = new Float32Array(words.buffer);
+  expect(floats[1]).toBeCloseTo(2, 5);
+  expect(floats[2]).toBeCloseTo(-1, 5);
+  expect(floats[66]).toBeCloseTo(expected.score, 5);
+  expect(floats[67]).toBeCloseTo(secondary / expected.score, 4);
+  expect(words[131]).toBe(0);
+  expect(words[196]).toBe(expected.count);
+  const written = new Set([1, 2, 66, 67, 131, 196]);
+  for (let word = 0; word < words.length; word++)
+    if (!written.has(word)) expect(words[word], `untouched word ${word}`).toBe(0xa5a5a5a5);
+  expect(await run(true)).toEqual(words);
 }, 60000);

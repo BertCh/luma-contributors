@@ -3,7 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import {GPUCommandGraph, type GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUFFT2D,
+  type GPUCommandNode,
+  type GPUCommandNodeProducer,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import type {GPURasterRegistration} from '../../../src/raster-analysis/remote-sensing/index';
 import {
   createInputBuffer,
   createOutputBuffer,
@@ -48,14 +57,14 @@ export function createRemoteSensingHarness(device: Device) {
     input,
     mask,
     output,
-    async run(contributor: GPUCommandNodeProducer) {
+    async run(contributor: GPUCommandNodeProducer, readFloatsAsWords = false) {
       graph.add(contributor);
       const compiled = graph.compile();
       try {
         submitGraph(device, compiled, undefined);
         const result: Record<string, number[]> = {};
         for (const [name, entry] of outputs)
-          result[name] = await (entry.integer
+          result[name] = await (entry.integer || readFloatsAsWords
             ? readUint32(entry.buffer, entry.length)
             : readFloat32(entry.buffer, entry.length));
         return result;
@@ -65,4 +74,86 @@ export function createRemoteSensingHarness(device: Device) {
       }
     }
   };
+}
+
+/** Substitute one batch-six forward transform while keeping the production pack and products. */
+export function getBatchedMaskedRegistrationNodes(
+  graph: GPUCommandGraph,
+  contributor: GPURasterRegistration
+): GPUCommandNode[] {
+  const nodes = contributor.getCommandNodes(graph);
+  const {id, props} = contributor;
+  const width = 2 ** Math.ceil(Math.log2(2 * props.grid.width - 1));
+  const height = 2 ** Math.ceil(Math.log2(2 * props.grid.height - 1));
+  const planeGroupLength = width * height * 3;
+  const wordCount = planeGroupLength * 2;
+  const pack = createTransientView(graph, `${id}-parity-packed`, 'float32x2', planeGroupLength * 2);
+  const spectrum = createTransientView(
+    graph,
+    `${id}-parity-spectrum`,
+    'float32x2',
+    planeGroupLength * 2
+  );
+  const words = (view: GraphDataView, firstWord = 0) =>
+    graph.createDataView(view.buffer, {
+      format: 'uint32',
+      byteOffset: view.byteOffset + firstWord * Uint32Array.BYTES_PER_ELEMENT,
+      length: wordCount
+    });
+  // Use uint32 copies so this A/B test changes only the FFT batching and preserves input bits.
+  const copy = (
+    suffix: string,
+    source: GraphDataView<'uint32'>,
+    destination: GraphDataView<'uint32'>
+  ) =>
+    createWGSLKernelNode(graph, {
+      id: `${id}-parity-${suffix}`,
+      operation: 'MaskedRegistrationFFTParity',
+      invocationCount: wordCount,
+      bindings: [
+        {name: 'source', view: source, type: 'u32', access: 'read'},
+        {name: 'destination', view: destination, type: 'u32', access: 'read_write'}
+      ],
+      body: 'destination[destinationOffset + index] = source[sourceOffset + index];'
+    });
+  const forwards = ['reference', 'moving'].map(image =>
+    nodes.filter(node => node.id.startsWith(`${id}-masked-${image}-fft-`))
+  );
+  const getField = (node: GPUCommandNode, usage: 'storage-read' | 'storage-write') => {
+    const resource = node.resources?.find(entry => entry.usage === usage);
+    if (!resource || !('buffer' in resource) || !('format' in resource.buffer)) {
+      throw new Error(`Missing ${usage} buffer on ${node.id}`);
+    }
+    return resource.buffer;
+  };
+  const before = forwards.map((passes, image) =>
+    copy(
+      `pack-${image}`,
+      words(getField(passes[0], 'storage-read')),
+      words(pack, image * wordCount)
+    )
+  );
+  const after = forwards.map((passes, image) =>
+    copy(
+      `unpack-${image}`,
+      words(spectrum, image * wordCount),
+      words(getField(passes.at(-1)!, 'storage-write'))
+    )
+  );
+  const batched = new GPUFFT2D({
+    id: `${id}-parity-fft`,
+    input: pack,
+    output: spectrum,
+    width,
+    height,
+    batchCount: 6
+  }).getCommandNodes(graph);
+  const firstForward = nodes.indexOf(forwards[0][0]);
+  return [
+    ...nodes.slice(0, firstForward),
+    ...before,
+    ...batched,
+    ...after,
+    ...nodes.slice(firstForward + forwards[0].length + forwards[1].length)
+  ];
 }

@@ -8,7 +8,7 @@ import {
 } from '../../analysis-core/contracts/line-feature-provenance';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {
   createTransientView,
   GPUScan,

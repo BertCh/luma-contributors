@@ -48,6 +48,7 @@ import {
   SPATIAL_JOIN_WGSL_HELPERS,
   getChunkNodeId,
   getHilbertQueryOrderNodes,
+  getSpatialJoinRegroupKeyBits,
   getSortedFeatureBVHNodes,
   type SpatialSortCurve
 } from './spatial-join-passes';
@@ -539,9 +540,9 @@ export function validateNearestNeighborBindings<Parameters>(
 }
 
 /**
- * Classify each actual point chunk, sort all rows by Hilbert key, then stably group that order by
- * input chunk. Chunk slices of the final permutation contain global rows in Hilbert order without
- * padding short input chunks or compiling a different sort pipeline for every chunk length.
+ * Classify each populated point chunk and sort all rows by Hilbert key. For multiple populated
+ * chunks, stably group that order by input chunk. The permutation contains global rows in Hilbert
+ * order within each chunk, without padding short chunks or specializing a sort per chunk length.
  */
 function getNearestPointQueryOrderNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -551,9 +552,12 @@ function getNearestPointQueryOrderNodes<Parameters>(
   queryCount: number,
   bvh: NearestBVH
 ): {nodes: GPUCommandNode<Parameters>[]; order: GraphDataView<'uint32'>} {
+  const regroup = chunks.filter(chunk => chunk.length > 0).length > 1;
   const keys = createTransientView(graph, `${id}-query-order-keys`, 'uint32', queryCount);
   const rows = createTransientView(graph, `${id}-query-order-rows`, 'uint32', queryCount);
-  const chunkIds = createTransientView(graph, `${id}-query-order-chunks`, 'uint32', queryCount);
+  const chunkIds = regroup
+    ? createTransientView(graph, `${id}-query-order-chunks`, 'uint32', queryCount)
+    : undefined;
   const sortedKeys = createTransientView(
     graph,
     `${id}-query-order-sorted-keys`,
@@ -566,23 +570,17 @@ function getNearestPointQueryOrderNodes<Parameters>(
     'uint32',
     queryCount
   );
-  const groupKeys = createTransientView(
-    graph,
-    `${id}-query-order-group-keys`,
-    'uint32',
-    queryCount
-  );
-  const outputKeys = createTransientView(
-    graph,
-    `${id}-query-order-output-keys`,
-    'uint32',
-    queryCount
-  );
-  const order = createTransientView(graph, `${id}-query-order`, 'uint32', queryCount);
+  const regroupOutputs = chunkIds && {
+    groupKeys: createTransientView(graph, `${id}-query-order-group-keys`, 'uint32', queryCount),
+    outputKeys: createTransientView(graph, `${id}-query-order-output-keys`, 'uint32', queryCount),
+    order: createTransientView(graph, `${id}-query-order`, 'uint32', queryCount)
+  };
   const nodes: GPUCommandNode<Parameters>[] = [];
   let firstRow = 0;
+  let maximumChunkIndex = 0;
   for (const [chunkIndex, points] of chunks.entries()) {
-    if (points.length)
+    if (points.length) {
+      maximumChunkIndex = chunkIndex;
       nodes.push(
         createStorageTopKNode(graph, {
           id: `${id}-query-keys-${chunkIndex}`,
@@ -597,12 +595,14 @@ function getNearestPointQueryOrderNodes<Parameters>(
             {name: 'nodeMaxima', view: bvh.nodeMaxima, type: 'f32', access: 'read'},
             {name: 'keys', view: keys, type: 'u32', access: 'read_write'},
             {name: 'rows', view: rows, type: 'u32', access: 'read_write'},
-            {name: 'chunkIds', view: chunkIds, type: 'u32', access: 'read_write'}
+            ...(chunkIds
+              ? [{name: 'chunkIds', view: chunkIds, type: 'u32', access: 'read_write'} as const]
+              : [])
           ],
           declarations: `${SPATIAL_JOIN_WGSL_HELPERS}${QUANTIZE_AXIS_WGSL}${HILBERT_INDEX_WGSL}`,
           body: `let row = batchFirstRow + index;
   rows[rowsOffset + row] = row;
-  chunkIds[chunkIdsOffset + row] = batchIndex;
+  ${chunkIds ? 'chunkIds[chunkIdsOffset + row] = batchIndex;' : ''}
   let point = vec2f(points[pointsOffset + index * 2u], points[pointsOffset + index * 2u + 1u]);
   var key = 0xffffffffu;
   if (isFiniteValue(point.x) && isFiniteValue(point.y)) {
@@ -613,6 +613,7 @@ function getNearestPointQueryOrderNodes<Parameters>(
   keys[keysOffset + row] = key;`
         })
       );
+    }
     firstRow += points.length;
   }
   nodes.push(
@@ -625,6 +626,11 @@ function getNearestPointQueryOrderNodes<Parameters>(
       algorithm: 'radix'
     }).getCommandNodes(graph)
   );
+  if (!chunkIds || !regroupOutputs) {
+    // All rows belong to the same chunk, so stable regrouping would be an identity.
+    return {nodes, order: sortedRows};
+  }
+  const {groupKeys, outputKeys, order} = regroupOutputs;
   nodes.push(
     createStorageTopKNode(graph, {
       id: `${id}-query-chunk-keys`,
@@ -643,6 +649,7 @@ function getNearestPointQueryOrderNodes<Parameters>(
     ...new GPUSort({
       id: `${id}-query-chunk-sort`,
       keys: groupKeys,
+      keyBits: getSpatialJoinRegroupKeyBits(maximumChunkIndex),
       values: sortedRows,
       outputKeys,
       outputValues: order,
@@ -678,6 +685,8 @@ export function getNearestNeighborNodes<Parameters>(
     props;
   const {stride, needsFootPass, scratchQueryCount, isChunked, cursorWord, dispatchWord} =
     validateNearestNeighborBindings(graph, props);
+  // Singleton point chunks have an identity permutation but retain their ordered workload labels.
+  const orderedWorkload = props.querySort && queryCount > 1;
   const greatCircle = sphereRadius !== undefined;
   const sphereRadiusLiteral = greatCircle ? getWGSLFloatLiteral(Math.fround(sphereRadius)) : '';
   const nodes: GPUCommandNode<Parameters>[] = [];
@@ -869,7 +878,7 @@ const QUERY_COUNT: u32 = ${queryCount}u;`,
   if (props.queries.kind === 'points') {
     const queryChunks = getGraphViewChunks(props.queries.points);
     const ordered =
-      props.querySort && queryCount > 1
+      orderedWorkload && queryChunks.some(chunk => chunk.length > 1)
         ? getNearestPointQueryOrderNodes(graph, id, operation, queryChunks, queryCount, bvh)
         : undefined;
     if (ordered) nodes.push(...ordered.nodes);
@@ -910,7 +919,7 @@ const QUERY_COUNT: u32 = ${queryCount}u;`,
     };
     let bindings = getSideBindings('q', geometry, queryRings);
     let order: GraphDataView<'uint32'> | undefined;
-    if (props.querySort && queryCount >= 2) {
+    if (orderedWorkload) {
       // Polygon/polygon traversal and foot-point passes already bind eight buffers. Pack the
       // query's small read-only topology arrays together to make room for the permutation.
       if (geometry.kind === 'polygons') {
@@ -1092,6 +1101,7 @@ const QUERY_COUNT: u32 = ${queryCount}u;`,
     // Without a scratch chunk the traversal keeps each query's own `topk` row, so the column
     // passes never see the order; with one, scratch rows are order positions.
     const chunkOrder = chunk ? order : undefined;
+    const orderedColumns = chunk && orderedWorkload;
     const orderBinding: WGSLKernelBinding[] = chunkOrder
       ? [{name: 'queryOrder', view: chunkOrder, type: 'u32', access: 'read'}]
       : [];
@@ -1141,7 +1151,7 @@ const QUERY_COUNT: u32 = ${queryCount}u;`,
       createStorageTopKNode<Parameters>(graph, {
         id: `${nodeIdPrefix}-columns`,
         operation,
-        variant: `${greatCircle ? 'columns-great-circle' : 'columns'}${chunkOrder ? '-ordered' : ''}`,
+        variant: `${greatCircle ? 'columns-great-circle' : 'columns'}${orderedColumns ? '-ordered' : ''}`,
         bindings: [...columnBindings, ...orderBinding],
         invocationCount: queryCountInChunk * capacity,
         declarations: `${NEAREST_DISTANCE_RANK_WGSL}
@@ -1210,7 +1220,7 @@ const NO_FEATURE: u32 = 0xffffffffu;${greatCircle ? `\nconst SPHERE_RADIUS: f32 
         createStorageTopKNode<Parameters>(graph, {
           id: `${nodeIdPrefix}-foot-columns`,
           operation,
-          variant: chunkOrder ? 'foot-columns-ordered' : 'foot-columns',
+          variant: orderedColumns ? 'foot-columns-ordered' : 'foot-columns',
           bindings: [...bindings, ...orderBinding],
           invocationCount: queryCountInChunk * capacity,
           declarations: `const CAPACITY: u32 = ${capacity}u;
@@ -1284,7 +1294,7 @@ const NO_SEGMENT: u32 = 0xffffffffu;${
       createStorageTopKNode<Parameters>(graph, {
         id: `${nodeIdPrefix}-traverse`,
         operation,
-        variant: `traverse-${dispatch.kind}-${features.kind}${greatCircle ? '-great-circle' : ''}${dispatch.order ? '-ordered' : ''}`,
+        variant: `traverse-${dispatch.kind}-${features.kind}${greatCircle ? '-great-circle' : ''}${orderedWorkload ? '-ordered' : ''}`,
         bindings: [
           ...dispatch.bindings,
           nodeDataBinding,
@@ -1303,7 +1313,7 @@ const NO_SEGMENT: u32 = 0xffffffffu;${
         createStorageTopKNode<Parameters>(graph, {
           id: `${nodeIdPrefix}-foot-points`,
           operation,
-          variant: `foot-${dispatch.kind}-${features.kind}${greatCircle ? '-great-circle' : ''}${chunk && dispatch.order ? '-ordered' : ''}`,
+          variant: `foot-${dispatch.kind}-${features.kind}${greatCircle ? '-great-circle' : ''}${chunk && orderedWorkload ? '-ordered' : ''}`,
           bindings: [
             ...dispatch.bindings,
             ...featureBindings,

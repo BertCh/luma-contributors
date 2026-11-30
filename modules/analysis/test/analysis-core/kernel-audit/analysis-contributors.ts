@@ -10,6 +10,7 @@ import * as network from '../../../src/gpu-network/index';
 import * as spatialAnalysis from '../../../src/gpu-spatial-analysis/index';
 import * as terrain from '../../../src/gpu-terrain/index';
 import * as pointCloudAnalysis from '../../../src/pointcloud-analysis/index';
+import * as splatAnalysis from '../../../src/splat-analysis/index';
 import * as rasterAnalysis from '../../../src/raster-analysis/index';
 import {createPublicDeclarationInventory} from '../../../../../scripts/public-declaration-inventory.mjs';
 import type {KernelAuditCase} from './kernel-audit-context';
@@ -23,6 +24,7 @@ export const ANALYSIS_BARRELS: Readonly<Record<string, Record<string, unknown>>>
   'dataframe-analysis': dataframeAnalysis,
   'raster-analysis': rasterAnalysis,
   'pointcloud-analysis': pointCloudAnalysis,
+  'splat-analysis': splatAnalysis,
   'gpu-terrain': terrain,
   'gpu-spatial-analysis': spatialAnalysis,
   'gpu-network': network

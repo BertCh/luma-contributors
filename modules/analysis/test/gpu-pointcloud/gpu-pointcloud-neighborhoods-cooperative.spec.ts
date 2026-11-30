@@ -62,7 +62,7 @@ async function checkCooperative(
   capacity: number,
   indexed: boolean,
   boundedDispatch = false,
-  featureLevel: 'core' | 'max' = 'max'
+  featureLevel: 'core' | 'core-max' = 'core-max'
 ) {
   const device = await getWebGPUTestDevice(featureLevel);
   requireTestDevice(device);

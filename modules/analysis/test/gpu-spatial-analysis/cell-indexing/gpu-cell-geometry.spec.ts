@@ -4,7 +4,12 @@
 
 import type {Buffer, Device} from '@luma.gl/core';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {GPUDGGSCellProjection} from '@luma.gl/graph/gpu-dggs';
+import {
+  getDGGSCellBoundaryCapacity,
+  GPUDGGSCellBoundary,
+  GPUDGGSCellProjection,
+  type DGGSCellBoundaryFamily
+} from '@luma.gl/graph/gpu-dggs';
 import {dggs} from '@luma.gl/shaders';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {cellToBoundary as a5CellToBoundary, cellToLonLat, lonLatToCell} from 'a5-js';
@@ -181,6 +186,53 @@ function createGeometry(
       }
     }
   };
+}
+
+/** Reads the published fixed slots, including closure and repeated padding. */
+async function runPublishedBoundary(
+  device: Device,
+  family: DGGSCellBoundaryFamily,
+  keys: bigint[],
+  wordOrder: 'little-endian' | 'high-low'
+) {
+  const rowCount = keys.length;
+  const capacity = getDGGSCellBoundaryCapacity(family);
+  const words = Uint32Array.from(
+    keys.flatMap(key => {
+      const [low, high] = splitKey(key);
+      return wordOrder === 'high-low' ? [high, low] : [low, high];
+    })
+  );
+  const cells = createInputBuffer(device, words);
+  const vertices = createOutputBuffer(device, 2 * rowCount * capacity);
+  const counts = createOutputBuffer(device, rowCount);
+  try {
+    // Nonzero sentinels expose skipped writes to invalid rows and unused slots.
+    vertices.write(new Float32Array(2 * rowCount * capacity).fill(-1024));
+    counts.write(new Uint32Array(rowCount).fill(0xffffffff));
+    const graph = new GPUCommandGraph(device, {id: `published-boundary-${family}`});
+    new GPUDGGSCellBoundary({
+      family,
+      wordOrder,
+      cells: importGraphBuffer(graph, 'cells', cells, 'uint32x2', rowCount),
+      vertices: importGraphBuffer(graph, 'vertices', vertices, 'float32x2', rowCount * capacity),
+      counts: importGraphBuffer(graph, 'counts', counts, 'uint32', rowCount)
+    }).addToGraph(graph);
+    const compiled = graph.compile();
+    try {
+      submitGraph(device, compiled, undefined);
+      return {
+        boundaries: await readFloat32(vertices, 2 * rowCount * capacity),
+        vertexCounts: await readUint32(counts, rowCount)
+      };
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    for (const buffer of [cells, vertices, counts]) {
+      buffer.destroy();
+    }
+  }
 }
 
 function getRandomPoints(seed: number, count: number): LngLat[] {
@@ -439,6 +491,29 @@ it('GPUCellGeometry decodes H3 centers and hexagon boundaries like h3-js', async
   geometry.destroy();
 });
 
+it('GPUCellGeometry keeps a narrow H3 ring on the east side of the antimeridian', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const key = h3ToBigInt(latLngToCell(-79.4800033569336, 179.99996948242188, 15));
+  expect(key).toBe(0x8ff3ae556185a8en);
+  const {boundary: expected} = getExpected('h3', key);
+  const geometry = createGeometry(device, 'h3', 1);
+  try {
+    const {boundaries, vertexCounts} = await geometry.run([key]);
+    expect(vertexCounts).toEqual([expected.length]);
+    expected.forEach((reference, vertex) => {
+      const point = boundaries.slice(2 * vertex, 2 * vertex + 2);
+      // Kepler writes these longitudes directly to GeoJSON. Angular distance alone equates
+      // -180 and +180 and would miss the nearly 360-degree edges between them.
+      expect(reference[0]).toBeGreaterThan(0);
+      expect(point[0], `raw longitude at vertex ${vertex}`).toBeGreaterThan(0);
+      expect(getAngularDistance(point, reference)).toBeLessThanOrEqual(3e-6);
+    });
+  } finally {
+    geometry.destroy();
+  }
+});
+
 it('GPUCellGeometry decodes A5 cells like a5-js', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -451,6 +526,179 @@ it('GPUCellGeometry decodes A5 cells like a5-js', async () => {
       {absolute: 3e-6, relative: 0.02},
       `a5 ${resolution}`
     );
+  }
+});
+
+const BOUNDARY_COMPARISON_CASES = [
+  {
+    family: 'h3',
+    keys: [
+      0x820807fffffffffn, // Class II pentagon.
+      0x830800fffffffffn, // Class III pentagon.
+      0x830802fffffffffn, // Class III hexagon crossing an icosahedron edge.
+      0x830326fffffffffn, // Contains the north pole.
+      0n,
+      0xffffffffffffffffn
+    ],
+    counts: [5, 10, 7, 6, 0, 0]
+  },
+  {
+    family: 's2',
+    keys: [s2PointToCell(10, 50, 12), s2CellFromFaceIJ(2, 0, 0, 1), 0n, 0xffffffffffffffffn],
+    counts: [4, 4, 0, 0]
+  },
+  {
+    family: 'a5',
+    keys: [
+      lonLatToCell([179.99, 15] as never, 0),
+      lonLatToCell([42, 89.99] as never, 1),
+      lonLatToCell([-179.99, 15] as never, 16),
+      0n
+    ],
+    counts: [5, 3, 5, 0]
+  },
+  {
+    family: 'quadkey',
+    keys: [quadkeyPointToCell(10, 50, 8), quadkeyPointToCell(42, 85, 29), 0n, (1n << 58n) | 4n],
+    counts: [4, 4, 0, 0]
+  },
+  {
+    family: 'geohash',
+    keys: [
+      geohashPointToCell(10, 50, 6),
+      geohashPointToCell(42, 89.99, 12),
+      0n,
+      (1n << 60n) | 32n,
+      13n << 60n
+    ],
+    counts: [4, 4, 0, 0, 0]
+  },
+  {
+    family: 'quadbin',
+    keys: [quadbinPointToCell(10, 50, 8), quadbinPointToCell(42, 85, 26), 0n, 1n],
+    counts: [4, 4, 0, 0]
+  }
+] satisfies {family: GPUCellGeometryFamily; keys: bigint[]; counts: number[]}[];
+
+it.each(
+  BOUNDARY_COMPARISON_CASES.flatMap(row =>
+    (['high-low', 'little-endian'] as const).map(wordOrder => ({...row, wordOrder}))
+  )
+)('GPUCellGeometry preserves open, padded and clamped $family boundary rows ($wordOrder)', async ({
+  family,
+  keys,
+  counts,
+  wordOrder
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fullStride = GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT;
+  const shortStride = GPU_CELL_GEOMETRY_VERTEX_COUNTS[family];
+  const fullGeometry = createGeometry(device, family, keys.length, {
+    maximumVertexCount: fullStride,
+    wordOrder
+  });
+  const shortGeometry = createGeometry(device, family, keys.length, {wordOrder});
+  try {
+    const full = await fullGeometry.run(keys);
+    const short = await shortGeometry.run(keys);
+    expect(full.vertexCounts).toEqual(counts);
+    expect(short.vertexCounts).toEqual(counts.map(count => Math.min(count, shortStride)));
+    for (const [row, count] of counts.entries()) {
+      const fullStart = 2 * row * fullStride;
+      const shortStart = 2 * row * shortStride;
+      expect(full.boundaries.slice(fullStart + 2 * count, fullStart + 2 * fullStride)).toEqual(
+        Array(2 * (fullStride - count)).fill(0)
+      );
+      expect(short.boundaries.slice(shortStart, shortStart + 2 * shortStride)).toEqual(
+        full.boundaries.slice(fullStart, fullStart + 2 * shortStride)
+      );
+      if (count > 0) {
+        const {boundary} = getExpected(family, keys[row]);
+        expect(boundary).toHaveLength(count);
+        for (const [vertex, expected] of boundary.entries()) {
+          const slot = fullStart + 2 * vertex;
+          expect(
+            getAngularDistance(full.boundaries.slice(slot, slot + 2), expected),
+            `${family} ${keys[row].toString(16)} vertex ${vertex} versus CPU reference`
+          ).toBeLessThanOrEqual(3e-6);
+        }
+      }
+    }
+
+    if (family === 'quadbin') {
+      return;
+    }
+    const published = await runPublishedBoundary(device, family, keys, wordOrder);
+    const capacity = getDGGSCellBoundaryCapacity(family);
+    expect(published.vertexCounts).toEqual(counts.map(count => (count === 0 ? 0 : count + 1)));
+    for (const [row, count] of counts.entries()) {
+      const publishedStart = 2 * row * capacity;
+      const publishedRow = published.boundaries.slice(
+        publishedStart,
+        publishedStart + 2 * capacity
+      );
+      const first = publishedRow.slice(0, 2);
+      for (let vertex = count; vertex < capacity; vertex++) {
+        expect(publishedRow.slice(2 * vertex, 2 * vertex + 2)).toEqual(count ? first : [0, 0]);
+      }
+      const localStart = 2 * row * fullStride;
+      const localOpen = full.boundaries.slice(localStart, localStart + 2 * count);
+      if (family === 'h3') {
+        // Compare H3 vertex order and position within the f32 angular error floor.
+        for (let vertex = 0; vertex < count; vertex++) {
+          const component = 2 * vertex;
+          expect(
+            getAngularDistance(
+              localOpen.slice(component, component + 2),
+              publishedRow.slice(component, component + 2)
+            ),
+            `H3 ${keys[row].toString(16)} vertex ${vertex}`
+          ).toBeLessThanOrEqual(3e-6);
+        }
+      } else if (family === 's2' && row === 1) {
+        // The third corner is at the north pole. The fourth is (-0, 1, 1) on face 2.
+        // The Apple GPU in ../../utils/wgsl-guarded-atan2.spec.ts returned -pi/2 for atan2(1, -0).
+        expect(first).toEqual(localOpen.slice(0, 2));
+        expect(localOpen[4]).toBe(0);
+        expect(localOpen[5]).toBeCloseTo(90, 4);
+        expect(localOpen[6]).toBe(90);
+        expect(localOpen[7]).toBeCloseTo(45, 4);
+        expect(Math.abs(publishedRow[6])).toBeCloseTo(90, 4);
+        expect(publishedRow[7]).toBeCloseTo(45, 4);
+      } else {
+        expect(publishedRow.slice(0, 2 * count)).toEqual(localOpen);
+      }
+    }
+  } finally {
+    shortGeometry.destroy();
+    fullGeometry.destroy();
+  }
+});
+
+it('GPUCellGeometry clears reused H3 boundary slots and counts', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const maximumVertexCount = GPU_CELL_GEOMETRY_H3_MAXIMUM_VERTEX_COUNT;
+  const geometry = createGeometry(device, 'h3', 1, {maximumVertexCount});
+  const classIIIPentagon = 0x830800fffffffffn;
+  try {
+    const full = await geometry.run([classIIIPentagon]);
+    expect(full.vertexCounts).toEqual([10]);
+    expect(
+      full.boundaries.every(coordinate => Number.isFinite(coordinate) && coordinate !== 0)
+    ).toBe(true);
+
+    const invalid = await geometry.run([0n]);
+    expect(invalid.vertexCounts).toEqual([0]);
+    expect(invalid.boundaries).toEqual(Array(2 * maximumVertexCount).fill(0));
+
+    expect(await geometry.run([classIIIPentagon])).toEqual(full);
+    const short = await geometry.run([0x820807fffffffffn]);
+    expect(short.vertexCounts).toEqual([5]);
+    expect(short.boundaries.slice(10)).toEqual(Array(10).fill(0));
+  } finally {
+    geometry.destroy();
   }
 });
 
@@ -521,7 +769,7 @@ it('GPUCellGeometry writes validity and agrees with official GPUDGGSCellProjecti
     h3: [0, 4, 9, 15].flatMap(resolution =>
       points.map(([lng, lat]) => h3ToBigInt(latLngToCell(lat, lng, resolution)))
     ),
-    a5: [1, 6, 12].flatMap(resolution =>
+    a5: [0, 1, 6, 12].flatMap(resolution =>
       points.map(point => lonLatToCell(point as never, resolution))
     )
   };

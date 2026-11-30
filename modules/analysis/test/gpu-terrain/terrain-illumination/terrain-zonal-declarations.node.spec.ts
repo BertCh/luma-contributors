@@ -126,12 +126,13 @@ function getDigest(nodes: readonly GPUCommandNode[], legacySampleVariancePin = f
 // Original WGSL/ID pins were captured before RT-113 extraction. Round one extends the pin to
 // ordered views/ranges, shader binding layouts, entry points and actual override constants.
 // The geographic WGSL intentionally changes for the B3 opposite-pole precision fix.
-// The URT-03 population-variance extension is checked explicitly above; these pins stay unchanged.
+// The URT-03 population-variance extension is checked explicitly above.
+// The zonal-atomic pin includes luma.gl 10.0.0's grouped partial and finalize passes.
 const EXPECTED: Record<string, string> = {
   'march-float32': '20102b846c855d7f3f924252fb55ae649c00ac2586004ec50af0a6344125b0c8',
   'sweep-unorm16': '40a55a00fcf98f068b8f7e1cb45eac4443adc4fc7194746b1c5ac59f3e4267c2',
   'zonal-sorted': '922b24e558c9569bc3a4d4d64ac9ea6ac6335c5bc9b90bb3fc231341e608cda4',
-  'zonal-atomic': '1152a889ea04b7942361a58a995ddccc7d95c7d6dd0bb3f1d3003a9cc98616c2',
+  'zonal-atomic': '7e5b3027830c38ce6557ba5814edda15b8df5de0edc406cee740333efd351c23',
   'zonal-geographic': 'c498c73bcf57616be68723e3504bfe58f13981b0453d07b512b1b6accfd9053a',
   'zonal-dictionary': 'd91a560d708b36caa0a2fcd79410e70e94f7941df8503b8489798fc509b16e6e'
 };

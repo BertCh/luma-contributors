@@ -387,6 +387,43 @@ it('GPUTerrainDerivatives schedules gradients and the shade kernel', () => {
   device.destroy();
 });
 
+it('accepts a caller dependency on the first contour overflow node', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const nodes = new GPUTerrainContours({
+      grid: makeGPURasterMetadata({width: 2, height: 2}),
+      elevation: createBand(graph, 'elevation', 4),
+      levels: [
+        {
+          level: 0.5,
+          vertices: createTransientView(graph, 'vertices', 'float32x2', 2),
+          status: {count: createTransientView(graph, 'count', 'uint32', 1)}
+        }
+      ],
+      output: {status: {overflow: createTransientView(graph, 'overflow', 'uint32', 1)}}
+    }).getCommandNodes(graph);
+    const compile = () => ({encode() {}, destroy() {}});
+    for (const node of nodes) graph.add(node.type === 'compute' ? {...node, compile} : node);
+    graph.addComputePass({
+      id: 'readout',
+      dependsOn: ['terrain-contours-overflow-0'],
+      resources: [],
+      compile
+    });
+    const compiled = graph.compile();
+    try {
+      const order = compiled.stats.nodeOrder;
+      expect(order).toContain('terrain-contours-overflow-0');
+      expect(order.at(-1)).toBe('readout');
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
+});
+
 it('GPUTerrainContours schedules one contour pipeline and overflow OR per level', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
@@ -404,7 +441,19 @@ it('GPUTerrainContours schedules one contour pipeline and overflow OR per level'
     output: {status: {overflow}}
   });
   expect(contributor.requiredHalo).toBe(1);
-  const ids = contributor.getCommandNodes(graph).map(node => node.id);
+  const nodes = contributor.getCommandNodes(graph);
+  const ids = nodes.map(node => node.id);
+  const firstWriter = nodes.find(node =>
+    node.resources?.some(
+      resource =>
+        'buffer' in resource &&
+        'format' in resource.buffer &&
+        resource.buffer.buffer === overflow.buffer &&
+        resource.usage === 'storage-read-write'
+    )
+  );
+  expect(firstWriter?.id).toBe('terrain-contours-overflow-0');
+  expect(nodes).toHaveLength(10);
   expect(ids[0]).toBe('terrain-contours-level-0-classify');
   for (const id of [
     'terrain-contours-level-0-scatter',
@@ -478,10 +527,7 @@ it('GPUTerrainViewshed schedules canonical elevation and the line-of-sight kerne
   ).toThrow(/one value per pixel/);
   expect(
     () =>
-      new GPUTerrainViewshed({
-        ...props,
-        parameters: createTransientView(graph, 's7', 'float32', 7)
-      })
+      new GPUTerrainViewshed({...props, parameters: createTransientView(graph, 's7', 'float32', 7)})
   ).toThrow(/parameters/);
   expect(() =>
     getGPUTerrainViewshedParameterValues(
@@ -513,9 +559,7 @@ it('GPUTerrainContours validates and schedules indirect draw layouts', () => {
           ...levelOverrides
         }
       ],
-      output: {
-        status: {overflow: createTransientView(graph, `overflow-${instance}`, 'uint32', 1)}
-      }
+      output: {status: {overflow: createTransientView(graph, `overflow-${instance}`, 'uint32', 1)}}
     });
   };
   const drawNodes = (contributor: GPUTerrainContours) =>
@@ -546,6 +590,47 @@ it('GPUTerrainContours validates and schedules indirect draw layouts', () => {
   expect(() => create({draw: {...draw, words: draw.instanceCounts}})).toThrow(/draw words/);
   commands.destroy();
   device.destroy();
+});
+
+it('retains the first overflow OR when the aggregate shares default or custom draw words', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    for (const drawLayout of [undefined, 'line-list'] as const) {
+      const graph = new GPUCommandGraph(device);
+      const commands = new DrawCommandBuffer(device, {id: 'draw', type: 'draw', capacity: 1});
+      try {
+        const draw = commands.importToGraph(graph);
+        const overflow = graph.createDataView(draw.buffer, {
+          format: 'uint32',
+          length: 3,
+          byteOffset: 4
+        });
+        const contributor = new GPUTerrainContours({
+          grid: makeGPURasterMetadata({width: 2, height: 2}),
+          elevation: createBand(graph, 'elevation', 4),
+          levels: [
+            {
+              level: 1,
+              vertices: createTransientView(graph, 'vertices', 'float32x2', 2),
+              status: {count: createTransientView(graph, 'count', 'uint32', 1)},
+              draw,
+              drawLayout
+            }
+          ],
+          output: {status: {overflow}}
+        });
+        const ids = contributor.getCommandNodes(graph).map(node => node.id);
+        expect(ids.at(-1)).toBe('terrain-contours-overflow-0');
+        expect(ids.at(-2)).toBe(
+          drawLayout ? 'terrain-contours-level-0-draw' : 'terrain-contours-level-0-publish'
+        );
+      } finally {
+        commands.destroy();
+      }
+    }
+  } finally {
+    device.destroy();
+  }
 });
 
 it('GPUTerrainViewshed pyramid and tolerance variants schedule nodes within 8 bindings', () => {

@@ -201,6 +201,16 @@ it('handles empty adjacency, a singleton loop and ignored invalid/unowned slots'
   for (const input of [
     createUndirectedStructureCSR(1, []),
     createUndirectedStructureCSR(1, [[0, 0]]),
+    // Three vertices / four slots take even rounds; five vertices / six slots take odd rounds.
+    createUndirectedStructureCSR(3, [
+      [0, 1],
+      [0, 1]
+    ]),
+    createUndirectedStructureCSR(5, [
+      [0, 1],
+      [0, 1],
+      [1, 2]
+    ]),
     invalid
   ]) {
     const parallel = await runStructure(input, 'parallel', {repeats: 2});

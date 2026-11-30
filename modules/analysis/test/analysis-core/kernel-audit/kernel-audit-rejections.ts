@@ -27,6 +27,39 @@ import {STX04_STX05_SPACE_TIME_DENSITY_AND_K_REJECTIONS} from './rejections-stx0
 import {VALUE_CUBE_REJECTIONS} from './rejections-value-cube';
 import {URBAN_ECOLOGY_REJECTIONS} from './rejections-urban-ecology';
 
+import {SPLAT_ATTRIBUTE_REJECTIONS} from './rejections-splat-attribute';
+import {SPLAT_AXES_REJECTIONS} from './rejections-splat-axes';
+import {SPLAT_CHANGE_REJECTIONS} from './rejections-splat-change';
+import {SPLAT_CLUSTER_REJECTIONS} from './rejections-splat-cluster';
+import {SPLAT_COMPOSITE_REJECTIONS} from './rejections-splat-composite';
+import {SPLAT_CONTRIBUTION_REJECTIONS} from './rejections-splat-contribution';
+import {SPLAT_DENSITY_REJECTIONS} from './rejections-splat-density';
+import {SPLAT_DEPTH_REJECTIONS} from './rejections-splat-depth';
+import {SPLAT_DSM_REJECTIONS} from './rejections-splat-dsm';
+import {SPLAT_FRAME_REJECTIONS} from './rejections-splat-frame';
+import {SPLAT_LIDAR_REJECTIONS} from './rejections-splat-lidar';
+import {SPLAT_MERGE_REJECTIONS} from './rejections-splat-merge';
+import {SPLAT_MESH_REJECTIONS} from './rejections-splat-mesh';
+import {SPLAT_NORMALS_REJECTIONS} from './rejections-splat-normals';
+import {SPLAT_ORTHOMOSAIC_REJECTIONS} from './rejections-splat-orthomosaic';
+import {SPLAT_OUTLIER_REJECTIONS} from './rejections-splat-outlier';
+import {SPLAT_OVERLAP_REJECTIONS} from './rejections-splat-overlap';
+import {SPLAT_PROFILE_REJECTIONS} from './rejections-splat-profile';
+import {SPLAT_RAYCAST_REJECTIONS} from './rejections-splat-raycast';
+import {SPLAT_RAYGRID_REJECTIONS} from './rejections-splat-raygrid';
+import {SPLAT_SAMPLE_REJECTIONS} from './rejections-splat-sample';
+import {SPLAT_SECTION_REJECTIONS} from './rejections-splat-section';
+import {SPLAT_SHAPE_REJECTIONS} from './rejections-splat-shape';
+import {SPLAT_SIMPLIFY_REJECTIONS} from './rejections-splat-simplify';
+import {SPLAT_SKYVIEW_REJECTIONS} from './rejections-splat-skyview';
+import {SPLAT_SOLAR_REJECTIONS} from './rejections-splat-solar';
+import {SPLAT_TRANSFORM_REJECTIONS} from './rejections-splat-transform';
+import {SPLAT_TSDF_REJECTIONS} from './rejections-splat-tsdf';
+import {SPLAT_UNPROJECT_REJECTIONS} from './rejections-splat-unproject';
+import {SPLAT_VARIANCE_REJECTIONS} from './rejections-splat-variance';
+import {SPLAT_VIEWSHED_REJECTIONS} from './rejections-splat-viewshed';
+import {SPLAT_VOXEL_REJECTIONS} from './rejections-splat-voxel';
+
 export type {KernelAuditRejection} from './kernel-audit-rejection-type';
 
 /**
@@ -57,7 +90,39 @@ const rejectionTables: readonly KernelAuditRejection[] = [
   ...GEOMETRY_LINES_REJECTIONS,
   ...CELLS_AND_JOINS_REJECTIONS,
   ...POINTS_AND_REGIONS_REJECTIONS,
-  ...URBAN_ECOLOGY_REJECTIONS
+  ...URBAN_ECOLOGY_REJECTIONS,
+  ...SPLAT_ATTRIBUTE_REJECTIONS,
+  ...SPLAT_AXES_REJECTIONS,
+  ...SPLAT_CHANGE_REJECTIONS,
+  ...SPLAT_CLUSTER_REJECTIONS,
+  ...SPLAT_COMPOSITE_REJECTIONS,
+  ...SPLAT_CONTRIBUTION_REJECTIONS,
+  ...SPLAT_DENSITY_REJECTIONS,
+  ...SPLAT_DEPTH_REJECTIONS,
+  ...SPLAT_DSM_REJECTIONS,
+  ...SPLAT_FRAME_REJECTIONS,
+  ...SPLAT_LIDAR_REJECTIONS,
+  ...SPLAT_MERGE_REJECTIONS,
+  ...SPLAT_MESH_REJECTIONS,
+  ...SPLAT_NORMALS_REJECTIONS,
+  ...SPLAT_ORTHOMOSAIC_REJECTIONS,
+  ...SPLAT_OUTLIER_REJECTIONS,
+  ...SPLAT_OVERLAP_REJECTIONS,
+  ...SPLAT_PROFILE_REJECTIONS,
+  ...SPLAT_RAYCAST_REJECTIONS,
+  ...SPLAT_RAYGRID_REJECTIONS,
+  ...SPLAT_SAMPLE_REJECTIONS,
+  ...SPLAT_SECTION_REJECTIONS,
+  ...SPLAT_SHAPE_REJECTIONS,
+  ...SPLAT_SIMPLIFY_REJECTIONS,
+  ...SPLAT_SKYVIEW_REJECTIONS,
+  ...SPLAT_SOLAR_REJECTIONS,
+  ...SPLAT_TRANSFORM_REJECTIONS,
+  ...SPLAT_TSDF_REJECTIONS,
+  ...SPLAT_UNPROJECT_REJECTIONS,
+  ...SPLAT_VARIANCE_REJECTIONS,
+  ...SPLAT_VIEWSHED_REJECTIONS,
+  ...SPLAT_VOXEL_REJECTIONS
 ];
 
 /** Explicit contracts cover every rejection; adding a case requires a reviewed phase. */

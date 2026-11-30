@@ -249,11 +249,9 @@ export type GPURasterZonalStatisticsMomentOutput = {
  * - `'sorted'` (default): cells are stably sorted by zone and reduced per zone in a fixed tree, so
  *   `sums` and `means` are bitwise reproducible across encodings on one device. Cost is roughly
  *   flat (about 10 to 25 ms at 2048x2048 on an Apple M3 Pro) whatever the zone layout.
- * - `'atomic'`: float compare-exchange atomics. The last bits of `sums` and `means` depend on
- *   accumulation order and can differ between encodings. Only worthwhile for many (1000 or more)
- *   spatially scattered zones, where it is up to about 1.5x faster. It is 10 to 60x slower when
- *   many cells in a wave share a zone, which is the normal case for contiguous administrative
- *   polygons and for few zones, because every lane retries a compare-exchange on the same address.
+ * - `'atomic'`: `GPUGroupAggregation` reduces fixed row blocks into graph-owned partials, then
+ *   combines them in a fixed order. This skips the whole-raster sort and can partition large
+ *   zone capacities to fit the device's scratch limit.
  */
 export type GPURasterZonalStatisticsSumOrder = 'atomic' | 'sorted';
 
@@ -332,9 +330,9 @@ export type GPURasterZonalStatisticsProps = {
   parameters?: GraphDataView<'float32'>;
   /**
    * Accumulation order for `sums` and `means`. Defaults to `'sorted'`. Compile-time.
-   * `'sorted'` makes them bitwise reproducible and avoids same-address atomic contention, at the
-   * cost of a radix sort of all cells, a scan, and a gather per encoding. `'atomic'` skips the sort
-   * and only wins for many scattered zones. Counts, minimums, and maximums are exact either way.
+   * `'sorted'` uses a radix sort of all cells, a scan, and a gather per encoding. `'atomic'` uses
+   * grouped partial reductions. Both are repeatable on the same device. Counts, minimums, and
+   * maximums are exact either way.
    */
   sumOrder?: GPURasterZonalStatisticsSumOrder;
   /** Per-zone result columns, rewritten on every encoding. Which columns exist is compile-time. */
@@ -441,7 +439,7 @@ export function getRasterZonalCellArea(
  * The value band is canonicalized (calibration, nodata, validity, non-finite samples). Counts,
  * minimums, and maximums are reduced together (with the optional overflow flag) in one pass over
  * the cells using workgroup-private per-zone tables and one global merge per workgroup, when
- * `zoneCapacity` words per requested column fit in workgroup storage. Otherwise, and for atomic
+ * `zoneCapacity` words per requested column fit in workgroup storage. Otherwise, and for grouped
  * sums and means, a kernel derives zone and value masks and one `GPUGroupAggregation` runs per
  * requested column. Only kernels and masks that a requested column needs are scheduled. Empty zones produce counts of 0, sums of 0, and NaN means, minimums, and
  * maximums. Zones with cells but no valid values count in `cellCounts` only.
@@ -450,11 +448,9 @@ export function getRasterZonalCellArea(
  * the cells are stably sorted by zone ID, scanned into zone offsets, and each zone is reduced with
  * a fixed tree, so `sums` and `means` (sum divided by `valueCounts`) are bitwise reproducible
  * across encodings on one device. This adds a sort over `width * height` cells, a scan, a gather,
- * and one segmented reduction per encoding, but it avoids the same-address contention that makes
- * float atomics 10 to 60x slower on contiguous zones. With `sumOrder: 'atomic'`, sums and means
- * accumulate with float atomics, so their last bits depend on accumulation order and can differ
- * between runs. Results may still differ from a sequential CPU sum in the last bits, and between
- * devices.
+ * and one segmented reduction per encoding. With `sumOrder: 'atomic'`, luma.gl uses a partial
+ * reduction followed by a fixed-order combine per zone partition. Both routes are bitwise
+ * repeatable across encodings on one device. Results can differ from a sequential CPU sum.
  *
  * Non-goals:
  * - No median or percentiles, and no fractional cell coverage of zones.
@@ -1116,6 +1112,8 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
       }
     }
 
+    const {maxBufferSize, maxStorageBufferBindingSize} = graph.device.limits;
+    const reductionScratchBindingBytes = Math.min(maxBufferSize, maxStorageBufferBindingSize);
     for (const [name, operation] of COLUMN_OPERATIONS) {
       const view = output[name];
       if (!view) {
@@ -1143,7 +1141,14 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
               ...common,
               values: canonicalValues!,
               output: view as GraphDataView<'float32'>,
-              operation
+              operation,
+              // Mean has separate sum and count partial buffers. Preserve the full budget for each.
+              maxReductionScratchBytes:
+                operation === 'mean'
+                  ? 2 * reductionScratchBindingBytes
+                  : operation === 'sum'
+                    ? reductionScratchBindingBytes
+                    : undefined
             });
       nodes.push(...aggregation.getCommandNodes(graph));
     }

@@ -3,7 +3,7 @@
 
 import {Buffer, type Device} from '@luma.gl/core';
 import {runInNewContext} from 'node:vm';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {describe, expect, expectTypeOf, it, vi} from 'vitest';
 import {
   defineGPUSpatialParameterSchema,
@@ -26,6 +26,7 @@ import {
   createFillNode,
   getWGSLKernelBinding
 } from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {createSpatialStatisticsParameterNodes} from '../../src/analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {getGPUTrajectoryMetricsParameterValues} from '../../src/gpu-spatial-analysis/trajectory-analysis/trajectory-metrics-parameters';
 import {
   createNullWebGPUDevice,
@@ -325,6 +326,43 @@ describe('encoded parameter domains', () => {
     expect(() => validateFiniteNumber('encoded', 'threshold', 0.1, 0, 0.1)).toThrow(/finite/);
   });
 
+  it.each([
+    ['float32', Float32Array, -0, 1 + 2 ** -24, 1],
+    ['uint32', Uint32Array, 0, 0xffffffff, 0xffffffff],
+    ['sint32', Int32Array, -0x80000000, 0x7fffffff, 0x7fffffff]
+  ] as const)('packs sparse %s fields into the matching scalar array', (format, arrayConstructor, defaultValue, overrideValue, encodedValue) => {
+    const parameters = defineGPUSpatialParameterSchema({
+      id: 'sparse',
+      format,
+      wordLength: 5,
+      fields: [
+        {name: 'first', format, wordOffset: 1, defaultValue, dynamic: true},
+        {name: 'last', format, wordOffset: 4, defaultValue: 0, dynamic: true}
+      ]
+    });
+    const packed = packGPUSpatialParameterValues(parameters, {last: overrideValue});
+    expect(packed).toBeInstanceOf(arrayConstructor);
+    expect(Array.from(packed)).toEqual([0, defaultValue, 0, 0, encodedValue]);
+  });
+
+  it('keeps the untyped unsupported-format fallthrough', () => {
+    const unsupported = defineGPUSpatialParameterSchema({
+      id: 'unsupported',
+      // @ts-expect-error An existing JavaScript caller can pass an unsupported format.
+      format: 'uint8',
+      wordLength: 3,
+      fields: []
+    });
+    expect(packGPUSpatialParameterValues(unsupported)).toBeUndefined();
+    expect(() =>
+      packGPUSpatialParameterValues({
+        ...unsupported,
+        // @ts-expect-error JavaScript can also supply a field with an unsupported format.
+        fields: [{name: 'word', format: 'uint8', wordOffset: 0, defaultValue: 1, dynamic: true}]
+      })
+    ).toThrow(TypeError);
+  });
+
   it('preserves explicit nonfinite fields and rejects integer wrapping', () => {
     expect(
       packGPUSpatialParameterValues(schema({allowNonFinite: true}), {threshold: Infinity})[0]
@@ -497,6 +535,35 @@ describe('bounded packed readback', () => {
     );
   });
 
+  it('finishes a mapping callback before reporting short reads', async () => {
+    const device = createNullWebGPUDevice();
+    const buffer = device.createBuffer({data: Uint32Array.of(3, 5)});
+    const originalMap = buffer.mapAndReadAsync.bind(buffer);
+    const mapping = vi.spyOn(buffer, 'mapAndReadAsync');
+    let mappingFinished = false;
+    mapping.mockImplementationOnce(async (callback, byteOffset, byteLength) => {
+      const result = await originalMap(
+        (range, lifetime) => callback(range.slice(0, 4), lifetime),
+        byteOffset,
+        byteLength
+      );
+      mappingFinished = true;
+      return result;
+    });
+    const readAsync = vi.spyOn(buffer, 'readAsync');
+    try {
+      await expect(readPackedBuffer(buffer, 0, 'uint32', 2)).rejects.toMatchObject({
+        code: 'VIEW_LENGTH'
+      });
+      expect(mappingFinished).toBe(true);
+      expect(await readPackedBuffer(buffer, 0, 'uint32', 2)).toEqual(Uint32Array.of(3, 5));
+      expect(readAsync).not.toHaveBeenCalled();
+    } finally {
+      buffer.destroy();
+      device.destroy();
+    }
+  });
+
   it('bounds requests, rejects invalid formats and skips empty reads', async () => {
     const readAsync = vi.fn(async () => Uint8Array.of(0, 0, 32, 64));
     const buffer = {byteLength: 8, readAsync} as unknown as Buffer;
@@ -608,5 +675,96 @@ describe('review B7 numeric readback words', () => {
     expect(() => convert(sparseValues, 4)).toThrow(/word|element/);
     expect(() => convert(undefinedValues, 1)).toThrow(/word|element/);
     expect(Array.from(convert([0, 300], 2))).toEqual([0, 300]);
+  });
+});
+
+describe('spatial statistics parameter uploads', () => {
+  it.each([
+    ['Float32Array.of(-0, 1)', 'float32', Float32Array.of(-0, 3.5)],
+    ['Uint32Array.of(0, 1)', 'uint32', Uint32Array.of(0, 0xffffffff)],
+    ['new Float32Array(0)', 'float32', new Float32Array(0)]
+  ] as const)('uploads foreign %s at compile time', (expression, format, expected) => {
+    const device = createNullWebGPUDevice();
+    try {
+      const graph = new GPUCommandGraph(device);
+      const values: Float32Array | Uint32Array = runInNewContext(expression);
+      Object.defineProperty(values, Symbol.toStringTag, {value: 'SpoofedArray'});
+      // Exercise each overload with its corresponding intrinsic array kind.
+      const {parameters, nodes} =
+        format === 'float32'
+          ? createSpatialStatisticsParameterNodes(graph, 'parameters', values as Float32Array)
+          : createSpatialStatisticsParameterNodes(graph, 'parameters', values as Uint32Array);
+      expect(nodes.map(node => node.id)).toEqual(['parameters-upload']);
+      expect(parameters.format).toBe(format);
+      expect(parameters.length).toBe(expected.length);
+
+      const {device: recordingDevice, createBuffer, write} = createRecordingDevice();
+      expect(createBuffer).not.toHaveBeenCalled();
+      values.set(expected);
+      const [node] = nodes;
+      if (node.type !== 'copy') throw new Error('expected a copy node');
+      const executable = node.compile({device: recordingDevice});
+      try {
+        expect(write).toHaveBeenCalledTimes(1);
+        const [written, byteOffset] = write.mock.calls[0] as [Float32Array | Uint32Array, number];
+        expect(byteOffset).toBe(0);
+        expect(new Uint8Array(written.buffer, written.byteOffset, written.byteLength)).toEqual(
+          new Uint8Array(expected.buffer)
+        );
+      } finally {
+        executable.destroy?.();
+      }
+    } finally {
+      device.destroy();
+    }
+  });
+
+  it.each([
+    {realm: 'local', createValues: () => Float32Array.of(3.5)},
+    {realm: 'foreign', createValues: (): Float32Array => runInNewContext('Float32Array.of(3.5)')}
+  ])('uploads compiled $realm defaults after the host array is detached', async ({
+    createValues
+  }) => {
+    const device = createNullWebGPUDevice();
+    const encoder = device.createCommandEncoder();
+    try {
+      const graph = new GPUCommandGraph(device);
+      const values = createValues();
+      const {nodes} = createSpatialStatisticsParameterNodes(graph, 'parameters', values);
+      graph.add(nodes);
+      const compiled = graph.compile();
+      const copy = vi.spyOn(encoder, 'copyBufferToBuffer');
+      try {
+        const buffer = values.buffer as ArrayBuffer;
+        structuredClone(buffer, {transfer: [buffer]});
+        expect(values.byteLength).toBe(0);
+        compiled.encode(encoder, {parameters: undefined});
+        expect(copy).toHaveBeenCalledTimes(1);
+        const [{destinationBuffer, destinationOffset}] = copy.mock.calls[0];
+        const bytes = await destinationBuffer.readAsync(destinationOffset, 4);
+        expect(
+          new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, true)
+        ).toBe(0x40600000);
+      } finally {
+        compiled.destroy();
+      }
+    } finally {
+      encoder.destroy();
+      device.destroy();
+    }
+  });
+
+  it('borrows graph views even with a typed-array tag', () => {
+    const device = createNullWebGPUDevice();
+    try {
+      const graph = new GPUCommandGraph(device);
+      const view = createTransientView(graph, 'borrowed', 'uint32', 1);
+      Object.defineProperty(view, Symbol.toStringTag, {value: 'Uint32Array'});
+      const {parameters, nodes} = createSpatialStatisticsParameterNodes(graph, 'unused', view);
+      expect(parameters).toBe(view);
+      expect(nodes).toEqual([]);
+    } finally {
+      device.destroy();
+    }
   });
 });

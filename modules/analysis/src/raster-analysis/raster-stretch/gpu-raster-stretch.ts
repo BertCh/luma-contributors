@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {
   createTransientView,
   getViewBindingRange,

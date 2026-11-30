@@ -66,6 +66,39 @@ import {CELLS_AND_JOINS_CASES} from './cases-cells-and-joins';
 import {POINTS_AND_REGIONS_CASES} from './cases-points-and-regions';
 import {POINTCLOUD_AND_DATUM_CASES} from './cases-pointcloud-and-datum';
 
+import {SPLAT_ATTRIBUTE_CASES} from './cases-splat-attribute';
+import {SPLAT_AXES_CASES} from './cases-splat-axes';
+import {SPLAT_CHANGE_CASES} from './cases-splat-change';
+import {SPLAT_CLUSTER_CASES} from './cases-splat-cluster';
+import {SPLAT_COMPOSITE_CASES} from './cases-splat-composite';
+import {SPLAT_CONTRIBUTION_CASES} from './cases-splat-contribution';
+import {SPLAT_DENSITY_CASES} from './cases-splat-density';
+import {SPLAT_DEPTH_CASES} from './cases-splat-depth';
+import {SPLAT_DSM_CASES} from './cases-splat-dsm';
+import {SPLAT_FRAME_CASES} from './cases-splat-frame';
+import {SPLAT_LIDAR_CASES} from './cases-splat-lidar';
+import {SPLAT_MERGE_CASES} from './cases-splat-merge';
+import {SPLAT_MESH_CASES} from './cases-splat-mesh';
+import {SPLAT_NORMALS_CASES} from './cases-splat-normals';
+import {SPLAT_ORTHOMOSAIC_CASES} from './cases-splat-orthomosaic';
+import {SPLAT_OUTLIER_CASES} from './cases-splat-outlier';
+import {SPLAT_OVERLAP_CASES} from './cases-splat-overlap';
+import {SPLAT_PROFILE_CASES} from './cases-splat-profile';
+import {SPLAT_RAYCAST_CASES} from './cases-splat-raycast';
+import {SPLAT_RAYGRID_CASES} from './cases-splat-raygrid';
+import {SPLAT_SAMPLE_CASES} from './cases-splat-sample';
+import {SPLAT_SECTION_CASES} from './cases-splat-section';
+import {SPLAT_SHAPE_CASES} from './cases-splat-shape';
+import {SPLAT_SIMPLIFY_CASES} from './cases-splat-simplify';
+import {SPLAT_SKYVIEW_CASES} from './cases-splat-skyview';
+import {SPLAT_SOLAR_CASES} from './cases-splat-solar';
+import {SPLAT_TRANSFORM_CASES} from './cases-splat-transform';
+import {SPLAT_TSDF_CASES} from './cases-splat-tsdf';
+import {SPLAT_UNPROJECT_CASES} from './cases-splat-unproject';
+import {SPLAT_VARIANCE_CASES} from './cases-splat-variance';
+import {SPLAT_VIEWSHED_CASES} from './cases-splat-viewshed';
+import {SPLAT_VOXEL_CASES} from './cases-splat-voxel';
+
 /** Every kernel-audit case, by area file. */
 export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCase[]>> = {
   'coregionalization-fit': COREGIONALIZATION_FIT_AUDIT_CASES,
@@ -128,5 +161,37 @@ export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCas
   geometry: [...GEOMETRY_CASES, ...DORLING_CARTOGRAM_AUDIT_CASES],
   'cells-and-joins': CELLS_AND_JOINS_CASES,
   'points-and-regions': POINTS_AND_REGIONS_CASES,
-  'pointcloud-and-datum': POINTCLOUD_AND_DATUM_CASES
+  'pointcloud-and-datum': POINTCLOUD_AND_DATUM_CASES,
+  'splat-attribute': SPLAT_ATTRIBUTE_CASES,
+  'splat-axes': SPLAT_AXES_CASES,
+  'splat-change': SPLAT_CHANGE_CASES,
+  'splat-cluster': SPLAT_CLUSTER_CASES,
+  'splat-composite': SPLAT_COMPOSITE_CASES,
+  'splat-contribution': SPLAT_CONTRIBUTION_CASES,
+  'splat-density': SPLAT_DENSITY_CASES,
+  'splat-depth': SPLAT_DEPTH_CASES,
+  'splat-dsm': SPLAT_DSM_CASES,
+  'splat-frame': SPLAT_FRAME_CASES,
+  'splat-lidar': SPLAT_LIDAR_CASES,
+  'splat-merge': SPLAT_MERGE_CASES,
+  'splat-mesh': SPLAT_MESH_CASES,
+  'splat-normals': SPLAT_NORMALS_CASES,
+  'splat-orthomosaic': SPLAT_ORTHOMOSAIC_CASES,
+  'splat-outlier': SPLAT_OUTLIER_CASES,
+  'splat-overlap': SPLAT_OVERLAP_CASES,
+  'splat-profile': SPLAT_PROFILE_CASES,
+  'splat-raycast': SPLAT_RAYCAST_CASES,
+  'splat-raygrid': SPLAT_RAYGRID_CASES,
+  'splat-sample': SPLAT_SAMPLE_CASES,
+  'splat-section': SPLAT_SECTION_CASES,
+  'splat-shape': SPLAT_SHAPE_CASES,
+  'splat-simplify': SPLAT_SIMPLIFY_CASES,
+  'splat-skyview': SPLAT_SKYVIEW_CASES,
+  'splat-solar': SPLAT_SOLAR_CASES,
+  'splat-transform': SPLAT_TRANSFORM_CASES,
+  'splat-tsdf': SPLAT_TSDF_CASES,
+  'splat-unproject': SPLAT_UNPROJECT_CASES,
+  'splat-variance': SPLAT_VARIANCE_CASES,
+  'splat-viewshed': SPLAT_VIEWSHED_CASES,
+  'splat-voxel': SPLAT_VOXEL_CASES
 };

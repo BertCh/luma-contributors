@@ -67,10 +67,21 @@ it('GPUTerrainSummits schedules canonicalisation, search, compaction and publish
     {id: 'hill'}
   );
   expect(ids.every(nodeId => nodeId.startsWith('hill-'))).toBe(true);
-  for (const step of ['overflow-clear', 'summits', 'pixel-ids', 'publish', 'output-drop']) {
+  for (const step of [
+    'overflow-clear',
+    'summits',
+    'pixel-ids',
+    'compaction-normalize-0',
+    'compaction-scatter',
+    'publish',
+    'output-drop'
+  ]) {
     expect(ids).toContain(`hill-${step}`);
   }
   expect(ids.indexOf('hill-overflow-clear')).toBeLessThan(ids.indexOf('hill-summits'));
+  expect(ids.indexOf('hill-summits')).toBeLessThan(ids.indexOf('hill-pixel-ids'));
+  expect(ids.indexOf('hill-pixel-ids')).toBeLessThan(ids.indexOf('hill-compaction-scatter'));
+  expect(ids.indexOf('hill-compaction-scatter')).toBeLessThan(ids.indexOf('hill-publish'));
   expect(ids.indexOf('hill-publish')).toBeLessThan(ids.indexOf('hill-output-drop'));
 
   // A list-only contributor keeps the mask in a transient.
@@ -85,6 +96,39 @@ it('GPUTerrainSummits schedules canonicalisation, search, compaction and publish
     ).not.toThrow();
   }
   device.destroy();
+});
+
+it('keeps summit compaction workloads and accepts dependencies on pixel IDs', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const nodes = new GPUTerrainSummits({
+      id: 'hill',
+      grid: makeGPURasterMetadata({width: 5, height: 5}),
+      elevation: createBand(graph, 'elevation', 25),
+      parameters: createTransientView(graph, 'settings', 'float32', 8),
+      output: {summits: createOutput(graph, 'listing', 10)}
+    }).getCommandNodes(graph);
+    expect(nodes.find(node => node.id === 'hill-compaction-scatter')?.workload).toMatchObject({
+      maximumInvocationCount: 256
+    });
+    expect(nodes.find(node => node.id === 'hill-publish')?.workload).toMatchObject({
+      maximumInvocationCount: 10
+    });
+    const compile = () => ({encode() {}, destroy() {}});
+    for (const node of nodes) graph.add(node.type === 'compute' ? {...node, compile} : node);
+    graph.addComputePass({id: 'readout', dependsOn: ['hill-pixel-ids'], resources: [], compile});
+    const compiled = graph.compile();
+    try {
+      const order = compiled.stats.nodeOrder;
+      expect(order).toContain('hill-pixel-ids');
+      expect(order.indexOf('hill-pixel-ids')).toBeLessThan(order.indexOf('readout'));
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    device.destroy();
+  }
 });
 
 it('GPUTerrainSummits validates its props', () => {

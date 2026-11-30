@@ -112,15 +112,15 @@ export type GPURedcapSingleLinkageProps = {
 
 /** Caller-owned outputs of {@link GPURedcapSingleLinkage}. */
 export type GPURedcapSingleLinkageOutput = {
-  /** Region label per row: smallest row index, or 0xffffffff throughout after supplied weights loss. */
+  /** Smallest row index per region once converged, or 0xffffffff throughout on weights loss. */
   labels: GraphDataView<'uint32'>;
-  /** Optional one-row region count after the cuts; 0 after supplied weights loss. */
+  /** Optional one-row region count after the cuts; 0 on weights loss. */
   regionCount?: GraphDataView<'uint32'>;
   /**
    * Optional status scalars (one uint32 row each): `converged` is 1 when the label propagation
    * finished within `componentIterations` and the supplied weights are complete.
    * `iterationLimitReached` is 1 when the component budget was insufficient; both flags are 0
-   * after supplied weights overflow/candidateOverflow suppresses the partition.
+   * after weights overflow/candidateOverflow or a terminal offset beyond the slot capacity.
    * `iterationCount` is the executed label-propagation rounds (always `componentIterations`;
    * every round executes even after labels stabilize). It excludes the spanning-tree rounds.
    * `invalidCount` counts non-finite attribute entries as `GPUSpatialWeightsMinimumSpanningTree`.
@@ -283,17 +283,13 @@ export class GPURedcapSingleLinkage implements GPUCommandNodeProducer {
     }
     this.estimatedCommandNodeCount =
       SPANNING_TREE_AND_SORT_NODE_ALLOWANCE +
-      6 +
+      9 +
       2 * (props.componentIterations ?? GPU_REDCAP_SINGLE_LINKAGE_DEFAULT_COMPONENT_ITERATIONS) +
-      1 +
       (props.output.status?.iterationCount ? 1 : 0) +
       (props.output.status?.invalidCount ? 1 : 0) +
-      (getGPUSpatialWeightsLossViews(props.weights).length
-        ? 1 +
-          Number(Boolean(props.output.regionCount)) +
-          Number(Boolean(props.output.status?.converged)) +
-          Number(Boolean(props.output.status?.iterationLimitReached))
-        : 0);
+      Number(Boolean(props.output.regionCount)) +
+      Number(Boolean(props.output.status?.converged)) +
+      Number(Boolean(props.output.status?.iterationLimitReached));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     validateSpatialOutputViews(
       this.id,
@@ -383,6 +379,7 @@ export class GPURedcapSingleLinkage implements GPUCommandNodeProducer {
       );
     const iterations =
       props.componentIterations ?? GPU_REDCAP_SINGLE_LINKAGE_DEFAULT_COMPONENT_ITERATIONS;
+    const guardedOffsets = createTransientView(graph, `${id}-guarded-offsets`, 'uint32', rows + 1);
     const treeEdgeFlags = createTransientView(graph, `${id}-tree-edge-flags`, 'uint32', slots);
     const treeLabels = createTransientView(graph, `${id}-tree-labels`, 'uint32', rows);
     const treeStatus = output.status?.invalidCount
@@ -409,15 +406,29 @@ export class GPURedcapSingleLinkage implements GPUCommandNodeProducer {
         : undefined);
     const declarations = `const ROWS: u32 = ${rows}u;
 const EDGE_CAPACITY: u32 = ${edgeCapacity}u;`;
+    const csrOverflow = `offsets[offsetsOffset + ${rows}u] > ${slots}u`;
     // The target region count minus the trees of the forest, clamped to the tree edges.
     const cutCountWGSL = `fn getCutCount(edgeTotal: u32, regionCount: u32) -> u32 {
   let trees = ROWS - edgeTotal;
   return min(select(0u, regionCount - trees, regionCount > trees), edgeTotal);
 }`;
     const nodes: GPUCommandNode<Parameters>[] = [
+      // An empty CSR prevents the spanning tree from traversing missing slots. The caller's
+      // offsets remain available to distinguish a truncated CSR from an edgeless graph.
+      createWGSLKernelNode<Parameters>(graph, {
+        id: `${id}-guard-offsets`,
+        operation: OPERATION,
+        variant: 'guard-offsets',
+        bindings: [
+          {name: 'offsets', view: weights.offsets, type: 'u32', access: 'read'},
+          {name: 'guardedOffsets', view: guardedOffsets, type: 'u32', access: 'read_write'}
+        ],
+        invocationCount: rows + 1,
+        body: `guardedOffsets[guardedOffsetsOffset + index] = select(offsets[offsetsOffset + index], 0u, ${csrOverflow});`
+      }),
       ...new GPUSpatialWeightsMinimumSpanningTree({
         id: `${id}-tree`,
-        weights,
+        weights: {...weights, offsets: guardedOffsets},
         values: props.values,
         columnCount: props.columnCount,
         standardize: props.standardize,
@@ -488,7 +499,7 @@ ${cutCountWGSL}`,
         id: `${id}-regions`,
         operation: OPERATION,
         nodeCount: rows,
-        offsets: weights.offsets,
+        offsets: guardedOffsets,
         neighbors: keptNeighbors,
         labels: output.labels,
         converged,
@@ -569,13 +580,14 @@ ${cutCountWGSL}`,
       ['converged', output.status?.converged, '0u'],
       ['iterationLimitReached', output.status?.iterationLimitReached, '0u']
     ] as const) {
-      if (!view || lossFlags.length === 0) continue;
+      if (!view) continue;
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-suppress-${name}`,
           operation: OPERATION,
           variant: 'incomplete-input',
           bindings: [
+            {name: 'offsets', view: weights.offsets, type: 'u32', access: 'read'},
             ...lossFlags.map((flag, index) => ({
               name: `loss${index}`,
               view: flag,
@@ -585,7 +597,7 @@ ${cutCountWGSL}`,
             {name: 'result', view, type: 'u32', access: 'read_write'}
           ],
           invocationCount: name === 'labels' ? rows : 1,
-          body: `if (${lossFlags.map((_, index) => `loss${index}[loss${index}Offset] != 0u`).join(' || ')}) {
+          body: `if (${[csrOverflow, ...lossFlags.map((_, index) => `loss${index}[loss${index}Offset] != 0u`)].join(' || ')}) {
   result[resultOffset + index] = ${value};
 }`
         })

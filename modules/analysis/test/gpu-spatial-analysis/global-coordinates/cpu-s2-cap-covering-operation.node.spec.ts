@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {getS2IndexFromCell} from '@math.gl/dggs';
+import {getS2IndexFromCell} from '@math.gl/dggs/s2';
 import {
   computeS2CapCoveringOnCPU,
   CPUS2CapCoveringOperation

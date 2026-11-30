@@ -21,6 +21,7 @@ import {GPURasterGeometricMedianComposite} from '../../../src/raster-analysis/ra
 import {GPURasterHANTS} from '../../../src/raster-analysis/raster-time-series/gpu-raster-hants';
 import {GPURasterHarmonicRegression} from '../../../src/raster-analysis/raster-time-series/gpu-raster-harmonic-regression';
 import {
+  createRasterTimeSeriesKernelNode,
   planRasterTimeSeriesChunks,
   validateRasterTimeSeriesViews
 } from '../../../src/raster-analysis/raster-time-series/raster-time-series-chunks';
@@ -40,6 +41,47 @@ import {
 const device = createNullWebGPUDevice();
 afterAll(() => device.destroy());
 afterEach(() => vi.restoreAllMocks());
+
+it('destroys the dispatch uniform when pipeline construction throws', () => {
+  const failingDevice = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(failingDevice);
+    const node = createRasterTimeSeriesKernelNode(graph, {
+      id: 'failing-raster-dispatch',
+      operation: 'raster-dispatch',
+      bindings: [
+        {
+          name: 'values',
+          type: 'f32',
+          access: 'read',
+          view: createTransientView(graph, 'input', 'float32', 1)
+        }
+      ],
+      invocationCount: 1,
+      workgroupSize: 64,
+      body: '_ = values[valuesOffset + index];'
+    });
+    const createBuffer = failingDevice.createBuffer.bind(failingDevice);
+    const destroyUniform = vi.fn();
+    vi.spyOn(failingDevice, 'createBuffer').mockImplementation(props => {
+      const buffer = createBuffer(props);
+      const destroy = buffer.destroy.bind(buffer);
+      vi.spyOn(buffer, 'destroy').mockImplementation(() => {
+        destroyUniform(buffer.id);
+        destroy();
+      });
+      return buffer;
+    });
+    const failure = new Error('injected pipeline construction failure');
+    vi.spyOn(failingDevice, 'createComputePipeline').mockImplementation(() => {
+      throw failure;
+    });
+    expect(() => node.compile?.({device: failingDevice} as never)).toThrow(failure);
+    expect(destroyUniform.mock.calls).toEqual([['failing-raster-dispatch-dispatch']]);
+  } finally {
+    failingDevice.destroy();
+  }
+});
 const families = [
   'best',
   'bfast',

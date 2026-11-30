@@ -8,7 +8,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {GPU_EARTH_AUTHALIC_RADIUS_METERS} from '../contracts/earth';
 import {IS_FINITE_VALUE_WGSL} from './wgsl-common';
 import {createWGSLKernelNode, getWGSLFloatLiteral} from './wgsl-kernel-nodes';

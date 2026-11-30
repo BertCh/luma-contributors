@@ -139,7 +139,7 @@ export type RasterIterationStatusOutputs = GPUIterationStatusPort & {
  * Upper bound on the command nodes `getRasterBufferBandNodes` adds for one band that needs
  * canonicalization (texture capture or neighborhood copy), used only for the node budget.
  */
-export const RASTER_BAND_CANONICALIZATION_NODE_COUNT = 8;
+export const RASTER_BAND_CANONICALIZATION_NODE_COUNT = 1;
 
 /** Rounds that share one GPU gate node; rounds after convergence in a group only repeat a fixed point. */
 const RASTER_JACOBI_GROUP_SIZE = 4;

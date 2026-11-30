@@ -7,6 +7,8 @@ import {expect, it} from 'vitest';
 import typescript from 'typescript';
 import type {Device} from '@luma.gl/core';
 import * as graphCore from '@luma.gl/graph/gpu-core';
+import {GPUPointCloudNeighborhoods} from '@luma-contributors/analysis/pointcloud-analysis';
+import * as splatAnalysis from '@luma-contributors/analysis/splat-analysis';
 import {
   GPUSpatialJoinPrepared,
   type GPUSpatialJoinPreparedProps
@@ -510,4 +512,129 @@ it('round 1 B2 declares the documented prepared polygon on its own graph', () =>
       `return (() => {${javascript}})();`
     )(requirePublic, {}, device, polygons, importPolygons)
   ).not.toThrow();
+});
+
+function getPrintedSplatSnippet(marker: string): string {
+  const snippet = extractSnippets('splat-analysis.md').find(example =>
+    example.code.includes(marker)
+  );
+  if (!snippet) throw new Error(`Missing splat example with ${marker}`);
+  return snippet.code;
+}
+
+function runPrintedSplatSnippet(code: string, bindings: Record<string, unknown>): unknown {
+  const javascript = typescript.transpileModule(code, {
+    compilerOptions: {
+      target: typescript.ScriptTarget.ES2022,
+      module: typescript.ModuleKind.CommonJS
+    }
+  }).outputText;
+  const entries = new Map<string, unknown>([
+    ['@luma-contributors/analysis/analysis-core', {GPUParameterBuffer}],
+    ['@luma-contributors/analysis/pointcloud-analysis', {GPUPointCloudNeighborhoods}],
+    ['@luma-contributors/analysis/splat-analysis', splatAnalysis]
+  ]);
+  const requirePublic = (specifier: string) => {
+    if (!entries.has(specifier)) throw new Error(`Unexpected import ${specifier}`);
+    return entries.get(specifier);
+  };
+  return new Function('require', 'exports', ...Object.keys(bindings), javascript)(
+    requirePublic,
+    {},
+    ...Object.values(bindings)
+  );
+}
+
+it('constructs the printed vertical section with colour and semantic outputs', () => {
+  const snippet = getPrintedSplatSnippet(
+    'const {camera, width, height} = getSplatVerticalSectionCamera'
+  );
+  const graph = new graphCore.GPUCommandGraph(createNullWebGPUDevice());
+  const {createTransientView} = graphCore;
+  // The printed transect spans sqrt(500) / 0.25 columns and 14 / 0.25 rows.
+  const width = 90;
+  const height = 56;
+  const pixelCount = width * height;
+  const {tileCount} = splatAnalysis.getSplatTileLayout(
+    width,
+    height,
+    splatAnalysis.GPU_SPLAT_DEFAULT_TILE_SIZE
+  );
+  const scene: splatAnalysis.GPUSplatScene = {
+    positions: createTransientView(graph, 'position', 'float32x3', 1),
+    scales: createTransientView(graph, 'scale', 'float32x3', 1),
+    rotations: createTransientView(graph, 'rotation', 'float32x4', 1),
+    opacities: createTransientView(graph, 'opacity', 'float32', 1),
+    colors: createTransientView(graph, 'color', 'float32x4', 1),
+    semanticIds: createTransientView(graph, 'class', 'uint32', 1)
+  };
+  const frameOutput: splatAnalysis.GPUSplatFrameOutput = {
+    records: createTransientView(
+      graph,
+      'records',
+      'float32',
+      splatAnalysis.GPU_SPLAT_FRAME_RECORD_STRIDE
+    ),
+    tileOffsets: createTransientView(graph, 'tile-offsets', 'uint32', tileCount + 1),
+    pairRows: createTransientView(graph, 'pair-rows', 'uint32', tileCount),
+    status: {
+      count: createTransientView(graph, 'pairs', 'uint32', 1),
+      requiredCount: createTransientView(graph, 'required-pairs', 'uint32', 1),
+      overflow: createTransientView(graph, 'frame-loss', 'uint32', 1)
+    }
+  };
+  const sectionOutput: splatAnalysis.GPUSplatCrossSectionOutput = {
+    fieldDensity: createTransientView(graph, 'density', 'float32', pixelCount),
+    occupancy: createTransientView(graph, 'occupancy', 'float32', pixelCount),
+    validity: createTransientView(graph, 'validity', 'uint32', pixelCount),
+    colors: createTransientView(graph, 'section-colors', 'float32x4', pixelCount),
+    dominantFieldSemanticIds: createTransientView(graph, 'section-classes', 'uint32', pixelCount),
+    status: {candidateOverflow: createTransientView(graph, 'section-loss', 'uint32', 1)}
+  };
+  expect(() =>
+    runPrintedSplatSnippet(snippet, {graph, scene, frameOutput, sectionOutput})
+  ).not.toThrow();
+});
+
+it('constructs the printed cleanup neighbourhood above the unindexed work limit', () => {
+  const snippet = getPrintedSplatSnippet('const neighbors = {...neighborhoodOutput, capacity}');
+  const neighborhoodStage = snippet.slice(
+    0,
+    snippet.indexOf('graph.add(new GPUSplatShapeStatistics')
+  );
+  const graph = new graphCore.GPUCommandGraph(createNullWebGPUDevice());
+  const {createTransientView} = graphCore;
+  const rowCount = 11586;
+  const slotCount = rowCount * 16;
+  const scene = {positions: createTransientView(graph, 'positions', 'float32x3', rowCount)};
+  const searchGrid = {origin: [-4, -4, -4], cellSize: 1, dimensions: [8, 8, 8]};
+  const neighborhoodOutput = {
+    indices: createTransientView(graph, 'indices', 'uint32', slotCount),
+    squaredDistances: createTransientView(graph, 'squared-distances', 'float32', slotCount),
+    counts: createTransientView(graph, 'counts', 'uint32', rowCount),
+    status: createTransientView(graph, 'search-status', 'uint32', rowCount)
+  };
+  expect(() =>
+    runPrintedSplatSnippet(neighborhoodStage, {graph, scene, searchGrid, neighborhoodOutput})
+  ).not.toThrow();
+});
+
+it('the printed splat significance predicate excludes comparable changes below detection', () => {
+  const snippet = getPrintedSplatSnippet('function isSignificantSplatChange');
+  const isSignificant = runPrintedSplatSnippet(
+    `${snippet}\nreturn isSignificantSplatChange;`,
+    {}
+  ) as (changeClass: number) => boolean;
+  const difference = 10.03125 - 10;
+  const detectionLevel = 0.0625;
+  expect(difference).toBeLessThan(detectionLevel);
+  const comparableCell = {
+    difference,
+    validity: 1,
+    changeClass: splatAnalysis.GPU_SPLAT_CHANGE_CLASS_UNCHANGED
+  };
+  const significantArea = Number(isSignificant(comparableCell.changeClass));
+  expect(significantArea).toBe(0);
+  expect(significantArea * comparableCell.difference).toBe(0);
+  expect([0, 1, 2, 3, 4, 5].filter(isSignificant)).toEqual([1, 2]);
 });

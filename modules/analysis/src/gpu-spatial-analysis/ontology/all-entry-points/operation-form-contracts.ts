@@ -7487,13 +7487,13 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       "options.cellSizeMode ?? 'uniform'",
       "How affine units become ground meters for step lengths and slopes. Default `'uniform'` (affine",
       '/** Movement model. Default Tobler. The kind is compile-time; the numbers are packed into `parameters`. */',
-      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,196 (the command node budget). */'
+      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,207 (the command node budget). */'
     ],
     limits: [
       '- Explicit maximumIterations permits at most maximumIterations + 1 synchronous rounds, just',
       'input.sources.length < length',
       'input.parameters.length < GPU_RASTER_WALKING_COST_PARAMETER_LENGTH',
-      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,196 (the command node budget). */',
+      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,207 (the command node budget). */',
       '`iterationLimitReached` (1 when the limit stopped an unconverged run) and `iterationCount`',
       '/** 1 when a round changed nothing before the iteration limit, else 0. */',
       '/** 1 when the iteration limit was reached without convergence, else 0. */'
@@ -7513,10 +7513,10 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       "props.id ?? 'raster-walking-cost'",
       "How affine units become ground meters for step lengths and slopes. Default `'uniform'` (affine",
       '/** Movement model. Default Tobler. The kind is compile-time; the numbers are packed into `parameters`. */',
-      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,196 (the command node budget). */'
+      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,207 (the command node budget). */'
     ],
     limits: [
-      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,196 (the command node budget). */',
+      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,207 (the command node budget). */',
       '`iterationLimitReached` (1 when the limit stopped an unconverged run) and `iterationCount`',
       '/** 1 when a round changed nothing before the iteration limit, else 0. */',
       '/** 1 when the iteration limit was reached without convergence, else 0. */'
@@ -7534,10 +7534,10 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       "props.id ?? 'raster-walking-cost'",
       "How affine units become ground meters for step lengths and slopes. Default `'uniform'` (affine",
       '/** Movement model. Default Tobler. The kind is compile-time; the numbers are packed into `parameters`. */',
-      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,196 (the command node budget). */'
+      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,207 (the command node budget). */'
     ],
     limits: [
-      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,196 (the command node budget). */',
+      '/** Relaxation rounds before the run stops unconverged. Default 128; at most 26,207 (the command node budget). */',
       '`iterationLimitReached` (1 when the limit stopped an unconverged run) and `iterationCount`',
       '/** 1 when a round changed nothing before the iteration limit, else 0. */',
       '/** 1 when the iteration limit was reached without convergence, else 0. */'

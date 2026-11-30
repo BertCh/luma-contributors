@@ -443,19 +443,6 @@ export class GPUNetworkCoarsening implements GPUCommandNodeProducer {
     }
     validateGraphOutputsDisjointFromInputs(id, this.getOutputs(), this.getInputs());
     const outputs = this.getOutputs().filter((view): view is GraphDataView => Boolean(view));
-    const inputCoreBuffers = new Set(
-      this.getInputs().flatMap(view =>
-        view?.buffer.defaultBuffer ? [getCoreDefaultBuffer(view.buffer.defaultBuffer)] : []
-      )
-    );
-    for (const view of outputs) {
-      validateRequirement(
-        id,
-        !view.buffer.defaultBuffer ||
-          !inputCoreBuffers.has(getCoreDefaultBuffer(view.buffer.defaultBuffer)),
-        'outputs must not share buffers with inputs'
-      );
-    }
     for (const [index, first] of outputs.entries()) {
       for (const second of outputs.slice(index + 1)) {
         validateRequirement(

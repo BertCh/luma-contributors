@@ -3,7 +3,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {NullDevice} from '@luma.gl/core/test-utils';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUBufferCapture, GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {expect, test} from 'vitest';
 import {GPUSnapshotArena, GPUSnapshotTap} from '../../src/computation-record/index';
 import {createRecordingSnapshotFixture} from './snapshot-recording-fixture';
@@ -136,6 +136,78 @@ test('LIF-13: tap reservations participate in checkpoint and discard', async () 
     ).toEqual([[0, 'tap', [9]]]);
   } finally {
     fixture.arena.destroy();
+    device.destroy();
+  }
+});
+
+test('a single-frame tap matches a fixed capture once, then rejects an overwrite', async () => {
+  const device = new NullDevice({id: 'tap-single-frame'});
+  Object.defineProperty(device, 'type', {value: 'webgpu'});
+  const firstPrefix = new Uint32Array([0x7fc00001, 0x80000000]);
+  const sourceBuffer = device.createBuffer({
+    data: new Uint32Array([1, ...firstPrefix, 2]),
+    usage: Buffer.COPY_SRC | Buffer.COPY_DST
+  });
+  const fixedBuffer = device.createBuffer({
+    byteLength: 8,
+    usage: Buffer.MAP_READ | Buffer.COPY_DST
+  });
+  const arena = new GPUSnapshotArena(device, {
+    id: 'single-frame',
+    slots: [{name: 'value', byteLength: 8, elementType: 'u32'}],
+    capacity: 1
+  });
+  const sourceDescriptor = {id: 'source', byteLength: 16, usage: Buffer.COPY_SRC};
+  const tapGraph = new GPUCommandGraph(device);
+  const view = tapGraph.createDataView(tapGraph.importBuffer(sourceDescriptor, sourceBuffer), {
+    format: 'uint32',
+    length: 3,
+    byteOffset: 4
+  });
+  tapGraph.add(new GPUSnapshotTap({id: 'tap', arena, views: {value: view}}));
+  const fixedGraph = new GPUCommandGraph(device);
+  const prefix = fixedGraph.createDataView(
+    fixedGraph.importBuffer(sourceDescriptor, sourceBuffer),
+    {
+      format: 'uint32',
+      length: 2,
+      byteOffset: 4
+    }
+  );
+  const output = fixedGraph.createDataView(
+    fixedGraph.importBuffer({id: 'fixed', byteLength: 8, usage: Buffer.COPY_DST}, fixedBuffer),
+    {format: 'uint32', length: 2}
+  );
+  fixedGraph.add(new GPUBufferCapture({id: 'fixed-capture', source: prefix, output}));
+  const tap = tapGraph.compile();
+  const fixed = fixedGraph.compile();
+  try {
+    const firstEncoder = device.createCommandEncoder();
+    tap.encode(firstEncoder, {parameters: undefined});
+    fixed.encode(firstEncoder, {parameters: undefined});
+    arena.markSubmitted();
+    device.submit(firstEncoder.finish());
+    expect(await fixedBuffer.readAsync()).toEqual(new Uint8Array(firstPrefix.buffer));
+
+    sourceBuffer.write(new Uint32Array([3, 4, 5, 6]));
+    const rejectedEncoder = device.createCommandEncoder();
+    expect(() => tap.encode(rejectedEncoder, {parameters: undefined})).toThrow(
+      'single-frame snapshot arena is full'
+    );
+    rejectedEncoder.destroy();
+    const secondEncoder = device.createCommandEncoder();
+    fixed.encode(secondEncoder, {parameters: undefined});
+    device.submit(secondEncoder.finish());
+    expect(await fixedBuffer.readAsync()).toEqual(new Uint8Array(new Uint32Array([4, 5]).buffer));
+    expect(arena.count).toBe(1);
+    const [capture] = await arena.read();
+    expect(capture.values).toEqual(firstPrefix);
+  } finally {
+    fixed.destroy();
+    tap.destroy();
+    arena.destroy();
+    fixedBuffer.destroy();
+    sourceBuffer.destroy();
     device.destroy();
   }
 });

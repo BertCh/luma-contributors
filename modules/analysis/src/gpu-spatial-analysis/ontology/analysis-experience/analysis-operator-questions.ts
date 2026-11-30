@@ -30,6 +30,11 @@ type QuestionList = readonly GPUAnalysisQuestion[];
  * be offered the operator.
  */
 const OPERATOR_QUESTION_OVERRIDES: ReadonlyMap<string, QuestionList> = new Map([
+  ['GPUSplatRayGrid', ['prepare-data']],
+  ['GPUSplatCrossSection', ['shape-of-the-surface']],
+  ['GPUSplatChangeDetection', ['what-changed']],
+  ['GPUSplatOutlierDetection', ['where-significant']],
+  ['GPUSplatClustering', ['which-groups-or-regions']],
   // Methods where the statistic is a test but the user wants a map of places.
   ['GPUEmergingHotSpots', ['what-changed', 'where-significant']],
   ['GPUSpaceTimeLocalMoran', ['where-significant', 'what-changed']],
@@ -299,6 +304,7 @@ function getDefaultQuestion(
     case 'terrain-analysis':
       return isAnalysing || stage === 'relate' ? 'shape-of-the-surface' : 'prepare-data';
     case 'point-cloud-analysis':
+    case 'splat-analysis':
       return isAnalysing ? 'shape-of-the-surface' : 'prepare-data';
     case 'raster-analysis':
       if (stage === 'aggregate') return 'how-much-per-area';

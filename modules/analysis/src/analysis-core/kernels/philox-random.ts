@@ -63,6 +63,10 @@ export const PHILOX_PURPOSES = {
   ripleyEnvelopeSimulation: {id: 0x52495046, word: 'key'},
   /** Conditional Gaussian simulation, counter `(replicate, latentIndex, 0, 0)`. */
   conditionalGaussianSimulation: {id: 0x43475349, word: 'key'},
+  /** `GPUSplatToPointCloud` samples, counter `(row, sample, attempt, 0)`. */
+  splatToPointCloud: {id: 0x53504c53, word: 'key'},
+  /** `GPUSplatSimulateLiDAR` range errors and dropout, counter `(beamIndex, 0, 0, 0)`. */
+  splatSimulateLiDAR: {id: 0x534c4944, word: 'key'},
   /** Spatially balanced sampling, counter defined by the finite-frame sampling design. */
   spatialBalancedSampling: {id: 0x53425350, word: 'key'},
   /** Continuous spatial sampling, counter defined by the lattice sampling design. */

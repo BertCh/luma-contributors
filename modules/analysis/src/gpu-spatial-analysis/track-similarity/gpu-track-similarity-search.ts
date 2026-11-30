@@ -589,6 +589,7 @@ matched[matchedOffset + index] = select(0u, 1u, status[statusOffset + index] == 
       id: `${id}-top-k-sort`,
       operation: 'GPUTrackSimilaritySearch',
       indices: identity,
+      indicesAreIdentity: true,
       keys: [{view: trackKeys, keyBits: getSortKeyBits(trackCount)}, {view: valueKeys}]
     });
     return [

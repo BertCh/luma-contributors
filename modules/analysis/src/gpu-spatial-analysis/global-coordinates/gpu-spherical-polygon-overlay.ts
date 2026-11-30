@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateSphericalOverlayOperation} from './spherical-overlay-options';
-import {vec3} from '@math.gl/core';
+import {vec3} from '@math.gl/core/matrix';
 import {createOverlaySourceIdentityNodes} from '../polygon-overlay/overlay-source-identities';
 import {validateUnitVector} from './assert-unit-vector';
 import {

@@ -225,14 +225,19 @@ it('preserves legacy typed operation props and rejects unsupported CPU noded evi
   );
 });
 
-it('masks dense live rows with aligned metadata without clearing packed prefixes (S3)', () => {
+it.each([
+  [12, 3],
+  [252, 63],
+  [256, 0],
+  [268, 3]
+])('masks dense live rows without clearing the prefix at byte offset %i (S3)', (byteOffset, prefixWordCount) => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   recordWGSLKernelNodes(graph);
   const props = createProps(graph, 3, {id: 'offset-mask', laneCount: 1, maximumIterations: 1});
-  const storageView = createView(graph, 'float32', 27);
+  const storageView = createView(graph, 'float32', byteOffset / 4 + 24);
   const costs = graph.createDataView(storageView.buffer, {
     format: 'float32',
-    byteOffset: 12,
+    byteOffset,
     length: 24
   });
   const word = () => createView(graph, 'uint32', 1);
@@ -250,7 +255,7 @@ it('masks dense live rows with aligned metadata without clearing packed prefixes
   expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
   getParsedKernelSources(nodes);
   const metadata = new Uint32Array(3 * 64);
-  const values = new Float32Array(27).fill(913);
+  const values = new Float32Array(prefixWordCount + 24).fill(913);
   const run = (name: string, storage: Record<string, Uint32Array | Float32Array>) => {
     const record = getWGSLKernelNodeRecord(graph, name)!;
     const bindings = Object.fromEntries(
@@ -274,19 +279,22 @@ it('masks dense live rows with aligned metadata without clearing packed prefixes
   };
   run('offset-mask-mask-metadata', {metadata});
   for (let batch = 0; batch < 3; batch++) {
-    expect(Array.from(metadata.slice(batch * 64, batch * 64 + 2))).toEqual([3, 5]);
+    const windowStart = Math.floor((prefixWordCount + batch * NODE_COUNT) / 64) * 64;
+    expect(Array.from(metadata.slice(batch * 64, batch * 64 + 2))).toEqual([
+      windowStart === 0 ? prefixWordCount : 0,
+      (windowStart - prefixWordCount + 64) % NODE_COUNT
+    ]);
+    const window = values.slice(windowStart);
     run(`offset-mask-mask-inactive-targets-${batch}`, {
-      metadata: metadata.subarray(batch * 64, batch * 64 + 2),
+      metadata: metadata.slice(batch * 64, batch * 64 + 2),
       liveNodeCount: Uint32Array.of(2),
-      costs: values
+      costs: window
     });
+    values.set(window, windowStart);
   }
-  // Three packed prefix words are outside the matrix. Each of its three capacity-8 rows
-  // retains exactly two live columns; six spare columns per row become infinity.
+  // Each capacity-eight row retains two live columns and leaves the aligned prefix intact.
   expect(Array.from(values)).toEqual([
-    913,
-    913,
-    913,
+    ...Array(prefixWordCount).fill(913),
     ...Array.from({length: 3}, () => [
       913,
       913,
@@ -298,6 +306,36 @@ it('masks dense live rows with aligned metadata without clearing packed prefixes
       Infinity
     ]).flat()
   ]);
+});
+
+it.each([
+  [252, [0, 1]],
+  [256, [1]],
+  [268, [0, 1]]
+] as const)('plans the aligned copy windows at byte offset %i, including a short final batch', (byteOffset, copiedBatches) => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  recordWGSLKernelNodes(graph);
+  try {
+    const props = createProps(graph, 9, {laneCount: 8, maximumIterations: 1});
+    const storage = createView(graph, 'float32', byteOffset / 4 + 72);
+    const costs = graph.createDataView(storage.buffer, {
+      format: 'float32',
+      byteOffset,
+      length: 72
+    });
+    const contributor = new GPUNetworkCostMatrix({...props, output: {costs}});
+    const nodes = contributor.getCommandNodes(graph);
+    expect(nodes).toHaveLength(contributor.estimatedCommandNodeCount);
+    expect(nodes.filter(node => node.id.endsWith('-copy')).map(node => node.id)).toEqual(
+      copiedBatches.map(batch => `matrix-batch-${batch}-copy`)
+    );
+    expect(getWGSLKernelNodeRecord(graph, 'matrix-batch-info')?.source).toContain(
+      `const COSTS_ELEMENT_RESIDUE: u32 = ${(byteOffset % 256) / 4}u;`
+    );
+  } finally {
+    device.destroy();
+  }
 });
 
 it('GPUNetworkCostMatrix validates targetNodes', () => {

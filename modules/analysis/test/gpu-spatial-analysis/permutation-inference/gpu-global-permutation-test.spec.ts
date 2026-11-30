@@ -290,6 +290,45 @@ it('GPUGlobalPermutationTest handles islands, masks and re-standardization like 
   expect(analysisCounts['keep']).toBeGreaterThan(analysisCounts['exclude']);
 });
 
+it('GPUGlobalPermutationTest counts the exclusive prefix with a masked final row at 257 rows', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const rows = 257;
+  const {positions, values} = createScene(rows, 27);
+  const weights = createKnnWeights(positions, 6, true);
+  const parameters = {seed: 17, permutationCount: 7};
+  for (const allMasked of [false, true]) {
+    const mask = Uint32Array.from({length: rows}, (_, row) => Number(!allMasked && row < rows - 1));
+    const harness = createGlobalPermutationHarness(device, {
+      scene: {weights, values, mask, rowStandardized: true},
+      statistic: 'moran',
+      parameters,
+      islands: 'keep',
+      maximumPermutations: 7
+    });
+    try {
+      const result = await harness.run();
+      expect(result.analysisCount).toBe(allMasked ? 0 : 256);
+      if (allMasked) {
+        expect(result.results[R.observed]).toBeNaN();
+      } else {
+        const oracle = computeGlobalPermutationOracle({
+          weights,
+          values,
+          mask,
+          statistic: 'moran',
+          islands: 'keep',
+          rowStandardized: true,
+          ...parameters
+        });
+        expectMatchesOracle(result, oracle, 7, 'masked final row');
+      }
+    } finally {
+      harness.destroy();
+    }
+  }
+});
+
 it('GPUGlobalPermutationTest reports p = 1 when every permutation ties the observed statistic', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);

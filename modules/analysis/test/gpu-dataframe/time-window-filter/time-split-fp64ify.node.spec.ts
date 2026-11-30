@@ -108,3 +108,21 @@ it('DPC-108 exactly representable equal and reversed windows remain valid', () =
     ]);
   }
 });
+
+it('strict timestamp splitting reports the first lossy row after a lossless row', () => {
+  expect(() => splitTimestamps([1.25, Math.PI, NaN], {requireExact: true})).toThrow(
+    /splitTimestamps.*values row 1 value 3\.141592653589793 must be exactly representable/
+  );
+});
+
+it('preserves the fresh fp64ify words for a Float32Array NaN payload', () => {
+  const values = new Float32Array(Uint32Array.of(0x3f900000, 0xffc12345).buffer);
+  const [highPart, lowPart] = fp64ify(values[1]);
+  const expected = new Float32Array(2);
+  expected[0] = highPart;
+  expected[1] = lowPart;
+  const words = new Uint32Array(expected.buffer);
+  const {high, low} = splitTimestamps(values);
+  expect(new Uint32Array(high.buffer)[1]).toBe(words[0]);
+  expect(new Uint32Array(low.buffer)[1]).toBe(words[1]);
+});

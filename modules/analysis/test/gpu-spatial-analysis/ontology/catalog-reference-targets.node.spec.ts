@@ -202,6 +202,7 @@ function getDocumentEntry(page: string): string | undefined {
     'forest-inference.md': 'dataframe-analysis',
     'variable-standardization.md': 'dataframe-analysis',
     'pointcloud-analysis.md': 'pointcloud-analysis',
+    'splat-analysis.md': 'splat-analysis',
     'geospatial.md': 'geospatial-analysis',
     'computation-record.md': 'computation-record',
     'operation-forms-and-cpu-twins.md': 'analysis-core',
@@ -651,6 +652,7 @@ const EDITORIAL_QUESTIONS: readonly (readonly [string, string])[] = [
   ['Viewshed?', './gpu-terrain/operators.md#gputerrainviewshed'],
   ['Fill holes in a raster?', './gpu-raster/expansion.md#operations-and-contracts'],
   ['Extract point-cloud ground?', './pointcloud-analysis.md'],
+  ['Analyze a Gaussian splat scene?', './splat-analysis.md'],
   ['Snap GPS traces to roads?', './gpu-network/operators.md#gpumapmatching'],
   ['Where has vegetation declined?', './gpu-raster/raster-change-monitoring.md'],
   ['How high above drainage?', './gpu-terrain/height-above-drainage.md'],
@@ -875,6 +877,86 @@ function getArraySourceIssues(guide: string): string[] {
 }
 
 describe('catalog reference targets', () => {
+  it('documents the current depth contracts required for survey comparisons', () => {
+    const sections = getSections(readFileSync(join(DOCS_ROOT, 'splat-analysis.md'), 'utf8'));
+    const depth = sections.find(section => section.anchor === 'gpusplatdepth')?.text;
+    const variance = sections.find(section => section.anchor === 'gpusplatdepthvariance')?.text;
+    const change = sections.find(section => section.anchor === 'gpusplatchangedetection')?.text;
+    expect(depth).toMatch(
+      /All four products\s+require a positive-weight visit and final accumulated opacity at least `minimumOpacity`/
+    );
+    expect(depth).toContain('yields four invalid depth samples at `minimumOpacity: 0.75`');
+    expect(depth).toContain("the product's `statistic`");
+    expect(change).toMatch(/same named\s+depth product in both epochs/);
+    expect(change).toMatch(
+      /rejects two typed\s+depth descriptors with different `statistic` values/
+    );
+    expect(change).toContain('Request a variance');
+    expect(variance).toMatch(/Frozen descriptor.*`variance: null`/);
+    expect(change).toMatch(
+      /rejects a\s+descriptor with `variance: null` and an explicit `varianceRaster: undefined`/
+    );
+    expect(change).toContain('Centre sampling can overstate or understate ray-maximum dispersion');
+  });
+
+  it('documents fixed-layout splat counts and unresolved overlap separately from valid rows', () => {
+    const sections = getSections(readFileSync(join(DOCS_ROOT, 'splat-analysis.md'), 'utf8'));
+    const limits = sections.find(section => section.anchor === 'limits-validity-and-loss')?.text;
+    const tallies = limits?.split('\n').find(line => line.startsWith('| Fixed-layout tallies'));
+    for (const contributor of ['GPUSplatTSDFFusion', 'GPUSplatToPointCloud']) {
+      expect(tallies).toContain(`\`${contributor}\``);
+    }
+    expect(tallies).toContain('Keep the full grid or row domain');
+    expect(tallies).toContain('These tallies do not bound a live prefix');
+    expect(tallies).not.toContain('`GPUSplatToDSM`');
+    const dsm = limits?.split('\n').find(line => line.startsWith('| DSM'));
+    expect(dsm).toContain('`status.validCount` tallies valid cells anywhere in that raster');
+    expect(tallies).not.toContain('`GPUSplatSelection`');
+    const selection = limits?.split('\n').find(line => line.startsWith('| Selection'));
+    expect(selection).toContain('`status.keptCount`');
+    expect(selection).toContain('With mask `[0, 1]` it reports one kept row at index 1');
+    const changeAndLiDAR = limits?.split('\n').find(line => line.startsWith('| Change and LiDAR'));
+    expect(changeAndLiDAR).toContain('`status.changedCount`');
+    expect(changeAndLiDAR).toContain('`status.nonfinitePixelCount`');
+    expect(changeAndLiDAR).toContain('`status.firstReturnCount`');
+    expect(tallies).not.toMatch(/GPUSplatChangeDetection|GPUSplatSimulateLiDAR/);
+
+    const overlap = sections.find(section => section.anchor === 'gpusplatoverlap')?.text ?? '';
+    const overlapRows = overlap.split('\n');
+    expect(overlapRows.find(line => line.startsWith('| `overlaps`'))).toContain(
+      'Unresolved pairs contain NaN'
+    );
+    expect(overlapRows.find(line => line.startsWith('| `maximumOverlaps`'))).toContain(
+      'NaN if any pair in the row is unresolved'
+    );
+    expect(overlapRows.find(line => line.startsWith('| `maximumOverlapRows`'))).toContain(
+      '`0xffffffff` when absent or unresolved'
+    );
+    expect(overlapRows.find(line => line.startsWith('| `overlapSums`'))).toContain(
+      'resolved eligible coefficients only'
+    );
+    expect(overlapRows.find(line => line.startsWith('| `overlapCounts`'))).toContain(
+      'Resolved eligible coefficients'
+    );
+    expect(overlapRows.find(line => line.startsWith('| `status.candidateOverflow`'))).toContain(
+      'an unresolved pair'
+    );
+  });
+
+  it('documents the caller-owned SPZ decoder and prepared GPU batch hand-off', () => {
+    const page = readFileSync(join(DOCS_ROOT, 'splat-analysis.md'), 'utf8');
+    const setup = getSections(page).find(
+      section => section.anchor === 'scene-and-graph-setup'
+    )?.text;
+    expect(setup).toContain('Load the file in your application or a loader');
+    expect(setup).toContain('`makeGPUSplatDataFromGLTF`');
+    expect(setup).toMatch(
+      /pass your decoder as\s+`decodeCompressedPrimitive` to `loadGPUSplatDataFromGLTF`/
+    );
+    expect(setup).toContain('prepared `GPUSplatData` batch as graph views');
+    expect(page).not.toMatch(/(?:handles file decoding|Loading and rendering are handled)/);
+  });
+
   it.each([
     [
       'GPUSpatialInteraction',
@@ -1232,7 +1314,7 @@ describe('catalog reference targets', () => {
     expect(getEditorialIssues(guide)).toEqual([]);
     const section = getSections(guide).find(section => section.anchor === 'choose-by-question');
     if (!section) throw new Error('missing task chooser');
-    expect(getEditorialIssues(guide.replace(section.text, ''))).toHaveLength(15);
+    expect(getEditorialIssues(guide.replace(section.text, ''))).toHaveLength(16);
     const index =
       getSections(guide).find(section => section.anchor === 'spatial-export-index')?.text ?? '';
     const issues = index
@@ -1995,7 +2077,7 @@ describe('catalog reference targets', () => {
   it('DOC-109 attributes the serial and cooperative comparisons to separate dated sections', () => {
     const matrix = readFileSync(join(REPOSITORY_ROOT, 'dev-docs/coverage-matrix.md'), 'utf8');
     expect(matrix).toContain('10.0.0-alpha.10');
-    expect(matrix).toContain('not walked again for the integration target `10.0.0-alpha.16`');
+    expect(matrix).toContain('not walked again for the integration target `10.0.0`');
     const row =
       matrix
         .split('\n')

@@ -21,7 +21,7 @@ export {
   getDelaunayParallelStepCount
 } from './delaunay-work-limits';
 import {getDelaunayContinuationNodes} from './delaunay-continuation';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {
   resolveGPUSpatialContext,
   type GPUSpatialContext

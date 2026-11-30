@@ -30,7 +30,7 @@ import {
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {buildCentralityCSRs} from './network-centrality-oracle';
 
-function build(maximumIterations: number, roundsPerStep = 7) {
+function build(maximumIterations: number, roundsPerStep = 7, nodeCount = 2051) {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const buffers: ReturnType<typeof createInputBuffer>[] = [];
@@ -50,7 +50,6 @@ function build(maximumIterations: number, roundsPerStep = 7) {
     buffers.push(buffer);
     return importGraphBuffer(graph, `output-${serial++}`, buffer, format, length);
   };
-  const nodeCount = 2051;
   const {forward, reverse} = buildCentralityCSRs(
     nodeCount,
     Array.from({length: nodeCount - 1}, (_, node) => [node, node + 1, 1])
@@ -120,6 +119,113 @@ it('forwards planner reset words to continuation publication without replacing e
     compile.mockRestore();
     writes.mockRestore();
     configuration.destroy();
+  }
+});
+
+it('continues closeness on a host with a five-command submission budget', async () => {
+  const {graph, device, props, destroy} = build(4, 2, 4);
+  const commandBudget = 5;
+  const events: (string | string[])[] = [];
+  type Encoder = ReturnType<typeof device.createCommandEncoder>;
+  const pending = new Map<Encoder, string[]>();
+  const finished = new Map<ReturnType<Encoder['finish']>, string[]>();
+  const signals = [1, 0];
+  const read = vi.fn(async (byteOffset: number, byteLength: number) => {
+    expect([byteOffset, byteLength]).toEqual([0, 4]);
+    events.push('read');
+    return new Uint8Array(Uint32Array.of(signals.shift()!).buffer);
+  });
+  const createBuffer = device.createBuffer.bind(device);
+  const buffers = vi.spyOn(device, 'createBuffer').mockImplementation(bufferProps => {
+    const buffer = createBuffer(bufferProps);
+    if (
+      bufferProps &&
+      'id' in bufferProps &&
+      bufferProps.id === 'network-centrality-continuation-signal'
+    ) {
+      buffer.readAsync = read;
+    }
+    return buffer;
+  });
+  const createEncoder = device.createCommandEncoder.bind(device);
+  const encoders = vi.spyOn(device, 'createCommandEncoder').mockImplementation(() => {
+    const encoder = createEncoder();
+    const commands: string[] = [];
+    pending.set(encoder, commands);
+    const finish = encoder.finish.bind(encoder);
+    vi.spyOn(encoder, 'finish').mockImplementation(() => {
+      const commandBuffer = finish();
+      finished.set(commandBuffer, commands);
+      return commandBuffer;
+    });
+    vi.spyOn(encoder, 'beginComputePass').mockReturnValue({
+      props: {},
+      end() {},
+      dispatch() {},
+      dispatchIndirect() {},
+      pushDebugGroup() {},
+      popDebugGroup() {}
+    } as unknown as ReturnType<typeof encoder.beginComputePass>);
+    return encoder;
+  });
+  const submissions = vi.spyOn(device, 'submit').mockImplementation(commandBuffer => {
+    const commands = finished.get(commandBuffer!)!;
+    if (commands.length > commandBudget) {
+      throw new Error(`submission has ${commands.length} commands, budget is ${commandBudget}`);
+    }
+    events.push(commands);
+  });
+  const compile = GPUCommandGraph.prototype.compile;
+  const compilation = vi.spyOn(GPUCommandGraph.prototype, 'compile').mockImplementation(function (
+    this: GPUCommandGraph
+  ) {
+    const nodes = getDeclaredNodes({graph: this} as KernelAuditContext) as GPUCommandNode[];
+    for (const node of nodes) {
+      if (node.type === 'compute') {
+        node.compile = () => ({
+          encode({commandEncoder, computePass}) {
+            computePass.dispatch(1);
+            pending.get(commandEncoder)!.push(node.id);
+          }
+        });
+      } else {
+        node.compile = () => ({
+          encode({commandEncoder}: {commandEncoder: Encoder}) {
+            pending.get(commandEncoder)!.push(node.id);
+          }
+        });
+      }
+    }
+    return compile.call(this);
+  });
+  let runner: ReturnType<typeof createNetworkCentralityContinuation> | undefined;
+  try {
+    runner = createNetworkCentralityContinuation(graph, {
+      ...props,
+      output: {closeness: props.output.closeness}
+    });
+    await runner.runBatch();
+    expect(events.map(event => (typeof event === 'string' ? event : event.length))).toEqual([
+      3,
+      5,
+      'read',
+      2,
+      5,
+      'read',
+      2
+    ]);
+    const carry = events[3];
+    const continued = events[4];
+    expect(carry).toEqual(expect.arrayContaining(['network-centrality-continuation-carry']));
+    expect(continued).toEqual(expect.arrayContaining(['network-centrality-continuation-search-0']));
+    expect(read).toHaveBeenCalledTimes(2);
+  } finally {
+    runner?.destroy();
+    compilation.mockRestore();
+    submissions.mockRestore();
+    encoders.mockRestore();
+    buffers.mockRestore();
+    destroy();
   }
 });
 
