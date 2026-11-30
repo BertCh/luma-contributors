@@ -1,0 +1,291 @@
+@luma.gl/core
+  + ClipDepthMode(type), StencilFaceState(type)
+  - 
+@luma.gl/core/webgl
+  + 
+  - GL
+@luma.gl/shaders
+  + 
+  - ShaderPass, ShaderPassInputSource, ShaderPassRenderTarget, ShaderSubPass, CompositeShaderPassComputeOptimization, CompositeShaderPass, CompositeShaderPassStep
+@luma.gl/graph
+  + GPUFullscreenDrawOperation(class), GPUFullscreenDrawOperationProps(type), GPUGraphState(class), GPUGraphStateBindings(type), GPUGraphStateOptions(type), GPURenderInputs(class), GPURenderInputsProps(type), GPUCommandOperation(class), GPUCommandOperationProps(type), GPUCommandOperationContext(type), GPUBufferCapture(class), GPUBufferCaptureProps(type)
+  - GPUShaderPassOperation, GPUShaderPassOperationProps
+@luma.gl/graph/gpu-core
+  + packGPUBVHBounds(function), GPUBVHBoundsInput(type), GPUBVHPackedBounds(type), GPUFullscreenDrawOperation(class), GPUFullscreenDrawOperationProps(type), GPUGraphState(class), GPUGraphStateBindings(type), GPUGraphStateOptions(type), GPUCommandGraphSubmissionPacer(class), GPUCommandGraphSubmissionPacerProps(type), GPURenderInputs(class), GPURenderInputsProps(type), GPUCommandOperation(class), GPUCommandOperationProps(type), GPUCommandOperationContext(type), GPUBufferCapture(class), GPUBufferCaptureProps(type), GPUIterationBatch(class), GPUIterationBatchProps(type), GPUIterationBatchResult(type), setGPUComputeDispatchWorkgroups(function), GPUComputeDispatchWorkgroups(type)
+  - GPUShaderPassOperation, GPUShaderPassOperationProps
+@luma.gl/graph/gpu-graph-algorithms
+  + addGPUGraphAlgorithmsDegree(function), GPUGraphAlgorithmsDegreeViews(type), addGPUGraphAlgorithmsConnectedComponents(function), GPUGraphAlgorithmsConnectedComponentsViews(type), addGPUGraphAlgorithmsModularity(function), GPUGraphAlgorithmsModularityViews(type)
+  - 
+@luma.gl/graph/gpu-graph
+  + GPURenderInputs(class), GPURenderInputsProps(type)
+  - 
+REMOVED ENTRY @luma.gl/graph/gpu-graph-algorithms/benchmarks
+@luma.gl/graph/gpu-dggs
+  + GPUDGGSCellBoundary(class), getDGGSCellBoundaryCapacity(function), DGGSCellBoundaryFamily(type), DGGSCellBoundaryFormat(type), GPUDGGSCellBoundaryProps(type), GPUH3CellBoundaryOffsets(class), GPUH3CompactCellBoundary(class), GPUH3CellBoundaryOffsetsProps(type), GPUH3CompactCellBoundaryProps(type)
+  - 
+REMOVED ENTRY @luma.gl/graph/gpu-dggs/benchmarks
+@luma.gl/graph/gpu-h3
+  + GPUH3CellBoundary(class), GPUH3CellBoundaryProps(type), GPUH3CellBoundaryOffsets(class), GPUH3CompactCellBoundary(class), GPUH3CellBoundaryOffsetsProps(type), GPUH3CompactCellBoundaryProps(type)
+  - 
+@luma.gl/graph/gpu-a5
+  + GPUA5CellBoundary(class), GPUA5CellBoundaryProps(type)
+  - 
+@luma.gl/graph/gpu-physics
+  + makeStaticTriangleMeshGeometry(function), makeRigidBodyHeightField(function), GPURigidBodyHeightField(type), GPURigidBodyHeightFieldSource(type), stitchRigidBodyTerrainTiles(function), GPURigidBodyTerrainEdge(type), GPURigidBodyTerrainSeam(type), GPURigidBodyTerrainTile(type), GPURigidBodyTerrainStream(class), makeRigidBodyTerrainFetchProvider(function), GPURigidBodyTerrainFetchProps(type), GPURigidBodyTerrainProvider(type), GPURigidBodyTerrainSlot(type), GPURigidBodyTerrainStreamProps(type), GPURigidBodyTerrainWindow(type), GPURigidBodyTerrainSelector(class), getRigidBodyTerrainTileBounds(function), GPURigidBodyTerrainAddress(type), GPURigidBodyTerrainBounds(type), GPURigidBodySelectedTerrainTile(type), GPURigidBodyTerrainFocus(type), GPURigidBodyTerrainSelection(type), GPURigidBodyTerrainSelectorProps(type), GPURigidBodyBatchCast(type), GPURigidBodyBatchCastOptions(type), GPURigidBodyActiveContact(type), GPURigidBodyActiveTrigger(type), GPURigidBodyContactSnapshot(type), GPURigidBodyEventSnapshot(type), GPURigidBodyTriggerSnapshot(type), GPURigidBodyHeightFieldEdit(type), GPUPhysicsTerrainAtlasPool(type), GPUPhysicsTerrainAtlasStats(type), GPUPhysicsEnsembleTerrain(class), GPURigidBodyVehicle(type), GPUArticulationTree(class), GPUArticulationLink(type), GPUArticulationLoop(type), GPUArticulationFloatingBase(type), GPUArticulationContact(type), GPUArticulationPayload(type), GPUArticulationDrive(type), GPUArticulationWorldContact(type), GPUArticulationCollider(type)
+  - 
+@luma.gl/graph/gpu-geometry
+  + GPUMeshTangents(class), GPUMeshTangentsProps(type)
+  - 
+REMOVED ENTRY @luma.gl/graph/gpu-project/benchmarks
+REMOVED ENTRY @luma.gl/graph/gpu-project/geoarrow
+REMOVED ENTRY @luma.gl/graph/gpu-project/graph
+REMOVED ENTRY @luma.gl/graph/gpu-project/crs
+@luma.gl/graph/gpu-dataframe
+  + CompiledGPUDataFrameUnnest(class), GPUDataFrameUnnestOptions(type), CompiledGPUDataFrameUnionAll(class), CompiledGPUDataFrameJoinPairs(class), GPUDataFrameJoinPairsOptions(type), GPUDataFrameJoinKey(type), GPUDataFrameJoinProjectionOptions(type), caseWhen(function), coalesce(function), nullIf(function), scalarFunction(function), GPUScalarFunction(type), vectorColumn(function)
+  - 
+@luma.gl/graph/gpu-sql
+  + GPUSQLExecution(type), GPUSQLExplanation(type)
+  - 
+@luma.gl/graph/gpu-effects
+  + fftBloomPipeline(const), ComputePipelineDefinition(type), encodeComputePipeline(function)
+  - 
+REMOVED ENTRY @luma.gl/graph/experimental/simulation
+REMOVED ENTRY @luma.gl/graph/experimental/models
+@luma.gl/graph/experimental
+  + ScientificFlowInput(type), StaggeredVectorFieldInput(type), FlowTrajectoryHistory(class), FlowTrajectoryFrame(type), FlowTrajectorySnapshot(type), SphericalFlowField(class), SphericalFlowGraph(class), SphericalFlowTracer(class), SphericalVectorFieldInput(type), SphericalFlowGraphProps(type), SphericalFlowTracerProps(type)
+  - 
+@luma.gl/graph/arrow
+  + consumeArrowGPURecordBatches(function), convertH3CellKeysToCompactGPUPaths(function), PreparedCompactH3CellPathGPUVector(type), convertArrowColumnsToGPUVectors(function), convertArrowRecordBatchesToGPUColumns(function), ArrowColumnConversionSource(type), ArrowGPUColumnStreamColumn(type), ArrowColumnStreamOptions(type), PreparedArrowGPUColumnChunk(type), PreparedArrowGPUColumnBatch(type), ArrowConversionStreamOptions(type), compileGPUUnnestFromArrow(function)
+  - 
+REMOVED ENTRY @luma.gl/graph/gpu-simple-graph/cpu
+REMOVED ENTRY @luma.gl/graph/gpu-simple-graph/webgl
+REMOVED ENTRY @luma.gl/graph/gpu-simple-graph/webgpu
+@luma.gl/engine
+  + ScenegraphGPUAnimationOptions(type), ScenegraphGPUAnimationLayout(type), ScenegraphGPUAnimationStats(type), planScenegraphGPUAnimation(function), ScenegraphGPUAnimationBakeProps(type), ScenegraphGPUAnimationTarget(type), ScenegraphGPUAnimationPlayback(type), ScenegraphGPUAnimationResources(class), bakeScenegraphGPUAnimation(function), getScenegraphGPUPlaybackClip(function), EffectInputSource(type), EffectResource(type), ConfigurableEffectDefinition(type), EffectDefinition(type), EffectPass(type), EffectRenderOptions(type), EffectRendererProps(type), EffectRenderer(class), SceneCapturePassDefinition(type), encodeSceneCapturePass(function), makeDepthIntervalPlugin(function)
+  - ShaderPassBinding, ShaderPassRendererProps, ShaderPassRendererRenderOptions, ShaderPassSourceTexture, ShaderPassRenderer
+REMOVED ENTRY @luma.gl/engine/experimental/controls
+REMOVED ENTRY @luma.gl/engine/experimental/materials
+REMOVED ENTRY @luma.gl/engine/experimental/textures
+REMOVED ENTRY @luma.gl/engine/experimental/webxr
+@luma.gl/engine/physics
+  + PhysicsVehicleOptions(type), ScenegraphRagdoll(class), makePhysicsControllerScene(function), makeArticulationCollidersFromScenegraph(function)
+  - 
+@luma.gl/engine/gltf
+  + CreateGLTFScenegraphsOptions(type), createComposedScenegraphsFromGLTF(function), GLTFSceneComposition(type), GLTFSceneInstance(type), GLTFGPUAnimationFallbackReason(type), GLTFGPUAnimationOptions(type), GLTFGPUAnimationStats(type), GLTFCrowdGPUAnimationFallbackReason(type)
+  - 
+@luma.gl/engine/gltf-physics
+  + GLTFPhysicsExportOptions(type)
+  - 
+@luma.gl/engine/splats
+  + SplatDepthInterval(type)
+  - 
+@luma.gl/engine/text-fonts
+  + MAX_CANVAS_WIDTH(const), ensureFontAtlasCacheCapacity(function)
+  - 
+@luma.gl/engine/effects
+  + SceneEffectAttachments(type), toneMappingEffect(const), BloomEffectOptions(type), bloomLow(const), hdrBloom(const), multiscaleBloomEffect(const), bokehDofEffect(const), depthOfField(const), fxaaEffect(const), ClusteredVolumetricLightingEffectOptions(type), cameraReprojectionTaa(const), depthAwareBlurEffect(const), HDRAutoExposureEffectOptions(type), motionBlur(const), GTAOEffectOptions(type), OutlineEffectOptions(type), SSGIEffectOptions(type), SSREffectOptions(type), SSAOEffectOptions(type), ssao(const), ssaoEffect(const), taa(const), heightFog(const), VolumetricFogEffectOptions(type), selectionOutlineEffect(const), brightnessContrastEffect(const), denoiseEffect(const), hueSaturationEffect(const), noiseEffect(const), persistence(const), sepiaEffect(const), vibranceEffect(const), vignetteEffect(const), bloomEffect(const), gaussianBlurEffect(const), tiltShiftEffect(const), triangleBlurEffect(const), zoomBlurEffect(const), colorHalftoneEffect(const), dotScreenEffect(const), edgeWorkEffect(const), hexagonalPixelateEffect(const), inkEffect(const), magnifyEffect(const), bulgePinchEffect(const), swirlEffect(const), outlines(const), gtao(const), ssr(const), ssgi(const), hdrAutoExposure(const), clusteredVolumetricLighting(const), volumetricFog(const), contactShadows(const), TemporalFrameJitter(type), TemporalJitter(type), GPUEffectOperation(class), appendEffects(function), createEffectRenderOperation(function), effectOperationLowering(const), EffectRenderOperationProps(type), GPUEffectEntries(type), GPUEffectOperationProps(type), GPUCommandEffectOperation(class), addGraphTAA(function), GraphEffectsProps(type), GraphTAAProps(type), importTemporalGraphHistory(function), TemporalGraphHistory(type), TemporalFrame(type), lutColorGradingEffect(const), LutColorGradingProps(type), packColorLut(function), PackColorLutOptions(type), PackedColorLut(type), sharpenEffect(const), SharpenProps(type), outputDitheringEffect(const), OutputDitheringProps(type), chromaticAberrationEffect(const), ChromaticAberrationProps(type), highPassEffect(const), HighPassProps(type), localContrastEffect(const), LocalContrastProps(type), smaaEffect(const), SMAAProps(type), levelsEffect(const), LevelsProps(type), posterizeEffect(const), PosterizeProps(type), thresholdEffect(const), ThresholdProps(type), displacementMapEffect(const), DisplacementMapProps(type), bevelEffect(const), BevelProps(type), dropShadowEffect(const), DropShadowProps(type), lensFlareEffect(const), LensFlareProps(type), lightShaftsEffect(const), LightShaftsProps(type), selectiveGlowEffect(const), SelectiveGlowProps(type), curvesEffect(const), CurvesProps(type), liftGammaGainEffect(const), LiftGammaGainProps(type), shadowsHighlightsEffect(const), ShadowsHighlightsProps(type), halton(function), getJitterPhaseCount(function), getJitterOffset(function), jitterToClipOffset(function), applyJitterToProjectionMatrix(function), getVelocityFromDepth(function), TemporalVector2(type), TemporalVector3(type), VelocityFromDepthOptions(type), TemporalUpscaler(class), TemporalUpscalerProps(type), TemporalUpscalerRenderOptions(type), TemporalUpscalerGraphFrame(type), TemporalUpscalerGraphViews(type)
+  - BloomCompositeShaderPassOptions, bloomCompositeShaderPass, createBloomCompositeShaderPass, dofCompositeShaderPass, ClusteredVolumetricLightingCompositeShaderPassOptions, createClusteredVolumetricLightingCompositeShaderPass, createCameraReprojectionTAACompositeShaderPass, depthAwareBlurCompositeShaderPass, HDRAutoExposureCompositeShaderPassOptions, createHDRAutoExposureCompositeShaderPass, createMotionBlurCompositeShaderPass, GTAOCompositeShaderPassOptions, createGTAOCompositeShaderPass, OutlineCompositeShaderPassOptions, createOutlineCompositeShaderPass, SSGICompositeShaderPassOptions, createSSGICompositeShaderPass, SSRCompositeShaderPassOptions, createSSRCompositeShaderPass, SSAOCompositeShaderPassOptions, createSSAOCompositeShaderPass, createTAACompositeShaderPass, createVolumetricFogCompositeShaderPass, VolumetricFogCompositeShaderPassOptions
+@luma.gl/engine/lighting
+  + shadowMapCapturePass(const), ContactShadowEffectOptions(type), contactShadows(const), contactShadowVisibilityEffect(const), clusteredLightGridPipeline(const), ambientOcclusionVisibilityEffect(const), AmbientOcclusionVisibilityOptions(type), CORTAOPass(class), CORTAOPassProps(type), CORTAORenderOptions(type), CORTAOCamera(type), CORTAORayCount(type)
+  - createContactShadowCompositeShaderPass, ClusteredLightGridShaderPassUniforms
+NEW ENTRY @luma.gl/graph/gpu-graph-algorithms-benchmarks 9
+NEW ENTRY @luma.gl/graph/gpu-dggs-benchmarks 4
+NEW ENTRY @luma.gl/graph/gpu-project-benchmarks 26
+NEW ENTRY @luma.gl/graph/gpu-project-geoarrow 5
+NEW ENTRY @luma.gl/graph/gpu-project-graph 3
+NEW ENTRY @luma.gl/graph/gpu-project-crs 20
+NEW ENTRY @luma.gl/graph/experimental-simulation 48
+NEW ENTRY @luma.gl/graph/experimental-models 18
+NEW ENTRY @luma.gl/graph/gpu-simple-graph-cpu 14
+NEW ENTRY @luma.gl/graph/gpu-simple-graph-webgl 14
+NEW ENTRY @luma.gl/graph/gpu-simple-graph-webgpu 14
+NEW ENTRY @luma.gl/engine/experimental-controls 9
+NEW ENTRY @luma.gl/engine/experimental-materials 33
+NEW ENTRY @luma.gl/engine/experimental-textures 5
+NEW ENTRY @luma.gl/engine/experimental-webxr 14
+CHANGED DECLARATIONS 173
+  @luma.gl/core DeviceProps(type) ac8bad9fd9c6 -> 90abc9aaa64e
+  @luma.gl/core WebGPUFeatureLevel(type) e4dc526bbf35 -> 062fb918f793
+  @luma.gl/core WebGPUDeviceFeatureLevel(type) 99cb699167e7 -> 891881a6a45b
+  @luma.gl/core Device(class) 4492ab7cf74d -> 6129e29a0bc8
+  @luma.gl/core FramebufferProps(type) a0d922a4e7df -> 8730a9177cef
+  @luma.gl/core Framebuffer(class) d1a954148279 -> bd2c3fe4c02f
+  @luma.gl/core RenderPassProps(type) 82a4039da342 -> 7f3a682f94b7
+  @luma.gl/core DepthStencilParameters(type) 8e8743f3e5fd -> 4f7dcbe4aef5
+  @luma.gl/core/webgl GLValueParameters(type) 340f5e6e9efd -> a68b4516fe11
+  @luma.gl/core/webgl GLFunctionParameters(type) cf31bfc73abe -> 425d3ae58a33
+  @luma.gl/core/webgl WebGLDevice(class) 1cd413ba80e1 -> e6734ba59e91
+  @luma.gl/core/webgl WebGLCanvasContext(class) c5e56b2894ea -> 3e9858c4ca13
+  @luma.gl/core/webgl WEBGLTexture(class) 87bbd3da9592 -> f5e036f70d59
+  @luma.gl/core/webgl WEBGLFramebuffer(class) 83c6845fec7c -> e4175524233c
+  @luma.gl/core/webgpu WebGPUAdapter(class) 13fe785a6417 -> ecd3415fa11b
+  @luma.gl/core/webgpu WebGPUDevice(class) d0e9e3f26d9a -> 9cfe1d731602
+  @luma.gl/core/webgl-constants GL(enum) 6b9ba9ab3b6a -> c4563fed5b5b
+  @luma.gl/core/webgl-constants GLValueParameters(type) 340f5e6e9efd -> a68b4516fe11
+  @luma.gl/core/webgl-constants GLFunctionParameters(type) cf31bfc73abe -> 425d3ae58a33
+  @luma.gl/shaders dggs(const) 9d7333887e1b -> 6ed5988c3aac
+  @luma.gl/shaders shadow(const) 63d833dd1a57 -> 6d1112ca9fb6
+  @luma.gl/shaders ShadowUniforms(type) bd42c4d110bf -> 81f8019272b9
+  @luma.gl/shaders ShadowProps(type) 980ccd3741a8 -> 241d1f3414a1
+  @luma.gl/shaders contactShadowTrace(const) dcfbaf9ef65e -> 31fd9beb6c0a
+  @luma.gl/shaders contactShadowBilateralBlur(const) 5a47d863b769 -> 482b0ad25129
+  @luma.gl/shaders contactShadowComposite(const) bf002824448e -> 84cfadacab06
+  @luma.gl/graph GPUCommandGraphComputeExecutable(type) eb8b59a65b06 -> 788256f0ed67
+  @luma.gl/graph GPUCommandGraphRenderExecutable(type) d59542410585 -> 6d67ba1f671b
+  @luma.gl/graph GPUCommandGraphRenderNode(type) bc80d0da564a -> 4da570f21684
+  @luma.gl/graph GPUCommandGraphExecutionBudgetController(class) 3b9fa989854b -> 55ac67aec889
+  @luma.gl/graph CompiledGPUGraph(class) 15b357a1bf45 -> 24fe5b254a44
+  @luma.gl/graph PreparedGPUGraphExecution(class) 6de17a3b4056 -> 1d2647a1af95
+  @luma.gl/graph GPUGraphExecutionBindings(type) 8b6b075fdece -> dc3e14423c27
+  @luma.gl/graph GPUCopyOperation(class) 78a5003174d8 -> a3110f5dd7c9
+  @luma.gl/graph GPUCopyOperationProps(type) 3a31efa2f3c2 -> 2f995526fea3
+  @luma.gl/graph/gpu-core GPUCommandGraphComputeExecutable(type) eb8b59a65b06 -> 788256f0ed67
+  @luma.gl/graph/gpu-core GPUCommandGraphRenderExecutable(type) d59542410585 -> 6d67ba1f671b
+  @luma.gl/graph/gpu-core GPUCommandGraphRenderNode(type) bc80d0da564a -> 4da570f21684
+  @luma.gl/graph/gpu-core GPUCommandGraphExecutionBudgetController(class) 3b9fa989854b -> 55ac67aec889
+  @luma.gl/graph/gpu-core GPUGroupAggregation(class) 56c1d79eb2ef -> 50f0ad6d2808
+  @luma.gl/graph/gpu-core GPURenderOperationResources(type) d26696ef43fa -> 582c3075ffeb
+  @luma.gl/graph/gpu-core CompiledGPUGraph(class) 15b357a1bf45 -> 24fe5b254a44
+  @luma.gl/graph/gpu-core PreparedGPUGraphExecution(class) 6de17a3b4056 -> 1d2647a1af95
+  @luma.gl/graph/gpu-core GPUGraphExecutionBindings(type) 8b6b075fdece -> dc3e14423c27
+  @luma.gl/graph/gpu-core GPUCopyOperation(class) 78a5003174d8 -> a3110f5dd7c9
+  @luma.gl/graph/gpu-core GPUCopyOperationProps(type) 3a31efa2f3c2 -> 2f995526fea3
+  @luma.gl/graph/gpu-graph-algorithms GPUGraphAlgorithmsRecordBatch(type) 9b7e5e83fdac -> 14567d23cc88
+  @luma.gl/graph/gpu-graph-algorithms GPUGraphAlgorithmsSingleSourceShortestPath(class) 6aa3528cccbf -> 04d2029954ff
+  @luma.gl/graph/gpu-graph-algorithms GPUGraphAlgorithmsSingleSourceShortestPathProps(type) 85ddb228da8c -> a20d552be220
+  @luma.gl/graph/gpu-graph GPUCommandGraphComputeExecutable(type) eb8b59a65b06 -> 788256f0ed67
+  @luma.gl/graph/gpu-graph GPUCommandGraphRenderExecutable(type) d59542410585 -> 6d67ba1f671b
+  @luma.gl/graph/gpu-graph GPUCommandGraphRenderNode(type) bc80d0da564a -> 4da570f21684
+  @luma.gl/graph/gpu-graph GPUGraphExecutionBindings(type) 8b6b075fdece -> dc3e14423c27
+  @luma.gl/graph/gpu-graph CompiledGPUGraph(class) 15b357a1bf45 -> 24fe5b254a44
+  @luma.gl/graph/gpu-graph PreparedGPUGraphExecution(class) 6de17a3b4056 -> 1d2647a1af95
+  @luma.gl/graph/gpu-vector-search GPUEmbeddingRecordBatch(type) e73cc1674914 -> 8f054a2d0744
+  @luma.gl/graph/gpu-physics GPURigidBodyWorld(class) e0f49ad419f6 -> d0ede80be6a1
+  @luma.gl/graph/gpu-physics GPURigidBodyShape(type) e8c2bf09fdf5 -> 9ce57c2ace34
+  @luma.gl/graph/gpu-physics GPURigidBodyWorldProps(type) f2f4c918837e -> 0862c1a9e9f8
+  @luma.gl/graph/gpu-physics GPURigidBodyCapacityInfo(type) ff7b96b0c44f -> 3c1a126a9ff2
+  @luma.gl/graph/gpu-physics GPURigidBodyCapture(type) 802cfd8d1a3d -> a01dd6a5fbaf
+  @luma.gl/graph/gpu-physics GPUPhysicsBatch(class) e2713b14e606 -> 0f2aeb036f6b
+  @luma.gl/graph/gpu-physics GPUPhysicsEnsemble(class) 1490e3699906 -> 6fba809af285
+  @luma.gl/graph/gpu-physics GPUPhysicsEnsembleProps(type) 255f6d6ec193 -> 70caa25c6aac
+  @luma.gl/graph/gpu-tables GPURecordBatch(class) b8c276484a7e -> c787f0ea1710
+  @luma.gl/graph/gpu-tables GPURecordBatchFromDataProps(type) 827ac00ad5de -> 6cc8ce8e8d7b
+  @luma.gl/graph/gpu-project CompiledProjection(class) e14acfaafb5c -> e1cc5910afff
+  @luma.gl/graph/gpu-project GPUProjectionProgram(class) d2ea59bc38ed -> 8b92a70b4226
+  @luma.gl/graph/gpu-project GPUProjectionTable(class) ac437bdacd0a -> 1fbfbbe28dfa
+  @luma.gl/graph/gpu-project GPUProjectionTableProps(type) 83819f277080 -> c3bcdc6f5261
+  @luma.gl/graph/gpu-project GPUProjectionProgramProps(type) 98d2107a5c74 -> 1220220391d4
+  @luma.gl/graph/gpu-dataframe GPUDataFrame(class) 70c409978632 -> 72a929ab3907
+  @luma.gl/graph/gpu-dataframe GPUDataFrameSourceInfo(type) 666977e05e5a -> cce66951c27e
+  @luma.gl/graph/gpu-dataframe GPUDataFrameQuery(class) 616a60501dc2 -> d110dc5b7a1f
+  @luma.gl/graph/gpu-dataframe GPUDataFrameDerivedColumn(type) 56b6657d5384 -> 1f214708aaa3
+  @luma.gl/graph/gpu-dataframe GPUDataFrameDerivedColumnFormat(type) 704af468b7a9 -> 5ad436addc83
+  @luma.gl/graph/gpu-dataframe GPUDataFrameGroupByQuery(class) d0c2c684a916 -> 62f5216d8a0d
+  @luma.gl/graph/gpu-dataframe GPUDataFrameGroupedAggregationQuery(class) 515d57e04718 -> 666079d3c25d
+  @luma.gl/graph/gpu-dataframe GPUDataFrameAggregationValue(type) c0b26a473ffa -> f8edc5a05825
+  @luma.gl/graph/gpu-dataframe GPUDataFrameColumnNamesOfFormat(type) 0505ca71e2cc -> 38f5efd9f842
+  @luma.gl/graph/gpu-dataframe GPUDataFrameGroupByOptions(type) 119457b284c6 -> 85d5e3464cb7
+  @luma.gl/graph/gpu-dataframe GPUDataFrameGroupedAggregationResult(type) 1ac7db1dc3d3 -> a94c8e6d6e8a
+  @luma.gl/graph/gpu-dataframe GPUDataFrameGlobalAggregationValue(type) 9776dea6c6b2 -> 7643baf42f35
+  @luma.gl/graph/gpu-dataframe GPUDataFrameGlobalSortQuery(class) 7a75f9aa173b -> 162dde0941c4
+  @luma.gl/graph/gpu-dataframe GPUDataFrameSortQuery(class) ed2ad6ae3cbf -> fc335adad976
+  @luma.gl/graph/gpu-dataframe GPUDataFrameJoinQuery(class) 721ce65593a0 -> 68b75f02080f
+  @luma.gl/graph/gpu-dataframe GPUDataFrameLookupQuery(class) 81a8184dbc04 -> 54a080561c89
+  @luma.gl/graph/gpu-dataframe GPUDataFrameJoinOptions(type) 6c9bd4794f5e -> 1747314b180f
+  @luma.gl/graph/gpu-dataframe GPUDataFrameLookupOptions(type) 12597a27f0ac -> 9d94a0062ab0
+  @luma.gl/graph/gpu-dataframe GPUExpression(class) b09550d08392 -> 1040c628d7af
+  @luma.gl/graph/gpu-dataframe GPUExpressionBinaryOperator(type) 26e1909fbe1d -> 26bb2c81c1a3
+  @luma.gl/graph/gpu-dataframe GPUExpressionNode(type) 5575b10f0e99 -> b76574983de1
+  @luma.gl/graph/gpu-dataframe GPUExpressionUnaryOperator(type) f9c502c6fd14 -> 7b03dc457459
+  @luma.gl/graph/gpu-dataframe CompiledGPUDataFrameGroupedAggregation(class) 99178bac73f6 -> 47a90df941e1
+  @luma.gl/graph/gpu-dataframe CompiledGPUDataFrameGlobalSort(class) ae63775ee468 -> 9955d3c16190
+  @luma.gl/graph/gpu-dataframe CompiledGPUDataFrameJoin(class) 25827aaadaba -> ca36471345fa
+  @luma.gl/graph/gpu-dataframe cast(function) 391bdd2d5d48 -> d99389c5cedd
+  @luma.gl/graph/gpu-sql GPUSQLQuery(class) c6747832ccf0 -> 8f06b40c5403
+  @luma.gl/graph/gpu-sql GPUSQLQueryOptions(type) 13ba33e38d79 -> b5f9c7da7a50
+  @luma.gl/graph/gpu-simple-graph GPUDataEvaluator(class) 6fc582e44811 -> d337518c7a1e
+  @luma.gl/graph/gpu-simple-graph GPUDataEvaluatorProps(type) 1b5b7acf7f68 -> 4e37b7024d8a
+  @luma.gl/graph/gpu-simple-graph GPUVectorEvaluator(class) cf84b18399a8 -> fd9342bb8722
+  @luma.gl/graph/gpu-simple-graph GPUGraphExecutionBindings(type) 8b6b075fdece -> dc3e14423c27
+  @luma.gl/graph/experimental ScientificFlowField(class) 991e8831bb23 -> f7a187565af7
+  @luma.gl/graph/experimental ScientificVectorFieldInput(type) c07c251255b1 -> dec1e810e51a
+  @luma.gl/graph/experimental ScientificFlowFieldProps(type) a7c2f458cb75 -> 8ae94b45a80b
+  @luma.gl/graph/experimental ScientificFlowGraph(class) af8e339a3fb9 -> bbc431f38cd0
+  @luma.gl/graph/experimental ScientificFlowGraphProps(type) 4ef3f7292b26 -> 96b95bc33bb2
+  @luma.gl/graph/experimental ScientificFlowTracer(class) 5731b0c56f1c -> 813230c34bae
+  @luma.gl/graph/experimental ScientificFlowTracerProps(type) 982a394931be -> 8bf488ca757a
+  @luma.gl/graph/experimental ScientificFlowTraceResult(type) 552a8ac4ed9d -> 9a70babee1a2
+  @luma.gl/graph/arrow GPUAnalyticsTableFromArrowTableProps(type) 2f699076509e -> c47307465499
+  @luma.gl/graph/arrow GPUAnalyticsTableFromArrowTableResult(type) 97d5ef2fe8bd -> 345258a7bfac
+  @luma.gl/graph/arrow GPUAnalyticsTypeMapForArrow(type) 61a26eb9f42f -> f5f4c79a2cf0
+  @luma.gl/graph/arrow convertArrowRecordBatchesToGPURecordBatches(function) 8cdc7f2f1bd3 -> dffbe7199c29
+  @luma.gl/graph/arrow ArrowRecordBatchConversionOptions(type) 5cbd86232397 -> 419f8d71a663
+  @luma.gl/graph/arrow ArrowGPUTableConversionPlan(type) c80499270ec4 -> fe0955595f0f
+  @luma.gl/graph/arrow DggsCellEncoding(type) 1636173a2be0 -> ac8bc4e9760d
+  @luma.gl/graph/arrow ArrowGPUConversionCost(type) 6e40a29badac -> 8e43d1ba25f9
+  @luma.gl/engine AnimationBinding(type) c304b3afbb2a -> 21732899bd96
+  @luma.gl/engine ModelNodeProps(type) c33cf207f517 -> bc77bcbe3591
+  @luma.gl/engine ModelNode(class) 3ee1fd77e5d8 -> 9e29eb494e7a
+  @luma.gl/engine ShaderInputs(class) eb2daa8b7930 -> bca53765a106
+  @luma.gl/engine picking(const) 8f81ff9723dc -> e911722c17e3
+  @luma.gl/engine indexPicking(const) 619c1c238a81 -> 4a496d85c852
+  @luma.gl/engine indexColorPicking(const) 9e383b462c28 -> d3802d3d73f8
+  @luma.gl/engine colorPicking(const) aa28293d40e3 -> 4448dcb29d26
+  @luma.gl/engine SkinController(class) d22f509231cb -> 66e8b45b1e40
+  @luma.gl/engine AudioGraph(class) f5fc26ce65ae -> f75ecbfa8fb3
+  @luma.gl/engine legacyColorPicking(const) 3f23946d56f4 -> 10bfac03e325
+  @luma.gl/engine GPUVectorModel(class) 2c2c35e4358b -> 3f7d7a74bd45
+  @luma.gl/engine ScenegraphJoint(type) ff67a8d886b4 -> ad7bee8cc32b
+  @luma.gl/engine NodeAnimationProperty(type) e52ba4cc6f13 -> 8dfe84f5af37
+  @luma.gl/engine/physics ScenegraphPhysicsMotion(class) 9493680eca9b -> d30888ccd1a1
+  @luma.gl/engine/physics ScenegraphPhysicsSession(class) d00165728d5c -> 40736efe30a4
+  @luma.gl/engine/physics PhysicsController(class) a52e6ba49004 -> 78b1d5f28b66
+  @luma.gl/engine/physics PhysicsControllerProps(type) 10142b64965d -> 142463e2d998
+  @luma.gl/engine/models createPolygonShaderInputs(function) 352d41328288 -> faca1ec2d5b3
+  @luma.gl/engine/gltf createScenegraphsFromGLTF(function) 0db2857de79e -> 66e26c3e85e2
+  @luma.gl/engine/gltf GLTFScenegraphs(type) ea3c60399e82 -> 289ad56283dd
+  @luma.gl/engine/gltf GLTFAnimationClip(class) 0fe99bd46d09 -> 89adb9240598
+  @luma.gl/engine/gltf GLTFAnimationClipProps(type) 89efd3ac74f3 -> e83139e0ee80
+  @luma.gl/engine/gltf GLTFAnimatorProps(type) 0d1ac9b9c364 -> 87dd9c54de41
+  @luma.gl/engine/gltf GLTFAnimatedCrowd(class) 5ecb79237e14 -> 849d836a32ec
+  @luma.gl/engine/gltf GLTFCrowdAnimationStats(type) 33cfba74de04 -> b7bb16ff740c
+  @luma.gl/engine/gltf GLTFCrowdGPUAnimationClip(type) 25ada900558e -> cb3b382712b3
+  @luma.gl/engine/gltf GLTFCrowdGPUAnimationLayout(type) b450c4ff94b8 -> a1c3e50ae297
+  @luma.gl/engine/gltf GLTFCrowdGPUAnimationOptions(type) d77a0ef00851 -> 2f63cdfd8144
+  @luma.gl/engine/gltf ParsePBRMaterialOptions(type) 6c6d2479d379 -> ea506b0868e9
+  @luma.gl/engine/gltf ParsedPBRMaterial(type) 88c31d7c99f3 -> 6b27a299b497
+  @luma.gl/engine/gltf GLTFNodePostprocessed(type) 4e1f64a4a43c -> 200c695287e3
+  @luma.gl/engine/gltf GLTFPostprocessed(type) f2639e2a10c0 -> a81a15a2b916
+  @luma.gl/engine/gltf GLTFWithBuffers(type) 3a0968f8e401 -> 9a0f931dde21
+  @luma.gl/engine/gltf-physics GLTFPhysicsDocument(type) d7b144250900 -> 6785b575fd5e
+  @luma.gl/engine/gltf-physics ParseGLTFPhysicsOptions(type) 4b55483b6ee5 -> be4e2a33a276
+  @luma.gl/engine/gltf-physics exportGLTFPhysicsState(function) 6d0d45437936 -> 2ea81c9709c4
+  @luma.gl/engine/splats SPLAT_PICKING_ATTRIBUTE_WGSL_SHADER(const) 3e882bade90a -> ed4705a83731
+  @luma.gl/engine/splats SPLAT_PICKING_STORAGE_WGSL_SHADER(const) 9d8d3d10a3ba -> 4cf19d8c2b69
+  @luma.gl/engine/splats SplatRenderer(class) 7897d4f51368 -> cdbab74e534a
+  @luma.gl/engine/splats SplatRendererProps(type) 489ef42d409a -> fedf05b43a7b
+  @luma.gl/engine/splats GPUPagedSplatRenderer(class) c5cd4548ca36 -> 9751dc3b3f9a
+  @luma.gl/engine/splats GPUPagedSplatPage(type) ad0ac32386fd -> 92644b189910
+  @luma.gl/engine/splats SPLAT_ATTRIBUTE_WGSL_SHADER(const) 99f802266192 -> 231588ac99e3
+  @luma.gl/engine/splats SPLAT_STORAGE_WGSL_SHADER(const) da8ed134ebaa -> ee0886c43f3d
+  @luma.gl/engine/effects BloomLensEffectsOptions(type) 60769af6eb65 -> 358a26508bbc
+  @luma.gl/engine/effects clusteredVolumetricTemporal(const) 7c23900616b1 -> 5406f93acc5a
+  @luma.gl/engine/effects CameraReprojectionTAAUniforms(type) 4bbbd5910bf6 -> dfcdefaef02d
+  @luma.gl/engine/effects gtaoTemporal(const) 6d52ff8394db -> c1b6391cb7ab
+  @luma.gl/engine/effects ssgiTemporal(const) 29b9cbbb24a9 -> b09c0752c481
+  @luma.gl/engine/effects ssrTemporal(const) 1065fdd42e55 -> ed6a08d8aa46
+  @luma.gl/engine/arrow getArrowPickingSourceInfo(function) 6f6fef0b26fc -> 11acf062a25a
+  @luma.gl/engine/arrow ArrowPickingInfo(type) 3cc251a13799 -> 3f7138080fc4
+  @luma.gl/engine/lighting ClusteredLightGrid(class) 6f61999361e5 -> 6063cab03216
+CHANGED STRING VALUES 11
+  @luma.gl/shaders dggs.source 001475c531e4 -> 8de8ac0a7c59
+  @luma.gl/shaders shadow.source 225c6b3d9817 -> 906d0e267152
+  @luma.gl/shaders shadow.fs 1abd99ec024d -> cd9a27b26c7f
+  @luma.gl/engine/splats SPLAT_ATTRIBUTE_WGSL_SHADER 66fe889cf477 -> b6167d372c94
+  @luma.gl/engine/splats SPLAT_PICKING_ATTRIBUTE_WGSL_SHADER b220ad59f3e6 -> ca174ddbe23f
+  @luma.gl/engine/splats SPLAT_PICKING_STORAGE_WGSL_SHADER 7fc15e2d63fd -> 40736af8f480
+  @luma.gl/engine/splats SPLAT_STORAGE_WGSL_SHADER bdb87bfeb914 -> 2d8f321f028a
+  @luma.gl/engine/effects clusteredVolumetricTemporal.source ac2e08658d48 -> 551aa64ce14e
+  @luma.gl/engine/effects gtaoTemporal.source ed1c91644b9e -> 6ffa4482fed2
+  @luma.gl/engine/effects ssgiTemporal.source 3c458f1c041d -> a9322994299b
+  @luma.gl/engine/effects ssrTemporal.source d606b109ac83 -> d3381a576fc2

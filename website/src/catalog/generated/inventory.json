@@ -9,6 +9,7 @@
     "@luma-contributors/analysis/dataframe-analysis",
     "@luma-contributors/analysis/raster-analysis",
     "@luma-contributors/analysis/pointcloud-analysis",
+    "@luma-contributors/analysis/splat-analysis",
     "@luma-contributors/analysis/geospatial-analysis",
     "@luma-contributors/analysis/analysis-core"
   ],
@@ -137,6 +138,7 @@
     "api/operation-forms-and-cpu-twins",
     "api/pointcloud-analysis",
     "api/reused-analysis-preparation",
+    "api/splat-analysis",
     "api/variable-standardization"
   ],
   "lensScenarioIds": [
@@ -11483,7 +11485,7 @@
       "outputs": [
         {
           "name": "type",
-          "type": "\"analysis-contributor\"",
+          "type": "\"command-operation\"",
           "optional": false,
           "jsdoc": ""
         },
@@ -11512,6 +11514,12 @@
           "jsdoc": ""
         },
         {
+          "name": "commandOperation",
+          "type": "GPUCommandOperation<void>",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
           "name": "ownedContributor",
           "type": "{ destroy(): void; } | undefined",
           "optional": true,
@@ -11528,6 +11536,18 @@
           "type": "GPUOperationContract",
           "optional": false,
           "jsdoc": "Logical reads, writes and output shapes for reusable-program planning."
+        },
+        {
+          "name": "getContributorContract",
+          "type": "() => GPUOperationContract",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "lower",
+          "type": "(context: GPUOperationLoweringContext) => void",
+          "optional": false,
+          "jsdoc": "Lowers through the published command operation."
         },
         {
           "name": "createContributor",
@@ -40875,7 +40895,7 @@
           "name": "maximumRelaxations",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": "Forwarded to {@link GPUNetworkTimeRouting.props.maximumRelaxations }."
+          "jsdoc": "Forwarded to `GPUNetworkTimeRouting.props.maximumRelaxations`."
         },
         {
           "name": "output",
@@ -50454,7 +50474,7 @@
         },
         {
           "name": "noDataPolicy",
-          "type": "\"ignore\" | \"propagate\" | \"strict\" | undefined",
+          "type": "\"ignore\" | \"strict\" | \"propagate\" | undefined",
           "optional": true,
           "jsdoc": "Defaults to ignore: drop a pair if either calibrated observation is i…"
         },
@@ -52679,7 +52699,7 @@
         },
         {
           "name": "noDataPolicy",
-          "type": "\"ignore\" | \"propagate\" | \"strict\" | undefined",
+          "type": "\"ignore\" | \"strict\" | \"propagate\" | undefined",
           "optional": true,
           "jsdoc": "Defaults to propagate; strict is an alias."
         },
@@ -53306,7 +53326,7 @@
         },
         {
           "name": "noDataPolicy",
-          "type": "\"propagate\" | \"strict\" | \"renormalize\" | undefined",
+          "type": "\"strict\" | \"propagate\" | \"renormalize\" | undefined",
           "optional": true,
           "jsdoc": "Defaults to propagate."
         },
@@ -55265,7 +55285,7 @@
         },
         {
           "name": "noDataPolicy",
-          "type": "\"propagate\" | \"strict\" | \"renormalize\" | undefined",
+          "type": "\"strict\" | \"propagate\" | \"renormalize\" | undefined",
           "optional": true,
           "jsdoc": "Defaults to propagate."
         },
@@ -56238,13 +56258,13 @@
           "name": "labels",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "Region label per row: smallest row index, or 0xffffffff throughout af…"
+          "jsdoc": "Smallest row index per region once converged, or 0xffffffff throughou…"
         },
         {
           "name": "regionCount",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional one-row region count after the cuts; 0 after supplied weight…"
+          "jsdoc": "Optional one-row region count after the cuts; 0 on weights loss."
         },
         {
           "name": "status",
@@ -66773,6 +66793,5055 @@
           "polygons",
           "attributes",
           "summary"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "surface"
+        ]
+      },
+      "symbol": "GPUSplatAttributeRaster",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-attribute-raster.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatAttributeRasterProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest qualifying alpha, in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest valid accumulated opacity, in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional graph node ID prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Frame of a local Cartesian splat scene."
+        },
+        {
+          "name": "scene",
+          "type": "Pick<GPUSplatScene, \"semanticIds\"> | undefined",
+          "optional": true,
+          "jsdoc": "Only semanticIds is read, and only when dominantSemanticIds is reques…"
+        },
+        {
+          "name": "attribute",
+          "type": "AttributeView | undefined",
+          "optional": true,
+          "jsdoc": "Packed value for each frame row, in scene row order."
+        },
+        {
+          "name": "components",
+          "type": "2 | 3 | 4 | 1 | undefined",
+          "optional": true,
+          "jsdoc": "Components of each attribute and value row, from 1 to 4."
+        },
+        {
+          "name": "normalization",
+          "type": "\"none\" | \"opacity\" | undefined",
+          "optional": true,
+          "jsdoc": "Divide by finite-attribute weight ('opacity', default), or write the …"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed float32 thresholds."
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum listed rows inspected per pixel in each walk."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatAttributeRasterOutput",
+          "optional": false,
+          "jsdoc": "Requested outputs."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "values",
+          "type": "AttributeView | undefined",
+          "optional": true,
+          "jsdoc": "Blended values, in the attribute's format."
+        },
+        {
+          "name": "valueValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Binary mask for values."
+        },
+        {
+          "name": "dominantRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Largest positive blending weight, using capped alpha for slices."
+        },
+        {
+          "name": "dominantSemanticIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Semantic class of the dominant row."
+        },
+        {
+          "name": "semanticWeight",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Fraction of all positive weight in the dominant class."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Zero without positive weight or below minimumOpacity."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>",
+          "optional": false,
+          "jsdoc": "candidateOverflow is 1 for frame loss or any tile longer than the tra…"
+        }
+      ],
+      "summary": "Rasterizes an attribute, dominant splat identity or semantic class at each pixel centre of a perspective, orthographic or slice frame.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-image-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "what-changed"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "surface",
+          "summary"
+        ]
+      },
+      "symbol": "GPUSplatChangeDetection",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-change-detection.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatChangeDetectionProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional graph ID."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of columns in both captures."
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of rows in both captures."
+        },
+        {
+          "name": "surfaceKind",
+          "type": "\"elevation\" | \"depth\"",
+          "optional": false,
+          "jsdoc": "Elevation gain is positive."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Float32 view populated by {@link getGPUSplatChangeDetectionParameterV…"
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatChangeDetectionOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned output views."
+        },
+        {
+          "name": "before",
+          "type": "ElevationEpoch | DepthEpoch",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "after",
+          "type": "ElevationEpoch | DepthEpoch",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "difference",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "After minus before in scene units, including when a required variance…"
+        },
+        {
+          "name": "levelOfDetection",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Detection level in scene units."
+        },
+        {
+          "name": "significance",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Signed z score, bounded by GPU_SPLAT_CHANGE_DETECTION_MAXIMUM_SIGNIFI…"
+        },
+        {
+          "name": "changeClass",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One of the six GPU_SPLAT_CHANGE_CLASS_* codes."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One where a numeric comparison was possible (classes 0–2), zero elsew…"
+        },
+        {
+          "name": "colorDifference",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional RGB distance between two usable surface and color samples."
+        },
+        {
+          "name": "colorChanged",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-bit raster: RGB distance exceeds the threshold and chang…"
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatChangeDetectionStatus",
+          "optional": false,
+          "jsdoc": "Class totals, nonfinite-input count, optional upstream loss flag and …"
+        }
+      ],
+      "summary": "Compares two aligned, row-major surface rasters from a common camera or nadir grid in a local Cartesian scene frame.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geospatial-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "surface",
+          "summary"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "which-groups-or-regions"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "regions",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatClustering",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-clustering.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatClusteringProps",
+      "props": [
+        {
+          "name": "linkDistance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive center distance in scene units for absolute mode."
+        },
+        {
+          "name": "linkSigma",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive distance in units of the sum of the two largest scales for …"
+        },
+        {
+          "name": "minimumOverlap",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive minimum unweighted Bhattacharyya coefficient in [0, 1]."
+        },
+        {
+          "name": "maximumColorDistance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive maximum Euclidean RGB difference, ignoring alpha."
+        },
+        {
+          "name": "maximumNormalAngleDegrees",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive angle between unoriented shortest axes in degrees, in [0, 9…"
+        },
+        {
+          "name": "minimumClusterSize",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum number of rows in a retained cluster."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Prefix for graph node IDs and validation errors."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Single packed columns in a local Cartesian frame."
+        },
+        {
+          "name": "neighbors",
+          "type": "GPUSplatNeighborsPort",
+          "optional": false,
+          "jsdoc": "Fixed-stride neighbor lists, e.g."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Native planar spatial context, defaulting to local Cartesian coordina…"
+        },
+        {
+          "name": "distanceMode",
+          "type": "\"absolute\" | \"scale-aware\" | undefined",
+          "optional": true,
+          "jsdoc": "Distance threshold interpretation."
+        },
+        {
+          "name": "useOverlap",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Whether to enforce minimumOverlap."
+        },
+        {
+          "name": "overlaps",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional unweighted coefficients from GPUSplatOverlap on these exact …"
+        },
+        {
+          "name": "useColor",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Whether to enforce maximumColorDistance."
+        },
+        {
+          "name": "useSemanticIds",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Whether to require equal scene.semanticIds."
+        },
+        {
+          "name": "useNormals",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Whether to enforce maximumNormalAngleDegrees."
+        },
+        {
+          "name": "maximumIterations",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Number of propagation rounds available, including the convergence che…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed float32 per-frame settings, overriding literal threshold props…"
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatClusteringOutput",
+          "optional": false,
+          "jsdoc": "Packed row outputs and six required scalar diagnostics."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "labels",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Canonical smallest row index per retained component on convergence; o…"
+        },
+        {
+          "name": "clusterSizes",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Number of rows sharing this label."
+        },
+        {
+          "name": "compactLabels",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional dense labels in ascending canonical-label order."
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-row bits: 1 invalid splat, 2 masked, 4 truncated list, 8 incomple…"
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatClusteringStatus",
+          "optional": false,
+          "jsdoc": "Retained group count, iteration progress, invalid rows and neighborho…"
+        }
+      ],
+      "summary": "Groups splats into components of the retained neighbor graph.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-gaussian-analysis",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "regions",
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "splat-frame",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatContribution",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-contribution.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatContributionProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing alpha, in [0, 1]."
+        },
+        {
+          "name": "minimumWeight",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest summed blending weight in pixel units, finite and nonnegativ…"
+        },
+        {
+          "name": "minimumMaximumWeight",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest maximum blending weight, in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Contributor and graph node ID prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Frame produced from scene."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Same packed scene and row order used by every frame."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Optional local Cartesian spatial context."
+        },
+        {
+          "name": "accumulate",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Opts into batch accumulation."
+        },
+        {
+          "name": "additionalFrames",
+          "type": "readonly GPUSplatFramePort[] | undefined",
+          "optional": true,
+          "jsdoc": "Other frames of the same scene, used when accumulate is true."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed float32 settings, taking precedence over the literal settings …"
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum listed rows inspected per pixel."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatContributionOutput",
+          "optional": false,
+          "jsdoc": "Packed output columns and scalars, each in a separate buffer from the…"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "weights",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Fixed-point sum of blending weights in pixel units, published as floa…"
+        },
+        {
+          "name": "pixelCounts",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Number of pixel visits that qualified by alpha and reached the row be…"
+        },
+        {
+          "name": "maximumWeights",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Largest blending weight at any submitted pixel, or zero for an unvisi…"
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for eligible rows meeting both thresholds or retained because of …"
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>…",
+          "optional": false,
+          "jsdoc": "Kept-row tally and candidate loss, rewritten on replay."
+        }
+      ],
+      "summary": "Identifies how much each Gaussian splat contributes to one or more camera views of a local Cartesian scene.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-image-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "splat-frame",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "parameters"
+        ],
+        "output": [
+          "surface"
+        ]
+      },
+      "symbol": "GPUSplatCoverage",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-coverage.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatCoverageProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing alpha, in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest valid accumulated opacity, in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional contributor and graph node ID prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Projected or sliced frame of a local Cartesian splat scene."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed float32 settings, which override the literal threshold props w…"
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time cap on listed rows inspected per pixel."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatCoverageOutput",
+          "optional": false,
+          "jsdoc": "Output views; each must use a separate buffer from other outputs and …"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "opacity",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Accumulated opacity, from zero for an empty walk to one for full opac…"
+        },
+        {
+          "name": "transmittance",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Remaining transparency, `prod(1 - alpha)` over contributing rows."
+        },
+        {
+          "name": "alphaSum",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Sum of capped contributing alphas without transmittance weighting."
+        },
+        {
+          "name": "count",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Number of contributing rows visited by the bounded walk."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "One when a positive weight contributed and accumulated opacity reache…"
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>",
+          "optional": false,
+          "jsdoc": "Candidate loss on the input frame or in the coverage walk."
+        }
+      ],
+      "summary": "Computes float32 coverage at each pixel centre of a perspective, orthographic or slice frame.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-image-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "parameters"
+        ],
+        "outputs": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "surface"
+        ]
+      },
+      "symbol": "GPUSplatCrossSection",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-cross-section.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatCrossSectionProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing capped alpha in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest valid occupancy in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional contributor and graph node ID prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "A frame built with cameraKind 'slice'."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene | undefined",
+          "optional": true,
+          "jsdoc": "Scene used to build the frame, required when requesting colors or dom…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed settings used in place of the literal thresholds whenever supp…"
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum number of listed rows inspected per pixel."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatCrossSectionOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned output views on separate buffers from each other and all…"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fieldDensity",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Sum of uncapped Gaussian values."
+        },
+        {
+          "name": "occupancy",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "One minus the product of the complements of capped alpha."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when a positive weight contributed and occupancy reaches minimumO…"
+        },
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Gaussian-weighted RGB with occupancy as alpha."
+        },
+        {
+          "name": "dominantFieldRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Row with the largest uncapped Gaussian value, ties by smaller row ind…"
+        },
+        {
+          "name": "dominantFieldSemanticIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Class of the row selected by uncapped field value."
+        },
+        {
+          "name": "contributingCount",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Number of contributing rows."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>",
+          "optional": false,
+          "jsdoc": "One on input frame or tile-walk loss, zero otherwise."
+        }
+      ],
+      "summary": "Evaluates the Gaussian field at the centre of each pixel on an arbitrary plane.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geometry-extraction",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "splat-frame",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatDensity",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-density.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatDensityProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Prefix for graph node IDs and validation errors."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Packed Gaussian scene columns in one local Cartesian frame."
+        },
+        {
+          "name": "neighbors",
+          "type": "GPUSplatNeighborsPort",
+          "optional": false,
+          "jsdoc": "Nearest-first scene row lists with optional coverage evidence."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Native planar coordinates in linear scene units."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatDensityOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned density outputs and status."
+        },
+        {
+          "name": "radius",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Radius in scene units."
+        },
+        {
+          "name": "k",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "One-based rank in the usable retained list, from 1 to capacity."
+        },
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "A neighbor counts toward support when its field term is at least this…"
+        },
+        {
+          "name": "includeSelf",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Add the query splat's opacity to its field density."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed per-frame parameters."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fieldDensities",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Opacity-weighted Gaussian field from the retained neighbors, plus opt…"
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Bitwise combination of GPU_SPLAT_DENSITY_FLAGS: 1 invalid, 2 masked, …"
+        },
+        {
+          "name": "neighborDensities",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Reported geometric neighbor count divided by the search sphere volume."
+        },
+        {
+          "name": "eligibleNeighborDensities",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional usable retained neighbor count divided by the search sphere …"
+        },
+        {
+          "name": "supportCounts",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Usable retained neighbors whose individual field term reaches minimum…"
+        },
+        {
+          "name": "kthDistances",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional kth usable neighbor distance."
+        },
+        {
+          "name": "kthDensities",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional k divided by the sphere volume at kth distance."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\"> …",
+          "optional": false,
+          "jsdoc": "candidateOverflow is one for any truncated list or reported incomplet…"
+        }
+      ],
+      "summary": "Measures how well other Gaussians support each splat in a local Cartesian scene.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-gaussian-analysis",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "splat-scene",
+          "parameters"
+        ],
+        "output": [
+          "surface"
+        ]
+      },
+      "symbol": "GPUSplatDepth",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-depth.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatDepthProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing alpha, in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest final accumulated opacity for any valid depth, in [0, 1]."
+        },
+        {
+          "name": "firstSurfaceOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Accumulated opacity at the first surface, in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph node ID prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Perspective or orthographic frame of the same scene and camera."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed runtime settings, which override literal thresholds when suppl…"
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Bounds the listed rows inspected per pixel."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian coordinates with linear units."
+        },
+        {
+          "name": "depthKind",
+          "type": "\"range\" | \"z\" | undefined",
+          "optional": true,
+          "jsdoc": "Camera z (default) or signed distance along a perspective pixel ray."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatDepthOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned destinations, each on a separate buffer from all inputs …"
+        },
+        {
+          "name": "splatDepth",
+          "type": "\"center\" | \"ray-maximum\" | undefined",
+          "optional": true,
+          "jsdoc": "Use the record's camera z of the splat centre."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene | undefined",
+          "optional": true,
+          "jsdoc": "Original packed scene columns in the same row order as the frame."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "expected",
+          "type": "GPUSplatDepthRaster | undefined",
+          "optional": true,
+          "jsdoc": "Weight-normalized mean depth, requiring a usable positive weight sum."
+        },
+        {
+          "name": "median",
+          "type": "GPUSplatDepthRaster | undefined",
+          "optional": true,
+          "jsdoc": "Depth at the first crossing of cumulative opacity 0.5."
+        },
+        {
+          "name": "firstSurface",
+          "type": "GPUSplatDepthRaster | undefined",
+          "optional": true,
+          "jsdoc": "Depth at the first crossing of firstSurfaceOpacity."
+        },
+        {
+          "name": "maximumWeight",
+          "type": "GPUSplatDepthRaster | undefined",
+          "optional": true,
+          "jsdoc": "Depth of the largest blending weight, ties resolved by frame order."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"candidateOverflo…",
+          "optional": false,
+          "jsdoc": "Scalar diagnostics, overwritten on every submission."
+        }
+      ],
+      "summary": "Computes four float32 depth products from a perspective or orthographic Gaussian splat frame.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-image-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "splat-scene",
+          "parameters"
+        ],
+        "outputs": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatDepthToPointCloud",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-depth-to-point-cloud.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatDepthToPointCloudProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph node and validation message prefix."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian coordinates in a linear unit."
+        },
+        {
+          "name": "stride",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Sample rows and columns divisible by this integer."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional xyz normal raster, supplied together with output.normals."
+        },
+        {
+          "name": "normalSpace",
+          "type": "\"camera\" | \"scene\" | undefined",
+          "optional": true,
+          "jsdoc": "Space of the input normals."
+        },
+        {
+          "name": "normalValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional normal-raster validity."
+        },
+        {
+          "name": "normalStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Optional upstream loss evidence for normals."
+        },
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional RGBA raster, supplied together with output.colors."
+        },
+        {
+          "name": "colorValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional colour-raster validity."
+        },
+        {
+          "name": "colorStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Optional upstream loss evidence for colors."
+        },
+        {
+          "name": "cameraKind",
+          "type": "\"perspective\" | \"orthographic\" | undefined",
+          "optional": true,
+          "jsdoc": "Camera projection kind."
+        },
+        {
+          "name": "cameraParameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed float32 camera from getGPUSplatCameraParameterValues."
+        },
+        {
+          "name": "width",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Raster columns."
+        },
+        {
+          "name": "height",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Raster rows, starting at the top."
+        },
+        {
+          "name": "depth",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed depths in row-major order."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Input validity."
+        },
+        {
+          "name": "depthKind",
+          "type": "\"range\" | \"z\" | undefined",
+          "optional": true,
+          "jsdoc": "Explicit depth convention."
+        },
+        {
+          "name": "depthStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Optional upstream status for the raw depth raster."
+        },
+        {
+          "name": "depthRaster",
+          "type": "(Readonly<GPUSplatDepthRaster> & { readonly statistic: Dept…",
+          "optional": true,
+          "jsdoc": "A z product from GPUSplatDepth with its camera, validity and loss evi…"
+        },
+        {
+          "name": "compact",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Keep one output row per sampled pixel."
+        },
+        {
+          "name": "output",
+          "type": "FixedOutput | CompactOutput",
+          "optional": false,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Packed scene-frame xyz."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed scene-frame xyz normals."
+        },
+        {
+          "name": "normalValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional gathered normal availability."
+        },
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed RGBA."
+        },
+        {
+          "name": "colorValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional gathered colour availability."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One per sampled pixel."
+        },
+        {
+          "name": "status",
+          "type": "DepthStatus",
+          "optional": false,
+          "jsdoc": "Depth and upstream loss diagnostics, rewritten on each run."
+        },
+        {
+          "name": "ids",
+          "type": "undefined",
+          "optional": true,
+          "jsdoc": ""
+        }
+      ],
+      "summary": "Turns the surface observed in a depth raster into local scene-frame points.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geometry-extraction",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "parameters"
+        ],
+        "output": [
+          "surface"
+        ]
+      },
+      "symbol": "GPUSplatDepthVariance",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-depth-variance.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatDepthVarianceProps & {output: Output}",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing alpha in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest valid opacity in [0, 1]."
+        },
+        {
+          "name": "layerGap",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "An absolute gap strictly above this value starts a new layer."
+        },
+        {
+          "name": "layerMinimumWeight",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest blending weight eligible for layering, in [0, 1]."
+        },
+        {
+          "name": "floaterMaximumWeight",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "A first layer below this fraction of total blending weight is a float…"
+        },
+        {
+          "name": "surfaceMinimumWeight",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Each of two layers must exceed this fraction of total blending weight…"
+        },
+        {
+          "name": "maximumStandardDeviation",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Absolute standard deviation above which depth is flagged."
+        },
+        {
+          "name": "maximumRelativeStandardDeviation",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Standard deviation above this fraction of absolute mean depth is flag…"
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional contributor and graph node ID prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Perspective or orthographic frame of a local Cartesian scene."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed per-frame thresholds."
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time limit on listed rows inspected by a pixel per pass."
+        },
+        {
+          "name": "depthKind",
+          "type": "\"range\" | \"z\" | undefined",
+          "optional": true,
+          "jsdoc": "Camera z (default) or signed range along a perspective pixel ray."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian coordinates with a native linear metric."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatDepthVarianceOutput & Output",
+          "optional": false,
+          "jsdoc": "Each view must use a different buffer from every other output and all…"
+        },
+        {
+          "name": "splatDepth",
+          "type": "\"center\" | \"ray-maximum\" | undefined",
+          "optional": true,
+          "jsdoc": "Use each splat's centre depth."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene | undefined",
+          "optional": true,
+          "jsdoc": "The original packed scene in the frame's row order."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "variance",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Blending-weighted population variance of the sampled depths, in squar…"
+        },
+        {
+          "name": "standardDeviation",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Square root of the variance, in scene units."
+        },
+        {
+          "name": "interval",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Discrete 84th minus 16th opacity-quantile depth, in scene units."
+        },
+        {
+          "name": "layerCount",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Layers separated by absolute depth gaps between consecutive eligible …"
+        },
+        {
+          "name": "ambiguity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Bit set from GPU_SPLAT_DEPTH_VARIANCE_AMBIGUITY."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when weight is positive, opacity meets minimumOpacity, and the st…"
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>…",
+          "optional": false,
+          "jsdoc": "Required uint32 scalars rewritten on every submission."
+        }
+      ],
+      "summary": "Measures how concentrated the depths along each pixel ray are.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-image-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "parameters"
+        ],
+        "outputs": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "splat-scene",
+          "points",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatElevationProfile",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-elevation-profile.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatElevationProfileProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing alpha in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest final opacity in [0, 1] required for a surface."
+        },
+        {
+          "name": "firstSurfaceOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "First-surface accumulated opacity threshold in [0, 1]."
+        },
+        {
+          "name": "splatDepth",
+          "type": "\"center\" | \"ray-maximum\" | undefined",
+          "optional": true,
+          "jsdoc": "Use the record's centre depth."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene | undefined",
+          "optional": true,
+          "jsdoc": "The packed scene that built the frame, in its original row order."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Orthographic frame port built with `getSplatNadirCamera`."
+        },
+        {
+          "name": "stations",
+          "type": "GraphDataView<\"float32x2\">",
+          "optional": false,
+          "jsdoc": "Packed scene XY station positions."
+        },
+        {
+          "name": "stationCount",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional live prefix length, clamped to stations.length."
+        },
+        {
+          "name": "stationStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Optional producer loss scalars."
+        },
+        {
+          "name": "surface",
+          "type": "\"median\" | \"expected\" | \"first-surface\" | undefined",
+          "optional": true,
+          "jsdoc": "Depth statistic used to select the elevation."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Float32 thresholds packed by `getGPUSplatElevationProfileParameterVal…"
+        },
+        {
+          "name": "gridBounds",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional per-frame bounds packed by `getGPUSplatElevationProfileGridB…"
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Largest number of listed rows visited per tile."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Optional local Cartesian coordinate declaration."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatElevationProfileOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned station columns and scalar status."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Contributor and graph-node ID prefix."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "elevations",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Scene elevation in length units, or zero for any nonzero station stat…"
+        },
+        {
+          "name": "opacity",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Ray opacity, including the available prefix for a truncated tile."
+        },
+        {
+          "name": "dispersion",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Weighted elevation standard deviation, or zero for any nonzero statio…"
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-station code from {@link GPU_SPLAT_ELEVATION_PROFILE_STATUS}."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"candidateOverflo…",
+          "optional": false,
+          "jsdoc": "One-row scalar views, rewritten every run."
+        }
+      ],
+      "summary": "Samples a Gaussian splat surface directly under each path station in a local Cartesian scene.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geospatial-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "splat-scene",
+          "points",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "parameters"
+        ],
+        "output": [
+          "splat-frame"
+        ]
+      },
+      "symbol": "GPUSplatFrame",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-frame.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatFrameProps",
+      "props": [
+        {
+          "name": "lowPassVariance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Nonnegative variance in square pixels, added for orthographic and per…"
+        },
+        {
+          "name": "supportSigma",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Positive radius multiplier in major-axis standard deviations."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Packed Gaussian scene."
+        },
+        {
+          "name": "cameraKind",
+          "type": "GPUSplatCameraKind",
+          "optional": false,
+          "jsdoc": "Compile-time projection kind."
+        },
+        {
+          "name": "cameraParameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Per-frame camera view packed by `getGPUSplatCameraParameterValues`."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Compile-time image width in pixels."
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Compile-time image height in pixels."
+        },
+        {
+          "name": "tileSize",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time square tile edge in pixels."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per-frame settings packed by {@link getGPUSplatFrameParameterValues}."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time declaration of local Cartesian scene coordinates."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatFrameOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned views, with pair capacity given by `pairRows.length`."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time command ID prefix."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "records",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "`rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE` float32 words, one record …"
+        },
+        {
+          "name": "tileOffsets",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "`tileCount + 1` offsets into `pairRows`: tile `t` lists rows `pairRow…"
+        },
+        {
+          "name": "pairRows",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Scene rows listed per tile in ascending depth, ties by ascending row."
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatFrameStatus",
+          "optional": false,
+          "jsdoc": "`count` pairs written, `requiredCount` pairs needed for representable…"
+        }
+      ],
+      "summary": "Projects packed 3D Gaussians into float32 camera records and depth-ordered tile lists.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-frame",
+        "domain": "splat-analysis",
+        "stage": "index",
+        "inputs": [
+          "splat-scene",
+          "parameters"
+        ],
+        "outputs": [
+          "splat-frame"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "splat-scene",
+          "surface",
+          "parameters"
+        ],
+        "output": [
+          "surface"
+        ]
+      },
+      "symbol": "GPUSplatNormals",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-normals.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatNormalsProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph node and validation message prefix."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian scene context."
+        },
+        {
+          "name": "space",
+          "type": "\"camera\" | \"scene\"",
+          "optional": false,
+          "jsdoc": "Coordinate space of output vectors."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed settings from getGPUSplatNormalsParameterValues."
+        },
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Covariance: smallest contributing alpha in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Covariance: smallest valid accumulated opacity in [0, 1]."
+        },
+        {
+          "name": "maximumSphericity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Covariance: largest eligible shortest-to-longest scale ratio in [0, 1…"
+        },
+        {
+          "name": "method",
+          "type": "\"depth\" | \"covariance\"",
+          "optional": false,
+          "jsdoc": "Blend oriented shortest axes of contributing splats."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": true,
+          "jsdoc": "Perspective or orthographic frame produced from scene."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": true,
+          "jsdoc": "The same packed scene, in the same row order, used to build the frame."
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time limit on listed rows inspected per pixel."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatNormalsOutput | (GPUSplatNormalsOutput & { status: …",
+          "optional": false,
+          "jsdoc": "Normal and validity rasters, with the required candidate loss scalar."
+        },
+        {
+          "name": "discontinuityThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Depth: maximum absolute depth change divided by the centre's absolute…"
+        },
+        {
+          "name": "cameraKind",
+          "type": "\"perspective\" | \"orthographic\"",
+          "optional": true,
+          "jsdoc": "Perspective or orthographic projection used to produce the raster."
+        },
+        {
+          "name": "cameraParameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": true,
+          "jsdoc": "Camera for the depth raster, from getGPUSplatCameraParameterValues."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "jsdoc": "Raster columns."
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": true,
+          "jsdoc": "Raster rows."
+        },
+        {
+          "name": "depth",
+          "type": "GraphDataView<\"float32\">",
+          "optional": true,
+          "jsdoc": "Packed row-major camera z values."
+        },
+        {
+          "name": "depthKind",
+          "type": "\"range\" | \"z\"",
+          "optional": true,
+          "jsdoc": "Explicit units."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": true,
+          "jsdoc": "Packed row-major input mask."
+        },
+        {
+          "name": "depthStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Optional upstream loss views."
+        },
+        {
+          "name": "depthRaster",
+          "type": "undefined",
+          "optional": true,
+          "jsdoc": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Unit XYZ vectors in the requested space."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for a valid normal, otherwise zero."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>…",
+          "optional": true,
+          "jsdoc": "Required for covariance or upstream depth loss."
+        }
+      ],
+      "summary": "Estimates float32 surface orientation at each pixel centre of a projected local Cartesian scene.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-image-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "splat-scene",
+          "surface",
+          "parameters"
+        ],
+        "outputs": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "surface"
+        ]
+      },
+      "symbol": "GPUSplatOrthomosaic",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-orthomosaic.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatOrthomosaicProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing splat alpha, in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest valid pixel opacity, in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional graph node ID prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Orthographic frame built with `getSplatNadirCamera` for the intended …"
+        },
+        {
+          "name": "scene",
+          "type": "Pick<GPUSplatScene, \"colors\">",
+          "optional": false,
+          "jsdoc": "The original scene's packed linear RGBA column, in the same row order…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed float32 settings."
+        },
+        {
+          "name": "premultiplied",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Whether to retain premultiplied linear RGB."
+        },
+        {
+          "name": "packedColorTransfer",
+          "type": "\"linear\" | \"srgb\" | undefined",
+          "optional": true,
+          "jsdoc": "Transfer for packed RGB: clamp for 'linear' (default), or clamp and e…"
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum listed splat rows inspected per pixel."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatOrthomosaicOutput",
+          "optional": false,
+          "jsdoc": "Each output uses a different buffer from all inputs and other outputs."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Linear float32 RGBA."
+        },
+        {
+          "name": "packedColors",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "One RGBA8 word per pixel, red in the lowest byte and alpha in the hig…"
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when a positive weight contributes and accumulated opacity reache…"
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>",
+          "optional": false,
+          "jsdoc": "candidateOverflow is one if the frame reports loss or any tile exceed…"
+        }
+      ],
+      "summary": "Composites base colours top down at the pixel centres of a north-up orthographic frame.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geospatial-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "where-significant"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatOutlierDetection",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-outlier-detection.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatOutlierDetectionProps",
+      "props": [
+        {
+          "name": "minimumNeighbors",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum eligible radius count for ISOLATED."
+        },
+        {
+          "name": "k",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "How many usable retained neighbors to average."
+        },
+        {
+          "name": "multiplier",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Nonnegative population standard-deviation multiplier."
+        },
+        {
+          "name": "minimumFieldDensity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum field of the other Gaussians."
+        },
+        {
+          "name": "maximumScale",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Largest allowed one-sigma length in scene units."
+        },
+        {
+          "name": "scaleMultiplier",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Largest allowed scale as a multiple of the mean neighbor distance."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum linear opacity in [0, 1]."
+        },
+        {
+          "name": "minimumAxisRatio",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum middle-to-largest one-sigma length ratio in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph resource and validation ID prefix."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Single packed views in local Cartesian coordinates."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Linear planar/native spatial context, defaulting to the local native …"
+        },
+        {
+          "name": "neighbors",
+          "type": "GPUSplatNeighborsPort",
+          "optional": false,
+          "jsdoc": "Scene-row-aligned radius lists."
+        },
+        {
+          "name": "criteria",
+          "type": "GPUSplatOutlierDetectionCriteria",
+          "optional": false,
+          "jsdoc": "Compile-time criterion switches."
+        },
+        {
+          "name": "fieldDensities",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Independently validated surrounding field excluding self."
+        },
+        {
+          "name": "density",
+          "type": "GPUSplatDensityPort | undefined",
+          "optional": true,
+          "jsdoc": "Precomputed surrounding field with row evidence from GPUSplatDensity …"
+        },
+        {
+          "name": "maximumOverlaps",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Unweighted GPUSplatOverlap maximums for the same scene, mask and list…"
+        },
+        {
+          "name": "minimumOverlap",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum accepted overlap in [0, 1] when overlapParameters is omitted."
+        },
+        {
+          "name": "overlapParameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-word threshold packed by getGPUSplatOutlierOverlapParame…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per-frame settings view, overriding the literal settings on these pro…"
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatOutlierDetectionOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned result views."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "reasons",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "uint32 reason mask per scene row, using GPU_SPLAT_OUTLIER_REASON_* bi…"
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "1 for a valid unmasked row with no decisive outlier reason, including…"
+        },
+        {
+          "name": "scores",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Signed SPARSE z score, zero when unavailable or when the population h…"
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Bits 1 and 2 indicate list truncation and incomplete search coverage."
+        },
+        {
+          "name": "status",
+          "type": "{ flaggedCount: GPUStatusScalar; invalidCount: GPUStatusSca…",
+          "optional": false,
+          "jsdoc": "Scalar diagnostics for the classified scene."
+        }
+      ],
+      "summary": "Identifies Gaussian reconstruction debris in a local Cartesian scene using float32 evidence.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-gaussian-analysis",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatOverlap",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-overlap.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatOverlapProps",
+      "props": [
+        {
+          "name": "minimumOverlap",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Count eligible pairs with weights at least this value in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Prefix for graph node IDs and construction errors."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Scene in a local Cartesian frame, with single packed columns."
+        },
+        {
+          "name": "neighbors",
+          "type": "GPUSplatNeighborsPort",
+          "optional": false,
+          "jsdoc": "Scene-row neighbor lists, for example from GPUPointCloudNeighborhoods…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Linear planar scene context with native metric."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional threshold view, which overrides minimumOverlap."
+        },
+        {
+          "name": "weightedBy",
+          "type": "\"none\" | \"opacity\" | undefined",
+          "optional": true,
+          "jsdoc": "Whether each coefficient is multiplied by opacity_i * opacity_j."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatOverlapOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned result buffers."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "overlaps",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Coefficients in [0, 1] in neighbors.indices order."
+        },
+        {
+          "name": "maximumOverlaps",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Largest eligible coefficient, zero if none, or NaN if any pair in the…"
+        },
+        {
+          "name": "maximumOverlapRows",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Row attaining the maximum, with ties picking the smallest row."
+        },
+        {
+          "name": "overlapSums",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Sum of resolved eligible coefficients per row."
+        },
+        {
+          "name": "overlapCounts",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Number of resolved eligible coefficients at or above the per-frame mi…"
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-row bits: 1 invalid, 2 masked, 4 truncated, 8 incomplete neighbor…"
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort & GPUInvalidStatusPort…",
+          "optional": false,
+          "jsdoc": "candidateOverflow flags truncated or incomplete lists or unresolved p…"
+        }
+      ],
+      "summary": "Measures redundancy and isolation over supplied Gaussian neighbors.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-gaussian-analysis",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatPrincipalAxes",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-principal-axes.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatPrincipalAxesProps",
+      "props": [
+        {
+          "name": "degeneracyTolerance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Relative eigenvalue gap in [0, 1], inclusive."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph node ID prefix and construction error prefix."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Gaussian parameters in one packed view per column."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Native planar context in a linear local Cartesian frame."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per-frame settings from the packer."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatPrincipalAxesOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned result views."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "eigenvalues",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Descending covariance eigenvalues, in squared scene units."
+        },
+        {
+          "name": "majorAxes",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Scene-frame unit eigenvector for the largest eigenvalue."
+        },
+        {
+          "name": "middleAxes",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Scene-frame unit eigenvector for the middle eigenvalue."
+        },
+        {
+          "name": "minorAxes",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Scene-frame unit eigenvector for the smallest eigenvalue."
+        },
+        {
+          "name": "covariances",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed float32 words, six per row in order xx, xy, xz, yy, yz, zz."
+        },
+        {
+          "name": "anisotropy",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Fractional anisotropy, elongation s1/s2 and flattening s2/s3, in that…"
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One word per row: 0 clean, bit 1 invalid, bit 2 masked, bit 4 near-de…"
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUInvalidStatusPort, \"invalidCount\">> | unde…",
+          "optional": true,
+          "jsdoc": "Optional one-row uint32 invalidCount, counting invalid unmasked rows."
+        }
+      ],
+      "summary": "Reports the covariance and principal directions of each Gaussian in the local Cartesian scene frame.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-gaussian-analysis",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "splat-ray-grid",
+          "ray-batch",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatRaycast",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-raycast.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatRaycastProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest accepted response alpha in [0, 1]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest opacity needed for a hit, in [0, 1]."
+        },
+        {
+          "name": "firstSurfaceOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "First-surface accumulated opacity threshold in [0, 1]."
+        },
+        {
+          "name": "tMin",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive minimum distance in scene units."
+        },
+        {
+          "name": "tMax",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive maximum distance."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional contributor and graph node ID prefix."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local planar Cartesian scene context."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Packed Gaussian scene columns matching the ray grid."
+        },
+        {
+          "name": "rayGrid",
+          "type": "GPUSplatRayGridPort",
+          "optional": false,
+          "jsdoc": "Grid lists and supplied status over the same scene."
+        },
+        {
+          "name": "origins",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Packed origins in scene units."
+        },
+        {
+          "name": "rayForm",
+          "type": "\"origin-direction\" | \"segment-endpoints\" | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time input form."
+        },
+        {
+          "name": "directions",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed finite directions for origin-direction form."
+        },
+        {
+          "name": "segments",
+          "type": "GraphDataView<\"float32x2\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed inclusive distance pairs for origin-direction form."
+        },
+        {
+          "name": "targets",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed targets for segment-endpoints form."
+        },
+        {
+          "name": "hitMode",
+          "type": "GPUSplatRaycastHitMode | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time hit definition."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per-frame settings view."
+        },
+        {
+          "name": "maximumRayCells",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time maximum number of visited cells per response or density …"
+        },
+        {
+          "name": "maximumCellSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time list prefix bound per cell."
+        },
+        {
+          "name": "maximumCellResponses",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time maximum retained responses per cell for ordered hits."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatRaycastOutput",
+          "optional": false,
+          "jsdoc": "Each requested destination must have its own buffer, disjoint from al…"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "transmittances",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Product of all eligible response complements in the walked segment."
+        },
+        {
+          "name": "opacities",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "One minus segment transmittance."
+        },
+        {
+          "name": "hitDistances",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Selected hit distance in scene units, or NaN for an absent hit."
+        },
+        {
+          "name": "hitRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Selected scene row, or 0xffffffff."
+        },
+        {
+          "name": "hitPositions",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Scene point `origin + distance * direction`, or NaN in all components…"
+        },
+        {
+          "name": "hitNormals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Selected row's shortest axis facing the ray origin, or NaN in all com…"
+        },
+        {
+          "name": "densityIntegrals",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Opacity-weighted Gaussian line integral in scene length units."
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per-ray bitwise combination of {@link GPU_SPLAT_RAYCAST_STATUS}."
+        },
+        {
+          "name": "status",
+          "type": "Pick<GPUCandidateStatusPort, \"candidateOverflow\"> | undefin…",
+          "optional": true,
+          "jsdoc": "Optional one-row candidate loss flag, rewritten even for empty batche…"
+        }
+      ],
+      "summary": "Queries a batch of finite ray segments in a local Cartesian Gaussian scene, in float32.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-ray-queries",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "splat-ray-grid",
+          "ray-batch",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "voxel-grid",
+          "parameters"
+        ],
+        "output": [
+          "splat-ray-grid"
+        ]
+      },
+      "symbol": "GPUSplatRayGrid",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-ray-grid.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatRayGridProps",
+      "props": [
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Packed scene; column contents are per-frame."
+        },
+        {
+          "name": "dimensions",
+          "type": "readonly [number, number, number]",
+          "optional": false,
+          "jsdoc": "Compile-time grid cell counts along x, y and z."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Per-frame origin, cell edge and support sigma packed by `getGPUSplatR…"
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatRayGridOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned grid lists and status views."
+        },
+        {
+          "name": "maximumRowCells",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time cap on the clipped box's cell count per scene row."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time declaration of local Cartesian scene coordinates."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time command ID prefix."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "cellOffsets",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "`cellCount + 1` offsets into `pairRows`: cell `c` lists rows `pairRow…"
+        },
+        {
+          "name": "pairRows",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Scene rows listed per cell in ascending row order."
+        },
+        {
+          "name": "status",
+          "type": "GPUCardinalityPort & GPUOverflowStatusPort & { requiredCoun…",
+          "optional": false,
+          "jsdoc": "Required pair counts, pair overflow and candidate loss, plus any requ…"
+        }
+      ],
+      "summary": "Builds CSR cell lists for arbitrary ray queries in a local Cartesian scene frame.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-ray-queries",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "voxel-grid",
+          "parameters"
+        ],
+        "outputs": [
+          "splat-ray-grid"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatSelection",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-selection.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatSelectionProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph node and scratch resource ID prefix."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Decoded packed scene columns."
+        },
+        {
+          "name": "criteria",
+          "type": "GPUSplatSelectionCriteria",
+          "optional": false,
+          "jsdoc": "Criteria and class list capacity fixed for this graph."
+        },
+        {
+          "name": "regionMode",
+          "type": "\"centers\" | \"extent\" | undefined",
+          "optional": true,
+          "jsdoc": "Centre tests by default, or conservative Gaussian extent tests."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-frame settings packed by {@link getGPUSplatSelectionParameterValu…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian context, defaulting to native planar coordinates."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatSelectionOutput",
+          "optional": false,
+          "jsdoc": "Mask and status destinations on separate buffers."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One uint32 per scene row: 1 keeps and 0 rejects."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUInvalidStatusPort, \"invalidCount\">> & { ke…",
+          "optional": false,
+          "jsdoc": "Exact counts for kept rows and unmasked invalid input rows."
+        }
+      ],
+      "summary": "Selects valid Gaussian splats that pass the input mask and every enabled criterion.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-scene-preparation",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "splat-scene",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatShapeStatistics",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-shape-statistics.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatShapeStatisticsProps",
+      "props": [
+        {
+          "name": "needleThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Flag a needle when `s2 / s1` is below this ratio in [0, 1]."
+        },
+        {
+          "name": "oversizedThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Flag when `s1` exceeds this size in scene units."
+        },
+        {
+          "name": "nearTransparentThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Flag when opacity is below this value in [0, 1]."
+        },
+        {
+          "name": "ambiguousNormalThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Flag when `(s2 - s3) / s1` is below this ratio in [0, 1]."
+        },
+        {
+          "name": "orientation",
+          "type": "\"none\" | \"viewpoint\" | \"up\" | undefined",
+          "optional": true,
+          "jsdoc": "Keep the axis sign (default), flip toward the viewpoint, or make z no…"
+        },
+        {
+          "name": "viewpoint",
+          "type": "readonly [number, number, number] | undefined",
+          "optional": true,
+          "jsdoc": "Viewpoint in the scene frame."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Prefix for graph node IDs and construction errors."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "One packed view per scene column."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Native planar coordinates in a linear local Cartesian frame."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed per-frame settings."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatShapeStatisticsOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned result buffers."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shortest local axis rotated into the scene frame and oriented as requ…"
+        },
+        {
+          "name": "sortedScales",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "One-sigma lengths in descending order."
+        },
+        {
+          "name": "shapes",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Linearity, planarity and sphericity, in that order."
+        },
+        {
+          "name": "measures",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "One-sigma ellipsoid volume, major-axis disc area and integrated opaci…"
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Zero for a clean row."
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatShapeStatisticsStatus | undefined",
+          "optional": true,
+          "jsdoc": "Optional one-row uint32 tallies."
+        }
+      ],
+      "summary": "Describes each Gaussian in a local Cartesian scene without a camera or rendering.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-gaussian-analysis",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "regions",
+          "voxel-grid",
+          "parameters"
+        ],
+        "output": [
+          "splat-scene",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatSimplify",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-simplify.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatSimplifyProps",
+      "props": [
+        {
+          "name": "minimumScale",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Positive floor applied to fitted scales."
+        },
+        {
+          "name": "maximumMergedScale",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "A fit with a largest scale above this limit passes through its source…"
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Node ID prefix."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Single packed local Cartesian scene, with optional mask, colours and …"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Six packed float32 words produced by getGPUSplatSimplifyParameterValu…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local planar Cartesian spatial context using native length units."
+        },
+        {
+          "name": "outputCapacity",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Available compact rows, including zero for counts only."
+        },
+        {
+          "name": "maximumRowsPerGroup",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Groups larger than this bound pass through in full."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatSimplifyOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned output views."
+        },
+        {
+          "name": "groupIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Caller labels, including 0xffffffff for rows to copy individually."
+        },
+        {
+          "name": "groupStatus",
+          "type": "GPUSplatSimplifyGroupStatus | undefined",
+          "optional": true,
+          "jsdoc": "Optional convergence and candidate-loss evidence belonging to groupId…"
+        },
+        {
+          "name": "key",
+          "type": "GPUSplatSimplifyKey | undefined",
+          "optional": true,
+          "jsdoc": "Built-in key parts, all of which must match."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Fitted or pass-through centres, with NaN in all three components of e…"
+        },
+        {
+          "name": "scales",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Fitted scales sorted by eigenvalue, or original scales on the pass-th…"
+        },
+        {
+          "name": "rotations",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Fitted unit quaternions with nonnegative w, or original quaternions o…"
+        },
+        {
+          "name": "opacities",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Fitted mass divided by output volume, clamped to one, or original opa…"
+        },
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\"> | GraphDataView<\"unorm8x4\"> | un…",
+          "optional": true,
+          "jsdoc": "Matched RGBA in the input format, required exactly when scene.colors …"
+        },
+        {
+          "name": "semanticIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Class of the heaviest source or copied row, required exactly when sce…"
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Full-capacity scene mask, one on the live prefix and zero in the tail…"
+        },
+        {
+          "name": "sourceCounts",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Source rows represented by each output row."
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-row GPU_SPLAT_SIMPLIFY_FLAGS bits."
+        },
+        {
+          "name": "outputRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional input-to-output map."
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatSimplifyStatus",
+          "optional": false,
+          "jsdoc": "Compact cardinality and fit diagnostics."
+        }
+      ],
+      "summary": "Simplifies a scene by merging equal-key Gaussians into moment-matched Gaussians.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-scene-preparation",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "splat-scene",
+          "regions",
+          "voxel-grid",
+          "parameters"
+        ],
+        "outputs": [
+          "splat-scene",
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "splat-ray-grid",
+          "ray-batch",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatSimulateLiDAR",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-simulate-lidar.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatSimulateLiDARProps",
+      "props": [
+        {
+          "name": "pattern",
+          "type": "\"spinning\" | \"raster\" | \"directions\"",
+          "optional": false,
+          "jsdoc": "Rotating scanner, indexed by azimuth step then channel."
+        },
+        {
+          "name": "channelCount",
+          "type": "number",
+          "optional": true,
+          "jsdoc": "Number of elevation channels."
+        },
+        {
+          "name": "azimuthStepCount",
+          "type": "number",
+          "optional": true,
+          "jsdoc": "Number of azimuth steps."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Contributor and graph node ID prefix."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local planar scene context with a common length unit on all axes."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Packed Gaussian scene indexed by rayGrid."
+        },
+        {
+          "name": "rayGrid",
+          "type": "GPUSplatRayGridPort",
+          "optional": false,
+          "jsdoc": "Current support-box grid for the same scene, including any supplied l…"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Float32 view from {@link getGPUSplatSimulateLiDARParameterValues }, f…"
+        },
+        {
+          "name": "noise",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Enables stochastic range error and dropout."
+        },
+        {
+          "name": "maximumRayCells",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum visited grid cells per ray."
+        },
+        {
+          "name": "maximumCellSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum entries read from one cell's row list."
+        },
+        {
+          "name": "maximumCellResponses",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum sorted responses retained per cell, nearest first."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatSimulateLiDAROutput",
+          "optional": false,
+          "jsdoc": "Packed destinations on distinct buffers, disjoint from all inputs."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "jsdoc": "Number of columns."
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": true,
+          "jsdoc": "Number of rows."
+        },
+        {
+          "name": "directions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": true,
+          "jsdoc": "Packed sensor directions."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "ranges",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Measured first-return range in scene units, or NaN when invalid."
+        },
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Scene-space first-return position, or three NaNs when invalid."
+        },
+        {
+          "name": "intensities",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "First-return proxy intensity evaluated at the geometric range, or NaN…"
+        },
+        {
+          "name": "returnCounts",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Number of geometrically separated layers, saturated at 255."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when a first return exists and passes the range gate, zero otherw…"
+        },
+        {
+          "name": "sourceRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional scene row selected for the first return, or 0xffffffff when …"
+        },
+        {
+          "name": "lastRanges",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Last eligible response range, or NaN when absent."
+        },
+        {
+          "name": "lastPositions",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Scene-space last-return position, or three NaNs when absent."
+        },
+        {
+          "name": "lastSourceRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional scene row selected for the last return, or 0xffffffff when a…"
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatSimulateLiDARStatus",
+          "optional": false,
+          "jsdoc": "Count of valid first returns and aggregated loss from the grid or the…"
+        }
+      ],
+      "summary": "Simulates a LiDAR survey of a Gaussian scene using float32 geometry and compositing.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-ray-queries",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "splat-ray-grid",
+          "ray-batch",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "splat-ray-grid",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatSkyViewFactor",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-sky-view-factor.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatSkyViewFactorProps",
+      "props": [
+        {
+          "name": "startOffset",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Shift the origin this far toward the sky sample to avoid self-occlusi…"
+        },
+        {
+          "name": "maximumDistance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Trace this far from the shifted origin."
+        },
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Ignore Gaussian responses below this alpha in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Contributor and graph node prefix."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Planar/native Cartesian scene context with +z up."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Packed, local scene columns in the row order indexed by rayGrid."
+        },
+        {
+          "name": "rayGrid",
+          "type": "GPUSplatRayGridPort",
+          "optional": false,
+          "jsdoc": "Spatial index and diagnostics from a ray-query-compatible GPUSplatRay…"
+        },
+        {
+          "name": "targets",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "One packed float32x3 position per target."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional finite nonzero surface normals, normalized on the GPU."
+        },
+        {
+          "name": "directionCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of upper hemisphere directions sampled per target."
+        },
+        {
+          "name": "weighting",
+          "type": "\"uniform\" | \"cosine\" | undefined",
+          "optional": true,
+          "jsdoc": "'cosine' for radiative view factor (default), 'uniform' for a solid-a…"
+        },
+        {
+          "name": "sectorCount",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Number of equally wide azimuth sectors when openness is requested."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed per-frame settings; overrides the literal settings when given."
+        },
+        {
+          "name": "maximumRayCells",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum cells visited per ray."
+        },
+        {
+          "name": "maximumCellSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum row candidates inspected per cell."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatSkyViewFactorOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned results, disjoint from all inputs and each other."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "skyViewFactors",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Fraction in [0, 1], or NaN when validity is zero."
+        },
+        {
+          "name": "openness",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional unweighted mean transmittance per azimuth sector, target-maj…"
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when the target and ray settings are valid and all walks are comp…"
+        },
+        {
+          "name": "targetStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Bit mask: 1 invalid target, normal or ray settings; 2 outside the gri…"
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUBoundedResultStatusPort, \"candidateOverflo…",
+          "optional": false,
+          "jsdoc": "One-row uint32 diagnostics."
+        }
+      ],
+      "summary": "Estimates float32 sky visibility over the upper scene hemisphere.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-ray-queries",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "splat-ray-grid",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "splat-ray-grid",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatSolarExposure",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-solar-exposure.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatSolarExposureProps",
+      "props": [
+        {
+          "name": "startOffset",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Nonnegative distance from the target to the ray start along the sun d…"
+        },
+        {
+          "name": "maximumDistance",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Positive finite ray length from the offset origin, in scene units."
+        },
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing Gaussian response, in [0, 1]."
+        },
+        {
+          "name": "sunlitThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Inclusive transmittance threshold for sunlit weight, in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Contributor and graph node ID prefix."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local planar scene context with native distances."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Packed Gaussian columns in the same local frame as the targets."
+        },
+        {
+          "name": "rayGrid",
+          "type": "GPUSplatRayGridPort",
+          "optional": false,
+          "jsdoc": "Grid lists over the same scene."
+        },
+        {
+          "name": "targets",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Sample positions in the local scene."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per-target normals."
+        },
+        {
+          "name": "sunDirections",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Per-frame directions toward the sun (xyz), with hours or irradiance t…"
+        },
+        {
+          "name": "directionCount",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of rows in sunDirections, including zero for a wholly nighttim…"
+        },
+        {
+          "name": "incidence",
+          "type": "\"none\" | \"surface\" | undefined",
+          "optional": true,
+          "jsdoc": "Surface cosine or beam availability."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Settings view from getGPUSplatSolarExposureParameterValues, overridin…"
+        },
+        {
+          "name": "maximumRayCells",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum cells per ray, default 1024."
+        },
+        {
+          "name": "maximumCellSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum listed splat rows tested per visited cell, default 256."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatSolarExposureOutput",
+          "optional": false,
+          "jsdoc": "Packed per-target results."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "exposures",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Transmittance-weighted daylight exposure with the chosen incidence, o…"
+        },
+        {
+          "name": "unobstructedExposures",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Daylight exposure without attenuation."
+        },
+        {
+          "name": "sunlitWeights",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Sum of daylight weights whose two-word transmittance reaches sunlitTh…"
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One when the target result is complete within the supplied grid, zero…"
+        },
+        {
+          "name": "targetStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Bitwise combination of {@link GPU_SPLAT_SOLAR_EXPOSURE_STATUS}."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUCandidateStatusPort & GPUInvalidStatusPort…",
+          "optional": false,
+          "jsdoc": "Candidate loss and unmasked invalid scene row count."
+        }
+      ],
+      "summary": "Computes float32 potential solar exposure through a Gaussian scene in local Cartesian coordinates with +z up.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-ray-queries",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-scene",
+          "splat-ray-grid",
+          "points",
+          "attributes",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "splat-scene",
+          "parameters"
+        ],
+        "output": [
+          "surface"
+        ]
+      },
+      "symbol": "GPUSplatToDSM",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-to-dsm.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatToDSMProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing alpha."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest accumulated opacity for a valid cell."
+        },
+        {
+          "name": "firstSurfaceOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "First-surface crossing threshold."
+        },
+        {
+          "name": "lastSurfaceMinimumWeight",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Least blending weight eligible for last-surface selection."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional contributor and graph node ID prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Frame built with the orthographic camera from getSplatNadirCamera."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time declaration of planar scene coordinates with a native li…"
+        },
+        {
+          "name": "surface",
+          "type": "GPUSplatToDSMSurface | undefined",
+          "optional": true,
+          "jsdoc": "Surface to measure."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Live thresholds from getGPUSplatToDSMParameterValues."
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum listed rows visited per cell, default 4096."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatToDSMOutput",
+          "optional": false,
+          "jsdoc": "Each raster and status word must be in its own buffer, disjoint from …"
+        },
+        {
+          "name": "splatDepth",
+          "type": "\"center\" | \"ray-maximum\" | undefined",
+          "optional": true,
+          "jsdoc": "Use the camera depth of the splat centre from the frame record."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene | undefined",
+          "optional": true,
+          "jsdoc": "The same packed scene that built the frame, in the same row order."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "elevations",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Float32 scene elevation in each valid cell."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for a valid elevation and zero for no data."
+        },
+        {
+          "name": "opacity",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional total accumulated opacity at valid cells; zero at invalid ce…"
+        },
+        {
+          "name": "heightRange",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional maximum minus minimum contributing elevation at valid cells;…"
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatToDSMStatus",
+          "optional": false,
+          "jsdoc": "Valid-cell count and an indication that frame or tile candidate loss …"
+        }
+      ],
+      "summary": "Measures float32 elevation `topElevation - depth` at each north-up cell centre in a local Cartesian scene (x east, y north, z up).",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geospatial-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "splat-scene",
+          "parameters"
+        ],
+        "outputs": [
+          "surface"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "voxel-grid",
+          "parameters"
+        ],
+        "output": [
+          "triangle-mesh"
+        ]
+      },
+      "symbol": "GPUSplatToMesh",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-to-mesh.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatToMeshProps",
+      "props": [
+        {
+          "name": "isovalue",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Isovalue of the extracted surface."
+        },
+        {
+          "name": "minimumWeight",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "A supplied weight must be strictly above this nonnegative threshold."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional contributor ID."
+        },
+        {
+          "name": "field",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Packed float32 field sampled at voxel centres, indexed x + nx * (y + …"
+        },
+        {
+          "name": "fieldStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Optional field producer status."
+        },
+        {
+          "name": "weights",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed float32 weights, with the same length as the field."
+        },
+        {
+          "name": "grid",
+          "type": "GPUSplatVoxelGrid",
+          "optional": false,
+          "jsdoc": "Fixed grid dimensions and initial local Cartesian grid affine."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional float32 view from getGPUSplatToMeshParameterValues, replacin…"
+        },
+        {
+          "name": "orientation",
+          "type": "GPUSplatToMeshOrientation | undefined",
+          "optional": true,
+          "jsdoc": "Front faces and normals point toward decreasing field by default."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Native planar context in the local Cartesian scene frame."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatToMeshOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned triangle and status views."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Packed float32x3 vertices, three consecutive rows per triangle."
+        },
+        {
+          "name": "normals",
+          "type": "GraphDataView<\"float32x3\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed float32x3 unit normals, one per position row."
+        },
+        {
+          "name": "sourceCells",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional uint32 per triangle, indexing the lattice of extraction cell…"
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatToMeshStatus",
+          "optional": false,
+          "jsdoc": "Triangle counts, capacity overflow and optional upstream field loss."
+        }
+      ],
+      "summary": "Extracts the level surface `field = isovalue` from one packed scalar voxel grid using classic marching cubes.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geometry-extraction",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "voxel-grid",
+          "parameters"
+        ],
+        "outputs": [
+          "triangle-mesh"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "parameters"
+        ],
+        "output": [
+          "points",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatToPointCloud",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-to-point-cloud.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatToPointCloudProps",
+      "props": [
+        {
+          "name": "seed",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Unsigned 32-bit Philox key word."
+        },
+        {
+          "name": "maximumSigma",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Mahalanobis cutoff in [0, 8]."
+        },
+        {
+          "name": "minimumOpacity",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Keep opacities greater than or equal to this value in [0, 1]."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Identifier for graph nodes and validation messages."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Single packed scene columns."
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian coordinates in a linear unit."
+        },
+        {
+          "name": "samplesPerSplat",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of points requested per kept splat."
+        },
+        {
+          "name": "includeCenters",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Use each row's centre at sample index zero."
+        },
+        {
+          "name": "compact",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "Pack valid points stably into the caller's capacity."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per-frame settings from getGPUSplatToPointCloudParameterValues, overr…"
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatToPointCloudOutput",
+          "optional": false,
+          "jsdoc": "Destinations for points and status."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Scene-space samples, packed xyz."
+        },
+        {
+          "name": "sourceRows",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Scene row index, or 0xffffffff for an inactive slot."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One for a sample, zero for a hole or compact tail row."
+        },
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\"> | GraphDataView<\"unorm8x4\"> | un…",
+          "optional": true,
+          "jsdoc": "Copies the row's RGBA in the same format as scene.colors."
+        },
+        {
+          "name": "weights",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Row opacity divided by samplesPerSplat."
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatToPointCloudStatus",
+          "optional": false,
+          "jsdoc": "Counters, overflow, and fallback diagnostics."
+        }
+      ],
+      "summary": "Converts decoded Gaussian splats to point samples for operations such as ground filtering and registration.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geometry-extraction",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "splat-scene",
+          "parameters"
+        ],
+        "outputs": [
+          "points",
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "voxel-grid",
+          "parameters"
+        ],
+        "output": [
+          "voxel-grid"
+        ]
+      },
+      "symbol": "GPUSplatToVoxelGrid",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-to-voxel-grid.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatToVoxelGridProps",
+      "props": [
+        {
+          "name": "supportSigma",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Mahalanobis support radius, default 3."
+        },
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Minimum uncapped term counted in a voxel, inclusive."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional contributor ID."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Packed Gaussian columns and optional row mask."
+        },
+        {
+          "name": "grid",
+          "type": "GPUSplatVoxelGrid",
+          "optional": false,
+          "jsdoc": "Fixed dimensions and the initial local Cartesian grid affine, with a …"
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional runtime grid affine and thresholds from getGPUSplatToVoxelGr…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian coordinates; uses the native planar context by defaul…"
+        },
+        {
+          "name": "maximumReachCells",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum distance in cells from a splat centre along each grid axis, d…"
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatToVoxelGridOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned voxel fields and status views."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "density",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Sum of uncapped Gaussian terms, in voxel index order."
+        },
+        {
+          "name": "occupancy",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "One minus the product of (1 - capped alpha), in voxel index order."
+        },
+        {
+          "name": "count",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Number of in-support terms at least minimumAlpha, in voxel index orde…"
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatToVoxelGridStatus",
+          "optional": false,
+          "jsdoc": "Scalar diagnostics for the scene and the bounded scatter."
+        }
+      ],
+      "summary": "Samples the Gaussian field at voxel centres in a local Cartesian scene frame.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geometry-extraction",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "splat-scene",
+          "voxel-grid",
+          "parameters"
+        ],
+        "outputs": [
+          "voxel-grid"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "parameters"
+        ],
+        "output": [
+          "splat-scene"
+        ]
+      },
+      "symbol": "GPUSplatTransform",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-transform.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatTransformProps",
+      "props": [
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Graph node and scratch resource ID prefix."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Decoded packed scene columns."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Per-frame similarity packed by {@link getGPUSplatTransformParameterVa…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian context, defaulting to native planar coordinates."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatTransformOutput",
+          "optional": false,
+          "jsdoc": "Geometry destinations and status on separate buffers."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Transformed centres, one packed row per input."
+        },
+        {
+          "name": "scales",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Transformed one-sigma lengths, one packed row per input."
+        },
+        {
+          "name": "rotations",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Transformed unit quaternions, one packed row per input."
+        },
+        {
+          "name": "status",
+          "type": "Required<Pick<GPUInvalidStatusPort, \"invalidCount\">>",
+          "optional": false,
+          "jsdoc": "Number of unmasked invalid input rows."
+        }
+      ],
+      "summary": "Aligns Gaussian splats in a local Cartesian frame by a similarity, p′ = s R p + t.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-scene-preparation",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "splat-scene",
+          "parameters"
+        ],
+        "outputs": [
+          "splat-scene"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "surface",
+          "voxel-grid",
+          "parameters"
+        ],
+        "output": [
+          "voxel-grid"
+        ]
+      },
+      "symbol": "GPUSplatTSDFFusion",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-tsdf-fusion.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatTSDFFusionProps",
+      "props": [
+        {
+          "name": "truncation",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Signed-distance truncation band, in scene units."
+        },
+        {
+          "name": "maximumWeight",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Upper bound on the stored accumulated weight."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional node and resource ID prefix."
+        },
+        {
+          "name": "pixelWeights",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional packed float32 observation weight per pixel."
+        },
+        {
+          "name": "weightStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Upstream status of pixelWeights, for example GPUSplatCoverage's outpu…"
+        },
+        {
+          "name": "grid",
+          "type": "GPUSplatVoxelGrid",
+          "optional": false,
+          "jsdoc": "Local Cartesian voxel grid, whose origin is the minimum corner."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional runtime settings packed by getGPUSplatTSDFFusionParameterVal…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian coordinates in native scene units."
+        },
+        {
+          "name": "reset",
+          "type": "boolean | undefined",
+          "optional": true,
+          "jsdoc": "With a valid cell size, clear distances to 1 and weights to 0 on the …"
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatTSDFFusionOutput",
+          "optional": false,
+          "jsdoc": "The caller-owned grid and status to write."
+        },
+        {
+          "name": "depthRaster",
+          "type": "GPUSplatDepthRasterPort | undefined",
+          "optional": true,
+          "jsdoc": "A GPUSplatDepth product, including camera, dimensions, validity and l…"
+        },
+        {
+          "name": "depth",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed row-major float32 camera-z samples."
+        },
+        {
+          "name": "validity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed row-major uint32 raster."
+        },
+        {
+          "name": "depthKind",
+          "type": "\"range\" | \"z\" | undefined",
+          "optional": true,
+          "jsdoc": "Depth convention."
+        },
+        {
+          "name": "depthStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Optional upstream loss evidence for the raw depth raster."
+        },
+        {
+          "name": "width",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Raster columns."
+        },
+        {
+          "name": "height",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Raster rows, with row zero at the top."
+        },
+        {
+          "name": "camera",
+          "type": "GPUSplatCamera | undefined",
+          "optional": true,
+          "jsdoc": "World-to-camera transform and intrinsics, packed into a graph-owned v…"
+        },
+        {
+          "name": "cameraKind",
+          "type": "\"perspective\" | \"orthographic\" | undefined",
+          "optional": true,
+          "jsdoc": "Projection used by the shared camera view."
+        },
+        {
+          "name": "cameraParameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Shared live 24-word camera view from getGPUSplatCameraParameterValues."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "distances",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Normalized signed distances in [-1, 1], packed x first, then y, then …"
+        },
+        {
+          "name": "weights",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Accumulated observation weights, packed in the same order."
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatTSDFFusionStatus",
+          "optional": false,
+          "jsdoc": "Diagnostics overwritten on every submission."
+        }
+      ],
+      "summary": "Fuses one camera-z depth raster into a float32 truncated signed distance field.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geometry-extraction",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "surface",
+          "voxel-grid",
+          "parameters"
+        ],
+        "outputs": [
+          "voxel-grid"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "shape-of-the-surface"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-frame",
+          "points",
+          "parameters"
+        ],
+        "output": [
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatViewshed",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-viewshed.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatViewshedProps",
+      "props": [
+        {
+          "name": "minimumAlpha",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest contributing alpha in [0, 1]."
+        },
+        {
+          "name": "visibilityThreshold",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Smallest visible transmittance in [0, 1], inclusive."
+        },
+        {
+          "name": "depthBias",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Signed scene-unit offset subtracted from target depth."
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Contributor ID and graph node prefix."
+        },
+        {
+          "name": "frame",
+          "type": "GPUSplatFramePort",
+          "optional": false,
+          "jsdoc": "Perspective or orthographic frame and its packed camera."
+        },
+        {
+          "name": "targets",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Packed scene positions, one float32x3 per query."
+        },
+        {
+          "name": "targetValidity",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional target-aligned validity."
+        },
+        {
+          "name": "targetCount",
+          "type": "GPUStatusScalar | undefined",
+          "optional": true,
+          "jsdoc": "Optional live prefix length for compact targets."
+        },
+        {
+          "name": "targetStatus",
+          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "optional": true,
+          "jsdoc": "Optional loss status from the producer of the target positions."
+        },
+        {
+          "name": "gridBounds",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional authored nadir bounds packed by getGPUSplatElevationProfileG…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local Cartesian coordinate context of both the frame and targets."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Packed per-frame settings, taking precedence over literal props."
+        },
+        {
+          "name": "maximumTileSplats",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Maximum listed splats inspected per target."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatViewshedOutput",
+          "optional": false,
+          "jsdoc": "Output columns and scalar status."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "transmittance",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Remaining transmittance."
+        },
+        {
+          "name": "targetStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "One of the GPU_SPLAT_VIEWSHED_STATUS_* codes for each target."
+        },
+        {
+          "name": "occluderRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Scene row of the greatest observed drop in transmittance, or 0xffffff…"
+        },
+        {
+          "name": "occluderDepths",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Camera-space centre depth of the reported occluder, or zero if none."
+        },
+        {
+          "name": "status",
+          "type": "{ visibleCount: GPUStatusScalar; candidateOverflow: GPUStat…",
+          "optional": false,
+          "jsdoc": "Visible tally and candidate loss from the observer frame, tile cap or…"
+        }
+      ],
+      "summary": "Computes float32 transmittance from the camera to each target in a local Cartesian scene.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-geospatial-products",
+        "domain": "splat-analysis",
+        "stage": "analyze",
+        "inputs": [
+          "splat-frame",
+          "points",
+          "parameters"
+        ],
+        "outputs": [
+          "attributes"
+        ]
+      }
+    },
+    {
+      "questions": [
+        "prepare-data"
+      ],
+      "dataKinds": {
+        "input": [
+          "splat-scene",
+          "voxel-grid",
+          "parameters"
+        ],
+        "output": [
+          "splat-scene",
+          "attributes"
+        ]
+      },
+      "symbol": "GPUSplatVoxelMerge",
+      "kind": "class",
+      "importPath": "@luma-contributors/analysis/splat-analysis",
+      "sourceFile": "modules/analysis/src/splat-analysis/operations/gpu-splat-voxel-merge.ts",
+      "directory": "splat-analysis/operations",
+      "propsType": "GPUSplatVoxelMergeProps",
+      "props": [
+        {
+          "name": "minimumScale",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Positive normal float32 lower bound for each output scale, default 1e…"
+        },
+        {
+          "name": "id",
+          "type": "string | undefined",
+          "optional": true,
+          "jsdoc": "Optional node ID prefix."
+        },
+        {
+          "name": "scene",
+          "type": "GPUSplatScene",
+          "optional": false,
+          "jsdoc": "Single packed scene with optional float32x4 or unorm8x4 colour."
+        },
+        {
+          "name": "grid",
+          "type": "GPUSplatVoxelGrid",
+          "optional": false,
+          "jsdoc": "Fixed grid dimensions and initial origin and cell size."
+        },
+        {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional five-word float32 view for per-frame grid origin, cellSize a…"
+        },
+        {
+          "name": "spatialContext",
+          "type": "GPUSpatialContext | undefined",
+          "optional": true,
+          "jsdoc": "Local planar Cartesian coordinates with native distance units."
+        },
+        {
+          "name": "outputCapacity",
+          "type": "number",
+          "optional": false,
+          "jsdoc": "Number of rows available in each compact output column."
+        },
+        {
+          "name": "maximumRowsPerVoxel",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Retains at most this many rows per voxel in input order."
+        },
+        {
+          "name": "output",
+          "type": "GPUSplatVoxelMergeOutput",
+          "optional": false,
+          "jsdoc": "Caller-owned scene, mapping and status views."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "positions",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Fitted centres in the scene frame."
+        },
+        {
+          "name": "scales",
+          "type": "GraphDataView<\"float32x3\">",
+          "optional": false,
+          "jsdoc": "Fitted one-sigma scales ordered by ascending eigenvalue."
+        },
+        {
+          "name": "rotations",
+          "type": "GraphDataView<\"float32x4\">",
+          "optional": false,
+          "jsdoc": "Right-handed unit quaternions in [w, x, y, z] order with nonnegative …"
+        },
+        {
+          "name": "opacities",
+          "type": "GraphDataView<\"float32\">",
+          "optional": false,
+          "jsdoc": "Matched mass divided by the output volume, clamped to [0, 1]."
+        },
+        {
+          "name": "colors",
+          "type": "GraphDataView<\"float32x4\"> | GraphDataView<\"unorm8x4\"> | un…",
+          "optional": true,
+          "jsdoc": "Weight-blended RGBA in the input format."
+        },
+        {
+          "name": "semanticIds",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Class of the heaviest retained source, ties to the lowest row."
+        },
+        {
+          "name": "sourceCounts",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Number of retained source rows per voxel, including rows of zero opac…"
+        },
+        {
+          "name": "rowStatus",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-output-row bit field with the meanings in GPU_SPLAT_VOXEL_MERGE_F…"
+        },
+        {
+          "name": "mask",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Full-capacity scene mask."
+        },
+        {
+          "name": "outputRows",
+          "type": "GraphDataView<\"uint32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional input-row map, rewritten in full."
+        },
+        {
+          "name": "status",
+          "type": "GPUSplatVoxelMergeStatus",
+          "optional": false,
+          "jsdoc": "Compact cardinality and loss diagnostics."
+        }
+      ],
+      "summary": "Builds one Gaussian per occupied voxel, in ascending x-fastest voxel-key order.",
+      "docsSlug": "api/splat-analysis",
+      "lensScenarios": [],
+      "ontology": {
+        "capability": "splat-scene-preparation",
+        "domain": "splat-analysis",
+        "stage": "transform",
+        "inputs": [
+          "splat-scene",
+          "voxel-grid",
+          "parameters"
+        ],
+        "outputs": [
+          "splat-scene",
+          "attributes"
         ]
       }
     },

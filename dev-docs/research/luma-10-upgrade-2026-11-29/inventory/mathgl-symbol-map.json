@@ -1,0 +1,840 @@
+{
+ "entries": [
+  "@math.gl/core/types",
+  "@math.gl/core/matrix",
+  "@math.gl/core/color",
+  "@math.gl/core/utf8",
+  "@math.gl/core/twkb",
+  "@math.gl/core/arrow",
+  "@math.gl/dggs/a5",
+  "@math.gl/dggs/geohash",
+  "@math.gl/dggs/h3",
+  "@math.gl/dggs/plus-code",
+  "@math.gl/dggs/quadkey",
+  "@math.gl/dggs/s2",
+  "@math.gl/dggs/decoders",
+  "@math.gl/earth/geoid",
+  "@math.gl/earth/celestial",
+  "@math.gl/earth/sun",
+  "@math.gl/earth/timezone",
+  "@math.gl/earth/ocean",
+  "@math.gl/earth/geoid-geoid-egm96-low.pgm",
+  "@math.gl/earth/geoid-geoid-egm96-hi.pgm",
+  "@math.gl/earth/timezone-timezone-geometry-low.parquet",
+  "@math.gl/earth/timezone-timezone-geometry-hi.parquet",
+  "@math.gl/earth/sun-stars",
+  "@math.gl/geometry/culling",
+  "@math.gl/geometry/processing",
+  "@math.gl/geometry/spatial-index",
+  "@math.gl/geometry/lighting",
+  "@math.gl/geometry/arrow",
+  "@math.gl/geometry/primitives",
+  "@math.gl/geometry/curves",
+  "@math.gl/geometry/polygon",
+  "@math.gl/geospatial/tasks",
+  "@math.gl/geospatial/crs",
+  "@math.gl/geospatial/projection",
+  "@math.gl/geospatial/projection-datums",
+  "@math.gl/geospatial/projection-core",
+  "@math.gl/geospatial/projection-projections-merc",
+  "@math.gl/geospatial/projection-projections-eqc",
+  "@math.gl/geospatial/projection-projections-lcc",
+  "@math.gl/geospatial/projection-projections-aea",
+  "@math.gl/geospatial/projection-projections-eqdc",
+  "@math.gl/geospatial/projection-projections-laea",
+  "@math.gl/geospatial/projection-projections-stere",
+  "@math.gl/geospatial/projection-projections-sterea",
+  "@math.gl/geospatial/projection-projections-aeqd",
+  "@math.gl/geospatial/projection-projections-tmerc",
+  "@math.gl/geospatial/projection-projections-etmerc",
+  "@math.gl/geospatial/projection-projections-utm",
+  "@math.gl/geospatial/projection-projections-geocent",
+  "@math.gl/geospatial/projection-projections-bonne",
+  "@math.gl/geospatial/projection-projections-cass",
+  "@math.gl/geospatial/projection-projections-cea",
+  "@math.gl/geospatial/projection-projections-eck6",
+  "@math.gl/geospatial/projection-projections-eqearth",
+  "@math.gl/geospatial/projection-projections-equi",
+  "@math.gl/geospatial/projection-projections-geos",
+  "@math.gl/geospatial/projection-projections-gnom",
+  "@math.gl/geospatial/projection-projections-gstmerc",
+  "@math.gl/geospatial/projection-projections-krovak",
+  "@math.gl/geospatial/projection-projections-mill",
+  "@math.gl/geospatial/projection-projections-moll",
+  "@math.gl/geospatial/projection-projections-nzmg",
+  "@math.gl/geospatial/projection-projections-omerc",
+  "@math.gl/geospatial/projection-projections-ortho",
+  "@math.gl/geospatial/projection-projections-poly",
+  "@math.gl/geospatial/projection-projections-qsc",
+  "@math.gl/geospatial/projection-projections-robin",
+  "@math.gl/geospatial/projection-projections-sinu",
+  "@math.gl/geospatial/projection-projections-somerc",
+  "@math.gl/geospatial/projection-projections-tpers",
+  "@math.gl/geospatial/projection-projections-vandg",
+  "@math.gl/geospatial/projection-projections-ob_tran",
+  "@math.gl/geospatial/projection-parsers-wkt",
+  "@math.gl/geospatial/projection-parsers-projjson",
+  "@math.gl/geospatial/projection-grids-ntv2",
+  "@math.gl/geospatial/projection-grids-geotiff",
+  "@math.gl/geospatial/projection-projections-lazy-merc",
+  "@math.gl/geospatial/projection-projections-lazy-eqc",
+  "@math.gl/geospatial/projection-projections-lazy-lcc",
+  "@math.gl/geospatial/projection-projections-lazy-aea",
+  "@math.gl/geospatial/projection-projections-lazy-eqdc",
+  "@math.gl/geospatial/projection-projections-lazy-laea",
+  "@math.gl/geospatial/projection-projections-lazy-stere",
+  "@math.gl/geospatial/projection-projections-lazy-sterea",
+  "@math.gl/geospatial/projection-projections-lazy-aeqd",
+  "@math.gl/geospatial/projection-projections-lazy-tmerc",
+  "@math.gl/geospatial/projection-projections-lazy-etmerc",
+  "@math.gl/geospatial/projection-projections-lazy-utm",
+  "@math.gl/geospatial/projection-projections-lazy-geocent",
+  "@math.gl/geospatial/projection-projections-lazy-bonne",
+  "@math.gl/geospatial/projection-projections-lazy-cass",
+  "@math.gl/geospatial/projection-projections-lazy-cea",
+  "@math.gl/geospatial/projection-projections-lazy-eck6",
+  "@math.gl/geospatial/projection-projections-lazy-eqearth",
+  "@math.gl/geospatial/projection-projections-lazy-equi",
+  "@math.gl/geospatial/projection-projections-lazy-geos",
+  "@math.gl/geospatial/projection-projections-lazy-gnom",
+  "@math.gl/geospatial/projection-projections-lazy-gstmerc",
+  "@math.gl/geospatial/projection-projections-lazy-krovak",
+  "@math.gl/geospatial/projection-projections-lazy-mill",
+  "@math.gl/geospatial/projection-projections-lazy-moll",
+  "@math.gl/geospatial/projection-projections-lazy-nzmg",
+  "@math.gl/geospatial/projection-projections-lazy-omerc",
+  "@math.gl/geospatial/projection-projections-lazy-ortho",
+  "@math.gl/geospatial/projection-projections-lazy-poly",
+  "@math.gl/geospatial/projection-projections-lazy-qsc",
+  "@math.gl/geospatial/projection-projections-lazy-robin",
+  "@math.gl/geospatial/projection-projections-lazy-sinu",
+  "@math.gl/geospatial/projection-projections-lazy-somerc",
+  "@math.gl/geospatial/projection-projections-lazy-tpers",
+  "@math.gl/geospatial/projection-projections-lazy-vandg",
+  "@math.gl/geospatial/projection-projections-lazy",
+  "@math.gl/geospatial/projection-projections-lazy-ob_tran",
+  "@math.gl/geospatial/projection-grids-vertical",
+  "@math.gl/geospatial/projection-grids-gtx",
+  "@math.gl/geospatial/projection-grids-vertical-geotiff",
+  "@math.gl/geospatial/projection-pipeline",
+  "@math.gl/geospatial/projection-deformation",
+  "@math.gl/geospatial/projection-grids-velocity",
+  "@math.gl/geospatial/projection-grids-velocity-geotiff",
+  "@math.gl/geospatial/projection-operations",
+  "@math.gl/geospatial/projection-analysis",
+  "@math.gl/geospatial/projection-bulk",
+  "@math.gl/geospatial/projection-temporal",
+  "@math.gl/geospatial/projection-types",
+  "@math.gl/geospatial/projection-web-mercator",
+  "@math.gl/geospatial/projection-analysis-transform",
+  "@math.gl/geospatial/maps",
+  "@math.gl/geospatial/elastic",
+  "@math.gl/geospatial/terrain",
+  "@math.gl/geospatial/turf",
+  "@math.gl/geospatial/st-hull-functions",
+  "@math.gl/geospatial/st-overlay-functions",
+  "@math.gl/geospatial/st-viewport-functions",
+  "@math.gl/geospatial/st-functions",
+  "@math.gl/geospatial/turf-functions",
+  "@math.gl/geospatial/maps-presets",
+  "@math.gl/geospatial/maps-geometry",
+  "@math.gl/geospatial/maps-transitions",
+  "@math.gl/geospatial/maps-surfaces",
+  "@math.gl/geospatial/web-mercator",
+  "@math.gl/geospatial/ellipsoid",
+  "@math.gl/geospatial/geodesics",
+  "@math.gl/geospatial/globe",
+  "@math.gl/geospatial/tiles",
+  "@math.gl/geospatial/line-network",
+  "@math.gl/geospatial/coordinates",
+  "@math.gl/geospatial/geographic-cuts",
+  "@math.gl/geospatial/expressions",
+  "@math.gl/sql/query",
+  "@math.gl/sql/geoarrow-functions",
+  "@math.gl/sql/scales",
+  "@math.gl/sql/scales-conformance",
+  "@math.gl/sql/parser",
+  "@math.gl/sql/columnar-predicate",
+  "@math.gl/sql/expressions",
+  "@math.gl/sql/arrow",
+  "@math.gl/sql/worker",
+  "@math.gl/sql/math-functions",
+  "@math.gl/sql/color-functions",
+  "@math.gl/sql/dataframe",
+  "@math.gl/tasks"
+ ],
+ "rows": [
+  {
+   "specifier": "@math.gl/core",
+   "name": "clamp",
+   "count": 166,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/analysis/src": 33,
+    "modules/kepler/src": 1,
+    "modules/lenses/src": 22,
+    "examples/deck": 110
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "toRadians",
+   "count": 84,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/analysis/src": 5,
+    "modules/kepler/src": 8,
+    "modules/lenses/src": 5,
+    "examples/deck": 66
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "vec3",
+   "count": 5,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/analysis/src": 2,
+    "modules/kepler/src": 2,
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "createLocalFrameBasis",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "eastNorthUpBasis",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "fixedToLocal",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "spheroidToCartesian",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "toDegrees",
+   "count": 39,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/kepler/src": 6,
+    "examples/deck": 33
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "safeMod",
+   "count": 23,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/kepler/src": 1,
+    "examples/deck": 22
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "Matrix4",
+   "count": 5,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/kepler/test": 3,
+    "examples/deck": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "Vector3",
+   "count": 3,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "modules/kepler/test": 2,
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "NumberArray3",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/types",
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/core",
+   "name": "NumberArray16",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/types",
+    "@math.gl/core/matrix"
+   ],
+   "areas": {
+    "examples/deck": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/projection",
+   "name": "projectionEngine",
+   "count": 6,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/src": 1,
+    "modules/analysis/test": 4,
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/projection",
+   "name": "ProjectionTransform",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/projection",
+   "name": "createProjectionDescriptor",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/projection",
+   "name": "mercator",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/crs",
+   "name": "getCRSSignature",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/crs",
+   "name": "linearUnits",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/crs",
+   "name": "normalizeCRSIdentifier",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/crs",
+   "name": "parsePROJString",
+   "count": 2,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/src": 1,
+    "modules/analysis/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/crs",
+   "name": "CRSMetadata",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/crs",
+   "name": "CRSUnit",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial/crs",
+   "name": "CRSDefinition",
+   "count": 1,
+   "status": "ok",
+   "where": [],
+   "areas": {
+    "modules/analysis/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial",
+   "name": "EllipsoidGeodesicExact",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/geodesics"
+   ],
+   "areas": {
+    "modules/analysis/src": 1,
+    "modules/analysis/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial",
+   "name": "EllipsoidGeodesic",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/geodesics"
+   ],
+   "areas": {
+    "modules/analysis/test": 1,
+    "modules/kepler/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial",
+   "name": "clipGeographicPolyline",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/geographic-cuts"
+   ],
+   "areas": {
+    "modules/kepler/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial",
+   "name": "MAX_LATITUDE",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "modules/lenses/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial",
+   "name": "lngLatToWorld",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "modules/lenses/src": 1,
+    "modules/lenses/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geospatial",
+   "name": "worldToLngLat",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "modules/lenses/src": 1,
+    "modules/lenses/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/dggs",
+   "name": "getS2BoundaryFlat",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/dggs/s2"
+   ],
+   "areas": {
+    "modules/analysis/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/dggs",
+   "name": "getS2Level",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/dggs/s2"
+   ],
+   "areas": {
+    "modules/analysis/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/dggs",
+   "name": "getS2ChildIndex",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/dggs/s2"
+   ],
+   "areas": {
+    "modules/analysis/test": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/dggs",
+   "name": "getS2IndexFromCell",
+   "count": 3,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/dggs/s2"
+   ],
+   "areas": {
+    "modules/analysis/test": 3
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/geoarrow-utils",
+   "name": "GeoArrowBuilder",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "modules/kepler/src": 1,
+    "modules/kepler/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/geoarrow-utils",
+   "name": "GeoArrowColumn",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "modules/kepler/src": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/geoarrow-utils",
+   "name": "GeoArrowGeometryValue",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "modules/kepler/src": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/geoarrow-utils",
+   "name": "getGeoArrowRowView",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/geoarrow-utils",
+   "name": "materializeGeoArrowRows",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/geoarrow-utils",
+   "name": "GeoArrowEncoding",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/geoarrow",
+   "name": "makeArrowVectorFromGeoArrowColumn",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "modules/kepler/src": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/wkb",
+   "name": "writeWKB",
+   "count": 4,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "modules/kepler/test": 4
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/wkb",
+   "name": "WellKnownGeometry",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/twkb",
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "examples/deck": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/wkb",
+   "name": "parseWKB",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "examples/deck": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/arrow/wkb",
+   "name": "visitWKB",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/core/arrow"
+   ],
+   "areas": {
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/geometry",
+   "name": "cutPolygonByGrid",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geometry/polygon"
+   ],
+   "areas": {
+    "modules/kepler/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/polygon",
+   "name": "modifyPolygonWindingDirection",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geometry/polygon"
+   ],
+   "areas": {
+    "modules/kepler/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/polygon",
+   "name": "WINDING",
+   "count": 1,
+   "status": "MISSING",
+   "where": [],
+   "areas": {
+    "modules/kepler/test": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/polygon",
+   "name": "earcut",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geometry/polygon"
+   ],
+   "areas": {
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/web-mercator",
+   "name": "WebMercatorViewport",
+   "count": 3,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "modules/kepler/test": 1,
+    "examples/deck": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/web-mercator",
+   "name": "worldToLngLat",
+   "count": 2,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "examples/deck": 2
+   }
+  },
+  {
+   "specifier": "@math.gl/web-mercator",
+   "name": "getDistanceScales",
+   "count": 12,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "examples/deck": 12
+   }
+  },
+  {
+   "specifier": "@math.gl/web-mercator",
+   "name": "lngLatToWorld",
+   "count": 3,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "examples/deck": 3
+   }
+  },
+  {
+   "specifier": "@math.gl/web-mercator",
+   "name": "MAX_LATITUDE",
+   "count": 3,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "examples/deck": 3
+   }
+  },
+  {
+   "specifier": "@math.gl/web-mercator",
+   "name": "zoomToScale",
+   "count": 1,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "examples/deck": 1
+   }
+  },
+  {
+   "specifier": "@math.gl/web-mercator",
+   "name": "addMetersToLngLat",
+   "count": 10,
+   "status": "MOVED",
+   "where": [
+    "@math.gl/geospatial/web-mercator"
+   ],
+   "areas": {
+    "examples/deck": 10
+   }
+  }
+ ]
+}

@@ -449,13 +449,6 @@
         "reason": "CORE-118 audit: Rational-access reference initialization visits origin/facility assignments; constructor MAXIMUM_ORIGIN_COUNT = 64 and MAXIMUM_FACILITY_COUNT = 32 bound both axes (2048 pairs)."
       }
     ],
-    "modules/analysis/src/gpu-network/network-optimization/gpu-network-time-routing.ts": [
-      {
-        "id": "c822991e72454ddd30a785ea865d4adf212e624ac4b31d00bc202464007a79b0:1",
-        "description": "GPUNetworkTimeRouting.getCommandNodes.nodes: kernel [\"\\u0000\"] shader e1b5c663e0058562a9fb275525acb3f9ecc11c4ee4bf58e61f972772f1ac8d65",
-        "reason": "CORE-118 audit: Time-routing reference route: serial state/transition relaxation and piecewise sample search, construction caps MAXIMUM_STATE_COUNT = 256, MAXIMUM_TRANSITION_COUNT = 4096, MAXIMUM_SAMPLES_PER_TRANSITION = 256 and MAXIMUM_RELAXATIONS = 65536."
-      }
-    ],
     "modules/analysis/src/gpu-network/network-structure/gpu-network-structure.ts": [
       {
         "id": "afa141fd42066ec768745b759f0ac05569a25596975e13fbb4212d072acf8642:1",
@@ -494,9 +487,9 @@
     ],
     "modules/analysis/src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample.ts": [
       {
-        "id": "02252c53835aaf253a2b09221fa7e50c038408c92301fad55132baffe71fdcff:1",
-        "description": "GPUSpatialBalancedSample.getCommandNodes: kernel [\"\\u0000-select-\\u0000\"] shader 5c726368678b79b89b7fd3598f0596ff6a9e90acff100fea3dbc71f2dd7d7aa9",
-        "reason": "CORE-118 audit: Balanced-sample reference selection scans rows per selected sample; constructor MAXIMUM_ROW_COUNT = 4096 bounds rows and validates each allocation sampleCount <= rows. Candidate retry loop is a fixed literal 128 iterations."
+        "id": "1e8778ff74507c9d931473875e09c6c5f6c34d4de8158ed2050cf40f4bbab15d:1",
+        "description": "GPUSpatialBalancedSample.getCommandNodes: kernel [\"\\u0000-select-\\u0000\"] shader c7336204271794a875c5bd237740d068b782150cf803826f303808fb28d6b7d3",
+        "reason": "CORE-118 audit: Balanced-sample reference selection scans rows once per allocation, and once per selected sample when strata or inclusion tickets are supplied; constructor MAXIMUM_ROW_COUNT = 4096 bounds rows and validates each allocation sampleCount <= rows. Candidate retry loop is a fixed literal 128 iterations."
       }
     ],
     "modules/analysis/src/gpu-spatial-analysis/space-time-tests/gpu-jacquez-test.ts": [

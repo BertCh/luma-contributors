@@ -4,6 +4,10 @@
 
 First standalone version, split on 2026-11-07 from the luma.gl `map-contributors` branch.
 
+- Added `@luma-contributors/analysis/splat-analysis` for decoded 3D Gaussian scenes. It produces
+  camera and survey rasters, point clouds and meshes, shape and neighbourhood measurements,
+  simplified scenes, and ray-based visibility, LiDAR and solar products. See
+  [Gaussian splat analysis](docs/api/splat-analysis.md) for the GPU ports and worked compositions.
 - Analysis workflows in `@luma-contributors/kepler` (`modules/kepler/src/workflows/`): a serialisable
   step graph over the catalog operations with a planner, a runner whose step status is derived from
   content keys, table glue operations, templates, JSON and TypeScript export and assistant tools. The
@@ -15,7 +19,63 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   range and unpublished alpha contract are recorded separately in [release-package.md](dev-docs/release-package.md).
   No luma.gl APIs are copied or forked; a few small pinned WGSL helpers are registered in
   `dev-docs/upstream-workarounds.md`. See `dev-docs/upstream-first-plan.md`.
-- Targets published luma.gl `10.0.0-alpha.16` with peers `~10.0.0-alpha.16`; aligns grid readers with the public shared coordinate WGSL and forwards Kepler compile options. Node/GPU qualification is tracked in LR-22; segmented sums and PCG remain separate adoption work.
+- Targets published luma.gl `10.0.0` with peers `~10.0.0`, math.gl `5.0.5` and loaders.gl
+  `5.0.3`. Consumers sharing math.gl must use its exported subpaths, such as
+  `@math.gl/core/matrix`. Published grouped sums and means now use fixed-order two-pass
+  reduction. The new addition order can change rounding, including zero/nonzero results after
+  cancellation. For one group with three one-row Float32 chunks `[16777216]`, `[1]` and
+  `[-16777216]`, the alpha.16 update order gives `0` and the 10.0.0 combine order gives `1`.
+  Luma.gl lowers contributor operations directly, so callers can omit
+  `GPU_CONTRIBUTOR_OPERATION_LOWERING`. Custom lowerers registered under
+  `GPU_CONTRIBUTOR_OPERATION_TYPE` receive no calls for these operations. For tracing, instrument
+  `createContributor` or inspect the lowering report by operation ID. In the HEALPix fixture,
+  the report goes from four entries to three and `hp-keys-0-iteration-1` becomes `hp-keys-0`.
+  Both versions schedule three commands.
+- Fixed resident SQL kernels that read nonempty, word-aligned slices from the start of the backing
+  buffer. Values, validity and other operands now use their own view offsets on that route.
+- Fixed weighted rectangular Kepler grid keys that could place points on interior boundaries one
+  cell below their count-route keys. Both routes now use the published grid coordinate formula.
+- Fixed resident SQL `SELECT *` failing when nullable `x` and a column named `x-validity` shared
+  a resource ID. Private gather IDs now let both columns be returned.
+- Fixed Kepler column profiles that read strided padding as values. They now pack the logical rows.
+- Fixed Kepler's attribute memory meter, which reported zero for a retained owned buffer under an
+  external binding. The meter now counts the owned allocation once.
+- Fixed computation records that inferred dependencies across disjoint texture subresources and
+  missed attachment reads. They now track overlapping mip, layer and aspect ranges.
+- Fixed lens snapshot staging that could leak after a failed compile or tap attachment. The
+  staging buffer now gets released, and failed attachments leave capture names available.
+- Fixed lens snapshots that misread packed graph views from the other module format. They now
+  preserve the view's byte offset, shape and element type.
+- Fixed crossfilter selection retries that hit duplicate nodes after a resource collision. A retry
+  now reports the original resource collision.
+- Fixed spatial-statistics parameter uploads that treated typed arrays from another realm as graph
+  views. Those arrays now declare an upload.
+- Fixed group-statistics and raster time-series uniforms that leaked when pipeline construction
+  threw. Both builders now destroy the uniform on failure.
+- Fixed raster iteration budgets that counted eight nodes per band conversion, which uses one.
+  Walking cost now accepts up to 26,207 iterations (previously 26,196). Reconstruction now accepts
+  up to 26,209 with two raw views, 26,208 with one band and 26,207 with two bands.
+- Fixed computation records that dropped workloads without an operation name. They now retain
+  nonzero numeric fields and any supplied variant. A command count alone leaves the invocation
+  bound unknown.
+- Fixed `getPointCloudAttributeComponents`, which returned 1 for a JavaScript caller passing
+  `vertex-list<float32x3>`. It now returns 3.
+- Kepler's GPU vector picking now honors deck.gl's disabled indices. IDs at or above `0xffffff`
+  produce no hit, including `0x1000000`, which previously wrapped to row zero's RGB.
+- `yarn check-upstream-first` now checks named imports of luma.gl declarations tagged `@internal`
+  in the three packages' source and test trees and in `examples/deck` and `examples/splat`.
+  It rejects new sites and stale baseline allowances. Use `--all` to list sites and
+  `--update-internal-baseline` to prune allowances. Refresh fails when it finds new sites.
+- Internal: reused published helpers and reduced redundant graph work and assembled shader text.
+  Some contributors therefore declare fewer command nodes. An intermediate node that no longer
+  exists cannot be named in a caller's `dependsOn` or in `GPUSnapshotTap.afterNode`; a graph that
+  does so fails to compile with `depends on missing node`. Known cases: the network
+  resilience `tour-minimum-copy-<n>`, `tour-rank-copy-<n>` and `depth-copy-<n>` stages, the
+  travel-time percentile `publish-arrivals` stage of each departure, the native-label
+  reprojection `sample-labels` copy, the repeated EVI texture gathers, the second class-break
+  `keys` and `sort` stages when two methods share an input, and the group-statistics
+  `gather-sorted-high` gather. Output views, surviving node IDs, resource IDs and results
+  are unchanged.
 - Fixed `GPUColorScale` and `GPUBivariateClassification` when `output.colors` is omitted: the colorize
   kernel declared palette, position or parameter bindings its counts-only body never read, so the
   dispatch failed WebGPU validation and `classCounts` stayed zero. Both GPU specs now compare

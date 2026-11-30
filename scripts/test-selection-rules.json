@@ -1,0 +1,355 @@
+{
+  "$comment": "Repository-relative globs for test selection. Rule specs, checks, and steps use 'when' at focused and static. Structural rules need a structural change, and WGSL rules also accept edits to files with shader markers. Affected and broad use every matching rule. The rule spec verifies the test inventory and filesystem coverage.",
+  "schemaVersion": 1,
+  "escalate": [
+    {
+      "glob": ["package.json", "modules/*/package.json", "yarn.lock", ".yarnrc.yml", ".nvmrc", ".yarn/patches/*.patch"],
+      "tier": "full",
+      "reason": "Dependency or toolchain change"
+    },
+    {
+      "glob": ["vitest.config.ts", "scripts/verification-policy.mjs", "scripts/verify.mjs", "test/utils/**", "test/kepler-compute-example-specs.json"],
+      "tier": "full",
+      "reason": "Test runner or verification configuration"
+    },
+    {
+      "glob": ["tsconfig*.json", "modules/*/tsconfig*.json", "scripts/typecheck-tests.mjs"],
+      "tier": "typecheck-full",
+      "reason": "Compiler configuration or typecheck runner"
+    },
+    {
+      "glob": ["scripts/build*.mjs", "scripts/typescript-project-inputs.mjs", "scripts/verify-package-exports.mjs", "scripts/check-packed-consumer.mjs", "scripts/packed-consumer.*"],
+      "tier": "broad",
+      "reason": "Build or package gate script",
+      "steps": ["build", "verify-package-exports", "check-packed-consumer"]
+    },
+    {
+      "glob": ["biome.jsonc"],
+      "tier": "lint-full",
+      "reason": "Lint configuration"
+    },
+    {
+      "glob": ["modules/analysis/src/testing/**"],
+      "tier": "affected",
+      "reason": "Shared test harness"
+    }
+  ],
+  "rules": [
+    {
+      "glob": ["modules/analysis/src/**"],
+      "when": "structural",
+      "specsMatching": [
+        "modules/analysis/test/analysis-core/{analysis-layering,analysis-runtime-boundaries,analysis-vocabulary,contributor-contract-checker,doc-parameters,no-bare-directory-imports,release-declarations,upstream-first-guard}.node.spec.ts",
+        "modules/analysis/test/gpu-spatial-analysis/ontology/analysis-experience/{data-kind-vocabulary,website-inventory}.node.spec.ts",
+        "modules/analysis/test/gpu-spatial-analysis/ontology/analysis-operator-catalog.node.spec.ts",
+        "modules/analysis/test/gpu-spatial-analysis/recipes/recipe-registry-rollback.node.spec.ts",
+        "modules/kepler/test/curated/curated-analyses.node.spec.ts"
+      ],
+      "checks": ["check-upstream-first", "check-contributor-contract"],
+      "reason": "Analysis entry points, package boundaries, and catalogue structure"
+    },
+    {
+      "glob": ["modules/analysis/src/**"],
+      "when": "wgsl",
+      "specsMatching": [
+        "modules/analysis/test/analysis-core/{kernel-audit,kernel-audit-memory-layouts,official-wgsl-copies}.node.spec.ts",
+        "modules/analysis/test/utils/{philox-random,wgsl-initializers}.node.spec.ts",
+        "modules/lenses/test/computation-lenses/gpu-spatial-analysis/s2-lens-contract.node.spec.ts"
+      ],
+      "reason": "Analysis kernel and shader source guards"
+    },
+    {
+      "glob": ["modules/*/src/**", "examples/deck/spatial-analysis-showcase/src/**"],
+      "when": "wgsl",
+      "specs": ["modules/analysis/test/analysis-core/wgsl-reserved-identifiers.node.spec.ts"],
+      "reason": "Reserved identifiers and nonfinite WGSL across module and showcase sources"
+    },
+    {
+      "glob": ["modules/analysis/src/**"],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-spatial-analysis/ontology/catalog-status-source.node.spec.ts"],
+      "reason": "Catalog status claims inspect source implementation and writer registration"
+    },
+    {
+      "glob": ["modules/analysis/src/{dataframe-analysis/column-profile,gpu-spatial-analysis/spatial-weights}/**"],
+      "when": "always",
+      "specs": ["modules/analysis/test/analysis-core/analysis-layering.node.spec.ts"],
+      "reason": "Extracted analysis families are checked for Kepler host references in source text"
+    },
+    {
+      "glob": ["modules/analysis/src/**/*-operation.ts"],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-spatial-analysis/recipes/recipe-registry-rollback.node.spec.ts"],
+      "reason": "Operation factory bodies must construct one contributor without issuing graph commands"
+    },
+    {
+      "glob": ["modules/analysis/src/gpu-spatial-analysis/spatial-regression/multiscale-inference.ts"],
+      "when": "always",
+      "specs": ["modules/analysis/test/analysis-core/contributor-contract-checker.node.spec.ts"],
+      "reason": "Contributor-contract regression pins the checked-in multiscale inference host bounds"
+    },
+    {
+      "glob": ["modules/analysis/src/*/index.ts", "modules/*/src/index.ts"],
+      "when": "always",
+      "tier": "affected",
+      "reason": "Public entry point"
+    },
+    {
+      "glob": ["modules/lenses/src/**", "modules/kepler/src/**"],
+      "when": "structural",
+      "checks": ["check-upstream-first"],
+      "specsMatching": [
+        "modules/analysis/test/analysis-core/upstream-first-guard.node.spec.ts",
+        "modules/lenses/test/computation-docs/public-surface.node.spec.ts"
+      ],
+      "reason": "Upstream-first and public surface census across packages"
+    },
+    {
+      "glob": ["modules/lenses/src/**"],
+      "when": "structural",
+      "specsMatching": ["modules/lenses/test/computation-docs/{graph-source-paths,lens-native-registry,lens-package}.node.spec.ts"],
+      "reason": "Lens source tree guards"
+    },
+    {
+      "glob": ["modules/*/src/**/ontology/**", "modules/analysis/src/gpu-spatial-analysis/**/*-descriptor*.ts"],
+      "when": "always",
+      "specsMatching": ["modules/analysis/test/gpu-spatial-analysis/ontology/{analysis-experience/website-inventory,analysis-experience/data-kind-vocabulary,analysis-operator-catalog}.node.spec.ts"],
+      "reason": "Ontology and website inventory"
+    },
+    {
+      "glob": ["modules/analysis/src/gpu-spatial-analysis/**"],
+      "when": "wgsl",
+      "specsMatching": [
+        "modules/analysis/test/gpu-spatial-analysis/spatial-weights/statistics-wgsl-audit.node.spec.ts",
+        "modules/lenses/test/gpu-spatial-analysis/computation-pack/s3-{cells,geometry,lines}-pack.node.spec.ts"
+      ],
+      "reason": "Spatial statistics shaders and S3 formula bindings"
+    },
+    {
+      "glob": ["modules/analysis/src/gpu-spatial-analysis/{cell-set-outline/gpu-cell-set-outline,cell-topology/gpu-cell-compaction}.ts"],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-spatial-analysis/cell-set-outline/outline-review-round-one.node.spec.ts"],
+      "reason": "Cell outline and compaction source assertions"
+    },
+    {
+      "glob": ["modules/analysis/test/**"],
+      "when": "always",
+      "specsMatching": [
+        "modules/analysis/test/analysis-core/{gate-review-oracles,gate-scripts,oracle-provenance}.node.spec.ts",
+        "modules/analysis/test/gpu-raster/parity-wp4-round{4,5,6,7,8}-fixtures.parity.node.spec.ts",
+        "modules/analysis/test/utils/{kernel-resource-configurations,numerical-false-greens,require-test-device}.node.spec.ts"
+      ],
+      "reason": "Analysis test tree and test-device scans"
+    },
+    {
+      "glob": ["modules/lenses/test/**"],
+      "when": "always",
+      "specs": ["modules/analysis/test/utils/kernel-resource-configurations.node.spec.ts"],
+      "reason": "Lens kernel resource configuration scan"
+    },
+    {
+      "glob": ["docs/lens-records/**"],
+      "when": "always",
+      "specsMatching": [
+        "modules/lenses/test/computation-docs/{lens-coverage,lens-twins}.node.spec.ts",
+        "modules/lenses/test/computation-lenses/{alignment-gather-capture-contract,archive-consumers.final1,noding-capture-review,record-budget,record-structure,regionalization-correctness,scenario-declaration,scenario-review,statistics-capture-expectations,terrain-spike-repair-status-oracles,urban-ecology-record-budget,website-generated-metadata,website-graph-count-labels,website-view-model-parity}.node.spec.ts",
+        "modules/lenses/test/computation-lenses/gpu-network/docs-sized-network.node.spec.ts",
+        "modules/lenses/test/computation-lenses/gpu-spatial-analysis/ring-and-lag-capture-oracles.node.spec.ts",
+        "modules/lenses/test/computation-lenses/kernel-records.spec.ts",
+        "modules/lenses/test/computation-views/views/{final-wave-review,geometry-sampling,recorded-clustering-renames,result-archives.final3,result-scenario-metadata.final3,result-table}.node.spec.ts"
+      ],
+      "reason": "Recorded lens inputs are enumerated or read by computed path"
+    },
+    {
+      "glob": ["docs/**/*.md", "modules/*/docs/**", "dev-docs/**", "README.md", "AGENTS.md", "CHANGELOG.md"],
+      "when": "always",
+      "specs": [
+        "modules/analysis/test/analysis-core/doc-parameters.node.spec.ts",
+        "modules/analysis/test/analysis-core/doc-publication.node.spec.ts",
+        "modules/analysis/test/analysis-core/doc-package-specifiers.node.spec.ts",
+        "modules/analysis/test/analysis-core/root-files-roadmap-handoff.node.spec.ts"
+      ],
+      "specsMatching": [
+        "modules/analysis/test/analysis-core/{documentation-parameter-review,doc-snippets}.node.spec.ts",
+        "modules/analysis/test/gpu-spatial-analysis/cell-aggregation/family-guide-snippets.node.spec.ts"
+      ],
+      "reason": "Documentation publication, parameter, and executable snippet checks"
+    },
+    {
+      "glob": ["website/src/catalog/**", "website/src/lens/generated/**"],
+      "when": "always",
+      "specsMatching": ["modules/*/test/**/website-*.node.spec.ts"],
+      "reason": "Website-generated metadata parity"
+    },
+    {
+      "glob": ["docs/api/**/*.md", "docs/lens-records/**/*.json"],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-spatial-analysis/ontology/analysis-experience/website-inventory.node.spec.ts"],
+      "reason": "Website inventory scans published API pages and recorded lens scenarios"
+    },
+    {
+      "glob": ["website/src/components/meta/pages/**/generate-data.ts"],
+      "when": "always",
+      "specs": ["modules/analysis/test/analysis-core/page-generator-bump.node.spec.ts"],
+      "reason": "Website page generator sources read by name"
+    },
+    {
+      "glob": ["scripts/**/*.mjs"],
+      "when": "always",
+      "specsMatching": ["modules/analysis/test/analysis-core/*script*.node.spec.ts"],
+      "reason": "Script gate coverage"
+    },
+    {
+      "glob": ["modules/analysis/test/oracles/**"],
+      "when": "always",
+      "specsMatching": [
+        "modules/analysis/test/analysis-core/oracle-provenance.node.spec.ts",
+        "modules/analysis/test/gpu-raster/parity-wp4{,-round2,-round3}-fixtures.parity.node.spec.ts",
+        "modules/analysis/test/gpu-spatial-analysis/{areal-interpolation/parity-wp1-round8,emerging-hot-spots/parity-wp1-trend-reference}.parity.node.spec.ts",
+        "modules/analysis/test/gpu-terrain/parity-wp5-round4.parity.node.spec.ts"
+      ],
+      "reason": "Oracle sources and provenance fixtures read by computed name"
+    },
+    {
+      "glob": ["modules/analysis/test/oracles/upstream-golden/**"],
+      "when": "always",
+      "specs": ["modules/analysis/test/oracles/upstream-golden.node.spec.ts"],
+      "reason": "Upstream golden fixtures read by manifest entry"
+    },
+    {
+      "glob": ["modules/analysis/test/oracles/fixtures/**"],
+      "when": "always",
+      "specsMatching": [
+        "modules/analysis/test/gpu-raster/parity-wp4-round8-fixtures.parity.node.spec.ts",
+        "modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/parity-wp1-round4.parity.node.spec.ts",
+        "modules/analysis/test/gpu-terrain/parity-wp5-round{5,6,7,8}.parity.node.spec.ts",
+        "modules/analysis/test/gpu-terrain/terrain-illumination/parity-wp5-solar-fixtures.parity.node.spec.ts",
+        "modules/analysis/test/oracles/round5-provenance.node.spec.ts"
+      ],
+      "reason": "Parity and provenance specs enumerate oracle fixtures on disk"
+    },
+    {
+      "glob": ["examples/deck/spatial-analysis-showcase/public/data/{gfs-wind,ndvi-timeseries,grand-canyon-dem,dixie-fire,chicago-tracts}/**"],
+      "when": "always",
+      "specsMatching": ["modules/analysis/test/gpu-raster/parity-wp4{,-round2,-round3}-fixtures.parity.node.spec.ts"],
+      "reason": "Source datasets hashed by raster parity provenance fixtures"
+    },
+    {
+      "glob": ["modules/analysis/src/raster-analysis/flow-texture/**"],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-raster/flow-texture/flow-review-regressions.node.spec.ts"],
+      "reason": "Flow behavior and settings declarations read by computed path"
+    },
+    {
+      "glob": ["modules/analysis/src/gpu-terrain/hydrology/**"],
+      "when": "wgsl",
+      "specs": ["modules/analysis/test/gpu-terrain/hydrology/terrain-finalizer-retry.node.spec.ts"],
+      "reason": "Terrain hydrology shader finalizer behavior"
+    },
+    {
+      "glob": ["modules/analysis/src/gpu-terrain/hydrology/{terrain-flow-passes,terrain-flow-routing,gpu-terrain-stream-order}.ts"],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-terrain/hydrology/terrain-finalizer-retry.node.spec.ts"],
+      "reason": "Finalizer reads helper fragments without a WGSL entry point or binding marker"
+    },
+    {
+      "glob": ["modules/analysis/src/gpu-terrain/{geomorphons/gpu-geomorphons,topographic-position/gpu-terrain-weiss-landforms}.ts"],
+      "when": "always",
+      "specs": ["modules/analysis/test/gpu-terrain/halo-stage.node.spec.ts"],
+      "reason": "Halo stage heritage declarations read by computed path"
+    },
+    {
+      "glob": ["modules/analysis/src/dataframe-analysis/**"],
+      "when": "structural",
+      "specs": ["modules/analysis/test/analysis-core/dataframe-entry-contracts.node.spec.ts"],
+      "reason": "Dataframe public exports and type identities"
+    },
+    {
+      "glob": [
+        "modules/analysis/src/dataframe-analysis/**",
+        "modules/lenses/src/computation-lenses/scenarios/gpu-dataframe/**"
+      ],
+      "when": "wgsl",
+      "specs": ["modules/lenses/test/gpu-dataframe/computation-pack/dataframe-pack.node.spec.ts"],
+      "reason": "Dataframe computation pack formula identifiers in source kernels"
+    },
+    {
+      "glob": ["modules/kepler/src/analysis/**", "modules/kepler/src/curated/**", "modules/kepler/test/curated/**"],
+      "when": "always",
+      "specsMatching": [
+        "modules/kepler/test/weights6-chunked-consumers.node.spec.ts",
+        "modules/kepler/test/curated/curated-template-gates.node.spec.ts"
+      ],
+      "reason": "Kepler binding and curated fixture sources read by computed name"
+    },
+    {
+      "glob": ["examples/deck/kepler-compute/{src,gpu-layers}/**", "yarn.lock", ".yarn/patches/*.patch"],
+      "when": "always",
+      "specsMatching": ["modules/kepler/test/{icon-source,point-position-source}.node.spec.ts"],
+      "reason": "Kepler example and installed renderer source assertions"
+    },
+    {
+      "glob": ["examples/deck/kepler-compute/{src,gpu-layers}/**"],
+      "when": "wgsl",
+      "specsMatching": [
+        "modules/kepler/test/{editor-dash-extension,resident-heatmap}.node.spec.ts",
+        "modules/kepler/test/gpu-layers/{gpu-globe,gpu-highlight,gpu-vector-selection,wgsl-shadow}.node.spec.ts"
+      ],
+      "reason": "Kepler example renderer WGSL contracts"
+    },
+    {
+      "glob": ["yarn.lock", ".yarn/patches/*.patch"],
+      "when": "always",
+      "specsMatching": [
+        "modules/kepler/test/{editor-dash-extension,resident-heatmap}.node.spec.ts",
+        "modules/kepler/test/gpu-layers/{gpu-globe,gpu-highlight,gpu-vector-selection,wgsl-shadow}.node.spec.ts"
+      ],
+      "reason": "Installed renderer shader source fixtures"
+    },
+    {
+      "glob": [
+        "modules/lenses/src/computation-lenses/{data,scenarios}/**",
+        "examples/deck/spatial-analysis-showcase/**"
+      ],
+      "when": "always",
+      "specsMatching": [
+        "modules/lenses/test/computation-docs/lens-browser-datasets.node.spec.ts",
+        "modules/lenses/test/computation-lenses/{s3-geometry-scenarios,example-regions,showcase-review-round1}.node.spec.ts",
+        "modules/lenses/test/computation-lenses/gpu-network/{construction-scenarios,network-consumer-completeness,search-scenarios,structure-scenarios}.node.spec.ts"
+      ],
+      "reason": "Lens scenario sources, data, and showcase files read by computed name"
+    },
+    {
+      "glob": ["modules/lenses/src/computation-lenses/data/**"],
+      "when": "always",
+      "specs": ["modules/lenses/test/computation-docs/lens-package.node.spec.ts"],
+      "reason": "Lens package checks enumerate embedded dataset filenames and compare their contents"
+    }
+  ],
+  "hubs": [
+    {
+      "module": "modules/kepler/src/analysis/catalog-bindings.ts",
+      "focusedReplacement": ["modules/kepler/test/catalog-*.node.spec.ts"],
+      "reason": "Kepler catalog aggregator reached by hundreds of inventory specs"
+    }
+  ],
+  "ignore": [],
+  "fsSelfContained": [
+    {
+      "glob": [
+        "modules/analysis/test/computation-record/recorder-entry-formats.node.spec.ts",
+        "modules/analysis/test/gpu-network/network-structure/network-structure-shaders.node.spec.ts",
+        "modules/analysis/test/gpu-pointcloud/gpu-pointcloud-m3c2-binary.node.spec.ts",
+        "modules/analysis/test/analysis-core/test-selection.node.spec.ts"
+      ],
+      "reason": "Filesystem operations use generated temporary fixtures"
+    },
+    {
+      "glob": [
+        "modules/kepler/test/descriptors/{applicability,engine-situations}.node.spec.ts",
+        "modules/lenses/test/computation-views/{registry/default-registry,packs/gpu-core/gpu-core-array-result-view}.node.spec.ts"
+      ],
+      "reason": "Filesystem operations write optional reports to caller-provided output paths"
+    }
+  ]
+}

@@ -7,29 +7,27 @@ unresolved in [THIRD-PARTY-DATA.md](../THIRD-PARTY-DATA.md).
 
 ## Tested dependencies and accepted peers
 
-Compatibility testing targets luma.gl `10.0.0-alpha.16` and Apache Arrow 17. Analysis, lenses
-and kepler declare `~10.0.0-alpha.16` for `@luma.gl/core`, `@luma.gl/shaders` and
-`@luma.gl/graph`, and `>=17.0.0` for `apache-arrow`. The luma.gl range permits later
-prereleases on 10.0.0 and stable 10.0.x below 10.1.0. Root dev dependencies and resolutions keep
-the installed luma.gl packages aligned with the integration target.
+The integration target is published luma.gl `10.0.0`. Analysis, lenses and kepler declare
+`~10.0.0` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`, and `>=17.0.0`
+for `apache-arrow`. The three packages declare `^5.0.5` for their math.gl dependencies.
+The workspace targets loaders.gl `5.0.3` and installs Apache Arrow `17.0.0`. Exact root dev
+dependencies and resolutions align the installed luma.gl packages with the integration target.
 
-“Tested with” must identify checks actually run against that exact version; it does not follow
-from a dependency pin or semver acceptance. On 2026-11-18 alpha.16 passed the source and test
-typechecks, the build, the export and packed-consumer checks, the Node suite and the GPU suites,
-each run separately; one continuation spec was intermittent (LR-22) and `yarn verify` has not
-yet passed as one command on alpha.16. The audit found and adapted grid-coordinate drift and
-compile-option forwarding, and the deck.gl package extension was aligned; see
+“Tested with” identifies checks actually run against an exact version. Dependency pins and
+accepted ranges establish the intended compatibility contract. On 2026-11-18 the alpha.16
+source and test typechecks, build, export and packed-consumer checks, Node suite and GPU suites
+ran separately. One continuation spec was intermittent (LR-22). See
 [the alpha.16 audit](./upstream-workarounds.md#alpha16-public-api-audit-2026-11-18).
 
 **Third-wave adoption check (2026-11-20, TWN-08):** the installed alpha.16 public
-`@luma.gl/graph/gpu-raster` entry does not export the proposed
-`createOriginPreservingIntegerRasterCalibration`. Its neighborhood shader still converts raw
+`@luma.gl/graph/gpu-raster` entry did not export the proposed
+`createOriginPreservingIntegerRasterCalibration`. Its neighborhood shader converted raw
 integers to float32 before calibration. For `sint32` samples `[16777216,16777217]`, scale `1`
-and offset `-16777216`, that expression produces `[0,0]` instead of `[0,1]`. This stream checked
-the installed versions, public runtime export and shader source, and reproduced the arithmetic
-on the host. It made no registry request and ran no build, packed consumer or GPU suite; it has
-no evidence of a published replacement supplying the helper. The integration target and peer
-floor therefore remain alpha.16, with this precision defect outstanding.
+and offset `-16777216`, the host reproduction yielded `[0,0]` instead of `[0,1]`. That check
+covered the installed versions, runtime export, shader source and host arithmetic. It ran no
+registry request, build, packed-consumer check or GPU suite. The helper is still absent in
+published 10.0.0, and the conversion still narrows before calibration.
+[Raster and spatial audit](./research/luma-10-upgrade-2026-11-29/audit/report-4.md).
 
 Adoption requires a published release exporting the helper through a public entry and passing
 [proposal 16's acceptance controls](./upstream-proposals.md#16-origin-preserving-integer-raster-calibration-twn-08).
@@ -41,18 +39,15 @@ Read back calibrated samples `[0,1]` and `parentPeak=[1,0xffffffff]` (`NONE`), w
 and multiply/add cancellation controls also passing. Uploading a rebased `Float32Array` is
 workaround coverage only; it bypasses the defective integer conversion and cannot qualify the
 upstream fix. Record the exact release, export, adapter/backend and checks run before updating
-the root pins, matching resolutions and required peer floor together with the lead's lockfile
-regeneration. A proposal or an unpublished implementation does not satisfy this gate. Until
+the integration pins, matching resolutions and accepted peer range for a release that
+adopts the helper. A proposal or an unpublished implementation does not satisfy this gate. Until
 then, subtract the integer origin exactly on the host before upload, adjust the offset, and
 rebase the raw nodata sentinel or preserve original validity as described in proposal 16.
 
-The adoption handoff must also have the respective owners align every other exact integration
-pin to that same qualified release: `.yarnrc.yml` pins graph in the deck.gl package extension;
-`website/package.json`, `examples/deck/kepler-compute/package.json`,
-`examples/deck/spatial-analysis-explorer/package.json` and
-`examples/deck/spatial-analysis-showcase/package.json` each pin core, engine, graph and shaders.
-Include those coordinated edits in the lead's lockfile regeneration; root resolutions alone do
-not update these declarations.
+For a luma.gl bump, coordinate exact pins in the root manifest, the graph package extension
+in `.yarnrc.yml`, and the manifests for the website, the kepler-compute, spatial-analysis-explorer
+and spatial-analysis-showcase examples, and the splat analysis lab. Review the three package
+peer ranges and regenerate the lockfile with the coordinated manifest changes.
 
 `apache-arrow` is a **required peer**, with range `>=17.0.0`; the workspace currently installs
 17.0.0. Native imports of `analysis-core`, `gpu-spatial-analysis`, `gpu-network` and
@@ -67,6 +62,51 @@ The manifest and regenerated lockfile must land in the same change: both CI jobs
 `yarn install --immutable`, which cannot accept the stale analysis dependency entry. Preserve
 the root and upstream declarations and their shared lock records. The manifest edit alone does
 not establish package qualification.
+
+### Upgrade to 10.0.0 (2026-11-29)
+
+See [the upgrade evidence](./research/luma-10-upgrade-2026-11-29/README.md) for the API audit
+and adoption decisions.
+
+Checks executed on the upgraded tree on 2026-11-29 and 2026-11-30, on one Apple Metal adapter.
+They were run step by step, because `yarn verify` refuses to start below 8 GiB free disk and the
+volume had 4 to 7 GiB. **This is not a full gate.**
+
+| Check | Result |
+| --- | --- |
+| `yarn lint`, `yarn check-upstream-first` | Pass |
+| `yarn check-contributor-contract` | Pass, no new findings |
+| `yarn typecheck` | Pass |
+| `yarn typecheck-tests` | Pass over three runs. The first whole run found nine errors in four spec files and the second one more in a lenses spec; none involved luma.gl, math.gl or deck.gl, and all are fixed. The last run rechecked the two families whose inputs had changed and skipped 247 of 249 whose recorded inputs were unchanged since they passed. |
+| `yarn build`, `yarn verify-package-exports`, `yarn check-packed-consumer` | Pass |
+| Node project | One run of 4,280 files and 40,733 tests: 40,222 passed, 398 skipped, 113 failed in six files. Five failures followed the upgrade or earlier passes (two packed-consumer message pins, the website inventory, a kernel-resource rule in splat specs, one 30-second timeout under load); they were fixed and their files rerun, passing. The other 108 are environmental: `test-changed-cli` (107) refuses to run below 8 GiB free disk, and `documentation-parameter-review` (1) reads a scratch file of the R19 pass that is not in the checkout. The whole project was not rerun after those fixes. |
+| Headless project, all three packages | 2,079 of the 2,083 spec files on disk pass, run in chunks of 20 with a fresh browser each: 20,585 passing tests, 389 skipped. The other four are the opt-in jobs (`A5_AB`, the Vecchia study, lens capture). |
+| Kepler specs rerun after the last runtime edit | 16 spec files chosen for the changed paths pass: five after the port, and the eleven resident chart and SQL specs (53 tests). |
+
+Not covered: one uninterrupted `yarn verify`; the Kepler example's browser driver scripts; the
+headless analysis and lenses run predates the final `yarn lint-fix` and the spec-only fixes above;
+`docs/lens-records` were captured on alpha.16 and are not re-recorded.
+
+### After implementing the use review (2026-11-30)
+
+See [the implementation outcome](./research/luma-10-upgrade-2026-11-29/optimal-use-review/implementation.md)
+for what changed. Checks executed on that tree on 2026-11-30, on one Apple Metal adapter, step by
+step. **This is not a full gate either.**
+
+| Check | Result |
+| --- | --- |
+| `yarn lint`, `yarn check-upstream-first`, `yarn typecheck` | Pass on the final tree. |
+| `yarn check-contributor-contract` | One whole run found one new finding: the balanced-sample selection kernel, whose shader changed. Its baseline entry was replaced by hand and the entry for the removed serial router deleted. A rerun limited to the changed directories reports no new findings. The whole check was not repeated. |
+| `yarn typecheck-tests` | One whole run passed. The 17 spec files changed afterwards were rechecked on their own and pass. |
+| `yarn build`, `yarn verify-package-exports`, `yarn check-packed-consumer` | Pass on the final source. |
+| Node project | One whole run of 2,981 spec files and 40,937 tests: 40,421 passed, 398 skipped, 118 failed in five files. 107 were `test-changed-cli` refusing to run below 8 GiB free disk; it passes now that the disk has room. Seven were the lens signature gate, awaiting recapture. Four were real: a selection rule missing for one new spec, and two memory-backed test buffers that faked `readAsync` only. All were fixed. After the last fix streams, 645 spec files in the touched areas were rerun (10,147 passed, 4 skipped, none failed), then the lenses Node specs after recapture. The whole project was not rerun after the last fixes. |
+| Headless project, all three packages | 2,083 of the 2,087 spec files on disk pass: 20,680 passing tests, 387 skipped, none failing. The other four are the opt-in jobs. Run in chunks of 20 with a fresh browser each. The last fix streams landed during the run, so the 23 spec files they touched, and three whose browser connection dropped, were rerun afterwards and pass. |
+| Lens records | Seven statistics scenarios whose graph changed were recaptured, with their twins and website models. Their result twins differ from the previous ones only in run date and ID. The declaration gate, twin and website parity specs pass (947 tests). |
+| Review | Four read-only reviewers read the integrated change. Their findings were fixed or reverted, except three left by decision (removed intermediate node IDs, SQL views that are not word-aligned, one weak test) and one judged not to affect callers. The fixes are covered by tests but were not reviewed again. |
+
+Not covered: one uninterrupted `yarn verify`; the Kepler example's browser driver scripts; a
+review of the last three fix streams; the other 421 lens records, which are still the alpha.16
+captures.
 
 ## Verify the packed bytes
 
