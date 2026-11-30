@@ -6,6 +6,7 @@ import {assert, type Device, type Buffer} from '@luma.gl/core';
 import {
   createGPUComputationCaptures,
   describeGPUCommandGraph,
+  submitGPUCommandGraphWithTimings,
   type GPUComputationCapture,
   type GPUComputationRecordWithSidecars
 } from '@luma-contributors/analysis/computation-record';
@@ -30,7 +31,6 @@ import {
   LENS_RECORD_SOURCE_TEXT,
   readLensRunMetrics,
   readLensViewSnapshot,
-  submitTimedLensGraph,
   type LensViewSnapshot
 } from '../../lens-view-snapshot';
 
@@ -212,7 +212,7 @@ export async function runReachabilityScenario(
   const built = await buildScenario(device, chained, false);
   const {compiled, record, data} = built;
   try {
-    const submission = submitTimedLensGraph(device, compiled, {
+    const submission = submitGPUCommandGraphWithTimings(device, compiled, {
       parameters: undefined,
       coalesceComputePasses: false
     });

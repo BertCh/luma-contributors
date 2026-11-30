@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {readFileSync} from 'node:fs';
+import {Buffer} from '@luma.gl/core';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {describeGPUCommandGraph} from '@luma-contributors/analysis/computation-record';
+import {createNullWebGPUDevice} from '../../../../analysis/src/testing/index';
 import {describe, expect, test} from 'vitest';
+import {fromRecordedLensFile} from '../../../src/computation-lenses/registry-implementation';
 import {
   buildMemoryAliasing,
   buildPassResourceLadder
@@ -144,4 +150,60 @@ describe('command graph presets', () => {
     graph.resources = graph.resources.map(resource => ({...resource, retained: false}));
     expect(buildMemoryAliasing(graph).peakTransientBytes).toBe(128);
   });
+});
+
+test('group statistics shows the recorded buffer capacity difference with incomplete allocation evidence', () => {
+  const {record} = fromRecordedLensFile(
+    JSON.parse(readFileSync('docs/lens-records/gpu-dataframe.group-statistics.json', 'utf8'))
+  );
+  const graph = record.graphs.find(candidate => candidate.form === 'compiled')!;
+  expect(graph.attrs).toMatchObject({logicalTransientBytes: 100460, physicalTransientBytes: 54712});
+  expect(buildMemoryAliasing(graph)).toMatchObject({
+    recordedBufferCapacityDifferenceBytes: 45748,
+    savingsKnown: false,
+    totalsKnown: false
+  });
+});
+
+test('recorded capacity differences include zero and unused buffers and keep texture estimates separate', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  graph.createTransientBuffer({id: 'unused', byteLength: 64, usage: Buffer.STORAGE});
+  const compiled = graph.compile();
+  try {
+    const {graph: recorded} = describeGPUCommandGraph(compiled, {graph});
+    expect(recorded.attrs).toMatchObject({logicalTransientBytes: 64, physicalTransientBytes: 0});
+    expect(buildMemoryAliasing(recorded)).toMatchObject({
+      allocations: [],
+      recordedBufferCapacityDifferenceBytes: 64,
+      recordedTextureCapacityDifferenceBytes: 0
+    });
+    const incomplete = {...makeV6Graph(), resources: undefined};
+    expect(
+      buildMemoryAliasing({
+        ...incomplete,
+        attrs: {logicalTransientBytes: 64, physicalTransientBytes: 16}
+      })
+    ).toMatchObject({recordedBufferCapacityDifferenceBytes: 48, totalsKnown: false});
+    expect(buildMemoryAliasing({...incomplete, attrs: {reusedTransientBytes: 0}})).toMatchObject({
+      recordedBufferCapacityDifferenceBytes: 0,
+      totalsKnown: false
+    });
+    expect(
+      buildMemoryAliasing({...incomplete, attrs: {reusedTransientTextureBytes: 64}})
+    ).toMatchObject({
+      recordedBufferCapacityDifferenceBytes: undefined,
+      recordedTextureCapacityDifferenceBytes: 64,
+      totalsKnown: false
+    });
+    expect(buildMemoryAliasing(makeV6Graph())).toMatchObject({
+      recordedBufferCapacityDifferenceBytes: undefined,
+      recordedTextureCapacityDifferenceBytes: undefined,
+      aliasedSavingsBytes: 128,
+      savingsKnown: true
+    });
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
 });

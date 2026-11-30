@@ -27,8 +27,7 @@ import {runLensScenario} from '../../src/computation-lenses/run-lens-scenario';
 import {
   LENS_RECORD_SOURCE_TEXT,
   LensCommandGraph,
-  readLensRunMetrics,
-  submitTimedLensGraph
+  readLensRunMetrics
 } from '../../src/computation-lenses/lens-view-snapshot';
 // Register the tested families without importing unrelated scenario examples into this suite.
 import '../../src/computation-views/packs/gpu-core/index';
@@ -284,7 +283,7 @@ test('point cloud graph record carries kernel facts and timings', async () => {
     expect(validateGPUComputationRecord(record).issues.filter(i => i.level === 'error')).toEqual(
       []
     );
-    const submission = submitTimedLensGraph(device, compiled, {parameters: undefined});
+    const submission = submitGPUCommandGraphWithTimings(device, compiled, {parameters: undefined});
     const metrics = await readLensRunMetrics(submission, {
       runId: record.runId,
       executionId: record.executionId,

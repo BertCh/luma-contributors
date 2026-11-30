@@ -64,7 +64,8 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
   private generation = 0;
   private submittedGeneration = -1;
   private compiled?: CompiledGPUCommandGraph;
-  private counts?: Buffer;
+  private reductionDeclarationCollision?: Error;
+  private counts?: {buffer: Buffer; view: GraphDataView<'uint32'>};
   private readonly ownedBuffers: Buffer[] = [];
   private readonly allRows = new Map<string, GraphDataView<'uint32'>>();
   private readonly relationSources = new Map<string, unknown>();
@@ -158,7 +159,7 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
   /** Reads all nonzero selection counts in one packed GPU readback. */
   async readCounts(): Promise<Record<KeySpaceId, number>> {
     this.submit();
-    const bytes = await this.counts!.readAsync();
+    const bytes = await this.counts!.buffer.readAsync();
     const counts = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     return Object.fromEntries(
       Object.keys(this.props.keySpaces).map((keySpace, index) => [keySpace, counts[index]])
@@ -192,7 +193,12 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
         );
       if (!view)
         throw new Error(`No self-excluding crossfilter view for ${excludeSource} in ${keySpace}`);
-      mask = this.props.crossfilter.getViewMask(view.id) ?? this.getAllRows(keySpace);
+      mask = this.props.crossfilter.getViewMask(view.id);
+      if (!mask) {
+        // Preparation checks transfers before reserving the fallback buffer.
+        this.prepare(keySpace);
+        mask = this.getAllRows(keySpace);
+      }
     } else if (Object.keys(space.dimensions).length) mask = this.props.crossfilter.mask;
     else {
       const incoming = Object.values(this.props.relations ?? {}).filter(
@@ -220,7 +226,7 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
       view = this.importValues(
         `all-${keySpace}`,
         new Uint32Array(this.getSpace(keySpace).keyCount).fill(1)
-      );
+      ).view;
       this.allRows.set(keySpace, view);
     }
     return view;
@@ -239,26 +245,36 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
     );
   }
 
-  private importValues(name: string, values: Uint32Array): GraphDataView<'uint32'> {
+  private importValues(
+    name: string,
+    values: Uint32Array
+  ): {buffer: Buffer; view: GraphDataView<'uint32'>} {
     const graph = this.props.crossfilter.graph;
     const buffer = graph.device.createBuffer({
       id: `${this.props.crossfilter.id}-selection-${name}`,
       data: values,
       usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
     });
-    this.ownedBuffers.push(buffer);
-    const handle = graph.importBuffer(
-      {id: buffer.id, byteLength: buffer.byteLength, usage: buffer.usage},
-      buffer
-    );
-    return graph.createDataView(handle, {format: 'uint32', length: values.length});
+    try {
+      const handle = graph.importBuffer(
+        {id: buffer.id, byteLength: buffer.byteLength, usage: buffer.usage},
+        buffer
+      );
+      const view = graph.createDataView(handle, {format: 'uint32', length: values.length});
+      this.ownedBuffers.push(buffer);
+      return {buffer, view};
+    } catch (error) {
+      buffer.destroy();
+      throw error;
+    }
   }
 
-  private prepare(): void {
+  private prepare(allRowsKeySpace?: KeySpaceId): void {
     this.assertAvailable();
     if (this.compiled) return;
+    if (this.reductionDeclarationCollision) throw this.reductionDeclarationCollision;
     const graph = this.props.crossfilter.graph;
-    for (const [relationId, relation] of Object.entries(this.props.relations ?? {})) {
+    const relations = Object.entries(this.props.relations ?? {}).map(([relationId, relation]) => {
       this.getSpace(relation.from);
       if (
         relation.output.length !== this.getSpace(relation.to).keyCount ||
@@ -273,36 +289,77 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
         throw new Error(`Relation ${relationId} output differs from its transfer target`);
       // GPUTransferMask's scatter reads sourceMask first, followed by the relation buffers.
       const source = nodes[1]?.resources?.[0];
-      this.relationSources.set(
-        relationId,
-        source && 'buffer' in source ? source.buffer : undefined
-      );
-      graph.add(nodes);
+      return {relationId, nodes, source: source && 'buffer' in source ? source.buffer : undefined};
+    });
+    const transferIds = new Set<string>();
+    const endPreflight = new Error();
+    for (const {nodes} of relations) {
+      for (const {id} of nodes) {
+        if (transferIds.has(id))
+          throw new Error(`GPUCommandGraph node id "${id}" is already in use`);
+        // luma.gl 10 checks IDs before reading workload fields or installing a node.
+        // Stop at that boundary to check the borrowed graph without reserving the ID.
+        try {
+          graph.addComputePass({
+            id,
+            workload: {
+              get commandCount(): number {
+                throw endPreflight;
+              }
+            },
+            compile: () => ({encode() {}})
+          });
+        } catch (error) {
+          if (error !== endPreflight) throw error;
+        }
+        transferIds.add(id);
+      }
     }
     const keySpaces = Object.keys(this.props.keySpaces);
-    const packed = this.importValues('counts', new Uint32Array(keySpaces.length));
-    this.counts = this.ownedBuffers[this.ownedBuffers.length - 1];
-    keySpaces.forEach((keySpace, index) => {
+    if (allRowsKeySpace !== undefined) this.getAllRows(allRowsKeySpace);
+    // Claim the fixed buffer IDs before appending nodes to the caller's graph. Reuse any
+    // successful import if a subsequent one fails so a retry can reach the original failure.
+    this.counts ??= this.importValues('counts', new Uint32Array(keySpaces.length));
+    const packed = this.counts.view;
+    const reductions = keySpaces.map((keySpace, index) => {
       const space = this.getSpace(keySpace);
       const mask = this.resolveMask(keySpace);
       // The crossfilter mask is canonical 0/1, so its sum is the count. A relation target may
       // hold counts above one (GPUTransferMask count mode), so it sums ones under the mask.
       const isCrossfilterMask = Object.keys(space.dimensions).length > 0;
       if (this.needsAllRows(keySpace, isCrossfilterMask)) this.getAllRows(keySpace);
-      graph.add(
-        new GPUReduction({
-          id: `${this.props.crossfilter.id}-selection-count-${keySpace}`,
-          input: isCrossfilterMask ? mask : this.getAllRows(keySpace),
-          mask: isCrossfilterMask ? undefined : mask,
-          output: graph.createDataView(packed.buffer, {
-            format: 'uint32',
-            length: 1,
-            byteOffset: index * 4
-          }),
-          operation: 'sum'
-        })
-      );
+      return new GPUReduction({
+        id: `${this.props.crossfilter.id}-selection-count-${keySpace}`,
+        input: isCrossfilterMask ? mask : this.getAllRows(keySpace),
+        mask: isCrossfilterMask ? undefined : mask,
+        output: graph.createDataView(packed.buffer, {
+          format: 'uint32',
+          length: 1,
+          byteOffset: index * 4
+        }),
+        operation: 'sum'
+      });
     });
+    // The published reductions claim scratch while producing nodes. Finish all declarations
+    // before appending any commands, but keep the transfer-before-reduction command order.
+    let reductionNodes;
+    try {
+      reductionNodes = reductions.map(reduction => reduction.getCommandNodes(graph));
+    } catch (error) {
+      // A later scratch claim can fail after earlier claims have succeeded. The graph has no
+      // removal API, so replaying those claims could mask the original error with a new collision.
+      if (
+        error instanceof Error &&
+        /^GPUCommandGraph resource id ".*" is already in use$/s.test(error.message)
+      )
+        this.reductionDeclarationCollision = error;
+      throw error;
+    }
+    for (const {relationId, nodes, source} of relations) {
+      graph.add(nodes);
+      this.relationSources.set(relationId, source);
+    }
+    for (const nodes of reductionNodes) graph.add(nodes);
     this.compiled = graph.compile();
   }
 

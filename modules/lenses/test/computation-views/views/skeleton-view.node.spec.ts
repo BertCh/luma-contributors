@@ -3,6 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {describe, expect, test} from 'vitest';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {describeGPUCommandGraph} from '@luma-contributors/analysis/computation-record';
+import {createNullWebGPUDevice} from '../../../../analysis/src/testing/index';
 import {makeHost} from '../fixtures/v5-host';
 import {
   SKELETON_VIEW,
@@ -91,4 +94,29 @@ test('skeleton mount replaces records and stops updating after destruction', () 
   expect(host.getChildCount()).toBe(0);
   mounted.update(record);
   expect(host.getChildCount()).toBe(0);
+});
+
+test('anonymous command counts survive recording while skeleton work stays in node units', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  for (let index = 0; index < 4; index++) {
+    graph.addComputePass({
+      id: `command-${index}`,
+      workload: {commandCount: 1},
+      compile: () => ({encode: () => {}})
+    });
+  }
+  const compiled = graph.compile();
+  try {
+    const context = makeContext();
+    context.record.graphs = [describeGPUCommandGraph(compiled).graph];
+    expect(compiled.preflight.commandCount).toBe(4);
+    expect(context.record.graphs[0].nodes.map(node => node.workload)).toEqual(
+      Array.from({length: 4}, () => ({commandCount: 1}))
+    );
+    expect(buildSkeletonViewModel(context)).toMatchObject({work: 4, workUnit: 'nodes'});
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
 });

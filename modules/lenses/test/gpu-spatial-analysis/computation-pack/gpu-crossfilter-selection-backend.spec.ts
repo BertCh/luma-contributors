@@ -7,7 +7,7 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
 import {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
-import {requireTestDevice} from '@luma-contributors/analysis/testing';
+import {requireTestDevice} from '../../../../analysis/src/testing/require-test-device';
 import {expect, test, vi} from 'vitest';
 import {GPUCrossfilterSelectionBackend} from '../../../src/computation-views/coordinator/gpu-crossfilter-selection-backend';
 
@@ -75,6 +75,11 @@ test('GPU range selection filters rows, transfers CSR counts and reads packed no
     const source = backend.getMask('row');
     expect(source.buffer).toBe(selected.view);
     expect(await read(selected.buffer)).toEqual([0, 1, 1]);
+    expect(backend.getMask('group')).toMatchObject({
+      buffer: groups.view,
+      generation: source.generation
+    });
+    expect(await read(groups.buffer)).toEqual([1, 1]);
     expect(backend.transferMask(source, 'groups').buffer).toBe(groups.view);
     expect(await read(groups.buffer)).toEqual([1, 1]);
     expect(await backend.readCounts()).toEqual({row: 2, group: 2});

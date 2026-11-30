@@ -8,6 +8,7 @@ import {
   describeGPUCommandGraph,
   createGPUComputationRecord,
   getGPUComputationAdapter,
+  submitGPUCommandGraphWithTimings,
   validateGPUComputationRecord,
   validateGPUComputationSidecars,
   type GPUComputationAttributeValue,
@@ -17,6 +18,7 @@ import {
 } from '@luma-contributors/analysis/computation-record';
 import {
   GPUCommandGraph,
+  type CompiledGPUCommandGraph,
   type GPUCommandGraphEncodeOptions,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
@@ -25,8 +27,7 @@ import {
   LENS_RECORD_SOURCE_TEXT,
   LensCommandGraph,
   readLensRunMetrics,
-  readLensViewSnapshot,
-  submitTimedLensGraph
+  readLensViewSnapshot
 } from '../../lens-view-snapshot';
 import {createSpatialChoice} from '../../../gpu-spatial-analysis/computation-pack/choices';
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
@@ -208,8 +209,9 @@ export async function runSpatialScenario(
     ),
     views: props.views
   });
-  const compiled = await props.graph.compileAsync();
+  let compiled: CompiledGPUCommandGraph | undefined;
   try {
+    compiled = await props.graph.compileAsync();
     const description = describeGPUCommandGraph(compiled, {
       graph: props.graph,
       sourceText: LENS_RECORD_SOURCE_TEXT
@@ -235,7 +237,11 @@ export async function runSpatialScenario(
       ]
     });
     assertValidLensRecord(record);
-    const submission = submitTimedLensGraph(props.graph.device, compiled, props.encodeOptions);
+    const submission = submitGPUCommandGraphWithTimings(
+      props.graph.device,
+      compiled,
+      props.encodeOptions
+    );
     // Node timings are present only when the device wrote timestamps; never estimated.
     const metrics = await readLensRunMetrics(submission, {
       runId: record.runId,
@@ -265,7 +271,11 @@ export async function runSpatialScenario(
     assertValidLensSidecars(record, {captures, metrics: [metrics]});
     return {...record, captures, metrics: [metrics]};
   } finally {
-    compiled.destroy();
+    try {
+      compiled?.destroy();
+    } finally {
+      snapshot.arena.destroy();
+    }
   }
 }
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {isLadderNavigationKey, type LadderNavigationKey} from './navigation-graph';
 
 /** Makes a lens one tab stop; hosts may set aria-current in onNavigate to select a graph target. */

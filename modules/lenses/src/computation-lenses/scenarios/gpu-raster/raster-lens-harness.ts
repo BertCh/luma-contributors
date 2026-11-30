@@ -8,6 +8,7 @@ import {
   createGPUComputationRecord,
   describeGPUCommandGraph,
   getGPUComputationAdapter,
+  submitGPUCommandGraphWithTimings,
   validateGPUComputationRecord,
   validateGPUComputationSidecars,
   type GPUAnalysisChoice,
@@ -24,11 +25,11 @@ import {mergeGPUCoreFormulaRefsForGraphs} from '../../../computation-views/packs
 import type {LensScenarioResult} from '../../types';
 import {
   addLensViewSnapshot,
+  destroyLensResources,
   getLensRecordSourceText,
   LensCommandGraph,
   readLensRunMetrics,
-  readLensViewSnapshot,
-  submitTimedLensGraph
+  readLensViewSnapshot
 } from '../../lens-view-snapshot';
 
 /** Storage formats a lens can upload or capture. */
@@ -118,6 +119,7 @@ export type RunRasterLensProps = {
 };
 
 const CAPTURE_USAGE = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;
+const MAXIMUM_ARRAY_LENGTH = 0xffffffff;
 const ELEMENT_TYPES: Record<RasterLensFormat, GPUComputationCaptureElementType> = {
   float32: 'f32',
   uint32: 'u32',
@@ -148,15 +150,28 @@ export async function runRasterLens(props: RunRasterLensProps): Promise<LensScen
   const importValues = <Format extends RasterLensFormat>(
     name: string,
     format: Format,
-    data: ArrayBufferView
+    dataOrByteLength: ArrayBufferView | number
   ): GraphDataView<Format> => {
-    const buffer = device.createBuffer({id: `${graph.id}-${name}`, data, usage: CAPTURE_USAGE});
+    const storage =
+      typeof dataOrByteLength === 'number'
+        ? {byteLength: dataOrByteLength}
+        : {data: dataOrByteLength};
+    const buffer = device.createBuffer({
+      id: `${graph.id}-${name}`,
+      ...storage,
+      usage: CAPTURE_USAGE
+    });
     owned.push(buffer);
     const handle = graph.importBuffer(
       {id: name, byteLength: buffer.byteLength, usage: buffer.usage},
       buffer
     );
-    return graph.createDataView(handle, {format, length: data.byteLength / 4});
+    const byteLength =
+      typeof dataOrByteLength === 'number' ? dataOrByteLength : dataOrByteLength.byteLength;
+    return graph.createDataView(handle, {
+      format,
+      length: byteLength / Uint32Array.BYTES_PER_ELEMENT
+    });
   };
   const session: RasterLensSession = {
     device,
@@ -167,7 +182,17 @@ export async function runRasterLens(props: RunRasterLensProps): Promise<LensScen
       return view;
     },
     output: (name, format, spec = {role: 'output', geometry: 'raster'}, length = cellCount) => {
-      const view = importValues(name, format, toTypedArray(format, new Array(length).fill(0)));
+      // Preserve the host Array constructor's length rules, including one element for a
+      // nonnumeric argument from a JavaScript caller.
+      const outputLength = typeof length === 'number' ? length : 1;
+      if (
+        !Number.isInteger(outputLength) ||
+        outputLength < 0 ||
+        outputLength > MAXIMUM_ARRAY_LENGTH
+      )
+        throw new RangeError('Invalid array length');
+      const byteLength = (outputLength || 0) * Uint32Array.BYTES_PER_ELEMENT;
+      const view = importValues(name, format, byteLength);
       register(name, view, spec);
       return view;
     },
@@ -188,6 +213,7 @@ export async function runRasterLens(props: RunRasterLensProps): Promise<LensScen
         ])
       )
     });
+    owned.push(snapshot.arena);
     const compiled = await graph.compileAsync();
     try {
       const description = describeGPUCommandGraph(compiled, {
@@ -219,7 +245,7 @@ export async function runRasterLens(props: RunRasterLensProps): Promise<LensScen
         datasetVersion: `${props.dataset.id}@${props.dataset.version}`
       });
       const graphId = description.graph.id;
-      const submission = submitTimedLensGraph(device, compiled, {
+      const submission = submitGPUCommandGraphWithTimings(device, compiled, {
         parameters: undefined,
         coalesceComputePasses: false
       });
@@ -248,7 +274,7 @@ export async function runRasterLens(props: RunRasterLensProps): Promise<LensScen
       compiled.destroy();
     }
   } finally {
-    for (const resource of owned) resource.destroy();
+    destroyLensResources(owned);
   }
 }
 

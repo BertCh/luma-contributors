@@ -8,7 +8,7 @@ import {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
 import {describe, expect, test, vi} from 'vitest';
 import type {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
 import {GPUCrossfilterSelectionBackend} from '../../../src/computation-views/coordinator/gpu-crossfilter-selection-backend';
-import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
+import {createNullWebGPUDevice} from '../../../../analysis/src/testing/index';
 
 function makeFixture(keyCount = 8) {
   const device = createNullWebGPUDevice();
@@ -174,9 +174,19 @@ describe('GPUCrossfilterSelectionBackend', () => {
     const createBuffer = vi.spyOn(fixture.device, 'createBuffer');
     try {
       const mask = backend.getMask('row');
+      expect(backend.getMask('group')).toMatchObject({
+        buffer: target.view,
+        generation: mask.generation,
+        keySpace: 'group',
+        keyCount: 2
+      });
+      expect(fixture.compiled.encode).toHaveBeenCalledTimes(1);
+      expect(fixture.submit).toHaveBeenCalledTimes(1);
       const transferred = backend.transferMask(mask, 'groups');
       expect(transferred.buffer).toBe(target.view);
       expect(transferred.generation).toBe(mask.generation + 1);
+      expect(fixture.compiled.encode).toHaveBeenCalledTimes(2);
+      expect(fixture.submit).toHaveBeenCalledTimes(2);
       expect(() => backend.transferMask(mask, 'missing')).toThrow(/Unknown or incompatible/);
       expect(() => backend.transferMask({...mask, buffer: target.view}, 'groups')).toThrow(
         /declared source mask/
@@ -194,4 +204,163 @@ describe('GPUCrossfilterSelectionBackend', () => {
       fixture.cleanup();
     }
   });
+});
+
+test.each([
+  'clear',
+  'scatter'
+])('a transfer %s node collision leaves the graph usable by a corrected backend', phase => {
+  const fixture = makeFixture(3);
+  const target = fixture.importValues('target', new Uint32Array(2));
+  const indices = fixture.importValues('indices', Uint32Array.of(0, 1, 0));
+  const createBackend = (id: string) =>
+    new GPUCrossfilterSelectionBackend({
+      crossfilter: fixture.crossfilter,
+      minimumKeyCount: 0,
+      keySpaces: {
+        row: {keyCount: 3, dimensions: {map: 'brush'}},
+        group: {keyCount: 2, dimensions: {}}
+      },
+      relations: {
+        groups: {
+          from: 'row',
+          to: 'group',
+          transfer: new GPUTransferMask({
+            id,
+            source: fixture.output.view,
+            target: target.view,
+            relation: {layout: 'index', targets: indices.view}
+          }),
+          output: target.view
+        }
+      }
+    });
+  const rejected = createBackend('t');
+  try {
+    const nodeId = `t-${phase}`;
+    fixture.graph.addComputePass({id: nodeId, compile: () => ({encode() {}})});
+    const collision = `GPUCommandGraph node id "${nodeId}" is already in use`;
+    expect(() => rejected.getMask('row')).toThrow(collision);
+    expect(() => rejected.getMask('row')).toThrow(collision);
+    expect(() => rejected.getMask('row', {excludeSource: 'map'})).toThrow(collision);
+    rejected.destroy();
+    expect(fixture.compile).not.toHaveBeenCalled();
+    Object.defineProperty(fixture.device, 'props', {
+      value: {...fixture.device.props, _cacheShaders: false, _cachePipelines: false}
+    });
+    vi.spyOn(fixture.device, 'createComputePipeline').mockReturnValue({
+      hash: '',
+      destroy: vi.fn()
+    } as unknown as ReturnType<typeof fixture.device.createComputePipeline>);
+    fixture.compile.mockImplementation(() => {
+      const compiled = GPUCommandGraph.prototype.compile.call(fixture.graph);
+      vi.spyOn(compiled, 'encode').mockImplementation(fixture.compiled.encode);
+      return compiled;
+    });
+    const corrected = createBackend('s');
+    try {
+      expect(corrected.getMask('group').buffer).toBe(target.view);
+      expect(fixture.compile).toHaveBeenCalledTimes(1);
+      const compiled: CompiledGPUCommandGraph = fixture.compile.mock.results[0].value;
+      const {nodeOrder} = compiled.stats;
+      expect(nodeOrder.filter(id => id.startsWith('t-') || id.startsWith('s-'))).toEqual([
+        nodeId,
+        's-clear',
+        's-scatter'
+      ]);
+    } finally {
+      corrected.destroy();
+    }
+  } finally {
+    rejected.destroy();
+    fixture.cleanup();
+  }
+});
+
+test('a caller-owned count buffer collision leaves transfer nodes available for a retry', () => {
+  const fixture = makeFixture(3);
+  const target = fixture.importValues('target', new Uint32Array(2));
+  const indices = fixture.importValues('indices', new Uint32Array([0, 1, 0]));
+  const collision = fixture.importValues('fake-filter-selection-counts', new Uint32Array(2));
+  const transfer = new GPUTransferMask({
+    id: 'transfer',
+    source: fixture.output.view,
+    target: target.view,
+    relation: {layout: 'index', targets: indices.view}
+  });
+  const backend = new GPUCrossfilterSelectionBackend({
+    crossfilter: fixture.crossfilter,
+    minimumKeyCount: 0,
+    keySpaces: {
+      row: {keyCount: 3, dimensions: {map: 'brush'}},
+      group: {keyCount: 2, dimensions: {}}
+    },
+    relations: {groups: {from: 'row', to: 'group', transfer, output: target.view}}
+  });
+  const createBuffer = vi.spyOn(fixture.device, 'createBuffer');
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(() => backend.getMask('row')).toThrow(/resource id.*fake-filter-selection-counts/);
+    }
+    expect(createBuffer.mock.results.map(result => (result.value as Buffer).destroyed)).toEqual([
+      true,
+      true
+    ]);
+    expect(collision.buffer.destroyed).toBe(false);
+    expect(fixture.compile).not.toHaveBeenCalled();
+    expect(fixture.submit).not.toHaveBeenCalled();
+    // The caller can still attach the transfer to its borrowed graph.
+    expect(() => fixture.graph.add(transfer)).not.toThrow();
+  } finally {
+    backend.destroy();
+    fixture.cleanup();
+  }
+});
+
+test.each([
+  {rowCount: 3, keySpace: 'row', level: 0},
+  {rowCount: 257, keySpace: 'row', level: 1},
+  {rowCount: 3, keySpace: 'group', level: 0}
+])('a $keySpace reduction scratch collision at level $level leaves transfer nodes available', ({
+  rowCount,
+  keySpace,
+  level
+}) => {
+  const fixture = makeFixture(rowCount);
+  const target = fixture.importValues('target', new Uint32Array(2));
+  const indices = fixture.importValues(
+    'indices',
+    Uint32Array.from({length: rowCount}, (_, index) => index % 2)
+  );
+  const resourceId = `fake-filter-selection-count-${keySpace}-level-${level}-values`;
+  const collision = fixture.importValues(resourceId, new Uint32Array(1));
+  const transfer = new GPUTransferMask({
+    id: 'transfer',
+    source: fixture.output.view,
+    target: target.view,
+    relation: {layout: 'index', targets: indices.view}
+  });
+  const backend = new GPUCrossfilterSelectionBackend({
+    crossfilter: fixture.crossfilter,
+    minimumKeyCount: 0,
+    keySpaces: {
+      row: {keyCount: rowCount, dimensions: {map: 'brush'}},
+      group: {keyCount: 2, dimensions: {}}
+    },
+    relations: {groups: {from: 'row', to: 'group', transfer, output: target.view}}
+  });
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect(() => backend.getMask('row')).toThrow(
+        `GPUCommandGraph resource id "${resourceId}" is already in use`
+      );
+    }
+    expect(collision.buffer.destroyed).toBe(false);
+    expect(fixture.compile).not.toHaveBeenCalled();
+    expect(fixture.submit).not.toHaveBeenCalled();
+    expect(() => fixture.graph.add(transfer)).not.toThrow();
+  } finally {
+    backend.destroy();
+    fixture.cleanup();
+  }
 });

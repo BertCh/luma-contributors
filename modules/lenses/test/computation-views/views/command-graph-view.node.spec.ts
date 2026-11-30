@@ -194,3 +194,27 @@ describe('CommandGraphView', () => {
     ).toBe(true);
   });
 });
+
+test('allocation view and description report capacity differences separately from unknown peak', () => {
+  const context = makeV6Context({options: {preset: 'memory-aliasing'}});
+  const graph = context.record.graphs[1];
+  graph.attrs = {reusedTransientBytes: 0, reusedTransientTextureBytes: 64};
+  graph.resources = undefined;
+  const model = buildCommandGraphViewModel(context);
+  const html = viewNodeToHtml(renderCommandGraphView(model, context));
+  expect(html).toContain('Peak transient bytes: unknown');
+  for (const fact of [
+    'Recorded buffer capacity difference: 0 bytes',
+    'Estimated texture capacity difference: 64 bytes'
+  ]) {
+    expect(html).toContain(fact);
+    expect(COMMAND_GRAPH_VIEW.describe(model, context).facts).toContain(fact);
+  }
+  expect(COMMAND_GRAPH_VIEW.receipt?.(model, context)).toMatchObject({
+    rows: [
+      ['Recorded buffer capacity difference', '—', '—', '—', '0', '—'],
+      ['Estimated texture capacity difference', '—', '—', '—', '64', '—']
+    ],
+    provenance: ['metadata', 'metadata']
+  });
+});

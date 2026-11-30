@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {createCaptureValueInterpreter} from './capture-missing-values';
 import {renderRasterImage, getRasterSamplingNote} from '../encoding/raster-image';
 import {assert} from '@luma.gl/core';

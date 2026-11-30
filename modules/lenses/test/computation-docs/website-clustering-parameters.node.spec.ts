@@ -25,7 +25,11 @@ test.each([
   ['DBSCAN demo', DBSCAN_PARAMETERS],
   ['cluster-and-outline run', recipeParameters]
 ] as const)('%s rejects its retired setting before applying defaults', (_name, parameters) => {
-  for (const raw of [{minimumPoints: 7}, {minimumPoints: 7, minimumSamples: 8}] as const) {
+  const retiredValues: Record<string, number>[] = [
+    {minimumPoints: 7},
+    {minimumPoints: 7, minimumSamples: 8}
+  ];
+  for (const raw of retiredValues) {
     expect(() => readParameterValues(parameters, raw)).toThrow(
       'use minimumSamples instead of minimumPoints'
     );

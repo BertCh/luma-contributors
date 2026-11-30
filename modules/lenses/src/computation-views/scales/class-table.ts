@@ -25,7 +25,7 @@
  * Break convention (shared with the layers): the class of a value is the number of breaks `<=` it.
  */
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {type PaletteColor, sampleRamp} from './ramps';
 import type {LegendSpec} from './legend-spec';
 import {formatBreakLabels, getClassIndex} from './breaks';

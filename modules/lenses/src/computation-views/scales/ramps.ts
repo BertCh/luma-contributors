@@ -1275,7 +1275,7 @@ export function getPaletteLegendEntries(
 // Ground-aware direction and licences
 // ---------------------------------------------------------------------------------------------
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Where the low end of a ramp sits in lightness: `'mid'` for diverging and cyclic ramps. */
 export type RampLowEnd = 'light' | 'dark' | 'mid';

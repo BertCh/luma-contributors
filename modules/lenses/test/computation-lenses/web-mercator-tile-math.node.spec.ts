@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test} from 'vitest';
-import {lngLatToWorld, worldToLngLat} from '@math.gl/geospatial';
+import {lngLatToWorld, worldToLngLat} from '@math.gl/geospatial/web-mercator';
 
 const WORLD_SIZE = 512;
 

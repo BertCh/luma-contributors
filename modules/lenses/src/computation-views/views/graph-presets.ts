@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {
+  GPUComputationAttributeValue,
   GPUComputationGraph,
   GPUComputationResource
 } from '@luma-contributors/analysis/computation-record';
@@ -62,6 +63,10 @@ export type MemoryAliasing = {
   /** Peak of live physical allocation bytes; retained resources remain live through the schedule. */
   peakTransientBytes: number;
   aliasedSavingsBytes: number;
+  /** Difference between recorded logical and physical transient buffer capacities. */
+  recordedBufferCapacityDifferenceBytes?: number;
+  /** Estimated difference between recorded logical and physical texture capacities. */
+  recordedTextureCapacityDifferenceBytes?: number;
   /** Whether all allocation sizes and lifetimes are recorded; otherwise totals are partial. */
   totalsKnown: boolean;
   /** Savings need allocation sizes, independently of lifetime availability. */
@@ -172,6 +177,13 @@ export function buildMemoryAliasing(graph: GPUComputationGraph): MemoryAliasing 
     );
     peakTransientBytes = Math.max(peakTransientBytes, liveBytes);
   }
+  const logicalBufferBytes = getRecordedByteCount(graph.attrs?.['logicalTransientBytes']);
+  const physicalBufferBytes = getRecordedByteCount(graph.attrs?.['physicalTransientBytes']);
+  const recordedBufferCapacityDifferenceBytes =
+    getRecordedByteCount(graph.attrs?.['reusedTransientBytes']) ??
+    (logicalBufferBytes !== undefined && physicalBufferBytes !== undefined
+      ? Math.max(0, logicalBufferBytes - physicalBufferBytes)
+      : undefined);
   return {
     allocations,
     imported,
@@ -180,6 +192,10 @@ export function buildMemoryAliasing(graph: GPUComputationGraph): MemoryAliasing 
     peakTransientBytes,
     aliasedSavingsBytes:
       logicalBytes - allocations.reduce((total, allocation) => total + allocation.bytes, 0),
+    recordedBufferCapacityDifferenceBytes,
+    recordedTextureCapacityDifferenceBytes: getRecordedByteCount(
+      graph.attrs?.['reusedTransientTextureBytes']
+    ),
     totalsKnown,
     savingsKnown:
       graph.resources !== undefined &&
@@ -190,4 +206,8 @@ export function buildMemoryAliasing(graph: GPUComputationGraph): MemoryAliasing 
           allocation.resources.every(resource => resource.bytesKind === 'logical')
       )
   };
+}
+
+function getRecordedByteCount(value: GPUComputationAttributeValue | undefined): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }

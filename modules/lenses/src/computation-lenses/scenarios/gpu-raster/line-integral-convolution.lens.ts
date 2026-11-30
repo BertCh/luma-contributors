@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import type {Device} from '@luma.gl/core';
 import {defineLensScenario, TABLE_LENS_RUNGS} from '../../define-lens-scenarios';
 import type {LensScenarioResult} from '../../types';

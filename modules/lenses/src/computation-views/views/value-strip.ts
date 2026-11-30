@@ -6,7 +6,7 @@ import {createCaptureValueInterpreter} from './capture-missing-values';
 import {resolveCaptureCompanion, resolvePointCaptureWindow} from './capture-scope';
 import {resolveGPUComputationCaptureGraph} from '@luma-contributors/analysis/computation-record';
 import {getRecordOperator} from '../registry/record-operator';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {renderRasterImage} from '../encoding/raster-image';
 import type {GPUComputationCapture} from '@luma-contributors/analysis/computation-record';
 

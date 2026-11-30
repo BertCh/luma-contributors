@@ -5,6 +5,11 @@
 import {existsSync, readdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import {expect, test} from 'vitest';
+import {Texture} from '@luma.gl/core';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {describeGPUCommandGraph} from '@luma-contributors/analysis/computation-record';
+import {createNullWebGPUDevice} from '../../../analysis/src/testing/index';
+import {compactLensRecordEnvelope} from '../../src/computation-lenses/record-encoding';
 
 // Size budget of the recorded lens records (`docs/lens-records/<scenario>.json`, compact JSON with
 // the lossless encoding of computation-lenses/record-encoding.ts). A record is shrunk honestly:
@@ -55,6 +60,49 @@ function listRecordSizes(): Map<string, number> {
 }
 
 const sizes = listRecordSizes();
+
+test('repeated writes to one mip keep the compact texture dependency record in budget', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const texture = graph.createTransientTexture({
+    id: 'repeated-mip',
+    format: 'rgba8unorm',
+    width: 1,
+    height: 1,
+    usage: Texture.COPY_DST | Texture.SAMPLE
+  });
+  const mip = graph.createTextureView(texture, {mipLevelCount: 1});
+  for (let index = 0; index < 256; index++) {
+    graph.addCopyPass({
+      id: `write-${index}`,
+      resources: [{texture: index === 0 ? texture : mip, usage: 'copy-destination'}],
+      compile: () => ({encode: () => {}})
+    });
+  }
+  graph.addRenderPass({
+    id: 'sample',
+    resources: [{texture, usage: 'sampled'}],
+    compile: () => ({encode: () => {}})
+  });
+  const compiled = graph.compile();
+  try {
+    const {graph: recordedGraph} = describeGPUCommandGraph(compiled);
+    const compact = compactLensRecordEnvelope({record: {graphs: [recordedGraph]}});
+    expect(Buffer.byteLength(JSON.stringify(compact))).toBeLessThan(RECORD_BUDGET_BYTES);
+    expect(recordedGraph.edges).toEqual([
+      ...Array.from({length: 255}, (_, index) => ({
+        from: `write-${index}`,
+        to: `write-${index + 1}`,
+        kind: 'waw',
+        resource: texture.id
+      })),
+      {from: 'write-255', to: 'sample', kind: 'raw', resource: texture.id}
+    ]);
+  } finally {
+    compiled.destroy();
+    device.destroy();
+  }
+});
 
 test(`each lens record is at most ${RECORD_BUDGET_BYTES} bytes unless allowlisted`, () => {
   const failures: string[] = [];

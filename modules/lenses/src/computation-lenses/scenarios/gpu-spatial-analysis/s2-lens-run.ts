@@ -19,6 +19,7 @@ import {
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
   addLensViewSnapshot,
+  destroyLensResources,
   LENS_RECORD_SOURCE_TEXT,
   LensCommandGraph,
   readLensViewSnapshot,
@@ -159,6 +160,7 @@ export async function runS2Lens(
         )
       )
     });
+    owned.push(snapshot.arena);
     const compiled = await graph.compileAsync();
     try {
       const formula = entry && 'tex' in entry.formula ? entry.formula : undefined;
@@ -217,9 +219,7 @@ export async function runS2Lens(
       compiled.destroy();
     }
   } finally {
-    for (const resource of owned) {
-      resource.destroy();
-    }
+    destroyLensResources(owned);
   }
 }
 

@@ -468,6 +468,21 @@ function renderLadder(model: CommandGraphViewModel, context: ViewContext): ViewE
   );
 }
 
+function describeMemoryCapacity(aliasing: MemoryAliasing): string[] {
+  const {recordedBufferCapacityDifferenceBytes, recordedTextureCapacityDifferenceBytes} = aliasing;
+  const facts = [
+    recordedBufferCapacityDifferenceBytes === undefined
+      ? `Aliased savings: ${aliasing.savingsKnown ? `${aliasing.aliasedSavingsBytes} bytes` : 'unknown'}`
+      : `Recorded buffer capacity difference: ${recordedBufferCapacityDifferenceBytes} bytes`
+  ];
+  if (recordedTextureCapacityDifferenceBytes !== undefined) {
+    facts.push(
+      `Estimated texture capacity difference: ${recordedTextureCapacityDifferenceBytes} bytes`
+    );
+  }
+  return facts;
+}
+
 function renderAliasing(model: CommandGraphViewModel, context: ViewContext): ViewElementNode {
   const aliasing = model.aliasing!;
   const width = Math.max(320, context.width ?? 640);
@@ -479,7 +494,7 @@ function renderAliasing(model: CommandGraphViewModel, context: ViewContext): Vie
     h(
       'p',
       null,
-      `Peak transient bytes: ${aliasing.totalsKnown ? aliasing.peakTransientBytes : 'unknown'}. Aliased savings: ${aliasing.savingsKnown ? `${aliasing.aliasedSavingsBytes} bytes` : 'unknown'}.`,
+      `Peak transient bytes: ${aliasing.totalsKnown ? aliasing.peakTransientBytes : 'unknown'}. ${describeMemoryCapacity(aliasing).join('. ')}.`,
       !aliasing.totalsKnown ? ' Allocation or lifetime metadata missing.' : undefined
     ),
     h(
@@ -580,7 +595,8 @@ function getReceipt(model: CommandGraphViewModel): LensReceiptTable | undefined 
     };
   }
   if (model.aliasing) {
-    const rows = model.aliasing.allocations.flatMap(allocation =>
+    const aliasing = model.aliasing;
+    const rows = aliasing.allocations.flatMap(allocation =>
       allocation.resources.map(resource => [
         allocation.allocation,
         resource.id,
@@ -591,7 +607,7 @@ function getReceipt(model: CommandGraphViewModel): LensReceiptTable | undefined 
       ])
     );
     rows.push(
-      ...model.aliasing.imported.map(resource => [
+      ...aliasing.imported.map(resource => [
         'imported',
         resource.id,
         '—',
@@ -601,7 +617,7 @@ function getReceipt(model: CommandGraphViewModel): LensReceiptTable | undefined 
       ])
     );
     rows.push(
-      ...model.aliasing.unknown.map(resource => [
+      ...aliasing.unknown.map(resource => [
         'unknown ownership',
         resource.id,
         '—',
@@ -610,6 +626,12 @@ function getReceipt(model: CommandGraphViewModel): LensReceiptTable | undefined 
         '—'
       ])
     );
+    for (const [label, bytes] of [
+      ['Recorded buffer capacity difference', aliasing.recordedBufferCapacityDifferenceBytes],
+      ['Estimated texture capacity difference', aliasing.recordedTextureCapacityDifferenceBytes]
+    ] as const) {
+      if (bytes !== undefined) rows.push([label, '—', '—', '—', String(bytes), '—']);
+    }
     return {
       columns: ['Allocation', 'Resource', 'First index', 'Last index', 'Bytes', 'Observation'],
       rows,
@@ -686,11 +708,7 @@ export const COMMAND_GRAPH_VIEW: ViewRegistration<CommandGraphViewModel> = {
           .map(([kind, count]) => `${kind} ${count}`)
           .join(', ') || 'none'
       }`,
-      ...(model.aliasing
-        ? [
-            `Aliased savings: ${model.aliasing.savingsKnown ? `${model.aliasing.aliasedSavingsBytes} bytes` : 'unknown'}`
-          ]
-        : [])
+      ...(model.aliasing ? describeMemoryCapacity(model.aliasing) : [])
     ],
     provenance: 'metadata'
   }),

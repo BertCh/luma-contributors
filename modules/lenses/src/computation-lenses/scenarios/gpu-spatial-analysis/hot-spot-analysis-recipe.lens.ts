@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {EMBEDDED_DATASET_LOADERS} from '../../embedded-dataset-loaders.js';
-import {lngLatToWorld, worldToLngLat} from '@math.gl/geospatial';
+import {lngLatToWorld, worldToLngLat} from '@math.gl/geospatial/web-mercator';
 import {defineLensScenario} from '../../define-lens-scenarios';
 import {S2_DATASETS} from './s2-datasets';
 

@@ -8,6 +8,7 @@ import {
   describeGPUCommandGraph,
   GPUComputationRecorder,
   createWGSLKernelNodeAnnotation,
+  submitGPUCommandGraphWithTimings,
   type GPUAnalysisChoice,
   type GPUComputationCapture,
   type GPUComputationKeySpace,
@@ -38,7 +39,6 @@ import {
   LENS_RECORD_SOURCE_TEXT,
   readLensRunMetrics,
   readLensViewSnapshot,
-  submitTimedLensGraph,
   type LensViewSnapshot
 } from '../../lens-view-snapshot';
 import {
@@ -311,7 +311,7 @@ export async function recordNetworkElement(
   );
   try {
     const {topology} = context;
-    const submission = submitTimedLensGraph(device, compiled, {
+    const submission = submitGPUCommandGraphWithTimings(device, compiled, {
       parameters: undefined,
       coalesceComputePasses: false
     });

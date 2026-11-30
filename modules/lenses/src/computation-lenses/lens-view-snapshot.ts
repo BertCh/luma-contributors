@@ -16,7 +16,6 @@ import {
   getGPUCommandGraphPassIndices,
   GPUSnapshotArena,
   GPUSnapshotTap,
-  submitGPUCommandGraphWithTimings,
   type GPUCommandGraphTimedSubmission,
   type GPUComputationCapture,
   type GPUComputationCaptureElementType,
@@ -92,10 +91,7 @@ export type LensViewSnapshot = {
   tapNodeId: string;
 };
 
-function getSnapshotElementType(
-  view: GraphDataView | GraphBufferHandle
-): GPUComputationCaptureElementType {
-  const format = view instanceof GraphDataView ? view.format : '';
+function getSnapshotElementType(format: string): GPUComputationCaptureElementType {
   return format.startsWith('float32') ? 'f32' : format.startsWith('sint32') ? 'i32' : 'u32';
 }
 
@@ -117,48 +113,73 @@ export function addLensViewSnapshot<Parameters>(
     afterNode?: string;
   }
 ): LensViewSnapshot {
-  captureNamesByGraph.set(graph, [
-    ...new Set([...getLensCaptureNames(graph), ...(props.captureNames ?? Object.keys(props.views))])
-  ]);
-  const entries = Object.entries(props.views);
+  const previousNames = getLensCaptureNames(graph);
+  const views = props.views;
+  const captureNames = [...(props.captureNames ?? Object.keys(views))];
+  const entries = Object.entries(views);
+  const arenaId = `${props.id}-snapshots`;
   const slots = entries.map(([name, view]) => {
-    if (view instanceof GraphDataView && view.byteStride !== view.rowByteLength) {
-      // Capture views must be packed
-      throw new Error(`Capture view "${name}" must be packed`);
+    if ('buffer' in view && view.byteStride !== view.rowByteLength) {
+      // Older helpers rejected a strided view from the other module format as a whole buffer.
+      throw new Error(
+        view instanceof GraphDataView
+          ? `Capture view "${name}" must be packed`
+          : `${arenaId} slot "${name}" byteLength must be a non-negative multiple of 4`
+      );
     }
-    const format = view instanceof GraphDataView ? view.format : '';
+    const format = 'buffer' in view ? view.format : '';
     const components = /^(?:float32|sint32|uint32)x([234])$/.exec(format);
     return {
       name,
-      byteLength:
-        view instanceof GraphDataView ? view.length * view.rowByteLength : view.byteLength,
-      elementType: props.elementTypes?.[name] ?? getSnapshotElementType(view),
+      byteLength: 'buffer' in view ? view.length * view.rowByteLength : view.byteLength,
+      elementType: props.elementTypes?.[name] ?? getSnapshotElementType(format),
       ...(components && {components: Number(components[1])})
     };
   });
+  const resources = Object.fromEntries(
+    entries.map(([name, view]) => [name, 'buffer' in view ? view.buffer.id : view.id])
+  );
   const arena = new GPUSnapshotArena(device, {
-    id: `${props.id}-snapshots`,
+    id: arenaId,
     slots,
     capacity: props.frameCapacity ?? 1
   });
-  graph.add(
-    new GPUSnapshotTap({
-      id: `${props.id}-snapshot-tap`,
-      arena,
-      views: props.views,
-      ...(props.afterNode !== undefined && {afterNode: props.afterNode})
-    })
-  );
+  try {
+    graph.add(
+      new GPUSnapshotTap({
+        id: `${props.id}-snapshot-tap`,
+        arena,
+        views: Object.fromEntries(entries),
+        ...(props.afterNode !== undefined && {afterNode: props.afterNode})
+      })
+    );
+  } catch (error) {
+    arena.destroy();
+    throw error;
+  }
+  // A view getter can attach another tap. Merge its names on success while preserving the
+  // order in which attachments were started.
+  captureNamesByGraph.set(graph, [
+    ...new Set([...previousNames, ...captureNames, ...getLensCaptureNames(graph)])
+  ]);
   return {
     arena,
     tapNodeId: `${props.id}-snapshot-tap`,
-    resources: Object.fromEntries(
-      entries.map(([name, view]) => [
-        name,
-        view instanceof GraphDataView ? view.buffer.id : view.id
-      ])
-    )
+    resources
   };
+}
+
+/** Releases all owned resources and preserves the first cleanup error. */
+export function destroyLensResources(resources: readonly {destroy(): void}[]): void {
+  let firstFailure: {error: unknown} | undefined;
+  for (const resource of resources) {
+    try {
+      resource.destroy();
+    } catch (error) {
+      firstFailure ??= {error};
+    }
+  }
+  if (firstFailure) throw firstFailure.error;
 }
 
 /** Reads the snapshot frames after all graph submissions, then frees the arena. */
@@ -191,18 +212,6 @@ export function submitLensGraph<Parameters>(
   } finally {
     commandEncoder.destroy();
   }
-}
-
-/**
- * Encodes and submits a compiled lens graph once, with per-node GPU timestamps when the device has
- * `timestamp-query`. Read the result with {@link readLensRunMetrics}, which frees the query set.
- */
-export function submitTimedLensGraph<Parameters>(
-  device: Device,
-  compiled: CompiledGPUCommandGraph<Parameters>,
-  encodeOptions: GPUCommandGraphEncodeOptions<Parameters>
-): GPUCommandGraphTimedSubmission {
-  return submitGPUCommandGraphWithTimings(device, compiled, encodeOptions);
 }
 
 /**

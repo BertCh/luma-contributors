@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp} from '@math.gl/core';
-import {MAX_LATITUDE} from '@math.gl/geospatial';
+import {clamp} from '@math.gl/core/matrix';
+import {MAX_LATITUDE} from '@math.gl/geospatial/web-mercator';
 import {Buffer} from '@luma.gl/core';
 import {
   createTransientView,

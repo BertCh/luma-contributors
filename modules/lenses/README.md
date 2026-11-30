@@ -63,8 +63,8 @@ The package depends on `@luma-contributors/analysis` (the computation-record typ
 `@luma-contributors/analysis/computation-record`), `@math.gl/core` and `@math.gl/geospatial`.
 Its luma.gl peers are `@luma.gl/core`, `@luma.gl/graph` and `@luma.gl/shaders`, accessed through
 published public entry points. `apache-arrow` is also a required peer. The [alpha package contract](../../dev-docs/release-package.md#tested-dependencies-and-accepted-peers)
-records the alpha.16 integration target (`10.0.0-alpha.16`) separately from the accepted
-peer range (`~10.0.0-alpha.16`) and completed checks. Run
+records the integration target (`10.0.0`) separately from the accepted
+peer range (`~10.0.0`) and completed checks. Run
 `yarn check-upstream-first` and `yarn verify-package-exports` to verify these boundaries.
 
 ## Conventions
@@ -83,10 +83,14 @@ validated before hashing and on load. S2 retains the full choice map even when a
 omits a setting. Record assembly copies choices, alternatives and adapter fields before callers
 reuse them. Website sidecars always require matching run ids; only execution ids may both be
 absent for legacy pairs. Native Node generation imports the extractor's `.ts` dependencies directly.
+Scenario runners can import `submitGPUCommandGraphWithTimings` from
+`@luma-contributors/analysis/computation-record` to submit a compiled graph and collect timings.
 
 Resource views preserve `bytesKind` (`logical`, `lower-bound`, `estimated`) and unknown ownership.
 Memory aliasing excludes unknown ownership from imported and transient totals and reports incomplete
-allocation evidence as unknown. A legacy `imported` resource without size precision is displayed as
+allocation evidence as unknown. When available, the view reports recorded buffer and estimated
+texture capacity differences separately from the lifetime-based live peak.
+A legacy `imported` resource without size precision is displayed as
 unknown ownership because older unannotated descriptions asserted caller ownership incorrectly.
 Website totals, lifetimes and dependency labels show `≥` for bounds, `~` for estimates, and
 “precision unknown” when the legacy record/view model does not establish size precision. Equal sizes
