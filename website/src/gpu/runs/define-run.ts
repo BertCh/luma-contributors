@@ -45,7 +45,7 @@ import {
   type RunPeek,
   type RunPointer
 } from './interaction';
-import {ChartLayer, EdgeLayer, MeshLayer} from './layers';
+import {ChartLayer, EdgeLayer, ImageLayer, MeshLayer, type ImageEncoding} from './layers';
 import {getGlyphMetrics, getPixelOfWorld, PointerOverlay} from './pointer-overlay';
 import type {TextRunLayer} from './text';
 import {loadFontPixels} from './text/font';
@@ -225,6 +225,20 @@ export type RasterRunLayer = {
 } & ValueLook &
   CommonLook;
 
+export type ImageRunLayer = {
+  layer: 'image';
+  /** A color (float32x4) or a vector (float32x3) per cell, row 0 at the top. */
+  colors: AnyBuffer;
+  columns: number;
+  rows: number;
+  /**
+   * `'premultiplied'` (default): linear RGB multiplied by the opacity in the fourth component,
+   * laid over the page background. `'normal'`: a unit vector drawn as 0.5 + 0.5 n; zero is no data.
+   */
+  encoding?: ImageEncoding;
+  smoothing?: boolean;
+} & CommonLook;
+
 export type DotsRunLayer = {
   layer: 'dots';
   positions: AnyBuffer;
@@ -309,6 +323,7 @@ export type ChartRunLayer = {
 
 export type RunLayer =
   | RasterRunLayer
+  | ImageRunLayer
   | DotsRunLayer
   | SegmentsRunLayer
   | LinesRunLayer
@@ -976,6 +991,21 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
             ),
             owned: []
           };
+        case 'image':
+          if (layer.colors.format !== 'float32x4' && layer.colors.format !== 'float32x3') {
+            throw new Error(`image layer: colors must be float32x4 or float32x3`);
+          }
+          return {
+            layer: new ImageLayer(
+              device,
+              layer.colors.buffer,
+              layer.columns,
+              layer.rows,
+              layer.colors.format === 'float32x4' ? 4 : 3,
+              layer.encoding ?? 'premultiplied'
+            ),
+            owned: []
+          };
         case 'dots':
           return {
             layer: new DotLayer(
@@ -1091,6 +1121,11 @@ export function defineOperationRun<Inputs, Outputs, Extra = undefined>(
             }
           };
         }
+        case 'image':
+          return {
+            layer: layerObject,
+            look: {alpha: layer.alpha ?? (layer.context ? 0.45 : 1), smoothing: layer.smoothing}
+          };
         case 'dots':
           return {
             layer: layerObject,
@@ -1714,6 +1749,8 @@ function collectBuffers(layer: RunLayer): unknown[] {
   switch (layer.layer) {
     case 'raster':
       return [layer.values, layer.columns, layer.rows];
+    case 'image':
+      return [layer.colors, layer.columns, layer.rows, layer.encoding];
     case 'dots':
       return [layer.positions, layer.values, layer.count];
     case 'segments':

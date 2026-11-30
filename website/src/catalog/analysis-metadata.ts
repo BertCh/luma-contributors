@@ -83,15 +83,24 @@ export function getCatalogAnalysisMetadata(
   );
 }
 
-/** Project shared ports to website facets; dimensionality refines points into lidar clouds. */
+const SPLAT_ANALYSIS_PACKAGE = '@luma-contributors/analysis/splat-analysis';
+
+/**
+ * Project shared ports to website facets; dimensionality refines points into 3D clouds (lidar
+ * returns, and the points a splat operation samples or casts).
+ */
 export function getCatalogDataTypes(
   entry: Pick<CatalogEntry, 'symbol' | 'dataKinds'> & Partial<Pick<CatalogEntry, 'importPath'>>
 ): CatalogEntry['dataTypes'] {
   const kinds =
     entry.dataKinds ?? getCatalogAnalysisMetadata(entry.symbol, entry.importPath).dataKinds;
+  const operatorPackage = findCatalogOperator(entry.symbol, entry.importPath)?.package;
+  // Every operation of the splat family starts from a splat scene, also the ones whose own inputs
+  // are a depth raster or a voxel field made from it, so the family is found under one data type.
+  const isSplatFamily = operatorPackage === SPLAT_ANALYSIS_PACKAGE;
   const isPointCloud =
-    findCatalogOperator(entry.symbol, entry.importPath)?.package ===
-      '@luma-contributors/analysis/pointcloud-analysis' ||
+    operatorPackage === '@luma-contributors/analysis/pointcloud-analysis' ||
+    isSplatFamily ||
     entry.symbol === 'makePointCloudLocalPositions';
   const projectKinds = (ports: readonly GPUSpatialAnalysisDataKind[]) => [
     ...new Set(
@@ -102,7 +111,11 @@ export function getCatalogDataTypes(
       )
     )
   ];
-  return {input: projectKinds(kinds.input), output: projectKinds(kinds.output)};
+  const input = projectKinds(kinds.input);
+  return {
+    input: isSplatFamily && !input.includes('splats') ? ['splats', ...input] : input,
+    output: projectKinds(kinds.output)
+  };
 }
 
 /** Method limits for the named operations. Dynamic cautions require actual run evidence. */

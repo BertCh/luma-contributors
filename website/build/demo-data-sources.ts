@@ -271,6 +271,8 @@ export const SCENARIOS: Record<string, string> = {
 
 /** Notes follow the input helper into every run that actually consumes it. */
 export const MODEL_INPUTS: Record<string, string> = {
+  'runs/entries/splat-analysis/_lib/scene.ts#createSplatSceneData':
+    'The Gaussian splat scene is a synthetic mountain survey generated in code, not a capture.',
   'data/hydrography.ts#createShoreRing':
     'Lake shorelines are sampled radially and placed in constructed geometry.',
   'data/hydrography.ts#createRiverLine':

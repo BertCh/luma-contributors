@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 // Layers for declarative runs that the flagship demo kit does not have: filled polygon meshes,
-// segments with typed values (categorical labels), and charts (bars, line, scatter) for scalar and
-// table outputs. They extend the kit's DemoLayer, so they read analysis output buffers directly
+// segments with typed values (categorical labels), charts (bars, line, scatter) for scalar and
+// table outputs, and images whose cells already hold a color or a direction. They extend the kit's DemoLayer, so they read analysis output buffers directly
 // and share its look (ramps, categories, solid colors).
 
 import {Buffer, type Device} from '@luma.gl/core';
@@ -328,5 +328,102 @@ export class ChartLayer extends DemoLayer {
   override destroy(): void {
     super.destroy();
     this.plotBuffer.destroy();
+  }
+}
+
+// A columns x rows grid (row 0 at the top) whose cells hold a color or a unit vector, not a value
+// for a ramp. `premultiplied`: linear RGB multiplied by the opacity in the fourth component (what a
+// composited splat color is); the picture is laid over the page background and gamma encoded.
+// `normal`: a direction drawn as 0.5 + 0.5 n; a zero vector is no data and stays transparent.
+export type ImageEncoding = 'premultiplied' | 'normal';
+
+const getImageShader = (components: 3 | 4, encoding: ImageEncoding) => /* wgsl */ `
+${PALETTE_STRUCT}
+@group(0) @binding(1) var<storage, read> colors: array<f32>;
+
+struct VertexOutput {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f
+};
+
+@vertex
+fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+  var corners = array<vec2f, 6>(
+    vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
+    vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0)
+  );
+  let corner = corners[vertexIndex];
+  var output: VertexOutput;
+  output.position = vec4f((corner * 2.0 - 1.0) * look.scale, 0.0, 1.0);
+  output.uv = vec2f(corner.x, 1.0 - corner.y);
+  return output;
+}
+
+fn cellColor(column: i32, row: i32) -> vec4f {
+  let columns = i32(look.grid.x);
+  let rows = i32(look.grid.y);
+  let offset = u32(clamp(row, 0, rows - 1) * columns + clamp(column, 0, columns - 1)) * ${components}u;
+  let cell = vec4f(colors[offset], colors[offset + 1u], colors[offset + 2u], ${
+    components === 4 ? 'colors[offset + 3u]' : '1.0'
+  });
+  // Nonfinite cells are no data.
+  return select(vec4f(0.0), cell, all(abs(cell) < vec4f(1.0e20)));
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+  let cell = input.uv * look.grid;
+  var color = cellColor(i32(floor(cell.x)), i32(floor(cell.y)));
+  if (look.smoothing > 0.5) {
+    let shifted = cell - vec2f(0.5);
+    let base = vec2i(floor(shifted));
+    let fraction = shifted - floor(shifted);
+    color = mix(
+      mix(cellColor(base.x, base.y), cellColor(base.x + 1, base.y), fraction.x),
+      mix(cellColor(base.x, base.y + 1), cellColor(base.x + 1, base.y + 1), fraction.x),
+      fraction.y
+    );
+  }
+  ${
+    encoding === 'normal'
+      ? /* wgsl */ `
+  let size = length(color.xyz);
+  if (size < 1.0e-6) {
+    return vec4f(look.background.rgb, 0.0);
+  }
+  return vec4f(color.xyz / size * 0.5 + 0.5, look.alpha);`
+      : /* wgsl */ `
+  let opacity = clamp(color.a, 0.0, 1.0);
+  if (opacity <= 0.0) {
+    return vec4f(look.background.rgb, 0.0);
+  }
+  // Un-premultiply, encode for display, and let the blend lay it over the background.
+  let encoded = pow(clamp(color.rgb / opacity, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
+  return vec4f(encoded, opacity * look.alpha);`
+  }
+}
+`;
+
+/** Draws a grid of colors or directions straight from an analysis buffer. */
+export class ImageLayer extends DemoLayer {
+  private readonly columns: number;
+  private readonly rows: number;
+
+  constructor(
+    device: Device,
+    colors: Buffer,
+    columns: number,
+    rows: number,
+    components: 3 | 4,
+    encoding: ImageEncoding
+  ) {
+    super(device, 'run-image', getImageShader(components, encoding), {colors}, 1);
+    this.columns = columns;
+    this.rows = rows;
+  }
+
+  protected override writeGrid(values: Float32Array): void {
+    values[12] = this.columns;
+    values[13] = this.rows;
   }
 }

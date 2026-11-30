@@ -31,6 +31,7 @@ const DATA_TYPE_OPERATIONS = {
   'time-series': 'temporal-reduction',
   trajectories: 'trajectory-playhead',
   'point-cloud': 'pointcloud-ground',
+  splats: 'splat-depth',
   cells: 'cell-aggregation',
   'spatial-weights': 'spatial-weights-minimum-spanning-tree'
 } satisfies Record<DataTypeId, string>;

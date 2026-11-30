@@ -253,6 +253,7 @@ symmetric about zero), `logarithmic` (the ramp takes `log2(max(value, 1))`, so i
 | layer | required | draws |
 | --- | --- | --- |
 | `raster` | `values`, `columns`, `rows` (row 0 at the top) | a grid; `smoothing`, `hillshade`, `elevation` |
+| `image` | `colors` (float32x4 or float32x3), `columns`, `rows` (row 0 at the top) | cells that already hold a color or a direction; `encoding`, `smoothing` (see below) |
 | `dots` | `positions` (float32x2); `values?`, `count?`, `radius?`, `sizeByValue?` | circles, solid or by value; with `fade`, low values disappear |
 | `segments` | `nodes`, `edges` (uint32x2); `values?` per node | network edges, colored by node value or label |
 | `lines` | `segments` (float32x4); `count?` (number or uint32 buffer) | solid segment list |
@@ -260,6 +261,11 @@ symmetric about zero), `logarithmic` (the ramp takes `log2(max(value, 1))`, so i
 | `triangles` | `positions`, `triangles`, `count` | triangle wireframe (Delaunay) |
 | `polygons` | `positions`, `indices`, `owners`, `values`, `triangleCount` | filled polygons by value |
 | `chart` | `kind` (`bars`, `line`, `scatter`), `values`; `xValues?`, `xRange?`, `rectangle?` | scalar and table outputs (histograms, series, scatter) |
+
+An `image` layer draws no ramp. With the default `encoding: 'premultiplied'` a cell is linear RGB
+multiplied by the opacity in its fourth component (what a composited splat color is): it is laid over
+the page background and gamma encoded, and a cell of opacity zero stays empty. With
+`encoding: 'normal'` a cell is a unit vector drawn as `0.5 + 0.5 n`, and a zero vector is no data.
 
 `count` may be a GPU-written `uint32` buffer, so the picture shows exactly what the operation
 produced. Charts plot a buffer's rows; set `range` for the y axis or leave `'auto'`.
@@ -301,6 +307,17 @@ and document how to reproduce it. Identify scenario modifications in the caption
 `uploadSpatialWeights(builder, csr)` gives a `GPUSpatialWeights`. `uploadNetworkTopology(builder,
 network, costs?)` gives `{topology, weights}`. Use the `Data:` label prefix for sliders that change
 input data.
+
+### Gaussian splat runs
+
+The `splat-analysis` runs share one scene and their graph plumbing, in
+`entries/splat-analysis/_lib/`: `scene.ts` (`createSplatSceneData(aspect)`, a synthetic mountain
+survey of about 18,000 splats in metres, as wide as the canvas; it is generated in code and is not
+a capture), `graph.ts` (`uploadSplatScene`, `addSplatFrame` with a per-frame camera buffer,
+`allocateSplatStatus`, the orbit camera and the north-up map grid) and `display.ts` (display
+kernels that mask, reorder or project an operation's output for a layer: `addSplatMaskedRaster`,
+`addSplatMapPoints`, `addSplatViewPoints`). A display kernel never computes a result in place of the
+operation. `splat-depth.ts` and `splat-frame.ts` are the patterns.
 
 ## Verify
 

@@ -37,8 +37,13 @@ const {selectInventoryContract, getInventoryOutputIssues} = (await import(
 )) as typeof import('./inventory-contracts');
 
 const websiteDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const entriesDirectory = join(websiteDirectory, 'src/catalog/entries');
-const REPORT_FILE = join(websiteDirectory, '.reports/catalog-report.json');
+// CATALOG_ENTRIES_DIRECTORY checks entry files that are not part of the site yet (a staging folder).
+const entriesDirectory = process.env.CATALOG_ENTRIES_DIRECTORY
+  ? resolve(process.env.CATALOG_ENTRIES_DIRECTORY)
+  : join(websiteDirectory, 'src/catalog/entries');
+const REPORT_FILE = process.env.CATALOG_ENTRIES_DIRECTORY
+  ? join(entriesDirectory, 'catalog-report.json')
+  : join(websiteDirectory, '.reports/catalog-report.json');
 const MINIMUM_OUTPUTS_FOR_QUIET_OPTIONAL = 3;
 
 type InventoryFile = {

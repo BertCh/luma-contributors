@@ -1,0 +1,3918 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+// Catalog group: Gaussian splat analysis. A camera frame and its image products, geometry
+// extraction, geospatial products, scene preparation, Gaussian statistics and ray queries over
+// decoded 3D Gaussian splats. Every example assumes `graph` is a GPUCommandGraph, `scene` a
+// GPUSplatScene of views on that graph, and the other named views were created on the graph.
+
+import type {CatalogEntry} from '../schema';
+
+export const entries: CatalogEntry[] = [
+  {
+    id: 'splat-frame',
+    symbol: 'GPUSplatFrame',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Camera Frame',
+    summary:
+      'Projects Gaussian splats through a camera and lists them front to back in each image tile.',
+    explanation:
+      'Start here for any image product: one frame serves depth, coverage, normals, orthomosaic, DSM and viewshed of the same camera. Each splat gets a projected centre, depth, conic and support radius, and every tile gets its candidates in depth order. `status.overflow` says when the pair capacity dropped candidates.',
+    dataTypes: {input: ['splats'], output: ['splats']},
+    useCases: ['index', 'transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed positions, scales, [w,x,y,z] rotations, opacities, optional mask.'
+      },
+      {
+        name: 'cameraKind',
+        type: "'perspective' | 'orthographic' | 'slice'",
+        required: true,
+        description: 'Projection kind; compile-time.'
+      },
+      {
+        name: 'cameraParameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: '24 words from getGPUSplatCameraParameterValues; per-frame.'
+      },
+      {name: 'width', type: 'number', required: true, description: 'Image width in pixels.'},
+      {name: 'height', type: 'number', required: true, description: 'Image height in pixels.'},
+      {name: 'tileSize', type: 'number', default: '16', description: 'Square tile edge in pixels.'},
+      {
+        name: 'supportSigma',
+        type: 'number',
+        default: '3',
+        description: 'Support radius in standard deviations of the major axis.'
+      },
+      {
+        name: 'lowPassVariance',
+        type: 'number',
+        default: '0.3',
+        description: 'Variance in square pixels added to every projected splat.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'records',
+        type: "GraphDataView<'float32'>",
+        description: 'Eight words per splat: mean, depth, conic, amplitude, support radius.'
+      },
+      {
+        name: 'tileOffsets',
+        type: "GraphDataView<'uint32'>",
+        description: 'One offset per row-major tile plus a terminator.'
+      },
+      {
+        name: 'pairRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Scene rows per tile, nearest first; ties by scene row.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatFrameStatus',
+        description: 'count, requiredCount, overflow and optional invalidCount scalars.'
+      }
+    ],
+    example: `import {
+  GPUSplatFrame, getGPUSplatCameraParameterValues, getSplatLookAtCamera, getSplatTileLayout
+} from '@luma-contributors/analysis/splat-analysis';
+
+const camera = getSplatLookAtCamera({
+  eye: [600, -1200, 700], target: [0, 0, 150],
+  verticalFieldOfViewDegrees: 42, width: 640, height: 360, near: 1, far: 6000
+});
+cameraBuffer.write(getGPUSplatCameraParameterValues(camera)); // 24 float32 words, per frame
+const {tileCount} = getSplatTileLayout(640, 360, 16);          // tileOffsets has tileCount + 1 rows
+
+// cameraParameters, records, tileOffsets, pairRows and the status scalars: views on graph
+const frame = new GPUSplatFrame({
+  scene, cameraKind: camera.kind, cameraParameters, width: 640, height: 360,
+  output: {records, tileOffsets, pairRows, status: {count, requiredCount, overflow}}
+});
+graph.add(frame); // then pass frame.port to GPUSplatDepth, GPUSplatCoverage, ...`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9301,
+      caption: 'Candidates per image tile and every projected splat centre.'
+    },
+    related: ['splat-depth'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-coverage',
+    symbol: 'GPUSplatCoverage',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Coverage',
+    summary: 'Measures accumulated opacity and remaining transmittance at each pixel.',
+    explanation:
+      'Use opacity or validity to spot gaps in other rasters from the same camera. ' +
+      'The walk multiplies the remaining transparency of each accepted splat. ' +
+      'Candidate loss leaves a bounded result and sets `candidateOverflow`.',
+    dataTypes: {input: ['splats'], output: ['raster']},
+    useCases: ['measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'GPUSplatFrame.port of a perspective, orthographic or slice frame.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatCoverageOutput',
+        required: true,
+        description: 'Requires opacity and status.candidateOverflow in separate buffers.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest alpha a splat needs to contribute to the blend.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest accumulated opacity that can mark a pixel valid.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Two per-frame thresholds from getGPUSplatCoverageParameterValues.'
+      },
+      {
+        name: 'maximumTileSplats',
+        type: 'number',
+        default: '4096',
+        description: 'Compile-time cap on tile candidates inspected per pixel.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'opacity',
+        type: "GraphDataView<'float32'>",
+        description: 'One minus transmittance, or zero if no splat contributes.'
+      },
+      {
+        name: 'transmittance',
+        type: "GraphDataView<'float32'>",
+        description: 'Product of one minus alpha over contributing splats.'
+      },
+      {
+        name: 'alphaSum',
+        type: "GraphDataView<'float32'>",
+        description: 'Sum of capped alphas without transmittance weighting. Can exceed one.'
+      },
+      {
+        name: 'count',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of contributing rows visited before the walk stops.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One if positive weight contributed and opacity meets minimumOpacity.'
+      },
+      {
+        name: 'status',
+        type: "Required<Pick<GPUCandidateStatusPort, 'candidateOverflow'>>",
+        description: 'candidateOverflow is one after frame loss or an over-cap tile list.'
+      }
+    ],
+    example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUSplatCoverage, type GPUSplatCoverageOutput, type GPUSplatFramePort
+} from '@luma-contributors/analysis/splat-analysis';
+
+// Pass the port of a frame already on graph. Buffer allocation guide
+// /docs/api#shared-first-run-lifecycle
+// Each raster and status scalar needs its own backing buffer, separate from the inputs.
+// Allocate width * height rows per raster and one uint32 row for candidateOverflow.
+export function addCoverage<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  frame: GPUSplatFramePort,
+  output: GPUSplatCoverageOutput
+) {
+  const coverage = new GPUSplatCoverage({frame, minimumOpacity: 0.2, output});
+  graph.add(coverage);
+  return coverage;
+}`,
+    preview: {
+      kind: 'raster',
+      seed: 93101,
+      caption: 'Synthetic lake-bed opacity is 0.18 per splat. Ground opacity is 0.55.'
+    },
+    related: ['splat-frame', 'splat-depth', 'splat-orthomosaic'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-depth',
+    symbol: 'GPUSplatDepth',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Depth',
+    summary:
+      'Depth of the visible surface through every pixel of a splat frame, by four definitions.',
+    explanation:
+      'Use it to measure a splat scene from a camera: request the weighted mean, the median, the first surface or the heaviest contributor of the front-to-back blend. First surface suits thin or translucent cover; the mean is smooth but can float between layers. Pixels under `minimumOpacity` are invalid.',
+    dataTypes: {input: ['splats'], output: ['raster']},
+    useCases: ['measure', 'transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'GPUSplatFrame.port of a perspective or orthographic frame.'
+      },
+      {
+        name: 'firstSurfaceOpacity',
+        type: 'number',
+        default: '0.5',
+        description: 'Accumulated opacity that marks the first surface, in [0, 1].'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest final accumulated opacity of a valid pixel.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest alpha a splat needs to take part in the blend.'
+      },
+      {
+        name: 'splatDepth',
+        type: "'center' | 'ray-maximum'",
+        default: "'center'",
+        description: 'Centre depth, or the density peak along the pixel ray (needs scene).'
+      },
+      {
+        name: 'depthKind',
+        type: "'z' | 'range'",
+        default: "'z'",
+        description: 'Camera z, or distance along the pixel ray (perspective only).'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Per-frame thresholds from getGPUSplatDepthParameterValues.'
+      },
+      {
+        name: 'maximumTileSplats',
+        type: 'number',
+        default: '4096',
+        description: 'Cap on the candidates walked per pixel; compile-time.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'expected',
+        type: 'GPUSplatDepthRaster',
+        description: 'Weight-normalized mean depth with a validity raster.'
+      },
+      {
+        name: 'median',
+        type: 'GPUSplatDepthRaster',
+        description: 'Depth where the remaining transmittance first reaches 0.5.'
+      },
+      {
+        name: 'firstSurface',
+        type: 'GPUSplatDepthRaster',
+        description: 'Depth where accumulated opacity first reaches firstSurfaceOpacity.'
+      },
+      {
+        name: 'maximumWeight',
+        type: 'GPUSplatDepthRaster',
+        description: 'Depth of the largest blending weight.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatDepthStatus',
+        description: 'candidateOverflow is 1 when the frame or a tile walk lost candidates.'
+      }
+    ],
+    example: `import {
+  GPUSplatDepth, getGPUSplatDepthParameterValues
+} from '@luma-contributors/analysis/splat-analysis';
+
+// frame: a GPUSplatFrame already added to graph. Depth and validity views have
+// width * height rows; candidateOverflow is a one-row uint32 view.
+settingsBuffer.write(getGPUSplatDepthParameterValues({firstSurfaceOpacity: 0.5}));
+const depth = new GPUSplatDepth({
+  frame: frame.port,
+  parameters, // per-frame thresholds: no recompile when they change
+  output: {
+    expected: {depth: expectedDepth, validity: expectedValidity},
+    firstSurface: {depth: surfaceDepth, validity: surfaceValidity},
+    status: {candidateOverflow}
+  }
+});
+graph.add(depth);
+// depth.port.firstSurface carries depthKind and statistic for the next contributor`,
+    preview: {
+      kind: 'terrain',
+      seed: 9302,
+      caption: 'First-surface depth of a mountain scene from a perspective camera.'
+    },
+    related: ['splat-frame'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-normals',
+    symbol: 'GPUSplatNormals',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Surface Normals',
+    summary: 'Estimates the direction of the visible surface at each pixel of a splat scene.',
+    explanation:
+      'Use covariance when the splats’ shortest axes describe the surface, or depth when you ' +
+      'want orientation from the local shape of a camera-z raster. ' +
+      'Both methods face normals toward the camera and mark pixels where a normal is undefined.',
+    dataTypes: {input: ['splats', 'raster'], output: ['raster']},
+    useCases: ['measure', 'transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'method',
+        type: "'covariance' | 'depth'",
+        required: true,
+        description: 'Blend splat shortest axes or use differences of unprojected depth.'
+      },
+      {
+        name: 'space',
+        type: "'camera' | 'scene'",
+        required: true,
+        description: 'Use camera axes (right, down, forward) or the original scene axes.'
+      },
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        description: 'Required for covariance. Use a perspective or orthographic frame.'
+      },
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        description: 'Required for covariance. Use the same scene as the frame.'
+      },
+      {
+        name: 'depthRaster',
+        type: 'GPUSplatDepthRasterPort',
+        description: 'Typed camera-z depth input with validity, camera and loss views.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Covariance normal cutoff. Depth demo applies this in GPUSplatDepth.'
+      },
+      {
+        name: 'maximumSphericity',
+        type: 'number',
+        default: '1',
+        description: 'Largest shortest-to-longest scale ratio for covariance normal weights.'
+      },
+      {
+        name: 'discontinuityThreshold',
+        type: 'number',
+        default: 'disabled',
+        description: 'Rejects neighbours whose relative change in camera z exceeds this value.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'normals',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Unit XYZ vector per pixel in the chosen space. Zero when invalid.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One where a normal is usable, zero elsewhere.'
+      },
+      {
+        name: 'status',
+        type: "{candidateOverflow: GraphDataView<'uint32'>}",
+        description: 'candidateOverflow flags frame or tile loss, or loss from depth input.'
+      }
+    ],
+    example: `import {GPUSplatDepth, GPUSplatNormals}
+  from '@luma-contributors/analysis/splat-analysis';
+// frame was added to graph using scene. Give each producer separate output views.
+graph.add(new GPUSplatNormals({
+  method: 'covariance',
+  space: 'scene',
+  frame: frame.port,
+  scene,
+  output: {normals, validity, status: {candidateOverflow}}
+}));
+
+const depth = new GPUSplatDepth({
+  frame: frame.port,
+  output: {
+    expected: {depth: expectedDepth, validity: depthValidity},
+    status: {candidateOverflow: depthOverflow}
+  }
+});
+graph.add(depth);
+graph.add(new GPUSplatNormals({
+  id: 'depth-normals', method: 'depth',
+  space: 'scene',
+  depthRaster: depth.port.expected!,
+  output: depthNormalOutput // distinct normals, validity and status buffers
+}));`,
+    preview: {
+      kind: 'terrain',
+      seed: 9472,
+      caption: 'Surface direction in a north-up view of the synthetic mountain survey.'
+    },
+    related: ['splat-frame', 'splat-depth', 'splat-depth-to-point-cloud', 'splat-principal-axes'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-depth-variance',
+    symbol: 'GPUSplatDepthVariance',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Depth Variance',
+    summary: 'Measures blend-weighted depth spread and flags ambiguity at each pixel.',
+    explanation:
+      'Pair it with a depth raster to find pixels that blend separated depths. ' +
+      'Supply validity, both status scalars and at least one of the five optional rasters. ' +
+      'An over-cap tile list or frame loss sets `candidateOverflow` even when pixels remain valid.',
+    dataTypes: {input: ['splats'], output: ['raster']},
+    useCases: ['measure', 'find-patterns'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'GPUSplatFrame.port of a perspective or orthographic frame.'
+      },
+      {
+        name: 'splatDepth',
+        type: "'center' | 'ray-maximum'",
+        default: "'center'",
+        description: 'Samples centre depth or the Gaussian peak along the pixel ray.'
+      },
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        description: 'Original scene in frame row order, required for ray-maximum only.'
+      },
+      {
+        name: 'depthKind',
+        type: "'z' | 'range'",
+        default: "'z'",
+        description: 'Camera z, or signed ray range for perspective frames.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest alpha a splat needs to contribute to the blend.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest final accumulated opacity for a valid pixel.'
+      },
+      {
+        name: 'layerGap',
+        type: 'number',
+        default: '0.25',
+        description: 'A gap strictly above this size in scene units starts a layer.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Eight per-frame settings from getGPUSplatDepthVarianceParameterValues.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'variance',
+        type: "GraphDataView<'float32'>",
+        description: 'Blend-weighted population variance in squared scene units.'
+      },
+      {
+        name: 'standardDeviation',
+        type: "GraphDataView<'float32'>",
+        description: 'Square root of the variance, in scene units.'
+      },
+      {
+        name: 'interval',
+        type: "GraphDataView<'float32'>",
+        description: 'Depth at 84% minus depth at 16% of the opacity reached by the walk.'
+      },
+      {
+        name: 'layerCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Layers separated by depth gaps between consecutive eligible visits.'
+      },
+      {
+        name: 'ambiguity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Bits flag low opacity, layering, high dispersion, truncation or failure.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when contributing weight, opacity and statistics are usable.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatDepthVarianceOutput['status']",
+        description: 'ambiguousCount omits low-opacity-only pixels. candidateOverflow flags loss.'
+      }
+    ],
+    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUSplatDepthVariance, type GPUSplatDepthVarianceOutput, type GPUSplatFramePort
+} from '@luma-contributors/analysis/splat-analysis';
+
+// Pass the port of a frame already on graph. Buffer allocation guide
+// /docs/api#shared-first-run-lifecycle
+// Each raster and status scalar needs its own backing buffer, separate from the inputs.
+// Allocate width * height rows per raster and one uint32 row per status scalar.
+export function addDepthVariance<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  frame: GPUSplatFramePort,
+  output: GPUSplatDepthVarianceOutput & {variance: GraphDataView<'float32'>}
+) {
+  const dispersion = new GPUSplatDepthVariance({frame, layerGap: 0.5, output});
+  graph.add(dispersion);
+  return dispersion.port; // Carries variance and its sampling definition for surface pairing.
+}`,
+    preview: {
+      kind: 'terrain',
+      seed: 93102,
+      caption: 'Synthetic mountain depth spread and layers split at gaps above 0.25 m.'
+    },
+    related: ['splat-depth', 'splat-frame', 'splat-change-detection'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-attribute-raster',
+    symbol: 'GPUSplatAttributeRaster',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Attribute Raster',
+    summary: 'Rasterizes per-splat attributes or the strongest contributor at each pixel.',
+    explanation:
+      'Request at least one of `values`, `dominantRows` or `dominantSemanticIds`. ' +
+      'Use a weighted mean for numeric attributes or a premultiplied sum for color. ' +
+      'Nonfinite tuples still affect visibility, so use `valueValidity` to check the blend.',
+    dataTypes: {input: ['splats'], output: ['raster']},
+    useCases: ['summarize', 'classify'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'Perspective, orthographic or slice frame.'
+      },
+      {
+        name: 'attribute',
+        type: "GraphDataView<'float32' | 'float32x2' | 'float32x3' | 'float32x4'>",
+        description: 'One tuple per scene row, paired with output.values.'
+      },
+      {
+        name: 'components',
+        type: '1 | 2 | 3 | 4',
+        default: '1',
+        description: 'Number of components per attribute tuple.'
+      },
+      {
+        name: 'normalization',
+        type: "'opacity' | 'none'",
+        default: "'opacity'",
+        description: 'Weighted mean with opacity normalization, or premultiplied sum.'
+      },
+      {
+        name: 'scene',
+        type: "Pick<GPUSplatScene, 'semanticIds'>",
+        description: 'Provide semanticIds in scene row order to request dominantSemanticIds.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest alpha a splat needs to qualify.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest accumulated opacity of a valid pixel.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Two per-frame thresholds from getGPUSplatAttributeRasterParameterValues.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'values',
+        type: "GraphDataView<'float32' | 'float32x2' | 'float32x3' | 'float32x4'>",
+        description: 'Blended values in the same format as attribute, zero when unusable.'
+      },
+      {
+        name: 'valueValidity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One where values contains a usable numeric blend.'
+      },
+      {
+        name: 'dominantRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Row with the largest blending weight, or 0xffffffff if missing.'
+      },
+      {
+        name: 'dominantSemanticIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Class of the dominant row, or 0xffffffff if missing.'
+      },
+      {
+        name: 'semanticWeight',
+        type: "GraphDataView<'float32'>",
+        description: 'Dominant class’s share of total weight. Requires dominantSemanticIds.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Bit 0 marks valid opacity. Bits 1 to 3 diagnose numeric blend issues.'
+      },
+      {
+        name: 'status',
+        type: "{candidateOverflow: GraphDataView<'uint32'>}",
+        description: 'candidateOverflow flags frame loss or a tile that exceeds the walk cap.'
+      }
+    ],
+    example: `import {GPUSplatAttributeRaster} from '@luma-contributors/analysis/splat-analysis';
+
+// frame was added to graph. colors is float32x4 in scene row order with alpha 1.
+// semanticIds is one uint32 class per splat. Output views have width * height rows,
+// except candidateOverflow, a one-row uint32 view.
+graph.add(new GPUSplatAttributeRaster({
+  frame: frame.port,
+  scene: {semanticIds},
+  attribute: colors,
+  components: 4,
+  normalization: 'none',
+  output: {
+    values: blendedColors,
+    dominantSemanticIds: classes,
+    validity,
+    status: {candidateOverflow}
+  }
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9471,
+      caption: 'Blended color and dominant land-cover classes in a synthetic mountain survey.'
+    },
+    related: ['splat-frame', 'splat-coverage', 'splat-contribution', 'splat-orthomosaic'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-contribution',
+    symbol: 'GPUSplatContribution',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Contribution',
+    summary: 'Scores each Gaussian splat by its contribution to one or more camera views.',
+    explanation:
+      'Use it before pruning a scene for a chosen set of views. The keep mask tests both the summed and strongest per-pixel blending weights. If candidates are lost, the scores are partial and the mask keeps every eligible splat.',
+    dataTypes: {input: ['splats'], output: ['splats', 'table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'Per-tile scene row IDs in depth order, with ties by scene row.'
+      },
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed scene used to build the frame, in the same row order.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest alpha that takes part in pixel blending, in [0, 1].'
+      },
+      {
+        name: 'minimumWeight',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest summed blending weight to keep, in pixel units.'
+      },
+      {
+        name: 'minimumMaximumWeight',
+        type: 'number',
+        default: '0',
+        description: 'Smallest peak blending weight to keep, in [0, 1].'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Three packed threshold values that override the literal settings.'
+      },
+      {
+        name: 'maximumTileSplats',
+        type: 'number',
+        default: '4096',
+        description: 'Cap on listed candidates inspected per pixel.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatContributionOutput',
+        required: true,
+        description: 'Caller-owned per-row columns and status scalars in separate buffers.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Sum of blending weights per splat, in pixel units.'
+      },
+      {
+        name: 'pixelCounts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of qualifying pixel visits per splat.'
+      },
+      {
+        name: 'maximumWeights',
+        type: "GraphDataView<'float32'>",
+        description: 'Greatest blending weight at any visited pixel per splat.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: '1 for eligible rows passing both cutoffs, or all eligible rows on loss.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatContributionOutput['status']",
+        description: 'keptCount tallies the mask. candidateOverflow flags partial scores.'
+      }
+    ],
+    example: `import {GPUSplatContribution} from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
+
+// graph already contains frame, a GPUSplatFrame built from scene.
+const rowCount = scene.positions.length;
+const mask = createTransientView(graph, 'keep-splat', 'uint32', rowCount);
+graph.add(new GPUSplatContribution({
+  frame: frame.port,
+  scene,
+  minimumWeight: 0.25,
+  output: {
+    weights: createTransientView(graph, 'splat-weight', 'float32', rowCount),
+    pixelCounts: createTransientView(graph, 'splat-visits', 'uint32', rowCount),
+    maximumWeights: createTransientView(graph, 'splat-peak', 'float32', rowCount),
+    mask,
+    status: {
+      keptCount: createTransientView(graph, 'splat-kept', 'uint32', 1),
+      candidateOverflow: createTransientView(graph, 'splat-loss', 'uint32', 1)
+    }
+  }
+}));
+// Use mask as scene.mask in a downstream frame or selection.`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9307,
+      caption: 'Synthetic survey with kept splats colored by summed weight in pixel units.'
+    },
+    related: ['splat-frame', 'splat-coverage', 'splat-selection'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-depth-to-point-cloud',
+    symbol: 'GPUSplatDepthToPointCloud',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Depth to Point Cloud',
+    summary: 'Unprojects valid camera-z pixels into scene-space 3D points.',
+    explanation:
+      'Pass `depthRaster` from `GPUSplatDepth` or provide raw camera and raster views. ' +
+      'The live run uses first-surface depth, while expected depth can fall between surfaces. ' +
+      'Use `stride` to thin the pixel grid and check `candidateOverflow` for upstream loss.',
+    dataTypes: {input: ['raster'], output: ['point-cloud']},
+    useCases: ['transform', 'measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'depthRaster',
+        type: 'GPUSplatDepthRasterPort & {readonly status: GPUSplatDepthToPointCloudRasterStatus}',
+        description: 'Typed camera-z product, as an alternative to raw camera and raster views.'
+      },
+      {
+        name: 'stride',
+        type: 'number',
+        default: '1',
+        description: 'Step in pixels along both axes, starting at pixel zero.'
+      },
+      {
+        name: 'compact',
+        type: 'boolean',
+        default: 'false',
+        description: 'Pack usable points in raster order up to the supplied capacity.'
+      },
+      {
+        name: 'normals',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Normal raster to gather into output.normals.'
+      },
+      {
+        name: 'normalSpace',
+        type: "'camera' | 'scene'",
+        default: "'scene'",
+        description: 'Coordinate space of input normals. Camera normals rotate into scene space.'
+      },
+      {
+        name: 'colors',
+        type: "GraphDataView<'float32x4'>",
+        description: 'RGBA raster to gather into output.colors.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatDepthToPointCloudOutput',
+        required: true,
+        description: 'Caller-owned point columns and diagnostics for the chosen layout.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Scene-space XYZ, with NaN in fixed holes and unused compact rows.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Fixed layout only. One for a usable point and zero for a hole.'
+      },
+      {
+        name: 'ids',
+        type: "GraphDataView<'uint32'>",
+        description: 'Compact layout only. Original row-major pixel indices in the live prefix.'
+      },
+      {
+        name: 'normals',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional scene-space normals, zero where absent.'
+      },
+      {
+        name: 'normalValidity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional normal availability per point.'
+      },
+      {
+        name: 'colors',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Optional gathered RGBA, zero where absent.'
+      },
+      {
+        name: 'colorValidity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional colour availability per point.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatDepthToPointCloudOutput['status']",
+        description: 'Invalid depth count, upstream loss, and compact counts and overflow.'
+      }
+    ],
+    example: `import {
+  GPUSplatDepthToPointCloud, type GPUSplatDepth, type GPUSplatDepthToPointCloudProps
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+type FixedOutput = Extract<GPUSplatDepthToPointCloudProps, {compact?: false}>['output'];
+
+// Add depth to graph first. Output uses width * height points and separate status scalars.
+export function addDepthPoints(
+  graph: GPUCommandGraph, depth: GPUSplatDepth,
+  output: FixedOutput & {status: Required<FixedOutput['status']>}
+) {
+  const depthRaster = depth.port.firstSurface;
+  if (!depthRaster || depthRaster.depthKind !== 'z') {
+    throw new Error('Request firstSurface with camera-z depth');
+  }
+  graph.add(new GPUSplatDepthToPointCloud({depthRaster, output}));
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9541,
+      caption: 'Camera observations as elevation-coloured points on a north-up map.'
+    },
+    related: ['splat-depth', 'splat-to-point-cloud', 'splat-to-dsm'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-to-point-cloud',
+    symbol: 'GPUSplatToPointCloud',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat to Point Cloud',
+    summary: 'Draws repeatable 3D points from the volume of each Gaussian splat.',
+    explanation:
+      'Use it to sample decoded Gaussians for point-cloud analysis or registration. ' +
+      'Draws follow the source scale and rotation within `maximumSigma` standard deviations. ' +
+      'Check `status.approximation` for draws that fell back to the centre.',
+    dataTypes: {input: ['splats'], output: ['point-cloud']},
+    useCases: ['transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Decoded Gaussian columns, with optional mask and colours.'
+      },
+      {
+        name: 'samplesPerSplat',
+        type: 'number',
+        required: true,
+        description: 'Samples per eligible splat, an integer from 1 to 4096.'
+      },
+      {
+        name: 'includeCenters',
+        type: 'boolean',
+        default: 'false',
+        description: 'Use the original centre as the first sample of each splat.'
+      },
+      {
+        name: 'compact',
+        type: 'boolean',
+        default: 'false',
+        description: 'Pack usable samples by source row and sample index.'
+      },
+      {
+        name: 'seed',
+        type: 'number',
+        default: '0',
+        description: 'Unsigned 32-bit seed for repeatable draws on a graph and device.'
+      },
+      {
+        name: 'maximumSigma',
+        type: 'number',
+        default: '3',
+        description: 'Maximum Mahalanobis radius in [0, 8]. Zero samples only centres.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '0',
+        description: 'Inclusive source opacity threshold in [0, 1].'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        description: 'Three words from getGPUSplatToPointCloudParameterValues, per frame.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Scene-space XYZ samples. Inactive slots hold NaN.'
+      },
+      {
+        name: 'sourceRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Original splat index, or 0xffffffff in an inactive slot.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable sample and zero for an inactive slot.'
+      },
+      {
+        name: 'colors',
+        type: "GPUSplatScene['colors']",
+        description: 'Optional RGBA copied from the source splat in the source format.'
+      },
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional source opacity divided by samplesPerSplat.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatToPointCloudStatus',
+        description: 'Counts of samples and invalid rows, with overflow and fallback flags.'
+      }
+    ],
+    example: `import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatToPointCloud, getGPUSplatToPointCloudParameterValues,
+  type GPUSplatScene, type GPUSplatToPointCloudOutput
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// Use a three-word settings buffer and scene.positions.length * 3 output rows.
+export function addSplatSamples(
+  graph: GPUCommandGraph, scene: GPUSplatScene, output: GPUSplatToPointCloudOutput,
+  settings: GPUParameterBuffer<'uint32'>
+) {
+  settings.write(getGPUSplatToPointCloudParameterValues({seed: 17}));
+  graph.add(new GPUSplatToPointCloud({
+    scene, samplesPerSplat: 3, parameters: settings.importToGraph(graph), output
+  }));
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9542,
+      caption: 'Synthetic mountain centres and samples coloured by source class.'
+    },
+    related: ['splat-depth-to-point-cloud', 'splat-selection', 'splat-to-voxel-grid'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-to-voxel-grid',
+    symbol: 'GPUSplatToVoxelGrid',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Voxel Grid',
+    summary: 'Samples Gaussian density, occupancy or contributing splat count at voxel centres.',
+    explanation:
+      'Use a voxel grid to measure Gaussian overlap at different heights or supply a field ' +
+      'for mesh extraction. Density adds Gaussian terms, occupancy combines their ' +
+      'transmittances, and count uses an alpha cutoff. A reach limit can drop candidates ' +
+      'from broad footprints, which sets `status.candidateOverflow`.',
+    dataTypes: {input: ['splats'], output: ['cells']},
+    useCases: ['measure', 'summarize'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed Gaussian centres, scales, rotations, opacities and optional mask.'
+      },
+      {
+        name: 'grid',
+        type: 'GPUSplatVoxelGrid',
+        required: true,
+        description: 'Origin and cubic cell size in scene units. Dimensions are cell counts.'
+      },
+      {
+        name: 'supportSigma',
+        type: 'number',
+        default: '3',
+        description: 'Support radius in Mahalanobis standard deviations.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Inclusive threshold for a Gaussian term to be counted.'
+      },
+      {
+        name: 'maximumReachCells',
+        type: 'number',
+        default: '8',
+        description: 'Maximum walk from each splat centre along a grid axis, 1 to 8 cells.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Six per-frame words from getGPUSplatToVoxelGridParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatToVoxelGridOutput',
+        required: true,
+        description: 'Caller-owned status and at least one voxel field.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'density',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional sum of uncapped terms at each voxel centre.'
+      },
+      {
+        name: 'occupancy',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional one minus the product of transmittances, with alpha capped at 0.99.'
+      },
+      {
+        name: 'count',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional number of terms at or above minimumAlpha.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatToVoxelGridStatus',
+        description: 'Invalid and unresolved row counts, loss flags and optional completeness.'
+      }
+    ],
+    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUSplatToVoxelGrid, type GPUSplatScene, type GPUSplatToVoxelGridStatus
+} from '@luma-contributors/analysis/splat-analysis';
+
+export function addOccupancyGrid(
+  graph: GPUCommandGraph, scene: GPUSplatScene,
+  occupancy: GraphDataView<'float32'>, status: GPUSplatToVoxelGridStatus
+): void {
+  // Allocate 64 * 64 * 32 rows for occupancy, and a separate one-row
+  // uint32 view per status field, all on graph.
+  graph.add(new GPUSplatToVoxelGrid({
+    scene, grid: {origin: [-16, -16, 0], cellSize: 0.5, dimensions: [64, 64, 32]},
+    output: {occupancy, status}
+  }));
+}`,
+    preview: {
+      kind: 'raster',
+      seed: 9310,
+      caption: 'Synthetic mountain in vertical section, facing north. Move up to slice north.'
+    },
+    related: ['splat-to-mesh', 'splat-cross-section', 'splat-density'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-tsdf-fusion',
+    symbol: 'GPUSplatTSDFFusion',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Depth Fusion',
+    summary: 'Fuses camera depth views into a shared voxel field of truncated signed distances.',
+    explanation:
+      'Use it to reconstruct a surface from aligned camera-z rasters by meshing the zero ' +
+      'crossing. Each view updates projective distances with optional pixel weights, and zero ' +
+      'weight marks unobserved voxels. If the depth or weight producer reports loss, fusion ' +
+      'skips that view and sets `status.candidateOverflow`.',
+    dataTypes: {input: ['raster', 'cells'], output: ['cells']},
+    useCases: ['summarize', 'transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'depthRaster',
+        type: 'GPUSplatDepthRasterPort',
+        description: 'A camera-z depth product with validity, camera and producer status.'
+      },
+      {
+        name: 'grid',
+        type: 'GPUSplatVoxelGrid',
+        required: true,
+        description: 'Cubic cells in a shared local grid with a minimum-corner origin.'
+      },
+      {
+        name: 'truncation',
+        type: 'number',
+        required: true,
+        description: 'Band width in scene units. Samples farther behind the surface are skipped.'
+      },
+      {
+        name: 'maximumWeight',
+        type: 'number',
+        required: true,
+        description: 'Cap on the stored accumulated weight, applied after averaging.'
+      },
+      {
+        name: 'reset',
+        type: 'boolean',
+        default: 'false',
+        description: 'Clear distances to 1 and weights to 0 before integrating.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Six live words from getGPUSplatTSDFFusionParameterValues.'
+      },
+      {
+        name: 'pixelWeights',
+        type: "GraphDataView<'float32'>",
+        description: 'Per-pixel positive confidence weights. Omit for unit weights.'
+      },
+      {
+        name: 'weightStatus',
+        type: 'GPUSplatTSDFFusionObservationStatus',
+        description: 'Loss flags from the operation that produced pixelWeights.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'distances',
+        type: "GraphDataView<'float32'>",
+        description: 'Normalized projective distances in [-1, 1], packed x, then y, then z.'
+      },
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Accumulated weights in the same layout. Zero means unobserved.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatTSDFFusionStatus',
+        description: 'Counts voxel updates and nonfinite lookups, and flags rejected views.'
+      }
+    ],
+    example: `import {
+  GPUSplatTSDFFusion, type GPUSplatDepthRasterPort, type GPUSplatTSDFFusionOutput,
+  type GPUSplatVoxelGrid
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// Pass camera-z ports already on graph, each with its own writable status scalars.
+function addFusionViews(
+  graph: GPUCommandGraph,
+  grid: GPUSplatVoxelGrid,
+  fields: Pick<GPUSplatTSDFFusionOutput, 'distances' | 'weights'>,
+  observations: ReadonlyArray<{
+    depthRaster: GPUSplatDepthRasterPort;
+    status: GPUSplatTSDFFusionOutput['status'];
+  }>
+) {
+  for (const [index, {depthRaster, status}] of observations.entries()) {
+    graph.add(new GPUSplatTSDFFusion({
+      id: 'fusion-' + index, depthRaster, grid, truncation: 0.15, maximumWeight: 32,
+      reset: index === 0, output: {...fields, status}
+    }));
+  }
+}`,
+    preview: {
+      kind: 'raster',
+      seed: 9463,
+      caption: 'Signed distances in a vertical slice of a synthetic mountain.'
+    },
+    related: ['splat-depth', 'splat-to-mesh', 'splat-to-voxel-grid'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-to-mesh',
+    symbol: 'GPUSplatToMesh',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Isosurface Mesh',
+    summary: 'Extracts triangles where a voxel field crosses a chosen isovalue.',
+    explanation:
+      'Use it to turn a voxel occupancy, density or signed-distance field into surface geometry. ' +
+      'Marching cubes interpolates crossings between neighbouring voxel centres. ' +
+      'Ambiguous faces, grid boundaries and missing samples can leave the surface open.',
+    dataTypes: {input: ['cells'], output: ['polygons']},
+    useCases: ['transform'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'field',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Voxel-centre samples, packed with x varying fastest.'
+      },
+      {
+        name: 'grid',
+        type: 'GPUSplatVoxelGrid',
+        required: true,
+        description: 'Origin and cubic cell size in scene units. Dimensions are cell counts.'
+      },
+      {
+        name: 'isovalue',
+        type: 'number',
+        default: '0',
+        description: 'The field value that identifies the surface.'
+      },
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional weights at the same voxel centres as field.'
+      },
+      {
+        name: 'minimumWeight',
+        type: 'number',
+        default: '0',
+        description: 'With weights, all eight corner weights must be strictly above this.'
+      },
+      {
+        name: 'fieldStatus',
+        type: 'GPUSplatToMeshFieldStatus',
+        description: 'Upstream loss evidence. Requires an output candidateOverflow scalar.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Six per-frame words from getGPUSplatToMeshParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatToMeshOutput',
+        required: true,
+        description: 'Caller-owned triangle vertices, optional geometry columns and status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Packed vertices in local units. Three consecutive rows per triangle.'
+      },
+      {
+        name: 'normals',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional unit normals, with one row per vertex.'
+      },
+      {
+        name: 'sourceCells',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional extraction-cell index per triangle, with x varying fastest.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatToMeshStatus',
+        description: 'Written and required triangle counts, capacity loss and optional field loss.'
+      }
+    ],
+    example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUSplatToMesh, GPUSplatToVoxelGrid, type GPUSplatScene, type GPUSplatVoxelGrid,
+  type GPUSplatToMeshStatus, type GPUSplatToVoxelGridStatus
+} from '@luma-contributors/analysis/splat-analysis';
+
+export function addOccupancyMesh(
+  graph: GPUCommandGraph, scene: GPUSplatScene, grid: GPUSplatVoxelGrid,
+  occupancy: GraphDataView<'float32'>, voxelStatus: GPUSplatToVoxelGridStatus,
+  positions: GraphDataView<'float32x3'>,
+  meshStatus: GPUSplatToMeshStatus & {candidateOverflow: GraphDataView<'uint32'>}
+): void {
+  // Allocate one occupancy row per voxel and three vertex rows per triangle.
+  // Each status field needs its own one-row uint32 buffer on graph.
+  // Voxel and mesh status buffers must also be separate.
+  graph.add(new GPUSplatToVoxelGrid({
+    scene, grid, output: {occupancy, status: voxelStatus}
+  }));
+  graph.add(new GPUSplatToMesh({
+    grid, field: occupancy, fieldStatus: voxelStatus, isovalue: 0.15,
+    output: {positions, status: meshStatus}
+  }));
+  // After submission, read meshStatus.count before reading the vertex prefix.
+}`,
+    preview: {
+      kind: 'tessellation',
+      seed: 9312,
+      caption: 'Synthetic occupancy mesh with terrain splat normal sigma raised to 8 m.'
+    },
+    related: ['splat-to-voxel-grid', 'splat-tsdf-fusion', 'splat-to-point-cloud'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-cross-section',
+    symbol: 'GPUSplatCrossSection',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Cross Section',
+    summary: 'Samples Gaussian field density, occupancy and optional attributes on a plane.',
+    explanation:
+      'Use a vertical slice to see where terrain and structures intersect a transect, or an ' +
+      'oblique or horizontal slice to inspect the field at any orientation. ' +
+      'Field density sums uncapped Gaussian values and can exceed one. ' +
+      '`status.candidateOverflow` flags results computed from incomplete candidate lists.',
+    dataTypes: {input: ['splats'], output: ['raster']},
+    useCases: ['measure', 'transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'Port from a frame with cameraKind set to slice.'
+      },
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        description: 'Frame scene, required for colors or dominantFieldSemanticIds.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest capped alpha included in the field sum.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest occupancy of a valid pixel with a positive contribution.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Per-frame thresholds from getGPUSplatCrossSectionParameterValues.'
+      },
+      {
+        name: 'maximumTileSplats',
+        type: 'number',
+        default: '4096',
+        description: 'Maximum number of listed candidates inspected per pixel.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'fieldDensity',
+        type: "GraphDataView<'float32'>",
+        description: 'Sum of uncapped Gaussian values, zero at invalid pixels.'
+      },
+      {
+        name: 'occupancy',
+        type: "GraphDataView<'float32'>",
+        description: 'One minus the product of complements of the capped alpha contributions.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a positive contribution and occupancy reaching minimumOpacity.'
+      },
+      {
+        name: 'colors',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Optional straight Gaussian-weighted RGB with occupancy in alpha.'
+      },
+      {
+        name: 'dominantFieldRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional row of largest uncapped value, ties by lowest row index.'
+      },
+      {
+        name: 'dominantFieldSemanticIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional semantic ID of the row selected by uncapped field value.'
+      },
+      {
+        name: 'contributingCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional count of admitted rows, zero at invalid pixels.'
+      },
+      {
+        name: 'status',
+        type: "Required<Pick<GPUCandidateStatusPort, 'candidateOverflow'>>",
+        description: 'candidateOverflow indicates frame pair, projection or tile-walk loss.'
+      }
+    ],
+    example: `import {
+  GPUSplatCrossSection, type GPUSplatFrame
+} from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// Build sliceFrame with getSplatVerticalSectionCamera and add it to graph.
+declare const graph: GPUCommandGraph;
+declare const sliceFrame: GPUSplatFrame;
+const pixelCount = sliceFrame.port.width * sliceFrame.port.height;
+
+graph.add(new GPUSplatCrossSection({
+  frame: sliceFrame.port,
+  output: {
+    fieldDensity: createTransientView(graph, 'section-density', 'float32', pixelCount),
+    occupancy: createTransientView(graph, 'section-occupancy', 'float32', pixelCount),
+    validity: createTransientView(graph, 'section-validity', 'uint32', pixelCount),
+    status: {candidateOverflow: createTransientView(graph, 'section-overflow', 'uint32', 1)}
+  }
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9313,
+      caption: 'A moving vertical slice through a synthetic mountain scene.'
+    },
+    related: ['splat-frame', 'splat-coverage', 'splat-to-voxel-grid', 'splat-elevation-profile'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-orthomosaic',
+    symbol: 'GPUSplatOrthomosaic',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Orthomosaic',
+    summary: 'Makes a north-up color image of the splat scene as seen from straight above.',
+    explanation:
+      'Use it to make a base-color map or drape color over a surface model on the same grid. ' +
+      'Each cell blends splats front to back and is transparent below `minimumOpacity`. ' +
+      'Check `status.candidateOverflow` for an incomplete blend.',
+    dataTypes: {input: ['splats'], output: ['raster']},
+    useCases: ['classify', 'transform'],
+    domains: ['three-d', 'remote-sensing', 'cartography'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'Orthographic frame port built with getSplatNadirCamera.'
+      },
+      {
+        name: 'scene',
+        type: "Pick<GPUSplatScene, 'colors'>",
+        required: true,
+        description: 'Packed base color in frame row order. The input alpha channel is ignored.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest splat alpha that contributes to the blend.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest accumulated opacity for a valid pixel.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Two live thresholds packed by getGPUSplatOrthomosaicParameterValues.'
+      },
+      {
+        name: 'premultiplied',
+        type: 'boolean',
+        default: 'false',
+        description: 'Keep RGB multiplied by opacity. Fixed at construction.'
+      },
+      {
+        name: 'maximumTileSplats',
+        type: 'number',
+        default: '4096',
+        description: 'Cap on candidate rows inspected per pixel.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatOrthomosaicOutput',
+        required: true,
+        description: 'Caller-owned raster and status views in separate buffers.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'colors',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Linear RGBA per pixel. Invalid pixels are transparent black.'
+      },
+      {
+        name: 'packedColors',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional RGBA8 per pixel, with red in the lowest byte.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: '1 for a positive-weight blend that reaches minimumOpacity, else 0.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatOrthomosaicOutput['status']",
+        description: 'candidateOverflow flags candidate loss in the frame or a capped tile walk.'
+      }
+    ],
+    example: `import {
+  GPUSplatOrthomosaic, getRasterGridAffineFromSplatGrid
+} from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
+
+// graph already contains frame, a GPUSplatFrame built on splatGrid.
+// scene.colors is the packed base color for that frame's scene.
+const cellCount = splatGrid.width * splatGrid.height;
+const colors = createTransientView(graph, 'mosaic-colors', 'float32x4', cellCount);
+const validity = createTransientView(graph, 'mosaic-validity', 'uint32', cellCount);
+const candidateOverflow = createTransientView(graph, 'mosaic-loss', 'uint32', 1);
+graph.add(new GPUSplatOrthomosaic({
+  frame: frame.port, scene, premultiplied: true,
+  output: {colors, validity, status: {candidateOverflow}}
+}));
+const rasterGrid = getRasterGridAffineFromSplatGrid(splatGrid);`,
+    preview: {
+      kind: 'raster',
+      seed: 9314,
+      caption: 'North-up color of a synthetic mountain survey.'
+    },
+    related: ['splat-frame', 'splat-coverage', 'splat-to-dsm', 'splat-attribute-raster'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-to-dsm',
+    symbol: 'GPUSplatToDSM',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Digital Surface Model',
+    summary: 'Measures visible surface elevation in each cell of a north-up grid.',
+    explanation:
+      'Use it when you need visible elevation in scene units for terrain analysis. ' +
+      'By default, canopy and roofs can set the height at the `firstSurfaceOpacity` crossing. ' +
+      'Cells without a qualified surface are invalid.',
+    dataTypes: {input: ['splats'], output: ['terrain', 'raster']},
+    useCases: ['measure', 'transform'],
+    domains: ['three-d', 'remote-sensing', 'hydrology'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'Orthographic frame port built with getSplatNadirCamera.'
+      },
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        description: "Frame's scene for 'ray-maximum' (default). Omit for 'center'."
+      },
+      {
+        name: 'surface',
+        type: 'GPUSplatToDSMSurface',
+        default: "'first-surface'",
+        description: 'Chooses the visible return or a weighted mean. Fixed at construction.'
+      },
+      {
+        name: 'splatDepth',
+        type: "'center' | 'ray-maximum'",
+        default: "'ray-maximum'",
+        description: 'Use splat centre depth or the density peak along each cell’s vertical ray.'
+      },
+      {
+        name: 'firstSurfaceOpacity',
+        type: 'number',
+        default: '0.5',
+        description: 'Accumulated opacity threshold for the first-surface selection.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest accumulated opacity for a valid cell.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Four live thresholds packed by getGPUSplatToDSMParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatToDSMOutput',
+        required: true,
+        description: 'Caller-owned elevation, validity and status views in separate buffers.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'elevations',
+        type: "GraphDataView<'float32'>",
+        description: 'Visible elevation in scene units. Invalid cells are zero-filled.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: '1 for a selected surface with sufficient opacity, or 0 for no data.'
+      },
+      {
+        name: 'opacity',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional accumulated opacity in valid cells. Zero for invalid cells.'
+      },
+      {
+        name: 'heightRange',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional span of contributing elevations. Zero for invalid cells.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatToDSMStatus',
+        description: 'validCount tallies cells with data. candidateOverflow flags candidate loss.'
+      }
+    ],
+    example: `import {
+  GPUSplatToDSM, getRasterGridAffineFromSplatGrid
+} from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
+
+// graph already contains frame, a GPUSplatFrame built from scene on splatGrid.
+const cellCount = splatGrid.width * splatGrid.height;
+const elevations = createTransientView(graph, 'dsm-elevations', 'float32', cellCount);
+const validity = createTransientView(graph, 'dsm-validity', 'uint32', cellCount);
+const validCount = createTransientView(graph, 'dsm-valid-count', 'uint32', 1);
+const candidateOverflow = createTransientView(graph, 'dsm-loss', 'uint32', 1);
+graph.add(new GPUSplatToDSM({
+  frame: frame.port, scene, firstSurfaceOpacity: 0.5,
+  output: {elevations, validity, status: {validCount, candidateOverflow}}
+}));
+const rasterGrid = getRasterGridAffineFromSplatGrid(splatGrid);`,
+    preview: {
+      kind: 'terrain',
+      seed: 9315,
+      caption: 'North-up first-surface elevation of a synthetic mountain survey.'
+    },
+    related: [
+      'splat-frame',
+      'splat-orthomosaic',
+      'splat-elevation-profile',
+      'splat-change-detection'
+    ],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-viewshed',
+    symbol: 'GPUSplatViewshed',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Viewshed',
+    summary: 'Measures how much light reaches each target from an observer or along parallel rays.',
+    explanation:
+      'Use one perspective frame for targets that share an observer, or an orthographic ' +
+      'frame to look for shadows along a light direction. Contributing splats attenuate the ' +
+      'ray at their centre depths before the biased target depth. If `status.candidateOverflow` ' +
+      'is set, the reported transmittance and occluders may be incomplete.',
+    dataTypes: {input: ['splats', 'points'], output: ['points', 'table']},
+    useCases: ['measure', 'classify'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'Perspective observer frame or orthographic frame for parallel rays.'
+      },
+      {
+        name: 'targets',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed XYZ positions in the same local Cartesian frame as the splats.'
+      },
+      {
+        name: 'visibilityThreshold',
+        type: 'number',
+        default: '0.5',
+        description: 'Smallest transmittance that counts as visible, in [0, 1].'
+      },
+      {
+        name: 'depthBias',
+        type: 'number',
+        default: '0',
+        description: 'Signed offset subtracted from target depth, in scene units.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest alpha that contributes to attenuation, in [0, 1].'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Three live settings from getGPUSplatViewshedParameterValues.'
+      },
+      {
+        name: 'maximumTileSplats',
+        type: 'number',
+        default: '4096',
+        description: 'Compile-time cap on the listed splats inspected per target.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatViewshedOutput',
+        required: true,
+        description: 'Caller-owned target columns and status scalars in separate buffers.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'transmittance',
+        type: "GraphDataView<'float32'>",
+        description: 'Remaining light fraction. Zero for outside, invalid, or inactive targets.'
+      },
+      {
+        name: 'targetStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Codes 0–5 for visible, occluded, outside, invalid, truncated and inactive.'
+      },
+      {
+        name: 'occluderRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional scene row with the largest drop in transmittance, or 0xffffffff.'
+      },
+      {
+        name: 'occluderDepths',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional camera-space centre depth of that occluder, or zero if none.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatViewshedOutput['status']",
+        description: 'visibleCount counts visible targets. candidateOverflow flags possible loss.'
+      }
+    ],
+    example: `import {
+  GPUSplatViewshed, type GPUSplatViewshedProps
+} from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// observerFrame is the port of a perspective GPUSplatFrame already on graph.
+export function addViewshed(
+  graph: GPUCommandGraph,
+  observerFrame: GPUSplatViewshedProps['frame'],
+  targets: GPUSplatViewshedProps['targets'],
+  id = 'viewshed-query'
+) {
+  const output = {
+    transmittance: createTransientView(graph, id + '-transmittance', 'float32', targets.length),
+    targetStatus: createTransientView(graph, id + '-target-status', 'uint32', targets.length),
+    status: {
+      visibleCount: createTransientView(graph, id + '-visible-count', 'uint32', 1),
+      candidateOverflow: createTransientView(graph, id + '-candidate-overflow', 'uint32', 1)
+    }
+  };
+  graph.add(new GPUSplatViewshed({id, frame: observerFrame, targets, depthBias: 0.2, output}));
+  return output;
+}`,
+    preview: {
+      kind: 'terrain',
+      seed: 93714,
+      caption: 'Aim the summit camera across a synthetic mountain to see visible targets.'
+    },
+    related: ['splat-frame', 'splat-depth-to-point-cloud', 'splat-raycast'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-elevation-profile',
+    symbol: 'GPUSplatElevationProfile',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Elevation Profile',
+    summary: 'Samples surface elevation and vertical dispersion at stations along a transect.',
+    explanation:
+      'Use it to measure the selected splat surface along a path without first making a raster. ' +
+      'First surface selects the depth where accumulated opacity reaches firstSurfaceOpacity, ' +
+      'so it can include vegetation and structures. ' +
+      'Check rowStatus for stations with no usable surface.',
+    dataTypes: {input: ['splats', 'points'], output: ['table']},
+    useCases: ['measure'],
+    domains: ['three-d', 'hydrology'],
+    params: [
+      {
+        name: 'frame',
+        type: 'GPUSplatFramePort',
+        required: true,
+        description: 'Orthographic frame port built with a north-up nadir camera.'
+      },
+      {
+        name: 'stations',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Scene XY station positions, writable at fixed capacity.'
+      },
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        description: 'Default ray-maximum requires the original frame scene. Omit for center.'
+      },
+      {
+        name: 'surface',
+        type: "'first-surface' | 'expected' | 'median'",
+        default: "'first-surface'",
+        description: 'Depth statistic used to choose the surface elevation.'
+      },
+      {
+        name: 'splatDepth',
+        type: "'center' | 'ray-maximum'",
+        default: "'ray-maximum'",
+        description: 'Gaussian centre or peak response along the vertical ray.'
+      },
+      {
+        name: 'firstSurfaceOpacity',
+        type: 'number',
+        default: '0.5',
+        description: 'Accumulated opacity that selects the first surface.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Smallest contributing alpha at a station.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Per-frame thresholds from getGPUSplatElevationProfileParameterValues.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'elevations',
+        type: "GraphDataView<'float32'>",
+        description: 'Surface elevation in scene units, zero for nonzero rowStatus.'
+      },
+      {
+        name: 'opacity',
+        type: "GraphDataView<'float32'>",
+        description: 'Ray opacity, computed from the available prefix when truncated.'
+      },
+      {
+        name: 'dispersion',
+        type: "GraphDataView<'float32'>",
+        description: 'Weighted elevation standard deviation, zero for nonzero rowStatus.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-station result code. Zero means the station is valid.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatElevationProfileOutput['status']",
+        description: 'validCount and candidateOverflow, with optional stationOverflow.'
+      }
+    ],
+    example: `import {
+  GPUSplatElevationProfile, type GPUSplatFrame, type GPUSplatScene
+} from '@luma-contributors/analysis/splat-analysis';
+import {
+  createTransientView, type GPUCommandGraph, type GraphDataView
+} from '@luma.gl/graph/gpu-core';
+// frame uses getSplatNadirCamera and is already on graph. stations are packed scene XY.
+declare const graph: GPUCommandGraph;
+declare const frame: GPUSplatFrame;
+declare const scene: GPUSplatScene;
+declare const stations: GraphDataView<'float32x2'>;
+const count = stations.length;
+graph.add(new GPUSplatElevationProfile({
+  frame: frame.port, scene, stations, surface: 'first-surface',
+  output: {
+    elevations: createTransientView(graph, 'profile-elevation', 'float32', count),
+    opacity: createTransientView(graph, 'profile-opacity', 'float32', count),
+    dispersion: createTransientView(graph, 'profile-dispersion', 'float32', count),
+    rowStatus: createTransientView(graph, 'profile-row-status', 'uint32', count),
+    status: {
+      validCount: createTransientView(graph, 'profile-count', 'uint32', 1),
+      candidateOverflow: createTransientView(graph, 'profile-overflow', 'uint32', 1)
+    }
+  }
+}));`,
+    preview: {
+      kind: 'terrain',
+      seed: 9317,
+      caption: 'First-surface elevation on a transect across a synthetic mountain.'
+    },
+    related: ['splat-cross-section', 'splat-to-dsm', 'splat-depth'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-change-detection',
+    symbol: 'GPUSplatChangeDetection',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Survey Change Detection',
+    summary: 'Flags elevation or camera depth changes beyond a detection limit in aligned surveys.',
+    explanation:
+      'Use it for repeat surveys rendered on the same map grid or camera. ' +
+      'It subtracts before from after and tests the difference against a floor or an uncertainty ' +
+      'limit from surface variance and registration error, whichever is larger. ' +
+      '`status.candidateOverflow` flags incomplete inputs.',
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['detect-change', 'measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {name: 'width', type: 'number', required: true, description: 'Columns in both surveys.'},
+      {name: 'height', type: 'number', required: true, description: 'Rows in both surveys.'},
+      {
+        name: 'surfaceKind',
+        type: "'elevation' | 'depth'",
+        required: true,
+        description: 'Positive change means higher elevation or farther camera depth.'
+      },
+      {
+        name: 'before',
+        type: "GPUSplatChangeDetectionProps['before']",
+        required: true,
+        description: 'Earlier surface and validity, with optional variance and producer status.'
+      },
+      {
+        name: 'after',
+        type: "GPUSplatChangeDetectionProps['after']",
+        required: true,
+        description: 'Later surface on the same grid or camera, in the same units.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Five per-frame settings from getGPUSplatChangeDetectionParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatChangeDetectionOutput',
+        required: true,
+        description: 'Separate caller-owned buffers for each raster and status scalar.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'difference',
+        type: "GraphDataView<'float32'>",
+        description: 'After minus before in scene units, zero without both surfaces.'
+      },
+      {
+        name: 'levelOfDetection',
+        type: "GraphDataView<'float32'>",
+        description: 'Local detection limit in scene units, zero when unavailable.'
+      },
+      {
+        name: 'significance',
+        type: "GraphDataView<'float32'>",
+        description: 'Signed z score clamped to ±1,000,000.'
+      },
+      {
+        name: 'changeClass',
+        type: "GraphDataView<'uint32'>",
+        description: 'Within limit, gain, loss, appeared, disappeared or no data, coded 0–5.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for comparable cells (classes 0–2), zero elsewhere.'
+      },
+      {
+        name: 'colorDifference',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional Euclidean RGB difference for usable color and surface pairs.'
+      },
+      {
+        name: 'colorChanged',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional flag where class 0 exceeds the RGB distance threshold.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatChangeDetectionStatus',
+        description: 'Class totals, nonfinite count, upstream loss flag and optional volumes.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatChangeDetection, getGPUSplatChangeDetectionParameterValues,
+  GPU_SPLAT_CHANGE_DETECTION_PARAMETER_LENGTH, type GPUSplatChangeDetectionOutput,
+  type GPUSplatDepthVariancePort, type GPUSplatRasterGrid, type GPUSplatToDSMOutput
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+type Survey = readonly [GPUSplatToDSMOutput, GPUSplatDepthVariancePort]; // Aligned on grid
+type Output = GPUSplatChangeDetectionOutput & {
+  status: {candidateOverflow: GraphDataView<'uint32'>}
+};
+export function addSurveyChange(graph: GPUCommandGraph, grid: GPUSplatRasterGrid,
+  surveys: readonly [Survey, Survey], output: Output) {
+  const epoch = ([dsm, varianceRaster]: Survey) => ({
+    surface: dsm.elevations, validity: dsm.validity, surfaceStatus: dsm.status,
+    splatDepth: 'ray-maximum' as const, varianceRaster
+  });
+  const settings = new GPUParameterBuffer(graph.device, {
+    id: 'change-settings', format: 'float32', length: GPU_SPLAT_CHANGE_DETECTION_PARAMETER_LENGTH,
+    values: getGPUSplatChangeDetectionParameterValues({registrationError: 0.08})});
+  graph.add(new GPUSplatChangeDetection({width: grid.width, height: grid.height,
+    surfaceKind: 'elevation', before: epoch(surveys[0]), after: epoch(surveys[1]),
+    parameters: settings.importToGraph(graph), output}));
+  return settings;
+}`,
+    preview: {
+      kind: 'terrain',
+      seed: 9371,
+      caption: 'Elevation gains and losses between two aligned synthetic surveys.'
+    },
+    related: ['splat-to-dsm', 'splat-depth-variance', 'splat-depth', 'splat-transform'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-transform',
+    symbol: 'GPUSplatTransform',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Transform',
+    summary: 'Rotates, uniformly scales and translates a Gaussian splat scene.',
+    explanation:
+      'Use it to move a decoded capture into a local survey frame before comparing scenes. ' +
+      'The rotation and scale also update each Gaussian’s orientation and size. ' +
+      'Masked and invalid rows pass through, and `invalidCount` tallies unmasked failures.',
+    dataTypes: {input: ['splats'], output: ['splats']},
+    useCases: ['transform'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed decoded geometry and opacity, with an optional mask.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Eight live words for the quaternion, positive scale and translation.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Local planar coordinates with a native linear unit.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatTransformOutput',
+        required: true,
+        description: 'Caller-owned geometry and status in separate buffers.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Transformed centre per row in local scene units.'
+      },
+      {
+        name: 'scales',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Scaled one-sigma axis lengths per row.'
+      },
+      {
+        name: 'rotations',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Normalized [w, x, y, z] orientations, except pass-through rows.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatTransformOutput['status']",
+        description: 'One uint32 invalidCount for unmasked invalid input rows.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUSplatTransform, getGPUSplatTransformParameterValues, type GPUSplatScene}
+  from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+function addSurveyTransform(graph: GPUCommandGraph, scene: GPUSplatScene): GPUSplatScene {
+  const values = getGPUSplatTransformParameterValues({
+    rotation: [Math.SQRT1_2, 0, 0, Math.SQRT1_2], scale: 1, translation: [25, 0, 0]
+  });
+  const settings = new GPUParameterBuffer(graph.device, {
+    id: 'survey-similarity', format: 'float32', length: values.length, values
+  });
+  const rows = scene.positions.length;
+  const positions = createTransientView(graph, 'local-centres', 'float32x3', rows);
+  const scales = createTransientView(graph, 'local-scales', 'float32x3', rows);
+  const rotations = createTransientView(graph, 'local-rotations', 'float32x4', rows);
+  const invalidCount = createTransientView(graph, 'local-invalid', 'uint32', 1);
+  graph.add(new GPUSplatTransform({
+    scene, parameters: settings.importToGraph(graph),
+    output: {positions, scales, rotations, status: {invalidCount}}
+  }));
+  return {...scene, positions, scales, rotations};
+}`,
+    preview: {
+      kind: 'affine-transform',
+      seed: 9481,
+      caption: 'Matching centres before and after a similarity on a synthetic mountain.'
+    },
+    related: ['splat-selection', 'splat-change-detection', 'splat-frame'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-selection',
+    symbol: 'GPUSplatSelection',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Selection',
+    summary: 'Marks Gaussian splats that pass all enabled spatial and attribute filters.',
+    explanation:
+      'Use the mask to isolate a region or filter a capture before projection or sampling. ' +
+      'The box, sphere, opacity, largest axis length and class tests can be combined. ' +
+      'Extent mode uses bounding spheres, so it can keep ellipsoids that miss the region.',
+    dataTypes: {input: ['splats'], output: ['splats', 'table']},
+    useCases: ['transform'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed decoded scene with semanticIds when class filtering is enabled.'
+      },
+      {
+        name: 'criteria',
+        type: 'GPUSplatSelectionCriteria',
+        required: true,
+        description: 'Fixed tests and optional class list mode and capacity.'
+      },
+      {
+        name: 'regionMode',
+        type: "'centers' | 'extent'",
+        default: "'centers'",
+        description: 'Test centres or conservative bounding spheres against the region.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: '52 live words packed for the same criteria used at construction.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatSelectionOutput',
+        required: true,
+        description: 'Caller-owned mask and status views in separate buffers.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'One word per input row, 1 to keep and 0 to reject.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatSelectionOutput['status']",
+        description: 'keptCount tallies ones in mask, invalidCount counts unmasked invalid rows.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUSplatSelection, getGPUSplatSelectionParameterValues, type GPUSplatScene}
+  from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+function addSurveySelection(graph: GPUCommandGraph, scene: GPUSplatScene): GPUSplatScene {
+  const criteria = {box: true, opacityRange: true};
+  const values = getGPUSplatSelectionParameterValues(criteria, {
+    box: {center: [0, 0, 40], halfSizes: [50, 50, 40], rotation: [1, 0, 0, 0]},
+    opacityRange: [0.25, 1]
+  });
+  const settings = new GPUParameterBuffer(graph.device, {
+    id: 'survey-window', format: 'uint32', length: values.length, values
+  });
+  const mask = createTransientView(graph, 'keep-mask', 'uint32', scene.positions.length);
+  const keptCount = createTransientView(graph, 'kept-count', 'uint32', 1);
+  const invalidCount = createTransientView(graph, 'selection-invalid', 'uint32', 1);
+  graph.add(new GPUSplatSelection({
+    scene, criteria, parameters: settings.importToGraph(graph),
+    output: {mask, status: {keptCount, invalidCount}}
+  }));
+  return {...scene, mask};
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9482,
+      caption: 'Land-cover classes of splats kept by a box on a synthetic mountain.'
+    },
+    related: ['splat-transform', 'splat-to-point-cloud', 'splat-outlier-detection'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-voxel-merge',
+    symbol: 'GPUSplatVoxelMerge',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Voxel Merge',
+    summary: 'Fits one Gaussian to the splats centred in each occupied cubic voxel.',
+    explanation:
+      'Use it to build a coarser scene by fitting the mass-weighted mean and covariance of the ' +
+      'retained splats in each voxel. Use `GPUSplatSimplify` when boundaries between classes ' +
+      'matter. Check `candidateOverflow` for voxels where the source-row cap dropped splats.',
+    dataTypes: {input: ['splats'], output: ['splats']},
+    useCases: ['transform', 'summarize'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed Gaussian columns. Optional colors and class IDs need matching outputs.'
+      },
+      {
+        name: 'grid',
+        type: 'GPUSplatVoxelGrid',
+        required: true,
+        description: 'Cubic grid in scene units. Lower faces are included, upper faces excluded.'
+      },
+      {
+        name: 'minimumScale',
+        type: 'number',
+        default: '1e-6',
+        description: 'Positive normal float32 floor for each fitted scale, in scene units.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Five packed words for live grid origin, cell size and scale floor.'
+      },
+      {
+        name: 'maximumRowsPerVoxel',
+        type: 'number',
+        default: '1024',
+        description: 'Maximum retained rows per voxel, taken in input order.'
+      },
+      {
+        name: 'outputCapacity',
+        type: 'number',
+        required: true,
+        description: 'Rows allocated per compact column. Zero requests counts only.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatVoxelMergeOutput',
+        required: true,
+        description: 'Separate writable views for the compact columns and status scalars.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Fitted centres in ascending voxel-key order. Unused rows hold NaN.'
+      },
+      {
+        name: 'scales',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Fitted one-sigma lengths in ascending order, in scene units.'
+      },
+      {
+        name: 'rotations',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Fitted unit quaternions [w, x, y, z] with nonnegative w.'
+      },
+      {
+        name: 'opacities',
+        type: "GraphDataView<'float32'>",
+        description: 'Retained mass divided by fitted scale product, capped at one.'
+      },
+      {
+        name: 'sourceCounts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of retained source rows per emitted voxel.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for compact rows inside status.count and zero for unused rows.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Fit flags for saturation, flooring, zero mass and numerical or color loss.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatVoxelMergeStatus',
+        description: 'Written and required counts, capacity loss, invalid rows and approximation.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatVoxelMerge, GPU_SPLAT_VOXEL_MERGE_PARAMETER_LENGTH,
+  getGPUSplatVoxelMergeParameterValues, type GPUSplatScene, type GPUSplatVoxelGrid,
+  type GPUSplatVoxelMergeOutput
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// Default grid covers the synthetic 16:9 survey. Output columns are caller-owned.
+export function addSurveyVoxelMerge(
+  graph: GPUCommandGraph, scene: GPUSplatScene, output: GPUSplatVoxelMergeOutput,
+  grid: GPUSplatVoxelGrid = {origin: [-871, -496, -16], cellSize: 32, dimensions: [109, 62, 39]}
+) {
+  const settings = new GPUParameterBuffer(graph.device, {
+    id: 'voxel-merge-settings', format: 'float32',
+    length: GPU_SPLAT_VOXEL_MERGE_PARAMETER_LENGTH,
+    values: getGPUSplatVoxelMergeParameterValues({}, grid)
+  });
+  graph.add(new GPUSplatVoxelMerge({
+    scene, grid, parameters: settings.importToGraph(graph),
+    outputCapacity: output.positions.length, output
+  }));
+  return settings; // Keep alive while the graph uses it.
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 93202,
+      caption: 'Synthetic survey voxels coloured by source count and sized by fitted scale.'
+    },
+    related: ['splat-simplify', 'splat-to-voxel-grid', 'splat-frame'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-simplify',
+    symbol: 'GPUSplatSimplify',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Simplify',
+    summary: 'Merges Gaussian splats with matching voxel, attribute or group labels.',
+    explanation:
+      'Use it to reduce a scene while retaining boundaries encoded in its grouping key. ' +
+      'The key can combine voxels, classes, colour bins and shortest-axis bins, or you can ' +
+      'provide group labels. Oversized groups pass through unchanged and set `candidateOverflow`.',
+    dataTypes: {input: ['splats'], output: ['splats']},
+    useCases: ['transform', 'summarize'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed Gaussian columns. Optional colors and class IDs need matching outputs.'
+      },
+      {
+        name: 'key',
+        type: 'GPUSplatSimplifyKey',
+        description: 'Voxel, colour bins, shortest-axis bins or class. Supply key or groupIds.'
+      },
+      {
+        name: 'groupIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'One label per input row. Label 0xffffffff copies the row individually.'
+      },
+      {
+        name: 'groupStatus',
+        type: 'GPUSplatSimplifyGroupStatus',
+        description: 'Optional loss and convergence status from the producer of groupIds.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Six packed words for live voxel origin, size and scale bounds.'
+      },
+      {
+        name: 'maximumMergedScale',
+        type: 'number',
+        default: 'largest finite float32',
+        description: 'Largest allowed fitted one-sigma scale. Larger fits copy the input rows.'
+      },
+      {
+        name: 'maximumRowsPerGroup',
+        type: 'number',
+        default: '1024',
+        description: 'Largest group eligible to fit. Larger groups copy every source row.'
+      },
+      {
+        name: 'outputCapacity',
+        type: 'number',
+        required: true,
+        description: 'Rows allocated per compact column. Zero requests counts only.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Fitted or copied centres. Unused rows hold NaN.'
+      },
+      {
+        name: 'scales',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Ascending fitted one-sigma scales or the original scales.'
+      },
+      {
+        name: 'rotations',
+        type: "GraphDataView<'float32x4'>",
+        description: 'Fitted unit quaternions [w, x, y, z], or original rotations.'
+      },
+      {
+        name: 'opacities',
+        type: "GraphDataView<'float32'>",
+        description: 'Fitted mass divided by scale product and capped at one, or original opacity.'
+      },
+      {
+        name: 'sourceCounts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of source rows represented by each output row.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for compact rows inside status.count and zero for unused rows.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Fit flags for saturation, flooring, zero mass and numerical or color loss.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatSimplifyStatus',
+        description: 'Counts, capacity and supplied-label loss, invalid rows and fit diagnostics.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatSimplify, GPU_SPLAT_SIMPLIFY_PARAMETER_LENGTH,
+  getGPUSplatSimplifyParameterValues, type GPUSplatScene, type GPUSplatVoxelGrid,
+  type GPUSplatSimplifyOutput
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// The synthetic 16:9 survey supplies semanticIds in both scene and output.
+export function addSurveySimplify(
+  graph: GPUCommandGraph, scene: GPUSplatScene, output: GPUSplatSimplifyOutput,
+  voxel: GPUSplatVoxelGrid = {origin: [-871, -496, -16], cellSize: 48, dimensions: [73, 42, 26]}
+) {
+  const settings = new GPUParameterBuffer(graph.device, {
+    id: 'simplify-settings', format: 'float32',
+    length: GPU_SPLAT_SIMPLIFY_PARAMETER_LENGTH,
+    values: getGPUSplatSimplifyParameterValues({maximumMergedScale: 36}, voxel)
+  });
+  graph.add(new GPUSplatSimplify({
+    scene, key: {voxel, semanticClass: true}, parameters: settings.importToGraph(graph),
+    outputCapacity: output.positions.length, output
+  }));
+  return settings; // Keep alive while the graph uses it.
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 93203,
+      caption: 'Synthetic survey before and after simplification, in the same class colours.'
+    },
+    related: ['splat-voxel-merge', 'splat-clustering', 'splat-frame'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-shape-statistics',
+    symbol: 'GPUSplatShapeStatistics',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Shape Statistics',
+    summary: 'Measures the linearity, planarity, sphericity and size of each Gaussian splat.',
+    explanation:
+      'Use shape scores to distinguish flat discs, needles and rounded splats. ' +
+      'The operation also reports ellipsoid measures and a normal along the shortest axis. ' +
+      'Check `rowStatus` before using normals because tied shortest axes are ambiguous.',
+    dataTypes: {input: ['splats'], output: ['table']},
+    useCases: ['measure', 'classify'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed centres, scales, rotations, opacities and optional mask.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatShapeStatisticsOutput',
+        required: true,
+        description: 'Caller-owned rowStatus and any requested descriptor or tally views.'
+      },
+      {
+        name: 'needleThreshold',
+        type: 'number',
+        default: '0.1',
+        description: 'Flag when the middle-to-largest scale ratio falls below this value.'
+      },
+      {
+        name: 'oversizedThreshold',
+        type: 'number',
+        default: 'largest finite float32',
+        description: 'Flag when the largest one-sigma length exceeds this size in scene units.'
+      },
+      {
+        name: 'nearTransparentThreshold',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Flag when the splat opacity falls below this value.'
+      },
+      {
+        name: 'ambiguousNormalThreshold',
+        type: 'number',
+        default: '0.01',
+        description: 'Flag when the shortest scale is tied or the planarity is below this value.'
+      },
+      {
+        name: 'orientation',
+        type: "'none' | 'viewpoint' | 'up'",
+        default: 'none',
+        description: 'Keep the axis sign, face the supplied viewpoint, or make z nonnegative.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Eight per-frame words from getGPUSplatShapeStatisticsParameterValues.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Bits for invalid, needle, oversized, transparent, ambiguous or masked.'
+      },
+      {
+        name: 'shapes',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional linearity, planarity and sphericity, each between zero and one.'
+      },
+      {
+        name: 'sortedScales',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional descending one-sigma lengths in scene units.'
+      },
+      {
+        name: 'normals',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional scene-space unit shortest axis, with ties in local x, y, z order.'
+      },
+      {
+        name: 'measures',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional ellipsoid volume, major-axis disc area and integrated opacity.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatShapeStatisticsStatus',
+        description: 'Optional scalar counts for flagged rows and unmasked invalid rows.'
+      }
+    ],
+    example: `import {GPUSplatShapeStatistics, type GPUSplatScene}
+  from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+
+export function addShapeStatistics(
+  graph: GPUCommandGraph,
+  scene: GPUSplatScene,
+  shapes: GraphDataView<'float32x3'>,
+  rowStatus: GraphDataView<'uint32'>
+): void {
+  graph.add(new GPUSplatShapeStatistics({
+    scene, nearTransparentThreshold: 0.3, output: {shapes, rowStatus}
+  }));
+}
+
+// From Scene and graph setup, allocate both destinations with one row per splat.
+// addShapeStatistics(graph, scene, shapes, rowStatus);
+// Compile and submit the graph before reading shapes.`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9581,
+      caption: 'Planarity of every splat in a synthetic mountain scene.'
+    },
+    related: ['splat-principal-axes', 'splat-attribute-raster', 'splat-selection'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-principal-axes',
+    symbol: 'GPUSplatPrincipalAxes',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Principal Axes',
+    summary: 'Finds the scene-space covariance and principal axes of each Gaussian splat.',
+    explanation:
+      'Use the eigenvectors and eigenvalues to see which directions a splat extends along ' +
+      'and how much variance it has in each. ' +
+      'Use shape statistics for linearity, planarity and sphericity. ' +
+      'Near-tied eigenvalues can make an axis direction ambiguous even when a vector is returned.',
+    dataTypes: {input: ['splats'], output: ['table']},
+    useCases: ['measure'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed centres, scales, rotations, opacities and optional mask.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatPrincipalAxesOutput',
+        required: true,
+        description: 'Caller-owned eigenvalues, covariances, row flags and optional views.'
+      },
+      {
+        name: 'degeneracyTolerance',
+        type: 'number',
+        default: '1e-5',
+        description: 'Flag adjacent eigenvalues whose gap relative to the larger is at most this.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'One per-frame word from getGPUSplatPrincipalAxesParameterValues.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'eigenvalues',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Descending variances in squared scene units.'
+      },
+      {
+        name: 'covariances',
+        type: "GraphDataView<'float32'>",
+        description: 'Six upper-triangle words per splat in order xx, xy, xz, yy, yz, zz.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Bits for invalid, masked, near-tied eigenvalues or variance overflow.'
+      },
+      {
+        name: 'majorAxes',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional scene-space unit eigenvector for the largest eigenvalue.'
+      },
+      {
+        name: 'middleAxes',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional scene-space unit eigenvector for the middle eigenvalue.'
+      },
+      {
+        name: 'minorAxes',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional scene-space unit eigenvector for the smallest eigenvalue.'
+      },
+      {
+        name: 'anisotropy',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional fractional anisotropy, elongation and flattening.'
+      },
+      {
+        name: 'status',
+        type: "Required<Pick<GPUInvalidStatusPort, 'invalidCount'>>",
+        description: 'Optional scalar count of unmasked rows that fail scene validation.'
+      }
+    ],
+    example: `import {
+  GPUSplatPrincipalAxes, type GPUSplatScene
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+
+export function addPrincipalAxes(
+  graph: GPUCommandGraph,
+  scene: GPUSplatScene,
+  output: {
+    eigenvalues: GraphDataView<'float32x3'>;
+    majorAxes: GraphDataView<'float32x3'>;
+    covariances: GraphDataView<'float32'>;
+    rowStatus: GraphDataView<'uint32'>;
+  }
+): void {
+  graph.add(new GPUSplatPrincipalAxes({scene, output}));
+}
+
+// From Scene and graph setup, allocate one row per splat in each destination.
+// Covariances are packed scalars, six words per splat.
+// addPrincipalAxes(graph, scene, {eigenvalues, majorAxes, covariances, rowStatus});
+// Compile and submit the graph before reading the results.`,
+    preview: {
+      kind: 'lines',
+      seed: 9582,
+      caption: 'Principal axes at sampled centres in a synthetic mountain survey.'
+    },
+    related: ['splat-shape-statistics', 'splat-attribute-raster', 'splat-transform'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-overlap',
+    symbol: 'GPUSplatOverlap',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Overlap',
+    summary: 'Measures how closely each Gaussian matches the support of its listed neighbors.',
+    explanation:
+      'Use opacity weighting to find visually redundant splats. ' +
+      "For GPUSplatClustering, pass `overlaps` with `weightedBy: 'none'` " +
+      'and reuse the same scene and neighbor lists. ' +
+      'Truncated or incomplete lists and unresolved coefficients set `candidateOverflow`.',
+    dataTypes: {input: ['splats'], output: ['table']},
+    useCases: ['measure', 'relate'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed centres, scales, rotations, opacities and optional mask.'
+      },
+      {
+        name: 'neighbors',
+        type: 'GPUSplatNeighborsPort',
+        required: true,
+        description: 'Fixed-stride neighbor lists and counts in scene row order.'
+      },
+      {
+        name: 'minimumOverlap',
+        type: 'number',
+        default: '0.5',
+        description: 'Inclusive minimum coefficient for the overlap count, from zero to one.'
+      },
+      {
+        name: 'weightedBy',
+        type: "'none' | 'opacity'",
+        default: "'none'",
+        description: 'Opacity weighting multiplies each coefficient by both splat opacities.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'One per-frame threshold from getGPUSplatOverlapParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatOverlapOutput',
+        required: true,
+        description: 'Caller-owned views for the coefficients, summaries and diagnostics.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'overlaps',
+        type: "GraphDataView<'float32'>",
+        description: 'Coefficient per neighbor slot. Zero if excluded, NaN if unresolved.'
+      },
+      {
+        name: 'maximumOverlaps',
+        type: "GraphDataView<'float32'>",
+        description: 'Largest eligible coefficient. Zero if none, NaN if any pair is unresolved.'
+      },
+      {
+        name: 'maximumOverlapRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Smallest row attaining the maximum, or 0xffffffff if unavailable.'
+      },
+      {
+        name: 'overlapSums',
+        type: "GraphDataView<'float32'>",
+        description: 'Sum of the resolved eligible coefficients per row.'
+      },
+      {
+        name: 'overlapCounts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of resolved eligible pairs reaching minimumOverlap per row.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Flags for invalid, masked, truncated or incomplete rows.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatOverlapStatus',
+        description: 'candidateOverflow flags loss. invalidCount counts invalid unmasked rows.'
+      }
+    ],
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUPointCloudNeighborhoods} from '@luma-contributors/analysis/pointcloud-analysis';
+import {GPUSplatOverlap, type GPUSplatScene} from '@luma-contributors/analysis/splat-analysis';
+function addOverlap(graph: GPUCommandGraph, scene: GPUSplatScene) {
+  const rows = scene.positions.length, capacity = 16; // Supply a grid for large scenes.
+  const float = (name: string, length = rows) =>
+    createTransientView(graph, 'overlap-' + name, 'float32', length);
+  const uint = (name: string, length = rows) =>
+    createTransientView(graph, 'overlap-' + name, 'uint32', length);
+  const neighbors = {
+    capacity, indices: uint('indices', rows * capacity), counts: uint('counts'),
+    squaredDistances: float('distances', rows * capacity), status: uint('search-status')
+  };
+  graph.add(new GPUPointCloudNeighborhoods({id: 'overlap-neighbors',
+    positions: scene.positions, radius: 1.5, capacity, output: neighbors
+  }));
+  const output = {
+    overlaps: float('pairs', rows * capacity), maximumOverlaps: float('maximum'),
+    maximumOverlapRows: uint('partner'), overlapSums: float('sum'),
+    overlapCounts: uint('qualified'), rowStatus: uint('row-status'),
+    status: {candidateOverflow: uint('loss', 1), invalidCount: uint('invalid', 1)}
+  };
+  graph.add(new GPUSplatOverlap({scene, neighbors, output}));
+  return output; // Transient views for a downstream contributor.
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9326,
+      caption: 'Strongest Gaussian overlap at each centre in a synthetic survey.'
+    },
+    related: ['splat-density', 'splat-clustering', 'splat-outlier-detection'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-density',
+    symbol: 'GPUSplatDensity',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Field Density',
+    summary: 'Measures how strongly the surrounding Gaussian field supports each splat centre.',
+    explanation:
+      'Use the field to spot weakly supported splats or count per volume to measure crowding. ' +
+      'Each neighbor contributes its opacity weighted by its shape at the query centre. ' +
+      'Truncated or incomplete lists make the field a lower bound.',
+    dataTypes: {input: ['splats'], output: ['table']},
+    useCases: ['measure', 'find-patterns'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed centres, scales, rotations, opacities and optional mask.'
+      },
+      {
+        name: 'neighbors',
+        type: 'GPUSplatNeighborsPort',
+        required: true,
+        description: 'Nearest-first lists in scene order. Kth outputs need squared distances.'
+      },
+      {
+        name: 'radius',
+        type: 'number',
+        description: 'Radius in scene units, matching the lists. Required without parameters.'
+      },
+      {
+        name: 'k',
+        type: 'number',
+        default: '1',
+        description: 'One-based rank among usable retained neighbors, up to capacity.'
+      },
+      {
+        name: 'minimumAlpha',
+        type: 'number',
+        default: '1 / 255',
+        description: 'Minimum individual field term that counts toward support.'
+      },
+      {
+        name: 'includeSelf',
+        type: 'boolean',
+        default: 'false',
+        description: 'Adds the query splat opacity to the field at its own centre.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Four per-frame words from getGPUSplatDensityParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatDensityOutput',
+        required: true,
+        description: 'Caller-owned density, support and diagnostic views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'fieldDensities',
+        type: "GraphDataView<'float32'>",
+        description: 'Sum of opacity-weighted Gaussian terms at each centre.'
+      },
+      {
+        name: 'neighborDensities',
+        type: "GraphDataView<'float32'>",
+        description: 'Reported geometric neighbor count per cubic scene unit.'
+      },
+      {
+        name: 'eligibleNeighborDensities',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional usable retained neighbor count per cubic scene unit.'
+      },
+      {
+        name: 'supportCounts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of usable retained neighbors whose term reaches minimumAlpha.'
+      },
+      {
+        name: 'kthDistances',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional distance to neighbor k in scene units, or zero if unavailable.'
+      },
+      {
+        name: 'kthDensities',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional k per sphere volume at kth distance, or zero if unavailable.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Flags for exclusion, list loss, settings and kth-distance issues.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatDensityStatus',
+        description: 'candidateOverflow flags loss. invalidCount counts invalid unmasked rows.'
+      }
+    ],
+    example: `import {createTransientView, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUPointCloudNeighborhoods} from '@luma-contributors/analysis/pointcloud-analysis';
+import {GPUSplatDensity, type GPUSplatScene} from '@luma-contributors/analysis/splat-analysis';
+// Small scenes can use this unindexed search. Supply a grid for large scenes.
+function addDensity(graph: GPUCommandGraph, scene: GPUSplatScene) {
+  const rows = scene.positions.length, capacity = 16, radius = 1.5;
+  const float = (name: string, length = rows) =>
+    createTransientView(graph, 'density-' + name, 'float32', length);
+  const uint = (name: string, length = rows) =>
+    createTransientView(graph, 'density-' + name, 'uint32', length);
+  const neighbors = {
+    capacity, indices: uint('indices', rows * capacity), counts: uint('counts'),
+    squaredDistances: float('distances', rows * capacity), status: uint('search-status')
+  };
+  graph.add(new GPUPointCloudNeighborhoods({id: 'density-neighbors',
+    positions: scene.positions, radius, capacity, output: neighbors
+  }));
+  const output = {
+    fieldDensities: float('field'), neighborDensities: float('geometric'),
+    supportCounts: uint('support'), rowStatus: uint('row-status'),
+    status: {candidateOverflow: uint('loss', 1), invalidCount: uint('invalid', 1)}
+  };
+  graph.add(new GPUSplatDensity({scene, neighbors, radius, output}));
+  return output; // Transient views for a downstream contributor.
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9327,
+      caption: 'Gaussian field density at splat centres in an oblique synthetic survey.'
+    },
+    related: ['splat-overlap', 'splat-outlier-detection', 'splat-to-voxel-grid'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-outlier-detection',
+    symbol: 'GPUSplatOutlierDetection',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Outlier Detection',
+    summary: 'Flags isolated, oversized, faint or otherwise weakly supported Gaussian splats.',
+    explanation:
+      'Use the keep mask to remove reconstruction debris before estimating depth or geometry. ' +
+      'Enable the tests that fit the survey and inspect the reason bits for each row. ' +
+      'Incomplete neighbor evidence can suppress decisions and sets `status.candidateOverflow`.',
+    dataTypes: {input: ['splats'], output: ['splats', 'table']},
+    useCases: ['find-patterns', 'classify'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed Gaussian centres, scales, rotations, opacities and optional mask.'
+      },
+      {
+        name: 'neighbors',
+        type: 'GPUSplatNeighborsPort',
+        required: true,
+        description: 'Scene-aligned radius lists. Oversized and sparse need squared distances.'
+      },
+      {
+        name: 'criteria',
+        type: 'GPUSplatOutlierDetectionCriteria',
+        required: true,
+        description: 'Selects which tests run. Omitted switches are off.'
+      },
+      {
+        name: 'minimumNeighbors',
+        type: 'number',
+        default: '1',
+        description: 'An eligible neighbor count below this triggers the isolated reason.'
+      },
+      {
+        name: 'maximumScale',
+        type: 'number',
+        default: 'largest finite float32',
+        description: 'Absolute upper limit on any one-sigma scale, in scene units.'
+      },
+      {
+        name: 'minimumOpacity',
+        type: 'number',
+        default: '0.05',
+        description: 'A linear opacity below this triggers the faint reason.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Eight per-frame words from getGPUSplatOutlierDetectionParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatOutlierDetectionOutput',
+        required: true,
+        description: 'Separate caller-owned row buffers and scalar status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'reasons',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-splat bit mask. Each bit records a test that flagged the row.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for an eligible row without a decisive outlier reason.'
+      },
+      {
+        name: 'scores',
+        type: "GraphDataView<'float32'>",
+        description: 'Signed sparse z score, zero if unavailable or if the spread is zero.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Bits for truncated lists, incomplete searches and unusable evidence.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatOutlierDetectionOutput['status']",
+        description: 'Separate flaggedCount, invalidCount and candidateOverflow scalars.'
+      }
+    ],
+    example: `import {
+  GPUSplatOutlierDetection, type GPUSplatNeighborsPort, type GPUSplatScene,
+  type GPUSplatOutlierDetectionOutput
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// For this survey, build the neighbors on scene.positions with a 26 m radius.
+export function addOutlierMask(
+  graph: GPUCommandGraph,
+  scene: GPUSplatScene,
+  neighbors: GPUSplatNeighborsPort & Required<Pick<GPUSplatNeighborsPort, 'squaredDistances'>>,
+  output: GPUSplatOutlierDetectionOutput
+): GPUSplatScene {
+  graph.add(new GPUSplatOutlierDetection({
+    scene, neighbors, output,
+    criteria: {isolated: true, oversized: true, faint: true},
+    minimumNeighbors: 1, maximumScale: 14, minimumOpacity: 0.05
+  }));
+  // Check output.status.candidateOverflow after submitting the graph.
+  return {...scene, mask: output.mask};
+}`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9627,
+      caption: 'Isolated, oversized and faint splats in a synthetic mountain survey.'
+    },
+    related: ['splat-selection', 'splat-density', 'splat-clustering'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-clustering',
+    symbol: 'GPUSplatClustering',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Clustering',
+    summary: 'Groups splats using distance and optional agreement rules on neighbor links.',
+    explanation:
+      'Use it to find connected objects and surfaces or assign merge groups for simplification. ' +
+      'Each link must pass distance and all enabled overlap, color, class or normal tests. ' +
+      'Lost neighbors can split groups, and a round limit can leave labels unconverged.',
+    dataTypes: {input: ['splats'], output: ['splats', 'table']},
+    useCases: ['find-patterns', 'classify'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed scene columns and optional mask in a local Cartesian frame.'
+      },
+      {
+        name: 'neighbors',
+        type: 'GPUSplatNeighborsPort',
+        required: true,
+        description: 'Fixed-stride radius lists in scene row order, with producer status.'
+      },
+      {
+        name: 'distanceMode',
+        type: "'absolute' | 'scale-aware'",
+        default: "'absolute'",
+        description: 'Uses a fixed cutoff or scales it by the sum of each splat’s largest axis.'
+      },
+      {
+        name: 'linkDistance',
+        type: 'number',
+        default: '1',
+        description: 'Inclusive centre distance in scene units for absolute mode.'
+      },
+      {
+        name: 'minimumClusterSize',
+        type: 'number',
+        default: '1',
+        description: 'Groups with fewer rows are published as noise.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '32',
+        description: 'Compile-time round budget in [0, 64], including convergence checks.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Six per-frame words from getGPUSplatClusteringParameterValues.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatClusteringOutput',
+        required: true,
+        description: 'Separate caller-owned row buffers and six scalar status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'labels',
+        type: "GraphDataView<'uint32'>",
+        description: 'Smallest scene row per component at convergence. Noise is 0xffffffff.'
+      },
+      {
+        name: 'clusterSizes',
+        type: "GraphDataView<'uint32'>",
+        description: 'Count of rows sharing each published label. Zero for noise.'
+      },
+      {
+        name: 'compactLabels',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional dense ranks in canonical label order. Noise stays 0xffffffff.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Bits for invalid or masked rows and truncated or incomplete lists.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatClusteringStatus',
+        description: 'Group count, iteration progress, invalid row count and candidate loss.'
+      }
+    ],
+    example: `import {
+  GPUSplatClustering, type GPUSplatClusteringOutput,
+  type GPUSplatNeighborsPort, type GPUSplatScene
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+// Build the neighbors on scene.positions with a radius of at least 16 m.
+export function addSplatClusters(
+  graph: GPUCommandGraph,
+  scene: GPUSplatScene,
+  neighbors: GPUSplatNeighborsPort,
+  output: GPUSplatClusteringOutput
+): void {
+  graph.add(new GPUSplatClustering({
+    scene, neighbors, output, linkDistance: 16, minimumClusterSize: 5
+  }));
+  // Inspect output.status before using output.labels as merge keys.
+}`,
+    preview: {
+      kind: 'point-clusters',
+      seed: 9628,
+      caption: 'Connected splat groups on a north-up map of a synthetic mountain survey.'
+    },
+    related: ['splat-outlier-detection', 'splat-overlap', 'splat-simplify'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-ray-grid',
+    symbol: 'GPUSplatRayGrid',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Ray Grid',
+    summary: 'Indexes Gaussian support boxes by 3D grid cell for reuse across ray queries.',
+    explanation:
+      'Build one grid for raycast, LiDAR, sky view or solar exposure over the same scene. ' +
+      'Each cell lists the scene rows whose support boxes touch it. ' +
+      'Check `overflow` for clipped pairs and `candidateOverflow` for possible box loss.',
+    dataTypes: {input: ['splats'], output: ['cells', 'table']},
+    useCases: ['index'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed centres, axes, rotations and opacities, with an optional mask.'
+      },
+      {
+        name: 'dimensions',
+        type: 'readonly [number, number, number]',
+        required: true,
+        description: 'Grid cell counts along x, y and z. Fixed at construction.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Eight words: origin xyz, cellSize, supportSigma (3.33), then three reserved.'
+      },
+      {
+        name: 'maximumRowCells',
+        type: 'number',
+        default: '4096',
+        description: 'Maximum cells per clipped box. A row over the cap is skipped.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatRayGridOutput',
+        required: true,
+        description: 'Separate views for each list and status scalar.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'cellOffsets',
+        type: "GraphDataView<'uint32'>",
+        description: 'One offset per x-fastest grid cell plus a terminator equal to count.'
+      },
+      {
+        name: 'pairRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Ascending scene rows per cell. Only the prefix of length count is live.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatRayGridOutput['status']",
+        description: 'count, requiredCount, overflow, candidateOverflow and optional diagnostics.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatRayGrid, getGPUSplatRayGridParameterValues
+} from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
+
+// graph owns scene. These padded bounds cover the 16:9 synthetic survey in metres.
+const dimensions = [45, 26, 17] as const;
+const values = getGPUSplatRayGridParameterValues({origin: [-895, -520, -40], cellSize: 40});
+const settings = new GPUParameterBuffer(graph.device, {
+  id: 'ray-grid-settings', format: 'float32', length: values.length, values
+});
+const scalar = (id: string) => createTransientView(graph, id, 'uint32', 1);
+const grid = new GPUSplatRayGrid({
+  scene, dimensions, parameters: settings.importToGraph(graph),
+  output: {
+    cellOffsets: createTransientView(graph, 'offsets', 'uint32', 45 * 26 * 17 + 1),
+    pairRows: createTransientView(graph, 'pairs', 'uint32', 227_076),
+    status: {
+      count: scalar('count'), requiredCount: scalar('required'),
+      overflow: scalar('overflow'), candidateOverflow: scalar('candidate-loss')
+    }
+  }
+});
+graph.add(grid); // Check overflow and candidateOverflow before trusting downstream hits.`,
+    preview: {
+      kind: 'raster',
+      seed: 9621,
+      caption: 'Candidate pairs summed over height in a synthetic mountain survey.'
+    },
+    related: ['splat-raycast', 'splat-simulate-lidar', 'splat-sky-view-factor'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-raycast',
+    symbol: 'GPUSplatRaycast',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Raycast',
+    summary: 'Measures hits, transmittance or integrated density along segments through splats.',
+    explanation:
+      'Use it for arbitrary segments through a scene with a shared ray grid. ' +
+      'First-surface hits mark where ordered Gaussian responses reach a chosen opacity. ' +
+      'Check `candidateOverflow` for incomplete results from the grid or ray walk.',
+    dataTypes: {input: ['splats', 'lines'], output: ['point-cloud', 'table']},
+    useCases: ['measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed Gaussian scene columns matching the ray grid.'
+      },
+      {
+        name: 'rayGrid',
+        type: 'GPUSplatRayGridPort',
+        required: true,
+        description: 'Support-box lists and status from the same scene.'
+      },
+      {
+        name: 'origins',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'One origin per ray in scene units.'
+      },
+      {
+        name: 'directions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Required in origin-direction form. The kernel normalizes each vector.'
+      },
+      {
+        name: 'hitMode',
+        type: 'GPUSplatRaycastHitMode',
+        default: "'expected'",
+        description: 'Expected, median, first-surface or maximum-weight hit. Compile-time.'
+      },
+      {
+        name: 'firstSurfaceOpacity',
+        type: 'number',
+        default: '0.5',
+        description: 'Accumulated opacity that selects a first-surface hit.'
+      },
+      {
+        name: 'tMax',
+        type: 'number',
+        default: 'Largest finite float32',
+        description: 'Inclusive far distance in scene units for direction rays without segments.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Five live words for opacity thresholds and distance bounds.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'hitDistances',
+        type: "GraphDataView<'float32'>",
+        description: 'Distance in scene units (weighted mean in expected mode), or NaN.'
+      },
+      {
+        name: 'hitPositions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Selected point in scene coordinates, or NaN for no hit.'
+      },
+      {
+        name: 'hitRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Expected mode uses the maximum-weight row. No hit uses 0xffffffff.'
+      },
+      {
+        name: 'hitNormals',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Shortest axis of the hitRows splat facing the origin, or NaN for no hit.'
+      },
+      {
+        name: 'transmittances',
+        type: "GraphDataView<'float32'>",
+        description: 'Product of remaining transparency over eligible segment responses.'
+      },
+      {
+        name: 'densityIntegrals',
+        type: "GraphDataView<'float32'>",
+        description: 'Gaussian line integrals in scene length units, without alpha clipping.'
+      },
+      {
+        name: 'rowStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-ray flags for invalid ray, grid miss, no hit, truncation or zero length.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatRaycastOutput['status']",
+        description: 'candidateOverflow is one after grid loss or truncation in any ray.'
+      }
+    ],
+    example: `import {GPUSplatRaycast} from '@luma-contributors/analysis/splat-analysis';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
+
+// grid is a GPUSplatRayGrid already on graph, built from scene.
+// origins and directions are float32x3 graph views of equal length.
+const hitPositions = createTransientView(graph, 'hits', 'float32x3', origins.length);
+const hitDistances = createTransientView(graph, 'ranges', 'float32', origins.length);
+const rowStatus = createTransientView(graph, 'ray-status', 'uint32', origins.length);
+const candidateOverflow = createTransientView(graph, 'ray-loss', 'uint32', 1);
+graph.add(new GPUSplatRaycast({
+  scene, rayGrid: grid.port, origins, directions,
+  hitMode: 'first-surface', firstSurfaceOpacity: 0.5, tMax: 580,
+  output: {hitPositions, hitDistances, rowStatus, status: {candidateOverflow}}
+}));`,
+    preview: {
+      kind: 'lines',
+      seed: 9622,
+      caption: 'A fan of first-surface rays over a synthetic mountain survey.'
+    },
+    related: ['splat-ray-grid', 'splat-depth', 'splat-simulate-lidar', 'splat-sky-view-factor'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-simulate-lidar',
+    symbol: 'GPUSplatSimulateLiDAR',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat LiDAR Simulation',
+    summary: 'Samples a Gaussian splat scene with a LiDAR beam pattern to produce a point cloud.',
+    explanation:
+      'Use it to compare scanner poses and beam patterns over the same scene. ' +
+      'Each beam records its first opacity-threshold crossing and can also record the last ' +
+      'response that meets a minimum blending weight. ' +
+      'Check `candidateOverflow` for loss in the support grid or the beam walk.',
+    dataTypes: {input: ['splats'], output: ['point-cloud', 'table']},
+    useCases: ['measure'],
+    domains: ['three-d', 'remote-sensing'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Decoded Gaussian splats in local Cartesian coordinates.'
+      },
+      {
+        name: 'rayGrid',
+        type: 'GPUSplatRayGridPort',
+        required: true,
+        description: 'Support grid port built from the same scene.'
+      },
+      {
+        name: 'pattern',
+        type: "'spinning' | 'raster' | 'directions'",
+        required: true,
+        description: 'Spinning needs channelCount and azimuthStepCount. Raster needs width, height.'
+      },
+      {
+        name: 'channelCount',
+        type: 'number',
+        description: 'Number of elevation channels, required for spinning scans.'
+      },
+      {
+        name: 'azimuthStepCount',
+        type: 'number',
+        description: 'Number of azimuth steps, required for spinning scans.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: '33 live words with pose, angles, range gate and response thresholds.'
+      },
+      {
+        name: 'directions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Required for the directions pattern. One vector per beam in sensor space.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatSimulateLiDAROutput',
+        required: true,
+        description: 'One row per beam in each output. Status fields each use one row.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'ranges',
+        type: "GraphDataView<'float32'>",
+        description: 'Distance to the first return along each beam in scene units, or NaN.'
+      },
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'First-return scene positions. A missing return is three NaNs.'
+      },
+      {
+        name: 'intensities',
+        type: "GraphDataView<'float32'>",
+        description: 'Uncalibrated opacity and incidence proxy, with optional range falloff.'
+      },
+      {
+        name: 'returnCounts',
+        type: "GraphDataView<'uint32'>",
+        description: 'Number of separated eligible response layers, capped at 255.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a valid first return inside the range gate, zero otherwise.'
+      },
+      {
+        name: 'lastRanges',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional distance to the last eligible response in scene units, or NaN.'
+      },
+      {
+        name: 'lastPositions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Optional scene positions of last returns. Missing returns are three NaNs.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatSimulateLiDARStatus',
+        description: 'firstReturnCount tallies valid first returns. candidateOverflow flags loss.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatSimulateLiDAR, getGPUSplatSimulateLiDARParameterValues, getGPUSplatLiDARRayCount,
+  type GPUSplatRayGrid, type GPUSplatScene, type GPUSplatSimulateLiDAROutput
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const scene: GPUSplatScene;
+declare const rayGrid: GPUSplatRayGrid; // already on graph and indexing scene
+const scan = {pattern: 'spinning', channelCount: 8, azimuthStepCount: 128} as const;
+const beamCount = getGPUSplatLiDARRayCount(scan);
+declare const output: GPUSplatSimulateLiDAROutput; // separate views, beamCount rows per column
+const values = getGPUSplatSimulateLiDARParameterValues({
+  pattern: scan.pattern,
+  sensorToSceneMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 15, 1],
+  minimumElevationDegrees: -24, maximumElevationDegrees: 36,
+  azimuthStartDegrees: 0, azimuthEndDegrees: 360, maximumRange: 1000
+});
+const settings = new GPUParameterBuffer(graph.device, {
+  id: 'scan-settings', format: 'float32', length: values.length, values
+});
+graph.add(new GPUSplatSimulateLiDAR({
+  ...scan, scene, rayGrid: rayGrid.port, parameters: settings.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9631,
+      caption: 'First returns by range from a rotating scanner on a synthetic mountain.'
+    },
+    related: ['splat-ray-grid', 'splat-raycast', 'splat-depth-to-point-cloud'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-sky-view-factor',
+    symbol: 'GPUSplatSkyViewFactor',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Sky View Factor',
+    summary:
+      'Estimates a cosine-weighted sky view factor or a uniform visible-sky fraction per target.',
+    explanation:
+      'Use uniform weighting to measure open sky beneath trees or between walls. ' +
+      'Cosine weighting accounts for the receiving surface’s orientation. ' +
+      'Grid loss or a truncated ray invalidates affected samples.',
+    dataTypes: {input: ['splats', 'points'], output: ['table']},
+    useCases: ['measure'],
+    domains: ['three-d', 'ecology', 'urban'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed Gaussian columns in local Cartesian coordinates with +z up.'
+      },
+      {
+        name: 'rayGrid',
+        type: 'GPUSplatRayGridPort',
+        required: true,
+        description: 'Ray-grid port built from the same scene and row order.'
+      },
+      {
+        name: 'targets',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'One local Cartesian position per sample within the grid.'
+      },
+      {
+        name: 'directionCount',
+        type: 'number',
+        required: true,
+        description: 'Number of upper-hemisphere directions per target, from 1 to 8192.'
+      },
+      {
+        name: 'weighting',
+        type: "'cosine' | 'uniform'",
+        default: "'cosine'",
+        description: 'Surface-projected view factor or visible fraction of solid angle.'
+      },
+      {
+        name: 'maximumDistance',
+        type: 'number',
+        default: '1000',
+        description: 'Length of the ray past the start offset, in scene units.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Three live float32 words for start offset, distance and alpha cutoff.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatSkyViewFactorOutput',
+        required: true,
+        description: 'Separate writable views for target results and batch status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'skyViewFactors',
+        type: "GraphDataView<'float32'>",
+        description: 'One fraction in [0, 1] per target, or NaN if invalid.'
+      },
+      {
+        name: 'openness',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional mean transmittance in target order, sectorCount rows per target.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable sample with complete ray walks, zero otherwise.'
+      },
+      {
+        name: 'targetStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Bits 1, 2 and 4 mark invalid data, outside the grid and candidate loss.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatSkyViewFactorOutput['status']",
+        description: 'Candidate loss, invalid scene row count and optional approximation flag.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatSkyViewFactor, getGPUSplatSkyViewFactorParameterValues,
+  type GPUSplatRayGrid, type GPUSplatScene, type GPUSplatSkyViewFactorOutput
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const scene: GPUSplatScene;
+declare const rayGrid: GPUSplatRayGrid; // Already added to graph for this scene.
+declare const targets: GraphDataView<'float32x3'>;
+// Use separate views for per-target results and one-word uint32 status fields.
+declare const output: GPUSplatSkyViewFactorOutput;
+
+const values = getGPUSplatSkyViewFactorParameterValues({maximumDistance: 120});
+const settings = new GPUParameterBuffer(graph.device, {
+  id: 'sky-settings', format: 'float32', length: values.length, values
+});
+graph.add(new GPUSplatSkyViewFactor({
+  scene, rayGrid: rayGrid.port, targets, directionCount: 128, weighting: 'uniform',
+  parameters: settings.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9671,
+      caption: 'Visible sky above ground on a synthetic mountain survey.'
+    },
+    related: ['splat-ray-grid', 'splat-solar-exposure', 'splat-viewshed'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-solar-exposure',
+    symbol: 'GPUSplatSolarExposure',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Solar Exposure',
+    summary: 'Estimates how much scheduled direct sunlight reaches each sample in a splat scene.',
+    explanation:
+      'Use it to follow direct sun over a schedule of directions, weighting each by daylight ' +
+      'hours or irradiance times hours. ' +
+      'Choose surface incidence to account for the angle of the light. ' +
+      'Include relevant obstructions in the ray grid and check validity for candidate loss.',
+    dataTypes: {input: ['splats', 'points'], output: ['table']},
+    useCases: ['measure'],
+    domains: ['three-d', 'ecology', 'urban'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Packed Gaussian columns in local Cartesian coordinates with +z up.'
+      },
+      {
+        name: 'rayGrid',
+        type: 'GPUSplatRayGridPort',
+        required: true,
+        description: 'Ray-grid port for the same scene, covering relevant obstructions.'
+      },
+      {
+        name: 'targets',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'One local Cartesian position per sample within the grid.'
+      },
+      {
+        name: 'sunDirections',
+        type: "GraphDataView<'float32x4'>",
+        required: true,
+        description: 'Live rows with a direction toward the sun in xyz and daylight weight in w.'
+      },
+      {
+        name: 'directionCount',
+        type: 'number',
+        required: true,
+        description: 'Fixed schedule length from 0 to 8192, matching sunDirections.'
+      },
+      {
+        name: 'startOffset',
+        type: 'number',
+        default: '0',
+        description: 'Distance along the ray from a target to its start, in scene units.'
+      },
+      {
+        name: 'maximumDistance',
+        type: 'number',
+        default: '1000',
+        description: 'Length of the ray past the start offset, in scene units.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Four live words for ray start, distance, alpha cutoff and sunlit threshold.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'exposures',
+        type: "GraphDataView<'float32'>",
+        description: 'Sum of daylight weight times transmittance and incidence per target.'
+      },
+      {
+        name: 'unobstructedExposures',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional exposure with all rays fully transmitting.'
+      },
+      {
+        name: 'sunlitWeights',
+        type: "GraphDataView<'float32'>",
+        description: 'Optional sum of weights with transmittance at or above sunlitThreshold.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a complete result within the supplied grid, zero otherwise.'
+      },
+      {
+        name: 'targetStatus',
+        type: "GraphDataView<'uint32'>",
+        description: 'Bits 1, 2 and 4 mark invalid data, outside the grid and candidate loss.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatSolarExposureStatus',
+        description: 'One-word candidate loss flag and one-word invalid scene row count.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUSplatSolarExposure, getGPUSplatSolarExposureParameterValues,
+  type GPUSplatRayGrid, type GPUSplatScene, type GPUSplatSolarExposureOutput
+} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+
+declare const graph: GPUCommandGraph;
+declare const scene: GPUSplatScene;
+declare const rayGrid: GPUSplatRayGrid; // Already added to graph for this scene.
+declare const targets: GraphDataView<'float32x3'>;
+declare const sunDirections: GraphDataView<'float32x4'>; // Local xyz, hours in w.
+declare const output: GPUSplatSolarExposureOutput; // Separate writable views.
+
+const values = getGPUSplatSolarExposureParameterValues({startOffset: 0.1});
+const settings = new GPUParameterBuffer(graph.device, {
+  id: 'solar-settings', format: 'float32', length: values.length, values
+});
+graph.add(new GPUSplatSolarExposure({
+  scene, rayGrid: rayGrid.port, targets, sunDirections,
+  directionCount: sunDirections.length, incidence: 'none',
+  parameters: settings.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'terrain',
+      seed: 9672,
+      caption: 'Direct-sun exposure across a synthetic mountain survey.'
+    },
+    related: ['splat-ray-grid', 'splat-sky-view-factor', 'splat-raycast'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  }
+];

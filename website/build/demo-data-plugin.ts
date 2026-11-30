@@ -27,6 +27,18 @@ function getFixturePath(declaration: ts.Declaration, dataDirectory: string): str
   return undefined;
 }
 
+/** The text of a string literal, or of string literals joined with `+` (a caption split over lines). */
+function getStaticString(node: ts.Expression): string | undefined {
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isParenthesizedExpression(node)) return getStaticString(node.expression);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = getStaticString(node.left);
+    const right = getStaticString(node.right);
+    return left === undefined || right === undefined ? undefined : left + right;
+  }
+  return undefined;
+}
+
 /**
  * A file-level dependency graph assigns every dataset in runs/inputs.ts to every run importing
  * that module. Follow the value declarations actually referenced from each scene's default export.
@@ -122,8 +134,8 @@ export function buildDemoData(gpuDirectory: string, options: BuildOptions = {}) 
           )
         : undefined;
     const caption =
-      property && ts.isPropertyAssignment(property) && ts.isStringLiteralLike(property.initializer)
-        ? property.initializer.text
+      property && ts.isPropertyAssignment(property)
+        ? getStaticString(property.initializer)
         : undefined;
     return {sources: [...sources].sort(), scenario, caption};
   }

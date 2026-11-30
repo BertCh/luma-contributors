@@ -1,13 +1,13 @@
 {
-  "lumaVersion": "10.0.0-alpha.16",
-  "entryPoints": 11,
-  "sourceFileCount": 2096,
-  "contributorClassCount": 500,
-  "importStatementCount": 1802,
+  "lumaVersion": "10.0.0",
+  "entryPoints": 12,
+  "sourceFileCount": 2184,
+  "contributorClassCount": 533,
+  "importStatementCount": 1875,
   "imports": [
     {
       "specifier": "@luma.gl/graph/gpu-core",
-      "count": 1379
+      "count": 1445
     },
     {
       "specifier": "@luma.gl/graph/gpu-raster",
@@ -15,34 +15,38 @@
     },
     {
       "specifier": "@luma.gl/core",
-      "count": 144
+      "count": 145
     },
     {
       "specifier": "@luma.gl/graph",
-      "count": 37
+      "count": 35
     },
     {
       "specifier": "@luma.gl/shaders",
-      "count": 30
+      "count": 32
     },
     {
       "specifier": "@luma.gl/graph/gpu-data",
-      "count": 14
+      "count": 15
     },
     {
       "specifier": "@luma.gl/graph/geospatial",
-      "count": 12
+      "count": 13
     },
     {
       "specifier": "@luma.gl/graph/gpu-project",
       "count": 10
     },
     {
+      "specifier": "@luma.gl/graph/arrow",
+      "count": 4
+    },
+    {
       "specifier": "@luma.gl/graph/gpu-vector-search",
       "count": 3
     },
     {
-      "specifier": "@luma.gl/graph/arrow",
+      "specifier": "@luma.gl/shaders/wgsl",
       "count": 2
     },
     {
@@ -54,14 +58,14 @@
       "count": 1
     },
     {
-      "specifier": "@luma.gl/shaders/wgsl",
+      "specifier": "@luma.gl/graph/gpu-graph",
       "count": 1
     }
   ],
   "workarounds": {
     "dropped": 4,
-    "workaround": 35,
-    "accepted regression": 6,
+    "workaround": 36,
+    "accepted regression": 5,
     "obsolete": 0,
     "unmeasured": 1
   }

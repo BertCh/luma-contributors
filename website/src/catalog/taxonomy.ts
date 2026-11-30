@@ -42,6 +42,11 @@ export const DATA_TYPES = [
     description: '3D points from lidar or photogrammetry.'
   },
   {
+    id: 'splats',
+    label: 'Gaussian splats',
+    description: '3D Gaussian splat scenes: captures decoded to centres, scales and opacity.'
+  },
+  {
     id: 'cells',
     label: 'Grid cells',
     description: 'H3, S2, A5 and other discrete global grid cells.'
@@ -158,7 +163,11 @@ export const DOMAINS = [
     label: 'Data engineering',
     description: 'Tables, joins, indexing and preparation.'
   },
-  {id: 'three-d', label: '3D and point clouds', description: 'Lidar, surfaces and 3D measurement.'}
+  {
+    id: 'three-d',
+    label: '3D, point clouds and splats',
+    description: 'Lidar, Gaussian splats, surfaces and 3D measurement.'
+  }
 ] as const satisfies readonly Facet[];
 
 export type DataTypeId = GPUAnalysisWebsiteDataType;
