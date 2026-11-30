@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUSphericalPolygonContains} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {toRadians, vec3} from '@math.gl/core';
+import {toRadians, vec3} from '@math.gl/core/matrix';
 import type {CatalogOperationBinding, CatalogRunOutput} from './catalog-binding-types';
 import {
   addCatalogDiagnostic,

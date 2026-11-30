@@ -4,7 +4,10 @@
 import {expect, test, vi} from 'vitest';
 import {OptionsStore} from '../../../examples/deck/spatial-analysis-showcase/src/scenes/options-state';
 import {parseOptionText} from '../../../examples/deck/spatial-analysis-showcase/src/shell/story-readouts';
-import type {SelectOption} from '../../../examples/deck/spatial-analysis-showcase/src/scenes/scene';
+import type {
+  OptionSpec,
+  SelectOption
+} from '../../../examples/deck/spatial-analysis-showcase/src/scenes/scene';
 import {
   createDemProbe,
   type TerrainDem

@@ -8,7 +8,7 @@ import {
   type VariogramModelType
 } from '@luma-contributors/analysis/dataframe-analysis';
 export {fitKeplerVecchiaVariogram} from './kriging-vecchia-fit';
-import {toDegrees, toRadians} from '@math.gl/core';
+import {toDegrees, toRadians} from '@math.gl/core/matrix';
 import type {VecchiaFisherFit} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {EARTH_RADIUS_METERS, getHaversineDistanceMeters} from './catalog-geodesy';
 

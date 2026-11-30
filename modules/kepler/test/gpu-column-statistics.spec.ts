@@ -98,3 +98,69 @@ function vector(
     )
   });
 }
+
+test.each([
+  'data',
+  'interleaved',
+  'interleaved with an attribute offset'
+] as const)('column statistics pack only logical rows from copy-only strided %s storage', async layout => {
+  const device = await getWebGPUTestDevice();
+  if (!device) throw new Error('WebGPU is required for column statistics verification');
+  const attributeOffset = layout === 'interleaved with an attribute offset' ? 4 : 0;
+  const buffer = device.createBuffer({
+    data: new Float32Array(attributeOffset ? [99, 1, 99, 2] : [1, 99, 2, 99]),
+    usage: Buffer.COPY_SRC | Buffer.COPY_DST
+  });
+  const values =
+    layout !== 'data'
+      ? new GPUVector({
+          name: 'strided',
+          type: 'interleaved',
+          format: 'float32',
+          buffer,
+          length: 2,
+          byteStride: 8,
+          attributes: [
+            {
+              attribute: 'value',
+              format: 'float32',
+              byteOffset: attributeOffset
+            }
+          ]
+        })
+      : new GPUVector({
+          name: 'strided',
+          type: layout,
+          format: 'float32',
+          data: [
+            new GPUData({
+              buffer,
+              format: 'float32',
+              length: 2,
+              byteStride: 8
+            })
+          ]
+        });
+  const selection = vector(device, 'uint32', [new Uint32Array([0, 1])]) as GPUVector<'uint32'>;
+  try {
+    const props = {
+      device,
+      values,
+      populationRows: 2,
+      isCurrent: () => true
+    };
+    expect((await readGPUColumnStatistics(props))?.sum).toBe(3);
+    expect(
+      (
+        await readGPUColumnStatistics({
+          ...props,
+          selection,
+          populationRows: 1
+        })
+      )?.sum
+    ).toBe(2);
+  } finally {
+    selection.destroy();
+    buffer.destroy();
+  }
+});

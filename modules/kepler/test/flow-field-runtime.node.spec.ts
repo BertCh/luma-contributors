@@ -40,7 +40,7 @@ vi.mock('../../../examples/deck/kepler-compute/src/flow-field-viewport-texture',
   }
 }));
 
-vi.mock('@luma.gl/graph/experimental/simulation', () => ({
+vi.mock('@luma.gl/graph/experimental-simulation', () => ({
   isFlowParticleSimulationSupported: () => true,
   FlowParticleSimulation: class {
     byteLength = 0;
@@ -658,7 +658,7 @@ test('split viewports restore the full shared field and draw both disjoint views
 // Remove mocked dependencies and their consumers before the next shared-worker spec.
 afterAll(() => {
   vi.doUnmock('../../../examples/deck/kepler-compute/src/flow-field-viewport-texture');
-  vi.doUnmock('@luma.gl/graph/experimental/simulation');
+  vi.doUnmock('@luma.gl/graph/experimental-simulation');
   vi.doUnmock('../../../examples/deck/kepler-compute/gpu-layers/index');
   vi.resetModules();
 });

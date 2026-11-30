@@ -6,7 +6,7 @@ import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {HeatmapLayer} from '@deck.gl/aggregation-layers';
-import type {UpdateParameters} from '@deck.gl/core';
+import {GlobeViewport, WebMercatorViewport, type Layer, type UpdateParameters} from '@deck.gl/core';
 import {expect, test, vi} from 'vitest';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {createNullWebGPUDevice} from '../../analysis/test/utils/gpu-contributor-test-utils';
@@ -112,18 +112,85 @@ test('mask revisions invalidate native density while unchanged controls do not',
   }
 });
 
-test('resident heatmap explicitly rejects unsupported texture and globe capabilities', () => {
-  const {device} = fixture();
+test('resident heatmap keeps its renderable, filterable rgba16float target on float32-capable devices', () => {
+  const {device, inputs} = fixture();
+  const resident = makeResidentHeatmapLayer(
+    new HeatmapLayer({id: 'target-format'}),
+    inputs
+  ) as HeatmapLayer;
+  resident.state = {} as HeatmapLayer['state'];
   try {
-    vi.spyOn(device, 'getTextureFormatCapabilities').mockReturnValue({blend: true} as ReturnType<
-      typeof device.getTextureFormatCapabilities
-    >);
+    const capabilities = vi
+      .spyOn(device, 'getTextureFormatCapabilities')
+      .mockImplementation(format => ({
+        format,
+        create: true,
+        render: true,
+        filter: true,
+        blend: true,
+        store: false
+      }));
+    Object.defineProperty(resident, 'context', {value: {device}});
     expect(getResidentHeatmapUnsupportedReason(device)).toBeUndefined();
-    vi.spyOn(device, 'getTextureFormatCapabilities').mockReturnValue({blend: false} as ReturnType<
-      typeof device.getTextureFormatCapabilities
-    >);
-    expect(getResidentHeatmapUnsupportedReason(device)).toContain('rgba16float');
+    resident._setupTextureParams();
+    expect(resident.state).toMatchObject({
+      format: 'rgba16float',
+      textureSize: 512,
+      weightsScale: 1
+    });
+    for (const capability of ['render', 'filter', 'blend'] as const) {
+      capabilities.mockReturnValueOnce({
+        format: 'rgba16float',
+        create: true,
+        render: true,
+        filter: true,
+        blend: true,
+        store: false,
+        [capability]: false
+      });
+      expect(getResidentHeatmapUnsupportedReason(device)).toContain('rgba16float');
+    }
   } finally {
+    vi.restoreAllMocks();
+    device.destroy();
+  }
+});
+
+test('resident palette reuses equal ramps and refreshes when Deck changes the color convention', () => {
+  const {device, inputs} = fixture();
+  const resident = makeResidentHeatmapLayer(
+    new HeatmapLayer({id: 'palette', colorRange: [[0, 1, 1]]}),
+    inputs
+  ) as HeatmapLayer;
+  const context = {device, viewport: new WebMercatorViewport({zoom: 5}), normalizedColors: false};
+  Object.defineProperty(resident, 'context', {value: context});
+  resident.state = {zoom: 5, worldBounds: [0, 0, 1, 1]} as HeatmapLayer['state'];
+  const update = (colorRange: HeatmapLayer['props']['colorRange']) => {
+    resident._updateHeatmapState({
+      props: {...resident.props, colorRange},
+      oldProps: resident.props,
+      context,
+      changeFlags: {viewportChanged: false}
+    } as unknown as UpdateParameters<HeatmapLayer>);
+  };
+  const createTexture = vi.spyOn(device, 'createTexture');
+  try {
+    update([[0, 1, 1]]);
+    const bytePalette = resident.state.colorTexture;
+    update([[0, 1, 1]]);
+    expect(resident.state.colorTexture).toBe(bytePalette);
+    expect(createTexture).toHaveBeenCalledTimes(1);
+    expect(createTexture).toHaveBeenLastCalledWith(
+      expect.objectContaining({data: Uint8Array.of(0, 1, 1, 255)})
+    );
+    context.normalizedColors = true;
+    update(resident.props.colorRange);
+    expect(createTexture).toHaveBeenCalledTimes(2);
+    expect(createTexture).toHaveBeenLastCalledWith(
+      expect.objectContaining({data: Uint8Array.of(0, 255, 255, 255)})
+    );
+  } finally {
+    resident.state.colorTexture?.destroy();
     vi.restoreAllMocks();
     device.destroy();
   }
@@ -162,7 +229,9 @@ test('cold weight pipelines stay dirty and schedule a current-layer retry withou
   const pipeline = {isPending: true, isErrored: false};
   const render = vi.fn(() => true);
   const maximum = vi.fn();
-  Object.defineProperty(resident, 'context', {value: {device, viewport: {zoom: 5}}});
+  Object.defineProperty(resident, 'context', {
+    value: {device, viewport: new WebMercatorViewport({zoom: 5})}
+  });
   resident.state = {
     worldBounds: [0, 0, 1, 1],
     textureSize: 512,
@@ -214,12 +283,13 @@ test('cold weight pipelines stay dirty and schedule a current-layer retry withou
 test('density waits for producer encoding and native loading waits for a later display draw', () => {
   const {device, inputs} = fixture();
   const resident = makeResidentHeatmapLayer(
-    new HeatmapLayer({id: 'ordered'}),
+    new HeatmapLayer({id: 'ordered', colorDomain: [2, 6]}),
     inputs
   ) as HeatmapLayer;
   const operations: string[] = [];
   const model = {pipeline: {isPending: false, isErrored: false}, _lastDrawTimestamp: -1};
-  Object.defineProperty(resident, 'context', {value: {device, viewport: {zoom: 5}}});
+  const viewport = new WebMercatorViewport({zoom: 5});
+  Object.defineProperty(resident, 'context', {value: {device, viewport}});
   Object.defineProperty(resident, 'internalState', {value: {isAsyncPropLoading: () => false}});
   vi.spyOn(resident, 'getSubLayers').mockReturnValue([
     {isLoaded: true, getModels: () => [model]} as unknown as HeatmapLayer
@@ -232,6 +302,7 @@ test('density waits for producer encoding and native loading waits for a later d
   resident.state = {
     worldBounds: [0, 0, 1, 1],
     textureSize: 512,
+    isWeightMapDirty: true,
     residentWeightRuntime: {
       transform: {model},
       render: () => {
@@ -242,7 +313,9 @@ test('density waits for producer encoding and native loading waits for a later d
     maxWeightTransform: {model: {...model, needsRedraw: () => false}}
   } as unknown as HeatmapLayer['state'];
   try {
-    resident._updateWeightmap();
+    const triangle = resident.renderLayers() as Layer<{getColorDomain: () => readonly number[]}>;
+    const metersPerPixel = viewport.distanceScales.metersPerUnit[2] / 512;
+    expect(triangle.props.getColorDomain()).toEqual([2 * metersPerPixel, 6 * metersPerPixel]);
     expect(operations).toEqual([]);
     expect(resident.isLoaded).toBe(false);
     operations.push('selection', 'normalized weights');
@@ -260,6 +333,88 @@ test('density waits for producer encoding and native loading waits for a later d
     model._lastDrawTimestamp = device.timestamp;
     expect(resident.isLoaded).toBe(true);
   } finally {
+    vi.restoreAllMocks();
+    device.destroy();
+  }
+});
+
+test('globe reframing captures the Mercator density viewport before Deck renders sublayers', () => {
+  const {device, inputs} = fixture();
+  const globeViewport = new GlobeViewport({zoom: 4, resolution: 120});
+  const densityViewport = new WebMercatorViewport({zoom: 7, latitude: 40});
+  const context = {device, viewport: globeViewport};
+  class NativeGlobeHeatmap extends HeatmapLayer {
+    static override layerName = 'NativeGlobeHeatmap';
+
+    _isGlobeHeatmap(): boolean {
+      return true;
+    }
+    _getRadiusScale(): number {
+      return 2;
+    }
+    override updateState(options: UpdateParameters<this>): void {
+      // Kepler clears the previous bounds and swaps viewports when the density frame changes.
+      this.state.worldBounds = undefined;
+      this.context.viewport = densityViewport;
+      try {
+        super.updateState(options);
+      } finally {
+        this.context.viewport = globeViewport;
+      }
+    }
+  }
+  const resident = makeResidentHeatmapLayer(
+    new NativeGlobeHeatmap({id: 'globe-reframe', radiusPixels: 20, colorDomain: [2, 6]}),
+    inputs
+  ) as HeatmapLayer;
+  Object.defineProperty(resident, 'context', {value: context});
+  const render = vi.fn(() => true);
+  const pipeline = {isPending: false, isErrored: false};
+  const texture = device.createTexture({width: 1, height: 1});
+  resident.state = {
+    zoom: 7,
+    worldBounds: [-5, -5, 5, 5],
+    textureSize: 512,
+    weightsTexture: texture,
+    maxWeightsTexture: texture,
+    colorTexture: texture,
+    normalizedColorRange: false,
+    residentWeightRuntime: {transform: {model: {pipeline}}, render},
+    maxWeightTransform: {model: {pipeline, needsRedraw: () => false}}
+  } as unknown as HeatmapLayer['state'];
+  const reframe = vi.spyOn(resident, '_updateBounds').mockImplementation(() => {
+    resident.state.worldBounds = [-2, -2, 2, 2];
+    return true;
+  });
+  vi.spyOn(resident, '_updateTextureRenderingBounds').mockImplementation(() => {});
+  vi.spyOn(resident, '_worldToCommonBounds').mockImplementation(() => {
+    expect(resident.context.viewport).toBe(densityViewport);
+    return [0, 0, 16, 16];
+  });
+  vi.spyOn(resident, '_updateMaxWeightValue').mockImplementation(() => {});
+  try {
+    resident.updateState({
+      props: resident.props,
+      oldProps: resident.props,
+      context,
+      changeFlags: {viewportChanged: false}
+    } as unknown as UpdateParameters<HeatmapLayer>);
+    expect(reframe).toHaveBeenCalledWith(false);
+    expect(resident.context.viewport).toBe(globeViewport);
+    const triangle = resident.renderLayers() as Layer<{colorDomain: readonly number[]}>;
+    const metersPerPixel = densityViewport.distanceScales.metersPerUnit[2] / 32;
+    expect(triangle.props.colorDomain).toEqual([2 * metersPerPixel, 6 * metersPerPixel]);
+    expect(render).not.toHaveBeenCalled();
+    renderResidentHeatmapPasses([resident]);
+    expect(render).toHaveBeenCalledWith(
+      expect.objectContaining({
+        viewport: densityViewport,
+        commonBounds: [0, 0, 16, 16],
+        radiusPixels: 40
+      })
+    );
+  } finally {
+    texture.destroy();
     vi.restoreAllMocks();
     device.destroy();
   }

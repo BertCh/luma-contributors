@@ -11,27 +11,33 @@ const pickerUrl = new URL('./lib/deck-picker.js', import.meta.resolve('@deck.gl/
 const {default: DeckPicker} = await import(pickerUrl.href);
 
 for (const method of ['pickObject', 'pickObjectAsync']) {
-  test(`${method} notifies the previous layer when canvas leave supplies no viewport`, async () => {
+  test.each([
+    'no viewport',
+    'no pickable layers'
+  ])(`${method} notifies the previous layer with %s`, async reason => {
     const layerHover = vi.fn(() => false);
     const globalHover = vi.fn();
     const layer = {
       id: 'resident-points',
       props: {id: 'resident-points'},
+      getCurrentLayer() {
+        return this;
+      },
       getPickingInfo: ({info}: {info: PickingInfo}) => info,
       updateAutoHighlight: vi.fn(),
       onHover: layerHover
     };
-    // No GPU resources are touched by the no-viewport branch. Keep every other picker method
+    // No GPU resources are touched by either early return. Keep every other picker method
     // real; attempting to draw or allocate would fail with this intentionally minimal device.
     const picker = Object.create(DeckPicker.prototype);
     Object.assign(picker, {
       device: {getDefaultCanvasContext: () => ({cssToDeviceRatio: () => 1})},
-      _getPickable: () => [layer],
+      _getPickable: () => (reason === 'no pickable layers' ? null : [layer]),
       lastPickedInfo: {layerId: layer.id, index: 7, info: {layer, index: 7, picked: true}}
     });
     const result = await picker[method]({
       layers: [layer],
-      viewports: [],
+      viewports: reason === 'no viewport' ? [] : [{x: 0, y: 0, unproject: () => [0, 0]}],
       views: {},
       x: -1,
       y: -1,

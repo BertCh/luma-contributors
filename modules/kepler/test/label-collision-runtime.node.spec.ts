@@ -21,11 +21,11 @@ import {
   getMultiPolygonLabelAnchor
 } from '../../../examples/deck/kepler-compute/src/label-anchors';
 
-vi.mock('@luma.gl/engine/text', async importOriginal => {
-  const actual = await importOriginal<typeof import('@luma.gl/engine/text')>();
+vi.mock('@luma.gl/engine/text-fonts', async importOriginal => {
+  const actual = await importOriginal<typeof import('@luma.gl/engine/text-fonts')>();
   return {
     ...actual,
-    buildBitmapFontAtlas: vi.fn(() => makeAtlas())
+    buildBrowserFontAtlas: vi.fn(() => makeAtlas())
   };
 });
 vi.mock(
@@ -220,7 +220,7 @@ test('point label runtime applies CPU collision only with anchors and a viewport
 
 // Remove mocked dependencies and their consumers before the next shared-worker spec.
 afterAll(() => {
-  vi.doUnmock('@luma.gl/engine/text');
+  vi.doUnmock('@luma.gl/engine/text-fonts');
   vi.doUnmock('../../../examples/deck/kepler-compute/src/luma-gaps/mipmapped-text-resources');
   vi.resetModules();
 });

@@ -3,6 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
+import {Attribute} from '@deck.gl/core';
+import {Buffer} from '@luma.gl/core';
+import {NullDevice} from '@luma.gl/core/test-utils';
 import {
   createMemoryManagerHost,
   getOperationKind,
@@ -69,6 +72,72 @@ test('layer render buffers count owned buffers once and skip borrowed ones', () 
   expect(result.get('layer-a')).toEqual({bytes: 140, bufferCount: 2});
   expect(result.get('layer-b')).toEqual({bytes: 8, bufferCount: 1});
   expect(result.get('layer-c')).toEqual({bytes: 0, bufferCount: 0});
+});
+
+test('structural layers skip borrowed aliases and fall back when the accessor has no manager', () => {
+  const borrowed = {byteLength: 999};
+  const borrowedManager = {
+    getAttributes: () => ({position: {buffer: borrowed, state: {externalBuffer: borrowed}}})
+  };
+  const ownedManager = {getAttributes: () => ({position: {buffer: {byteLength: 40}}})};
+  const result = measureLayerRenderBuffers(
+    [
+      {
+        id: 'borrowed',
+        getAttributeManager: () => borrowedManager,
+        state: {attributeManager: borrowedManager}
+      },
+      {id: 'owned', getAttributeManager: () => null, state: {attributeManager: ownedManager}}
+    ],
+    ['borrowed', 'owned']
+  );
+  expect([...result]).toEqual([
+    ['borrowed', {bytes: 0, bufferCount: 0}],
+    ['owned', {bytes: 40, bufferCount: 1}]
+  ]);
+});
+
+test('layer memory includes an owned Deck attribute buffer still retained under an external binding', () => {
+  const device = new NullDevice({});
+  const attribute = new Attribute(device, {id: 'positions', size: 1, accessor: 'getPosition'});
+  const measuredAttribute: Pick<Attribute, 'buffer'> = attribute;
+  const borrowed = device.createBuffer({byteLength: 999, usage: Buffer.VERTEX});
+  const sharingAttribute = {
+    get buffer() {
+      return attribute.buffer;
+    },
+    state: {externalBuffer: borrowed}
+  };
+  const attributeManager = {getAttributes: () => ({measuredAttribute, sharingAttribute})};
+  const layers = [
+    {id: 'layer', getAttributeManager: () => attributeManager, state: {attributeManager}},
+    {
+      id: 'layer-finalizing',
+      getAttributeManager() {
+        throw new Error('finalizing');
+      }
+    }
+  ];
+  try {
+    attribute.setData({value: new Float32Array(8)});
+    expect(attribute.buffer.byteLength).toBe(40);
+    attribute.setData({buffer: borrowed});
+    expect(attribute.getBuffer()).toBe(borrowed);
+    expect([...measureLayerRenderBuffers(layers, ['layer', 'layer-finalizing'])]).toEqual([
+      ['layer', {bytes: 40, bufferCount: 1}],
+      ['layer-finalizing', {bytes: 0, bufferCount: 0}]
+    ]);
+    attribute.delete();
+    expect(measureLayerRenderBuffers(layers, ['layer']).get('layer')).toEqual({
+      bytes: 0,
+      bufferCount: 0
+    });
+    expect(attribute.getBuffer()).toBe(borrowed);
+  } finally {
+    attribute.delete();
+    borrowed.destroy();
+    device.destroy();
+  }
 });
 
 test('deferred operations appear only after the delay and cancel through the tracker', () => {

@@ -5,8 +5,9 @@
 import {expect, test} from 'vitest';
 import {Texture} from '@luma.gl/core';
 import {getWebGLTestDevice} from '@luma.gl/core/test-utils';
-import {GL, withDeviceParameters} from '@luma.gl/core/webgl';
-import {isFlowParticleSimulationSupported} from '@luma.gl/graph/experimental/simulation';
+import {withDeviceParameters} from '@luma.gl/core/webgl';
+import {GL} from '@luma.gl/core/webgl-constants';
+import {isFlowParticleSimulationSupported} from '@luma.gl/graph/experimental-simulation';
 import {FlowFieldViewportTexture} from '../../../examples/deck/kepler-compute/src/flow-field-viewport-texture';
 
 // Run on an actual WebGL device. CPU-grid cases in the browser scripts still use WebGPU and

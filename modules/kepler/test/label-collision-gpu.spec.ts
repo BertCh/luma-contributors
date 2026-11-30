@@ -6,7 +6,7 @@ import {Buffer} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {_GlobeViewport} from '@deck.gl/core';
-import {WebMercatorViewport} from '@math.gl/web-mercator';
+import {WebMercatorViewport} from '@math.gl/geospatial/web-mercator';
 import {expect, test} from 'vitest';
 import {
   createGpuLabelCollision,

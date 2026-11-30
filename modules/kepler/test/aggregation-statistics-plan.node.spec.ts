@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {describe, expect, test} from 'vitest';
+import {GPU_GRID_COORDINATE_WGSL} from '@luma.gl/graph/gpu-core';
+import {Call, WgslExec, WgslParser} from 'wgsl_reflect';
 import {
   NATIVE_AGGREGATION_NAMES,
   getAggregationStylePlan,
@@ -318,16 +320,42 @@ describe('resident aggregation settings', () => {
 });
 
 describe('cell key kernel source', () => {
-  test('grid keys use the GPUGridBinning coordinate arithmetic', () => {
+  test('weighted grid keys agree with GPUGridBinning on interior and outer boundaries', () => {
     const source = getCellKeySource({
       kind: 'grid',
-      bounds: [0, 0, 40, 20],
-      gridSize: [4, 2],
-      cellCount: 8,
-      cellSize: [10, 10]
+      bounds: [-1, 0, 5, 2],
+      gridSize: [6, 2],
+      cellCount: 12,
+      cellSize: [1, 1]
     });
-    expect(source.declarations).toContain('const COLUMNS: u32 = 4u;');
-    expect(source.body).toContain('getCoordinate(y, minimumY, maximumY, ROWS) * COLUMNS');
+    const positions = [-1, 0, 0, 0, 1, 0, 3, 0, 5, 0, 0, 1];
+    const shader = `
+${source.declarations}
+${GPU_GRID_COORDINATE_WGSL.replace('fn getCoordinate', 'fn getCountCoordinate')}
+const positionsOffset = 0u;
+const selectionOffset = 0u;
+const keysOffset = 0u;
+var<private> positions = array<f32, 12>(${positions.map(value => `${value}.0`).join(', ')});
+var<private> selection = array<u32, 6>(1u, 1u, 1u, 1u, 1u, 1u);
+var<private> keys: array<u32, 6>;
+var<private> countKeys: array<u32, 6>;
+fn isFiniteBits(value: f32) -> bool { return true; }
+fn probe() {
+  for (var index = 0u; index < 6u; index++) {
+    ${source.body}
+    let countColumn = getCountCoordinate(positions[index * 2u], -1.0, 5.0, 6u);
+    let countRow = getCountCoordinate(positions[index * 2u + 1u], 0.0, 2.0, 2u);
+    countKeys[index] = countRow * 6u + countColumn;
+  }
+}
+`;
+    const interpreter = new WgslExec(new WgslParser().parse(shader));
+    interpreter.execute();
+    interpreter.execStatement(new Call('probe', []), interpreter.context);
+    const countKeys = interpreter.getVariableValue('countKeys') as number[];
+    const weightedKeys = interpreter.getVariableValue('keys') as number[];
+    expect(Array.from(countKeys)).toEqual([0, 1, 2, 4, 5, 7]);
+    expect(Array.from(weightedKeys)).toEqual(Array.from(countKeys));
   });
   test('hexagon keys select the d3 assignment when the layout requests it', () => {
     const layout = {

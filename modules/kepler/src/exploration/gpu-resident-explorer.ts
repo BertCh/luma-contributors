@@ -5,7 +5,7 @@
 import {MeteredCommandGraph} from '../session/metered-command-graph';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
 import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
+import {resolveBufferBindingSource} from '@luma.gl/core/dynamic';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {
   GPUCommandGraph,
@@ -193,7 +193,7 @@ export class GPUResidentExplorer {
       this.selectionMask = this.allocateVector('selection', sourceChunkLengths);
       this.selectedRows = this.allocateVector('selected-rows', sourceChunkLengths);
       const countVector = this.allocateVector('selected-count', [1]);
-      this.selectedCount = getBuffer(countVector.data[0]);
+      this.selectedCount = resolveBufferBindingSource(countVector.data[0].buffer);
       if (firstColumn) {
         const table = new GPUTable<Record<string, GPUResidentScalarFormat>>({
           vectors: this.columns
@@ -292,7 +292,7 @@ export class GPUResidentExplorer {
           mask = validMask;
         }
         const output = this.allocateVector(`${histogram.id}-bins`, [histogram.binCount]);
-        this.histogramBuffers.set(histogram.id, getBuffer(output.data[0]));
+        this.histogramBuffers.set(histogram.id, resolveBufferBindingSource(output.data[0].buffer));
         graph.add(
           new GPUHistogram({
             id: `${histogram.id}-bins`,
@@ -388,7 +388,7 @@ export class GPUResidentExplorer {
           mask = validMask;
         }
         const output = this.allocateVector(`${domain.id}-extent`, [3]);
-        const buffer = getBuffer(output.data[0]);
+        const buffer = resolveBufferBindingSource(output.data[0].buffer);
         this.domainBuffers.set(domain.id, {buffer, format});
         graph.add(
           new GPUReduction({
@@ -531,6 +531,18 @@ export class GPUResidentExplorer {
   discardEncoding(): void {
     this.assertActive();
     this.encodedRevision = -1;
+  }
+
+  /** Returns the encoded revision if an inspection read could be admitted. @internal */
+  async readReadyRevision(): Promise<number | null> {
+    const revision = this.beginRead();
+    if (revision === null) return null;
+    try {
+      await Promise.resolve();
+      return this.isCurrent(revision) ? revision : null;
+    } finally {
+      this.endRead();
+    }
   }
 
   /** Read only the four-byte selected-row count for bounded export preflight. */
@@ -682,7 +694,11 @@ export class GPUResidentExplorer {
   get ownedOutputByteLength(): number {
     return this.vectors.reduce(
       (total, vector) =>
-        total + vector.data.reduce((sum, data) => sum + getBuffer(data).byteLength, 0),
+        total +
+        vector.data.reduce(
+          (sum, data) => sum + resolveBufferBindingSource(data.buffer).byteLength,
+          0
+        ),
       0
     );
   }
@@ -706,7 +722,7 @@ export class GPUResidentExplorer {
         predicate.query.rowIndices,
         predicate.query.selectedCounts
       ]) {
-        for (const data of vector.data) buffers.add(getBuffer(data));
+        for (const data of vector.data) buffers.add(resolveBufferBindingSource(data.buffer));
       }
       transientBytes += predicate.scratchByteLength;
     }
@@ -1107,7 +1123,9 @@ function validateExplorerProps(props: GPUResidentExplorerProps): void {
         !['float32', 'uint32', 'sint32'].includes(vector.format ?? '') ||
         vector.data.length !== lengths.length ||
         vector.data.some(
-          (data, index) => data.length !== lengths[index] || getBuffer(data).device !== props.device
+          (data, index) =>
+            data.length !== lengths[index] ||
+            resolveBufferBindingSource(data.buffer).device !== props.device
         )
     )
   )
@@ -1172,9 +1190,6 @@ function validateRange(minimum: number, maximum: number): void {
   if (!Number.isFinite(minimum) || !Number.isFinite(maximum) || minimum > maximum)
     throw new Error('Invalid finite selection range');
 }
-function getBuffer(data: GPUData): Buffer {
-  return data.buffer instanceof DynamicBuffer ? data.buffer.buffer : data.buffer;
-}
 function decodeColumn(
   format: GPUResidentScalarFormat,
   bytes: Uint8Array
@@ -1197,7 +1212,7 @@ function copyVectorRange(
     const end = Math.min(offset + length, sourceOffset + data.length);
     if (end > start) {
       encoder.copyBufferToBuffer({
-        sourceBuffer: getBuffer(data),
+        sourceBuffer: resolveBufferBindingSource(data.buffer),
         sourceOffset: data.byteOffset + (start - sourceOffset) * 4,
         destinationBuffer: destination,
         destinationOffset,

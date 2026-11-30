@@ -50,7 +50,7 @@ test('native raster image descriptors, colormaps and terrain draw in WGSL on pla
   });
   let error: Error | null = null;
   let frames = 0;
-  // Exercise deck patch hunk 6 through a real depth-reading post effect. Without the scene
+  // Exercise Deck's scene depth attachment through a real depth-reading post effect. Without the scene
   // attachment the fog skips every frame, even when the explicit output framebuffer has depth.
   const fog = new WgslFogEffect('distance', {
     id: 'raster-depth-parity',
@@ -154,7 +154,7 @@ test('native raster image descriptors, colormaps and terrain draw in WGSL on pla
       deck.redraw('raster parity');
       await waitUntil(() => frames > before);
       expect(fog.renderedFrameCount).toBeGreaterThan(0);
-      expect(fog.skippedFrameCount, 'scene renderbuffer has the hunk 6 depth attachment').toBe(0);
+      expect(fog.skippedFrameCount, 'scene renderbuffer has a depth attachment').toBe(0);
       expect(
         await countGreen(),
         `globe=${globe}, numeric=${numeric}, terrain=${terrain}`

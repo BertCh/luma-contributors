@@ -4,7 +4,7 @@
 
 import {expect, it} from 'vitest';
 import * as arrow from 'apache-arrow';
-import {writeWKB} from '@math.gl/arrow/wkb';
+import {writeWKB} from '@math.gl/core/arrow';
 import {
   makeKeplerGeometryGPUVectors,
   prepareKeplerGeometrySourceFromArrow

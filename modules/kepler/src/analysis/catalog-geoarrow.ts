@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GeoArrowBuilder} from '@math.gl/arrow/geoarrow-utils';
-import type {GeoArrowColumn, GeoArrowGeometryValue} from '@math.gl/arrow/geoarrow-utils';
-import {makeArrowVectorFromGeoArrowColumn} from '@math.gl/arrow/geoarrow';
+import {GeoArrowBuilder} from '@math.gl/core/arrow';
+import type {GeoArrowColumn, GeoArrowGeometryValue} from '@math.gl/core/arrow';
+import {makeArrowVectorFromGeoArrowColumn} from '@math.gl/core/arrow';
 import {
   prepareGeometryInput,
   type CPUSpatialJoinGeometry

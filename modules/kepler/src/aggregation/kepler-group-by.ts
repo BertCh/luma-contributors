@@ -12,6 +12,7 @@ import {
   GPUSort,
   validatePackedView,
   type GPUCommandGraph,
+  type GPUGroupAggregationOperation,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {getGraphViewChunks} from '@luma-contributors/analysis/analysis-core';
@@ -23,7 +24,7 @@ export const MAXIMUM_KEPLER_GROUP_BY_SOURCE_ROWS = 67_108_864;
 export const MAXIMUM_KEPLER_GROUP_BY_GROUPS = 1_048_576;
 export const MAXIMUM_KEPLER_GROUP_BY_MEASURES = 16;
 
-export type KeplerGroupByOperation = 'count' | 'sum' | 'mean' | 'min' | 'max';
+export type KeplerGroupByOperation = GPUGroupAggregationOperation;
 export type KeplerGroupBySettings = Readonly<{
   keyColumn: string;
   aggregations: readonly Readonly<{

@@ -31,28 +31,35 @@ test('dash extension can be disabled and falls back to solid strokes', () => {
   expect(makeEditorDashExtensions()).toEqual([]);
 });
 
-test('only GLSL-capable effects are disabled with a reason', () => {
+test('disables Kepler GLSL fog and lighting and reports a disabled effect once', () => {
   class CustomDeckLightingEffect {
     id = 'light-and-shadow';
   }
-  class PostProcessEffect {
-    id = 'ink';
-    module = {name: 'ink', source: 'fn x() {}', fs: 'void main(){}'};
-  }
+  const compatibleEffect = {
+    id: 'ink',
+    definition: {
+      name: 'ink',
+      passes: [{kind: 'filter', module: {name: 'ink', source: 'fn x() {}', fs: 'void main(){}'}}]
+    }
+  };
   class DeckDistanceFogEffect {
     id = 'distance-fog-effect';
     module = {name: 'distanceFog', fs: 'void main(){}'};
   }
   expect(getEffectDisabledReason(new CustomDeckLightingEffect())).toMatch(/shadow/i);
-  expect(getEffectDisabledReason(new PostProcessEffect())).toBeNull();
+  expect(getEffectDisabledReason(compatibleEffect)).toBeNull();
   expect(getEffectDisabledReason(new DeckDistanceFogEffect())).toMatch(/GLSL-only/);
 
   const messages: string[] = [];
   const filter = createEffectsFilter(message => messages.push(message));
-  const effects = [new PostProcessEffect(), new DeckDistanceFogEffect()];
+  const effects = [compatibleEffect, new DeckDistanceFogEffect()];
   expect(filter(effects)).toEqual([effects[0]]);
   filter(effects);
   expect(messages).toHaveLength(1);
+  expect(messages[0]).toMatch(/distance-fog-effect.*GLSL-only/);
+  filter([compatibleEffect]);
+  filter(effects);
+  expect(messages).toHaveLength(2);
 });
 
 test('basemap context keeps local background and explains failures', async () => {

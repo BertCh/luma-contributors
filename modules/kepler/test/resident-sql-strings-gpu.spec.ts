@@ -102,6 +102,27 @@ test('string projection keeps dictionary labels and aliases work', async () => {
   expect(star.result.every(row => row['city'] === 'Beta')).toBe(true);
 });
 
+test('an expanded star publishes reserved and escaped schema identifiers', async () => {
+  const {session, runtime} = await makeRuntime();
+  session.importArrowDataset({
+    id: 'quoted-columns',
+    table: new arrow.Table({
+      limit: arrow.makeVector(new Int32Array([5, 7, 3])),
+      'he said "hello"': arrow.makeVector(new Int32Array([1, 2, 3])),
+      city: arrow.vectorFromArray(['Alpha', 'Beta', 'Beta'])
+    })
+  });
+  const {execution, result} = await run(
+    runtime,
+    `SELECT * FROM "quoted-columns" WHERE city = 'Beta' ORDER BY "limit"`
+  );
+  expect(execution.materialization).toBe('resident');
+  expect(result).toEqual([
+    {limit: 3, 'he said "hello"': 3, city: 'Beta'},
+    {limit: 7, 'he said "hello"': 2, city: 'Beta'}
+  ]);
+});
+
 test('ORDER BY a string follows label order, not dictionary insertion order', async () => {
   const {runtime} = await makeRuntime();
   const {result, execution} = await run(
@@ -139,6 +160,78 @@ test('GROUP BY a string key with a string predicate', async () => {
       result.map(row => [row['city'], {rows: Number(row['rows']), total: Number(row['total'])}])
     )
   ).toEqual(groups);
+});
+
+test('observed grouping publishes only selected groups, including hidden and composite keys', async () => {
+  const {runtime} = await makeRuntime();
+  const keyOnly = await run(
+    runtime,
+    'SELECT quantity FROM places WHERE id < 4 GROUP BY quantity ORDER BY 1 DESC LIMIT 2 OFFSET 1'
+  );
+  expect(keyOnly.execution.materialization).toBe('resident');
+  expect(keyOnly.result).toEqual([{quantity: -14}, {quantity: -17}]);
+
+  const composite = await run(
+    runtime,
+    'SELECT quantity, city, COUNT(*) AS n FROM places WHERE id < 6 GROUP BY quantity, city'
+  );
+  expect(composite.execution.rowCount).toBe(6);
+  expect(
+    composite.result.sort((left, right) => Number(left['quantity']) - Number(right['quantity']))
+  ).toEqual(rows.slice(0, 6).map(({quantity, city}) => ({quantity, city, n: 1})));
+
+  const hidden = await run(
+    runtime,
+    'SELECT COUNT(*) AS n FROM places WHERE id < 3 GROUP BY quantity HAVING n = 1'
+  );
+  expect(hidden.execution.rowCount).toBe(3);
+  expect(hidden.result).toEqual([{n: 1}, {n: 1}, {n: 1}]);
+});
+
+test('native dense group ordering pages occupied dictionary slots after HAVING', async () => {
+  const {runtime} = await makeRuntime();
+  const {execution, result} = await run(
+    runtime,
+    'SELECT city, COUNT(*) AS n, MIN(amount) AS earliest FROM places WHERE id < 3 GROUP BY city HAVING n = 0 OR n = 1 ORDER BY n ASC, earliest DESC LIMIT 2 OFFSET 1'
+  );
+  expect(execution.materialization).toBe('resident');
+  expect(execution.rowCount).toBe(2);
+  expect(result).toEqual([
+    {city: 'Alpha', n: 1, earliest: rows[1].amount},
+    {city: 'Zurich', n: 1, earliest: rows[0].amount}
+  ]);
+
+  const unordered = await run(
+    runtime,
+    'SELECT city, COUNT(*) AS n FROM places WHERE id < 8 GROUP BY city HAVING n > 1 LIMIT 1 OFFSET 0'
+  );
+  expect(unordered.result).toEqual([{city: 'Zurich', n: 2}]);
+});
+
+test('global aggregate HAVING and OFFSET select the aggregate row, even with empty input', async () => {
+  const {runtime} = await makeRuntime();
+  const kept = await run(runtime, 'SELECT COUNT(*) AS n FROM places WHERE id > 100 HAVING n = 0');
+  expect(kept.result).toEqual([{n: 0}]);
+  for (const sql of [
+    'SELECT COUNT(*) AS n FROM places HAVING n = 0',
+    'SELECT COUNT(*) AS n FROM places LIMIT 1 OFFSET 1'
+  ]) {
+    const query = runtime.planner.query(sql);
+    await expect(runtime.execute(query)).rejects.toThrow(
+      'SQL produced no rows; resident results need one row'
+    );
+  }
+});
+
+test('an ordered UNION ALL gathers across branches and batches before applying its page', async () => {
+  const {runtime} = await makeRuntime();
+  const {execution, result} = await run(
+    runtime,
+    'SELECT id FROM places WHERE id > 2 AND id < 7 UNION ALL SELECT id FROM places WHERE id > 9 AND id < 15 ORDER BY id DESC LIMIT 4 OFFSET 1'
+  );
+  expect(execution.materialization).toBe('resident');
+  expect(execution.rowCount).toBe(4);
+  expect(result).toEqual([13, 12, 11, 10].map(id => ({id})));
 });
 
 test('CAST among int, float and bool follows DuckDB rounding and nulls out-of-range', async () => {

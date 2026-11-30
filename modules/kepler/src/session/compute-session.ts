@@ -765,6 +765,11 @@ export class KeplerSessionExplorer {
     return this.explorer.maximumInspectionReadbackBytes;
   }
 
+  /** Checks explorer read admission without a GPU transfer. @internal */
+  readReadyRevision(): Promise<number | null> {
+    return this.readCurrent(() => this.explorer.readReadyRevision());
+  }
+
   readSelectedCount(): Promise<Pick<
     GPUResidentSummary,
     'revision' | 'datasetRevision' | 'selectedCount'

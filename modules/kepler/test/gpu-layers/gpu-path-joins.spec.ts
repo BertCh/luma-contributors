@@ -6,7 +6,10 @@ import {Deck, OrbitView, MapView, type Layer} from '@deck.gl/core';
 import {PathLayer} from '@deck.gl/layers';
 // Import the pinned oracle directly; the geo-layers barrel also loads unrelated legacy WebGL layers.
 import TripsLayer from '../../../../node_modules/@deck.gl/geo-layers/src/trips-layer/trips-layer';
-import {GPUPathLayer} from '../../../../examples/deck/kepler-compute/gpu-layers/index';
+import {
+  GPUPathLayer,
+  type GPUPathLayerProps
+} from '../../../../examples/deck/kepler-compute/gpu-layers/layers/gpu-path-layer';
 import {Buffer, Texture, type Device} from '@luma.gl/core';
 import {GPUData, GPUVector, type VertexList} from '@luma.gl/graph/gpu-data';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
@@ -28,6 +31,46 @@ const PATHS = [
     [8, -14, 0]
   ]
 ];
+
+// Keep the pre-migration decoder independent of the shader under test.
+const LEGACY_PATH_COLOR_UNPACKING_WGSL = /* wgsl */ `fn unpackPathColor(colorWord: u32) -> vec4<f32> {
+  return vec4<f32>(
+    f32(colorWord & 255u),
+    f32((colorWord >> 8u) & 255u),
+    f32((colorWord >> 16u) & 255u),
+    f32((colorWord >> 24u) & 255u)
+  ) / 255.0;
+}`;
+
+/** Exercise RGB byte carries on real path draws without allocating millions of rows. */
+class PickingProbePathLayer extends GPUPathLayer {
+  constructor(
+    props: GPUPathLayerProps,
+    private readonly rowIndexBase: number,
+    private readonly legacyShader = false
+  ) {
+    super(props);
+  }
+
+  override getShaders(shaders: {source: string}) {
+    const rowIndex = `inputs.rowIndex + ${this.rowIndexBase}u`;
+    const encoder = this.legacyShader ? 'encodeLegacyPickingColor' : 'gpuVectorPickingColor';
+    const pickingCall = 'gpuVectorPickingColor(inputs.rowIndex)';
+    expect(shaders.source).toContain(pickingCall);
+    let source = shaders.source.replace(pickingCall, `${encoder}(${rowIndex})`);
+    if (this.legacyShader) {
+      source = source.replace(/fn unpackPathColor\([^]*?\n}/, LEGACY_PATH_COLOR_UNPACKING_WGSL);
+      expect(source).toContain(LEGACY_PATH_COLOR_UNPACKING_WGSL);
+      source = `
+fn encodeLegacyPickingColor(rowIndex: u32) -> vec3<f32> {
+  let value = rowIndex + 1u;
+  return vec3<f32>(f32(value % 256u), f32((value / 256u) % 256u), f32((value / 65536u) % 256u)) / 255.0;
+}
+${source.replace('    if (picking_isColorZero(input.pickingColor)) { discard; }\n', '')}`;
+    }
+    return super.getShaders({...shaders, source});
+  }
+}
 
 for (const {format, geographic} of [
   {format: 'float32x2', geographic: false},
@@ -102,6 +145,7 @@ for (const {format, geographic} of [
     let error: Error | null = null;
     let frames = 0;
     let restore = () => {};
+    const colorVectors: GPUVector<'unorm8x4' | VertexList<'unorm8x4'>>[] = [];
     try {
       deck = new Deck({
         device,
@@ -318,6 +362,66 @@ for (const {format, geographic} of [
       await render(resident);
       expect(await deck.pickObjectAsync({x: screen[0], y: screen[1], radius: 1})).toBeNull();
       expect(resident.getModels()).toEqual(models);
+      if (!geographic && format === 'float32x2') {
+        const pickPath = async (point: [number, number, number]) => {
+          const [x, y] = deck!.getViewports()[0].project(point);
+          return deck!.pickObjectAsync({x, y});
+        };
+        const firstPoint: [number, number, number] = [-23, -5, 0];
+        const secondPoint: [number, number, number] = [16, -14, 0];
+        for (const colorFormat of ['unorm8x4', 'vertex-list<unorm8x4>'] as const) {
+          const colors = makePathColors(device, colorFormat);
+          colorVectors.push(colors);
+          const common = {
+            coordinateSystem,
+            getPath: paths,
+            getColor: colors,
+            getWidth: 8,
+            pickable: true
+          };
+          const rowIndexBase = colorFormat === 'unorm8x4' ? 254 : 65534;
+          const expectedBytes =
+            colorFormat === 'unorm8x4'
+              ? [
+                  [255, 0, 0, 1],
+                  [0, 1, 0, 1]
+                ]
+              : [
+                  [255, 255, 0, 1],
+                  [0, 0, 1, 1]
+                ];
+          const legacy = await render(
+            new PickingProbePathLayer({...common, id: 'legacy-path-picking'}, rowIndexBase, true)
+          );
+          const legacyPicks = [];
+          for (const point of [firstPoint, secondPoint]) {
+            legacyPicks.push(Array.from((await pickPath(point))?.color ?? []));
+          }
+          const current = await render(
+            new PickingProbePathLayer({...common, id: 'current-path-picking'}, rowIndexBase)
+          );
+          comparePixels(current, legacy, colorFormat);
+          const currentPicks = [];
+          for (const point of [firstPoint, secondPoint]) {
+            currentPicks.push(Array.from((await pickPath(point))?.color ?? []));
+          }
+          expect(legacyPicks).toEqual(expectedBytes);
+          expect(currentPicks).toEqual(legacyPicks);
+          const limit = new PickingProbePathLayer(
+            {...common, id: 'path-picking-limit'},
+            colorFormat === 'unorm8x4' ? 0xfffffe : 0x1000000
+          );
+          await render(limit);
+          if (colorFormat === 'unorm8x4') {
+            expect(Array.from((await pickPath(firstPoint))?.color ?? [])).toEqual([
+              255, 255, 255, 1
+            ]);
+          } else {
+            expect(await pickPath(firstPoint)).toBeNull();
+          }
+          expect(await pickPath(secondPoint)).toBeNull();
+        }
+      }
       for (const read of reads) expect(read).not.toHaveBeenCalled();
       deck.finalize();
       deck = undefined;
@@ -329,9 +433,42 @@ for (const {format, geographic} of [
       framebuffer.destroy();
       texture.destroy();
       buffers.forEach(buffer => buffer.destroy());
+      colorVectors.forEach(vector => vector.destroy());
       parent.remove();
     }
   }, 60_000);
+}
+
+function makePathColors<Format extends 'unorm8x4' | VertexList<'unorm8x4'>>(
+  device: Device,
+  format: Format
+): GPUVector<Format> {
+  return new GPUVector({
+    type: 'data',
+    name: 'path-picking-probe-colors',
+    format,
+    ownsData: true,
+    data: PATHS.map(path => {
+      const valueLength = format === 'unorm8x4' ? 1 : path.length;
+      const colors = Array.from({length: valueLength}, (_, index) => [
+        19 + index * 23,
+        187 - index * 31,
+        131 + index * 17,
+        109 + index * 21
+      ]);
+      return new GPUData({
+        format,
+        length: 1,
+        valueLength,
+        ...(format === 'unorm8x4' ? {} : {valueOffsets: Int32Array.of(0, valueLength)}),
+        ownsBuffer: true,
+        buffer: device.createBuffer({
+          data: new Uint8Array(colors.flat()),
+          usage: Buffer.STORAGE | Buffer.COPY_DST
+        })
+      });
+    })
+  });
 }
 
 function comparePixels(

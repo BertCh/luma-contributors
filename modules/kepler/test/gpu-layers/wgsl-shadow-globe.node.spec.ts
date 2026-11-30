@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {_GlobeViewport as GlobeViewport} from '@deck.gl/core';
-import {Matrix4, Vector3} from '@math.gl/core';
+import {Matrix4, Vector3} from '@math.gl/core/matrix';
 import {expect, test} from 'vitest';
 import {
   getWGSLShadowFramePoints,

@@ -4,33 +4,6 @@
 
 import {expect, test, vi} from 'vitest';
 import {GPUResidentExplorer} from '../src/exploration/gpu-resident-explorer';
-import {readAllBuffers} from '../src/exploration/read-all-buffers';
-
-test('inspection read batches preserve the first input error and wait for every mapping, including synchronous throws', async () => {
-  const failure = new Error('First mapping failed');
-  let resolve!: (value: Uint8Array) => void;
-  const mapping = new Promise<Uint8Array>(complete => {
-    resolve = complete;
-  });
-  const sibling = vi.fn(() => mapping);
-  let settled = false;
-  const reading = readAllBuffers([
-    () => {
-      throw failure;
-    },
-    sibling
-  ]);
-  const result = reading.catch(error => {
-    settled = true;
-    return error;
-  });
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(sibling).toHaveBeenCalledOnce();
-  expect(settled).toBe(false);
-  resolve(new Uint8Array(4));
-  expect(await result).toBe(failure);
-});
 
 test.each([
   {phase: 'mapping', mappingOutcome: 'reject'},

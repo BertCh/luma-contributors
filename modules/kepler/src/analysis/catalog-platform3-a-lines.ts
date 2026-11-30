@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp, toDegrees, toRadians, vec3} from '@math.gl/core';
+import {clamp, toDegrees, toRadians, vec3} from '@math.gl/core/matrix';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
 import type {CatalogRunOutput} from './catalog-binding-types';
 import {

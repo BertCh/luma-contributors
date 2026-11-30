@@ -3,13 +3,18 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test} from 'vitest';
+import * as arrow from 'apache-arrow';
+import {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import {getGPUSpatialWeightsChunks} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {AnalysisStreamedPointWeights} from '../../../examples/deck/kepler-compute/src/analysis5-streamed-weights';
 import {addKeplerPointWeights} from '../src/analysis/point-weights';
 import {
   buildKeplerStreamedPointWeights,
   importKeplerStreamedPointWeights
 } from '../src/analysis/point-weights-streamed';
+import {KeplerComputeSession} from '../src/session/compute-session';
 import {importGraphBuffer} from '../../analysis/src/analysis-core/kernels/gpu-contributor-utils';
 import {
   createInputBuffer,
@@ -28,6 +33,75 @@ const settings = {
   radiusMeters: 3000,
   neighborCapacity: 65536
 };
+
+test('streamed preparation preserves cross-batch neighbors and nullable coordinates', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const session = new KeplerComputeSession({device, memoryBudgetBytes: 64 * 1024 * 1024});
+  const schema = new arrow.Schema([
+    new arrow.Field('longitude', new arrow.Float32(), true),
+    new arrow.Field('latitude', new arrow.Float32(), false)
+  ]);
+  const makeBatch = (longitude: (number | null)[]) =>
+    new arrow.Table(schema, {
+      longitude: arrow.vectorFromArray(longitude, new arrow.Float32()),
+      latitude: arrow.makeVector(new Float32Array(longitude.length))
+    });
+  const dataset = session.importArrowDataset({
+    id: 'streamed-coordinate-batches',
+    table: makeBatch([0, null]).concat(makeBatch([0.001, 2]))
+  });
+  const weights = new AnalysisStreamedPointWeights(session, dataset);
+  try {
+    expect(dataset.value.columns['longitude'].data.map(chunk => chunk.length)).toEqual([2, 2]);
+    expect(dataset.value.analytics.validity['latitude']).toBeUndefined();
+    await weights.prepare(settings, {maximumSlotsPerChunk: 2});
+    expect(weights.getFailure(settings)).toBeUndefined();
+    const lease = weights.acquire(new GPUCommandGraph(device), settings);
+    try {
+      expect(lease.path).toEqual({
+        path: 'streamed',
+        chunkCount: 4,
+        neighborCount: 2,
+        maximumSlotsPerChunk: 2,
+        reason: 'forced'
+      });
+      const mask = lease.binding.coordinateMask.buffer.defaultBuffer;
+      expect(mask).toBeInstanceOf(Buffer);
+      expect(await readUint32(mask as Buffer, 4)).toEqual([1, 0, 1, 1]);
+      const diagnostics = await Promise.all(lease.diagnostics.map(buffer => readUint32(buffer, 1)));
+      expect(diagnostics.map(values => values[0])).toEqual([0, 2, 1]);
+
+      const chunks = getGPUSpatialWeightsChunks(lease.binding.weights);
+      const topology = await Promise.all(
+        chunks.map(async ({rowStart, rowCount, weights: {offsets, neighbors}}) => {
+          const [rowOffsets, neighborIds] = await Promise.all([
+            readUint32(offsets.buffer.defaultBuffer as Buffer, offsets.length),
+            readUint32(neighbors.buffer.defaultBuffer as Buffer, neighbors.length)
+          ]);
+          return {
+            rowStart,
+            offsets: rowOffsets,
+            neighbors: neighborIds
+              .slice(0, rowOffsets[rowCount])
+              .sort((first, second) => first - second)
+          };
+        })
+      );
+      expect(topology).toEqual([
+        {rowStart: 0, offsets: [0, 2], neighbors: [0, 2]},
+        {rowStart: 1, offsets: [0, 0], neighbors: []},
+        {rowStart: 2, offsets: [0, 2], neighbors: [0, 2]},
+        {rowStart: 3, offsets: [0, 1], neighbors: [3]}
+      ]);
+    } finally {
+      lease.release();
+    }
+  } finally {
+    weights.destroy();
+    await session.destroy(Promise.resolve());
+  }
+});
 
 test('streamed distance-band chunks list the same neighbors as the whole build plus one self slot per row', async () => {
   const device = await getWebGPUTestDevice();

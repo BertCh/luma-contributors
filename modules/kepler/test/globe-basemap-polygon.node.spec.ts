@@ -4,10 +4,17 @@
 
 import {_GlobeViewport as GlobeViewport, WebMercatorViewport} from '@deck.gl/core';
 import {SolidPolygonLayer} from '@deck.gl/layers';
-import {Matrix4} from '@math.gl/core';
-import {cutPolygonByGrid} from '@math.gl/geometry';
-import {expect, test, vi} from 'vitest';
+import {ScenegraphLayer} from '@deck.gl/mesh-layers';
+import {GPUVector} from '@luma.gl/graph/gpu-data';
+import type {ShaderModule} from '@luma.gl/shaders';
+import {Matrix4} from '@math.gl/core/matrix';
+import {cutPolygonByGrid} from '@math.gl/geometry/polygon';
+import {describe, expect, test, vi} from 'vitest';
+import {GPUTripMarkerLayer} from '../../../examples/deck/kepler-compute/gpu-layers/layers/gpu-trip-marker-layer';
 import {GlobeBasemapPolygonLayer} from '../../../examples/deck/kepler-compute/src/globe-basemap-polygon-layer';
+import {ResidentScenegraphPointLayer} from '../../../examples/deck/kepler-compute/src/scenegraph-resident-layer';
+
+vi.mock('@kepler.gl/layers', () => ({toCorsSafeGcsUrl: (url: string) => url}));
 
 // Same linear units as deck's OSMTile512 descriptor. These are the fields its subdivision method
 // reads; initialize just that CPU state, without constructing attributes or requiring a device.
@@ -34,7 +41,7 @@ function createPolygonLayer(zoom: number) {
   return layer;
 }
 
-function getRingArea(positions: readonly number[], start: number, end: number): number {
+function getRingArea(positions: ArrayLike<number>, start: number, end: number): number {
   let twiceArea = 0;
   for (let index = start, previous = end - 3; index < end; previous = index, index += 3) {
     twiceArea +=
@@ -45,7 +52,7 @@ function getRingArea(positions: readonly number[], start: number, end: number): 
 
 function getCutArea(pieces: ReturnType<typeof cutPolygonByGrid>): number {
   return pieces.reduce((area, piece) => {
-    const positions = Array.from(piece.positions);
+    const positions = piece.positions;
     const boundaries = [0, ...Array.from(piece.holeIndices ?? []), positions.length];
     let polygonArea = getRingArea(positions, boundaries[0], boundaries[1]);
     for (let hole = 1; hole < boundaries.length - 1; hole++) {
@@ -55,16 +62,17 @@ function getCutArea(pieces: ReturnType<typeof cutPolygonByGrid>): number {
   }, 0);
 }
 
-test('reproduces native null.pos and cuts the full z0 water polygon without losing fill area', () => {
+test('cuts the full z0 water polygon into equal-area cells on the binary grid', () => {
   const layer = createPolygonLayer(0);
   const nativeStep = SolidPolygonLayer.prototype.getSubdivisionStep.call(layer);
   const positions = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0];
   expect(nativeStep).toBeCloseTo(1 / 72, 15);
-  // This is the driver's SolidPolygonLayer initialization exception, isolated to the published
-  // CPU cutter. Keep the reproduction until the pinned math.gl release fixes it.
-  expect(() =>
-    cutPolygonByGrid(positions, null, {size: 3, gridResolution: nativeStep, edgeTypes: true})
-  ).toThrow("Cannot read properties of null (reading 'pos')");
+  const nativePieces = cutPolygonByGrid(positions, null, {
+    size: 3,
+    gridResolution: nativeStep,
+    edgeTypes: true
+  });
+  expect(getCutArea(nativePieces)).toBeCloseTo(1, 12);
   const step = layer.getSubdivisionStep();
   expect(step).toBe(1 / 128);
   const pieces = cutPolygonByGrid(positions, null, {
@@ -75,6 +83,7 @@ test('reproduces native null.pos and cuts the full z0 water polygon without losi
   expect(pieces).toHaveLength(128 * 128);
   expect(getCutArea(pieces)).toBe(1);
   for (const piece of pieces) {
+    expect(getRingArea(piece.positions, 0, piece.positions.length)).toBe(step ** 2);
     expect(piece.edgeTypes).toHaveLength(piece.positions.length / 3);
     expect(Array.from(piece.positions).every(Number.isFinite)).toBe(true);
   }
@@ -122,4 +131,74 @@ test('a native step immediately below a power of two is never rounded to a coars
   } finally {
     getNativeStep.mockRestore();
   }
+});
+
+// Build the actual sublayers with an inert chunk so shader selection needs no device or glTF.
+describe.each([
+  {
+    name: 'resident point scenegraph',
+    createLayer: (lighting: 'flat' | 'pbr') =>
+      new ResidentScenegraphPointLayer({
+        positions: new GPUVector({type: 'data', name: 'positions', format: 'float32x2', data: []}),
+        scenegraph: 'model.glb',
+        sizeScale: 1,
+        orientation: [0, 0, 0],
+        color: [255, 255, 255, 255],
+        lighting
+      })
+  },
+  {
+    name: 'resident trip marker',
+    createLayer: (lighting: 'flat' | 'pbr') =>
+      new GPUTripMarkerLayer({
+        getPath: new GPUVector({
+          type: 'data',
+          name: 'path',
+          format: 'vertex-list<float32x3>',
+          data: []
+        }),
+        getTimestamps: new GPUVector({
+          type: 'data',
+          name: 'timestamps',
+          format: 'vertex-list<float32>',
+          data: []
+        }),
+        currentTime: 0,
+        scenegraph: 'model.glb',
+        lighting
+      })
+  }
+])('$name shader dependencies', ({createLayer}) => {
+  test.each([
+    {backend: 'webgpu', lighting: 'pbr'},
+    {backend: 'webgpu', lighting: 'flat'},
+    {backend: 'webgl', lighting: 'pbr'}
+  ] as const)('includes each PBR dependency once on $backend with $lighting lighting', ({
+    backend,
+    lighting
+  }) => {
+    const layer = createLayer(lighting);
+    Object.assign(layer, {
+      state: {chunks: [{chunkIndex: 0, rowIndexBase: 0, data: {length: 1, attributes: {}}}]}
+    });
+    const chunk = layer.renderLayers()[0];
+    expect(chunk).toBeInstanceOf(ScenegraphLayer);
+    Object.assign(chunk, {
+      context: {
+        device: {type: backend},
+        viewport: new WebMercatorViewport(),
+        defaultShaderModules: [],
+        defaultShaderPlugins: []
+      }
+    });
+    const {modules} = (chunk as ScenegraphLayer).getShaders() as {modules: ShaderModule[]};
+    const material = modules.find(shaderModule => shaderModule.name === 'pbrMaterial');
+    const dependencies = material?.dependencies?.map(dependency => dependency.name);
+    for (const name of ['areaLighting', 'ibl', 'pbrScene']) {
+      expect(
+        dependencies?.filter(dependency => dependency === name),
+        name
+      ).toHaveLength(1);
+    }
+  });
 });

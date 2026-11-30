@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {toDegrees, toRadians} from '@math.gl/core';
+import {toDegrees, toRadians} from '@math.gl/core/matrix';
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {EARTH_RADIUS_METERS} from '../analysis/catalog-geodesy';
 import {KeplerAllocationError} from '../runtime/dataset-registry';

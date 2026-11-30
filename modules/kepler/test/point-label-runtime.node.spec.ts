@@ -8,17 +8,17 @@ import {afterAll, expect, test, vi} from 'vitest';
 vi.hoisted(() => vi.resetModules());
 import {Buffer, type Device} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
-import {buildBitmapFontAtlas, type FontAtlas} from '@luma.gl/engine/text';
+import {buildBrowserFontAtlas, type FontAtlas} from '@luma.gl/engine/text-fonts';
 import {createNullWebGPUDevice} from '../../analysis/test/utils/gpu-contributor-test-utils';
 import {KeplerDatasetRegistry} from '../src/runtime/dataset-registry';
 import {preparePointLabelSource} from '../../../examples/deck/kepler-compute/src/label-source';
 import {makePointLabelRuntime} from '../../../examples/deck/kepler-compute/src/label-runtime';
 
-vi.mock('@luma.gl/engine/text', async importOriginal => {
-  const actual = await importOriginal<typeof import('@luma.gl/engine/text')>();
+vi.mock('@luma.gl/engine/text-fonts', async importOriginal => {
+  const actual = await importOriginal<typeof import('@luma.gl/engine/text-fonts')>();
   return {
     ...actual,
-    buildBitmapFontAtlas: vi.fn(() => makeAtlas())
+    buildBrowserFontAtlas: vi.fn(() => makeAtlas())
   };
 });
 vi.mock(
@@ -109,7 +109,7 @@ test('point label style/filter/zoom resolution never rebuilds source glyphs and 
   const inputs = fixture(device);
   const read = inputs.positions.data.map(chunk => vi.spyOn(chunk.buffer, 'readAsync'));
   const registry = new KeplerDatasetRegistry({memoryBudgetBytes: 1 << 20});
-  const before = vi.mocked(buildBitmapFontAtlas).mock.calls.length;
+  const before = vi.mocked(buildBrowserFontAtlas).mock.calls.length;
   const runtime = makePointLabelRuntime(device, {
     source: inputs.source,
     positions: inputs.positions,
@@ -162,7 +162,9 @@ test('point label style/filter/zoom resolution never rebuilds source glyphs and 
     [0, 2, 0],
     [1, 2, 1]
   ]);
-  expect(vi.mocked(buildBitmapFontAtlas).mock.calls.length - before).toBe(1);
+  const atlasCalls = vi.mocked(buildBrowserFontAtlas).mock.calls.slice(before);
+  expect(atlasCalls).toHaveLength(1);
+  expect(atlasCalls[0][0]).not.toHaveProperty('cacheKey');
   read.forEach(spy => expect(spy).not.toHaveBeenCalled());
   const resources = first.layerProps.batches.flatMap(batch => [
     batch.glyphLayouts.buffer,
@@ -257,7 +259,7 @@ test('label allocations reject before GPU upload on budget failure and release o
 
 // Remove mocked dependencies and their consumers before the next shared-worker spec.
 afterAll(() => {
-  vi.doUnmock('@luma.gl/engine/text');
+  vi.doUnmock('@luma.gl/engine/text-fonts');
   vi.doUnmock('../../../examples/deck/kepler-compute/src/luma-gaps/mipmapped-text-resources');
   vi.resetModules();
 });

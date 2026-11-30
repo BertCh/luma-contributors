@@ -19,6 +19,16 @@ test('combines CTE and outer predicates and keeps trailing clauses', () => {
   ).toBe('SELECT a FROM trips WHERE (a > 1) AND (b < 3) ORDER BY a LIMIT 5');
 });
 
+test('quoted column names stay intact when a CTE predicate is inlined', () => {
+  expect(
+    inlineResidentSqlCtes(
+      'WITH t AS (SELECT * FROM trips WHERE "order" > 5) SELECT "where", "said ""order""" FROM t WHERE "limit" < 3 ORDER BY "said ""order"""'
+    )
+  ).toBe(
+    'SELECT "where", "said ""order""" FROM trips WHERE ("order" > 5) AND ("limit" < 3) ORDER BY "said ""order"""'
+  );
+});
+
 test('chains CTEs', () => {
   expect(
     inlineResidentSqlCtes(

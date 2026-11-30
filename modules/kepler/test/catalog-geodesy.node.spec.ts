@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {EllipsoidGeodesic} from '@math.gl/geospatial';
+import {EllipsoidGeodesic} from '@math.gl/geospatial/geodesics';
 import {expect, test} from 'vitest';
 import {
   EARTH_RADIUS_METERS,

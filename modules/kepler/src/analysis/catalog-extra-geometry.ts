@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {iterateCatalogPositions} from './catalog-geojson';
-import {toDegrees, toRadians} from '@math.gl/core';
+import {toDegrees, toRadians} from '@math.gl/core/matrix';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
 import {getGeodesicDestination, getInitialBearingDegrees} from './catalog-geodesy';
 import {makeProjector, type Projector} from './catalog-network';

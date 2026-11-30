@@ -291,7 +291,7 @@ it('B6 each geometry reader refuses offsets belonging to another family', () => 
   expect(() => readGeoArrowMultiPoint(polygon)).toThrow(/multipoint/i);
 });
 
-import {GeoArrowBuilder} from '@math.gl/arrow/geoarrow-utils';
+import {GeoArrowBuilder} from '@math.gl/core/arrow';
 it('S3 records float64 rounding, non-XY and installed int64-offset refusals', () => {
   const rounded = GeoArrowBuilder.build([{type: 'MultiPoint', coordinates: [[0.1, 0]]}], {
     encoding: 'geoarrow.multipoint',

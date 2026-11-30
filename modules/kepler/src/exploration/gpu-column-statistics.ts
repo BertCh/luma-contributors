@@ -70,28 +70,64 @@ export function getGPUColumnStatisticsByteLength(rowCount: number, histogramBinC
 function packVector(
   device: Device,
   encoder: CommandEncoder,
-  vector: GPUVector,
+  vector: GPUVector<'float32'>,
   id: string
 ): Buffer {
+  const valueByteLength = Float32Array.BYTES_PER_ELEMENT;
+  const scalarAttributes = vector.bufferLayout?.attributes?.filter(
+    attribute => attribute.format === 'float32'
+  );
+  const attributeOffset = scalarAttributes?.length === 1 ? scalarAttributes[0].byteOffset : 0;
+  const chunks = vector.data.map(data => {
+    const sourceBuffer = data.buffer instanceof Buffer ? data.buffer : data.buffer.buffer;
+    const attributeStart = data.byteOffset + attributeOffset;
+    const attributeEnd = attributeStart + (data.length - 1) * data.byteStride + valueByteLength;
+    const sourceOffset =
+      attributeStart >= 0 && attributeEnd <= sourceBuffer.byteLength
+        ? attributeStart
+        : data.byteOffset;
+    return {data, sourceBuffer, sourceOffset};
+  });
+  // Preserve the original chunk sizes and offsets if WebGPU cannot copy individual rows.
+  const useLegacyCopies = chunks.some(
+    ({data, sourceOffset}) =>
+      data.length > 0 &&
+      (sourceOffset % valueByteLength !== 0 || data.byteStride % valueByteLength !== 0)
+  );
   const destination = device.createBuffer({
     id,
     byteLength: Math.max(
-      4,
-      vector.data.reduce((total, data) => total + data.length * data.rowByteLength, 0)
+      valueByteLength,
+      chunks.reduce(
+        (total, {data}) =>
+          total + data.length * (useLegacyCopies ? data.rowByteLength : valueByteLength),
+        0
+      )
     ),
     usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
   });
   let offset = 0;
-  for (const data of vector.data) {
-    if (!(data.length * data.rowByteLength)) continue;
-    encoder.copyBufferToBuffer({
-      sourceBuffer: data.buffer instanceof Buffer ? data.buffer : data.buffer.buffer,
-      sourceOffset: data.byteOffset,
-      destinationBuffer: destination,
-      destinationOffset: offset,
-      size: data.length * data.rowByteLength
-    });
-    offset += data.length * data.rowByteLength;
+  try {
+    for (const {data, sourceBuffer, sourceOffset} of chunks) {
+      const rowsPerCopy = useLegacyCopies || data.byteStride === valueByteLength ? data.length : 1;
+      const size = rowsPerCopy * (useLegacyCopies ? data.rowByteLength : valueByteLength);
+      if (!size) continue;
+      const firstSourceOffset = useLegacyCopies ? data.byteOffset : sourceOffset;
+      const sourceStride = useLegacyCopies ? 0 : data.byteStride;
+      for (let row = 0; row < data.length; row += rowsPerCopy) {
+        encoder.copyBufferToBuffer({
+          sourceBuffer,
+          sourceOffset: firstSourceOffset + row * sourceStride,
+          destinationBuffer: destination,
+          destinationOffset: offset,
+          size
+        });
+        offset += size;
+      }
+    }
+  } catch (error) {
+    destination.destroy();
+    throw error;
   }
   return destination;
 }

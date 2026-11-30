@@ -17,8 +17,8 @@ import {
 } from '../../../examples/deck/kepler-compute/src/effects-wgsl-effects';
 import {
   getFogCameraUniforms,
-  keplerDistanceFogPass,
-  keplerSurfaceFogPass
+  keplerDistanceFogEffect,
+  keplerSurfaceFogEffect
 } from '../../../examples/deck/kepler-compute/src/effects-wgsl-fog-passes';
 import {
   describeModelMatrix,
@@ -37,15 +37,17 @@ function getStructFieldNames(source: string, structName: string): string[] {
 }
 
 test('fog WGSL uniform structs match the declared uniform types in order', () => {
-  expect(getStructFieldNames(keplerDistanceFogPass.source, 'keplerDistanceFogUniforms')).toEqual(
-    Object.keys(keplerDistanceFogPass.uniformTypes)
+  const {module: distanceFogModule} = keplerDistanceFogEffect.passes[0];
+  const {module: surfaceFogModule} = keplerSurfaceFogEffect.passes[0];
+  expect(getStructFieldNames(distanceFogModule.source, 'keplerDistanceFogUniforms')).toEqual(
+    Object.keys(distanceFogModule.uniformTypes)
   );
-  expect(getStructFieldNames(keplerSurfaceFogPass.source, 'keplerSurfaceFogUniforms')).toEqual(
-    Object.keys(keplerSurfaceFogPass.uniformTypes)
+  expect(getStructFieldNames(surfaceFogModule.source, 'keplerSurfaceFogUniforms')).toEqual(
+    Object.keys(surfaceFogModule.uniformTypes)
   );
-  expect(keplerDistanceFogPass.source).toContain('fn keplerDistanceFog_sampleColor');
-  expect(keplerSurfaceFogPass.source).toContain('fn keplerSurfaceFog_sampleColor');
-  expect(keplerDistanceFogPass.source).not.toMatch(/#version|gl_FragCoord|sampler2D/);
+  expect(distanceFogModule.source).toContain('fn keplerDistanceFog_sampleColor');
+  expect(surfaceFogModule.source).toContain('fn keplerSurfaceFog_sampleColor');
+  expect(distanceFogModule.source).not.toMatch(/#version|gl_FragCoord|sampler2D/);
 });
 
 test('fog camera uniforms follow the Kepler viewport reads', () => {

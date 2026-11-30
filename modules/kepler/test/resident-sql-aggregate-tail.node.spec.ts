@@ -34,6 +34,17 @@ test('only output columns may be ordered; plain selects are not split', () => {
   expect(splitResidentSqlAggregateTail('SELECT SUM(x) AS s FROM t LIMIT 1;')?.limit).toBe(1);
 });
 
+test('aggregate tail emits quoted ordering references to result aliases', () => {
+  for (const sqlName of ['"limit"', '"he said ""hello"""']) {
+    const tail = splitResidentSqlAggregateTail(
+      `SELECT COUNT(*) AS ${sqlName} FROM trips ORDER BY ${sqlName} DESC LIMIT 2`
+    )!;
+    expect(makeResidentSqlAggregateTailSql(tail, 'stage')).toBe(
+      `SELECT * FROM stage ORDER BY ${sqlName} DESC LIMIT 2`
+    );
+  }
+});
+
 test('mixed float and integer arithmetic promotes the integer column', () => {
   const table: ResidentSqlTableInfo = {
     name: 'trips',

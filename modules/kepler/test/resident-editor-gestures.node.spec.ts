@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {WebMercatorViewport} from '@deck.gl/core';
 import {EditableGeoJsonLayer} from '@deck.gl-community/editable-layers';
 import {expect, test, vi} from 'vitest';
 import {makeResidentEditorLayer} from '../../../examples/deck/kepler-compute/src/resident-editor-layer';
@@ -20,7 +21,7 @@ function createViewport(id: string, x: number) {
   };
 }
 
-function createGestureProbe() {
+function createGestureProbe(splitViewports?: WebMercatorViewport[]) {
   type Gesture = {
     type: string;
     offsetCenter: {x: number; y: number};
@@ -50,7 +51,10 @@ function createGestureProbe() {
       }
     }
   };
-  let viewports = [createViewport('left', 0), createViewport('right', 500)];
+  let viewports: (ReturnType<typeof createViewport> | WebMercatorViewport)[] = splitViewports ?? [
+    createViewport('left', 0),
+    createViewport('right', 500)
+  ];
   let delay = false;
   let releaseRead: (() => void) | undefined;
   const pick = vi.fn(async () => {
@@ -141,7 +145,7 @@ function createGestureProbe() {
       releaseRead();
     },
     replacePressViewport() {
-      viewports = [{...viewports[0], revision: 2}, viewports[1]];
+      viewports = [{...createViewport('left', 0), revision: 2}, viewports[1]];
     },
     async settle() {
       await vi.waitFor(() => {
@@ -223,6 +227,31 @@ test('published panstart unprojects its original press in the left view after cr
       pointerDownMapCoords: [499, 20]
     }
   ]);
+});
+
+test('native clicks in the second viewport unproject on its elevated Mercator target plane', async () => {
+  const left = new WebMercatorViewport({id: 'left', width: 500, height: 400});
+  const right = new WebMercatorViewport({
+    id: 'right',
+    x: 500,
+    y: 10,
+    width: 500,
+    height: 400,
+    longitude: -122.4,
+    latitude: 37.8,
+    zoom: 12,
+    pitch: 55,
+    bearing: 20,
+    position: [0, 0, 350]
+  });
+  const probe = createGestureProbe([left, right]);
+  const pixel = [140, 10];
+  const expected = right.unproject(pixel, {targetZ: 350}).slice(0, 2);
+  const seaLevel = right.unproject(pixel);
+  expect(Math.abs(expected[1] - seaLevel[1])).toBeGreaterThan(0.001);
+  probe.native('click', right.x + pixel[0]);
+  await probe.settle();
+  expect(probe.events).toMatchObject([{type: 'click', mapCoords: expected}]);
 });
 
 test('press-view changes during readback cancel a crossing drag even when its moved-pointer view is unchanged', async () => {

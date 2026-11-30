@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getShaderAssembler, picking} from '@deck.gl/core';
+import {getShaderAssembler} from '@deck.gl/core';
 import {PathLayer} from '@deck.gl/layers';
 import {PathStyleExtension} from '@deck.gl/extensions';
 import {
@@ -12,10 +12,7 @@ import {
 } from '@luma.gl/shaders';
 import {Call, WgslExec, WgslParser, WgslReflect} from 'wgsl_reflect';
 import {expect, test} from 'vitest';
-import {
-  RESIDENT_EDITOR_PICKING_PLUGIN,
-  ResidentEditorPickingExtension
-} from '../../../examples/deck/kepler-compute/src/resident-editor-picking-extension';
+import {ResidentEditorPickingExtension} from '../../../examples/deck/kepler-compute/src/resident-editor-picking-extension';
 
 function assembleEditorStroke(adapted: boolean) {
   const assembler = getShaderAssembler('wgsl') as WGSLShaderAssembler;
@@ -58,20 +55,17 @@ function assembleEditorStroke(adapted: boolean) {
   });
 }
 
-test('published PathLayer WGSL has no picking-color output; editor adaptation restores it without changing uniform bindings', () => {
-  const original = assembleEditorStroke(false);
-  expect(original.source).not.toContain('picking_filterPickingColor');
-  expect(original.source).not.toContain('residentEditorPickingColor');
-  const adapted = assembleEditorStroke(true);
-  const reflection = new WgslReflect(adapted.source);
+test('editor stroke retains native feature ID transport and shader bindings', () => {
+  const native = assembleEditorStroke(false);
+  const editor = assembleEditorStroke(true);
+  const reflection = new WgslReflect(editor.source);
   expect(reflection.entry.vertex.map(entry => entry.name)).toContain('vertexMain');
   expect(reflection.entry.fragment.map(entry => entry.name)).toContain('fragmentMain');
-  expect(adapted.source).toContain('residentEditorPickingColor = geometry.pickingColor');
-  expect(adapted.source).toContain('*color = vec4<f32>(residentEditorPickingColor, 1.0)');
-  expect(adapted.source).toContain('if (!picking_isColorValid(residentEditorPickingColor))');
-  expect(adapted.source).toContain('if (picking.isAttribute > 0.5)');
-  expect(adapted.source).toContain('@interpolate(flat) residentEditorPickingColor');
-  expect(adapted.bindingAssignments).toEqual(original.bindingAssignments);
+  expect(native.source).toContain('return vec4<f32>(varyings.pathPickingColor, 1.0)');
+  expect(editor.source).toContain('@interpolate(flat) pathPickingColor');
+  expect(editor.source).toContain('varyings.pathPickingColor = geometry.pickingColor');
+  expect(editor.source).toContain('geometry.pickingColor = picking_getPickingColorFromIndex');
+  expect(editor.bindingAssignments).toEqual(native.bindingAssignments);
 });
 
 test('editor picking extension leaves WebGL and unrelated primitive layers on their published path', () => {
@@ -93,29 +87,33 @@ test('editor picking extension leaves WebGL and unrelated primitive layers on th
   }
 });
 
-function runStrokeColorFilter({
+function runStrokeFragment({
   color = [0.2, 0.4, 0.6, 0.25],
   highlightColor = [1, 1, 0, 0.5],
   highlightedObjectColor = [8, 0, 0],
+  pickingColor = [8 / 255, 0, 0],
   useByteColors = 1,
   isHighlightActive = 1,
   isActive = 0,
   isAttribute = 0
 } = {}): number[] {
-  const injections = RESIDENT_EDITOR_PICKING_PLUGIN.injections;
-  if (!Array.isArray(injections)) throw new Error('Expected structured editor shader injections');
-  const fragment = injections.find(
-    entry => entry.stage === 'fragment' && entry.target === 'DECKGL_FILTER_COLOR'
-  )?.wgsl;
-  if (!fragment) throw new Error('Expected an editor fragment color injection');
-  const injection = fragment.replaceAll('(*color)', 'color').replaceAll('*color =', 'color =');
-  // Execute the actual shipped fragment injection and public Deck picking helpers on the CPU.
-  // Private storage replaces the GPU uniform binding. The interpreter cannot pass function
-  // pointers, so only the pointer syntax is lowered to a local color variable, inline.
-  const helpers = picking.source!.replace('@group(0) @binding(auto) var<uniform>', 'var<private>');
-  const source = `${helpers}
-var<private> residentEditorPickingColor: vec3<f32>;
-var<private> residentEditorPickingDepth: f32;
+  const {source} = assembleEditorStroke(true);
+  // Execute the assembled fragment's color and picking path with rasterizer inputs supplied
+  // by the probe. The dash stage has already evaluated its derivatives at this point.
+  const fragmentStart = source.indexOf('fn fragmentMain(');
+  const fragment = source.slice(fragmentStart);
+  const colorStart = fragment.indexOf('var color = varyings.vColor;');
+  const colorOutput = fragment
+    .slice(colorStart)
+    .replaceAll('discard;', 'return vec4<f32>(-1.0);')
+    // The interpreter requires the vector overload even when every channel uses the same factor.
+    .replace('picking.highlightColor.rgb, ratio)', 'picking.highlightColor.rgb, vec3<f32>(ratio))');
+  const shader = source
+    .slice(0, source.lastIndexOf('@fragment', fragmentStart))
+    .replaceAll(/@group\(\d+\)\s*@binding\(\d+\)\s*var<uniform>/g, 'var<private>');
+  const probe = `${shader}
+fn evaluateStroke(varyings: Varyings) -> vec4<f32> {
+  ${colorOutput}
 var<private> probeResult: vec4<f32>;
 fn probe() {
   picking.isActive = ${isActive}.0;
@@ -124,26 +122,28 @@ fn probe() {
   picking.useByteColors = ${useByteColors}.0;
   picking.highlightedObjectColor = vec3<f32>(${highlightedObjectColor.join(', ')});
   picking.highlightColor = vec4<f32>(${highlightColor.join(', ')});
-  residentEditorPickingColor = vec3<f32>(8.0 / 255.0, 0.0, 0.0);
-  residentEditorPickingDepth = 0.25;
-  var color = vec4<f32>(${color.join(', ')});
-  ${injection}
-  probeResult = color;
+  pathStyle_dashCoverage = 1.0;
+  var varyings: Varyings;
+  varyings.pathPickingColor = vec3<f32>(${pickingColor.join(', ')});
+  varyings.position = vec4<f32>(0.0, 0.0, 0.25, 0.2);
+  varyings.vPathPosition = vec2<f32>(0.0);
+  varyings.vColor = vec4<f32>(${color.join(', ')});
+  probeResult = evaluateStroke(varyings);
 }`;
-  const interpreter = new WgslExec(new WgslParser().parse(source));
+  const interpreter = new WgslExec(new WgslParser().parse(probe));
   interpreter.execute();
   interpreter.execStatement(new Call('probe', []), interpreter.context);
   return interpreter.getVariableValue('probeResult') as number[];
 }
 
 for (const useByteColors of [0, 1]) {
-  test(`editor hover blends the matching stroke with straight-alpha highlight (byte colors=${useByteColors})`, () => {
-    const result = runStrokeColorFilter({
+  test(`editor hover blends the matching stroke once (byte colors=${useByteColors})`, () => {
+    const result = runStrokeFragment({
       useByteColors,
       highlightedObjectColor: [useByteColors ? 8 : 8 / 255, 0, 0]
     });
-    // Half-opaque yellow over a quarter-opaque stroke: alpha=.625, highlight weight=.8.
-    for (const [index, expected] of [0.84, 0.88, 0.12, 0.625].entries()) {
+    // Half-opaque yellow over a quarter-opaque stroke, then native premultiplication.
+    for (const [index, expected] of [0.525, 0.55, 0.075, 0.625].entries()) {
       expect(result[index]).toBeCloseTo(expected, 6);
     }
   });
@@ -151,22 +151,37 @@ for (const useByteColors of [0, 1]) {
 
 test('editor hover leaves unmatched strokes and inactive highlights unchanged', () => {
   for (const options of [{highlightedObjectColor: [9, 0, 0]}, {isHighlightActive: 0}]) {
-    const result = runStrokeColorFilter(options);
-    for (const [index, expected] of [0.2, 0.4, 0.6, 0.25].entries()) {
+    const result = runStrokeFragment(options);
+    for (const [index, expected] of [0.05, 0.1, 0.15, 0.25].entries()) {
       expect(result[index]).toBeCloseTo(expected, 6);
     }
   }
 });
 
 test('editor hover keeps zero-alpha highlight blending finite', () => {
-  expect(runStrokeColorFilter({color: [0, 0, 0, 0], highlightColor: [1, 1, 0, 0]})).toEqual([
+  expect(runStrokeFragment({color: [0, 0, 0, 0], highlightColor: [1, 1, 0, 0]})).toEqual([
     0, 0, 0, 0
   ]);
 });
 
-test('editor picking identity and depth override a matching hover highlight', () => {
-  const identity = runStrokeColorFilter({isActive: 1});
+test('editor picking preserves IDs and returns Deck unprojection depth in the attribute pass', () => {
+  const identity = runStrokeFragment({isActive: 1});
   expect(identity[0]).toBeCloseTo(8 / 255, 6);
   expect(identity.slice(1)).toEqual([0, 0, 1]);
-  expect(runStrokeColorFilter({isActive: 1, isAttribute: 1})).toEqual([0.25, 0, 0, 1]);
+  expect(runStrokeFragment({isActive: 1, isAttribute: 1})).toEqual([-0.5, 0, 0, 1]);
+});
+
+test.each([0, 1])('editor pass %i discards invalid IDs', isAttribute => {
+  expect(runStrokeFragment({isActive: 1, isAttribute, pickingColor: [0, 0, 0]})).toEqual([
+    -1, -1, -1, -1
+  ]);
+});
+
+test('native dash gap discard runs before either editor picking payload is returned', () => {
+  const {source} = assembleEditorStroke(true);
+  expect(source).toMatch(/if \(pathStyle_discardDash \|\| coverage <= 0.0\) \{ discard; \}/);
+  const fragment = source.slice(source.indexOf('fn fragmentMain('));
+  expect(fragment).toMatch(
+    /DECKGL_PATH_STYLE_COLOR\([^;]+;\s*if \(picking.isActive > 0.5\) \{\s*if \(!picking_isColorValid/
+  );
 });

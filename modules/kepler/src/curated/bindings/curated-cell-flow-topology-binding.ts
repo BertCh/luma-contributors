@@ -8,7 +8,7 @@ import {
   validateRequirement
 } from '@luma-contributors/analysis/analysis-core';
 import {addCellFlowTopologyRecipe} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {clipGeographicPolyline} from '@math.gl/geospatial';
+import {clipGeographicPolyline} from '@math.gl/geospatial/geographic-cuts';
 import type {
   CatalogOperationBinding,
   CatalogParameterValue,

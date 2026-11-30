@@ -93,6 +93,36 @@ const sources: Record<string, ResidentSqlJoinSource> = {
   ledger_b: ledgerB
 };
 
+test('join projections and ordering retain reserved and escaped column names', () => {
+  const shipments = makeResidentSqlJoinSource(
+    makeSnapshot(
+      'shipments',
+      ['order_id', 'limit', 'tracking"id'],
+      {order_id: 'uint32', limit: 'sint32', 'tracking"id': 'sint32'},
+      {},
+      5
+    )
+  );
+  const findSource = (name: string) => (name === 'shipments' ? shipments : sources[name]);
+  const composed = planResidentSqlCompose({
+    statement: parse(
+      'SELECT s.*, o.amount AS "order" FROM orders o JOIN shipments s USING (order_id) ORDER BY "order" DESC'
+    ),
+    findSource,
+    policy: DEFAULT_RESIDENT_SQL_JOIN_POLICY,
+    resultId: 'joined'
+  });
+  expect(composed.outerSql).toBe(
+    'SELECT order_id, "limit", "tracking""id", amount AS "order" FROM luma_sql_joined ORDER BY "order" DESC'
+  );
+  expect(composed.joinPlan.outputs.map(output => output.name)).toEqual([
+    'amount',
+    'order_id',
+    'limit',
+    'tracking"id'
+  ]);
+});
+
 function parse(sql: string): ResidentSqlComposeStatement {
   const parsed = parseResidentSqlCompose(sql);
   if (!parsed || 'reason' in parsed) throw new Error(`not parsed: ${JSON.stringify(parsed)}`);

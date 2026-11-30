@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
+import {resolveBufferBindingSource} from '@luma.gl/core/dynamic';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {MeteredCommandGraph} from '../session/metered-command-graph';
 import {
@@ -404,7 +404,7 @@ export class GPUKeplerScalarSelection {
             (chunk, index) =>
               vector.data[index] !== chunk ||
               chunk.length !== lengths[index] ||
-              getBuffer(chunk) !== buffers[index]
+              resolveBufferBindingSource(chunk.buffer) !== buffers[index]
           )
         )
           throw new Error('Scalar source topology changed; recreate the adapter');
@@ -418,9 +418,9 @@ export class GPUKeplerScalarSelection {
         if (!source.length) continue;
         const destination = state.mask.data[index];
         commandEncoder.copyBufferToBuffer({
-          sourceBuffer: getBuffer(source),
+          sourceBuffer: resolveBufferBindingSource(source.buffer),
           sourceOffset: source.byteOffset,
-          destinationBuffer: getBuffer(destination),
+          destinationBuffer: resolveBufferBindingSource(destination.buffer),
           destinationOffset: destination.byteOffset,
           size: source.length * 4
         });
@@ -449,7 +449,7 @@ export class GPUKeplerScalarSelection {
         state.query.rowIndices,
         state.query.selectedCounts
       ])
-        for (const chunk of vector.data) buffers.add(getBuffer(chunk));
+        for (const chunk of vector.data) buffers.add(resolveBufferBindingSource(chunk.buffer));
       byteLength +=
         [...buffers].reduce((total, buffer) => total + buffer.byteLength, 0) +
         state.scratchByteLength +
@@ -577,7 +577,7 @@ export class GPUKeplerScalarSelection {
         vector,
         chunks: [...vector.data],
         lengths: vector.data.map(chunk => chunk.length),
-        buffers: vector.data.map(getBuffer)
+        buffers: vector.data.map(chunk => resolveBufferBindingSource(chunk.buffer))
       }));
       return {
         filter: {...filter},
@@ -843,7 +843,8 @@ function validateProps(props: GPUKeplerScalarSelectionProps): GPUVector[] {
       source.data.length !== lengths.length ||
       source.data.some(
         (chunk, index) =>
-          chunk.length !== lengths[index] || getBuffer(chunk).device !== props.device
+          chunk.length !== lengths[index] ||
+          resolveBufferBindingSource(chunk.buffer).device !== props.device
       )
     )
       throw new Error('Scalar source chunks must align on one device');
@@ -882,8 +883,4 @@ function makeMask(
     for (const chunk of chunks) chunk.destroy();
     throw error;
   }
-}
-
-function getBuffer(data: GPUData): Buffer {
-  return data.buffer instanceof DynamicBuffer ? data.buffer.buffer : data.buffer;
 }

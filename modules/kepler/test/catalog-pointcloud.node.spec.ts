@@ -59,7 +59,11 @@ test('ICP catalog uses maximumIterations for explicit budgets and defaults', () 
     expect(result).not.toHaveProperty('iterations');
   }
   expect(normalizeCatalogParameters(binding, {})['maximumIterations']).toBe(10);
-  for (const retired of [{iterations: 4}, {maximumIterations: 4, iterations: 4}]) {
+  const retiredParameters: Record<string, number>[] = [
+    {iterations: 4},
+    {maximumIterations: 4, iterations: 4}
+  ];
+  for (const retired of retiredParameters) {
     expect(() => normalizeCatalogParameters(binding, retired)).toThrow(
       /iterations was removed; use maximumIterations/
     );

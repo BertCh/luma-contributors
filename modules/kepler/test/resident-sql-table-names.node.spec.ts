@@ -46,4 +46,17 @@ describe('resident SQL table names', () => {
       )
     ).toBe('SELECT a_b.id FROM a_b JOIN c_d ON a_b.id = c_d.id');
   });
+
+  it('quotes SQL keyword table references while leaving registration names bare', () => {
+    const names = assignResidentSqlTableNames(['order', 'limit']);
+    expect(names.size).toBe(0);
+    expect(
+      rewriteQuotedResidentTableNames(
+        'SELECT order.having AS "limit" FROM order JOIN limit ON order.id = limit.id',
+        names
+      )
+    ).toBe(
+      'SELECT "order"."having" AS "limit" FROM "order" JOIN "limit" ON "order".id = "limit".id'
+    );
+  });
 });

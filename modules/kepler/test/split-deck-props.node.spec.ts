@@ -3,7 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test, vi} from 'vitest';
-import {MapView, WebMercatorViewport, type MapViewState, type View} from '@deck.gl/core';
+import {
+  MapView,
+  WebMercatorViewport,
+  type MapViewState,
+  type PickingInfo,
+  type View
+} from '@deck.gl/core';
 import {
   buildResidentSplitDeckProps,
   type ResidentSplitDeckProps
@@ -77,6 +83,65 @@ test('layers-only retirement retains valid split views, controllers and callback
   current.onHover!({viewport: {id: 'view-1'}} as never, {} as never);
   expect(primaryHover).toHaveBeenCalledTimes(1);
   expect(secondaryHover).toHaveBeenCalledTimes(1);
+});
+
+test('a viewportless canvas leave goes to the last hovered pane and clears its ownership', () => {
+  const primaryHover = vi.fn();
+  const secondaryHover = vi.fn();
+  const replacementPrimaryHover = vi.fn();
+  const getSecondaryProps = () => ({onHover: secondaryHover});
+  const current = buildResidentSplitDeckProps(
+    {...createSplitProps(), onHover: primaryHover},
+    viewStates,
+    getSecondaryProps
+  );
+  const secondaryHit: PickingInfo = {
+    layer: null,
+    color: null,
+    picked: true,
+    index: 7,
+    x: 500,
+    y: 200,
+    pixelRatio: 1,
+    viewport: new WebMercatorViewport({id: 'view-1'})
+  };
+  const leave: PickingInfo = {
+    ...secondaryHit,
+    index: -1,
+    picked: false,
+    viewport: undefined,
+    x: -1,
+    y: -1
+  };
+  const moveEvent = {type: 'pointermove'} as Parameters<NonNullable<typeof current.onHover>>[1];
+  const leaveEvent = {type: 'pointerleave'} as typeof moveEvent;
+  current.onHover!(secondaryHit, moveEvent);
+  expect(secondaryHover).toHaveBeenCalledExactlyOnceWith(secondaryHit, moveEvent);
+  expect(primaryHover).not.toHaveBeenCalled();
+
+  Object.assign(
+    current,
+    buildResidentSplitDeckProps({onHover: replacementPrimaryHover}, viewStates, getSecondaryProps)
+  );
+  current.onHover!(leave, leaveEvent);
+  expect(secondaryHover).toHaveBeenCalledTimes(2);
+  expect(secondaryHover).toHaveBeenLastCalledWith(leave, leaveEvent);
+  expect(replacementPrimaryHover).not.toHaveBeenCalled();
+
+  current.onHover!(leave, leaveEvent);
+  expect(replacementPrimaryHover).toHaveBeenCalledExactlyOnceWith(leave, leaveEvent);
+  expect(secondaryHover).toHaveBeenCalledTimes(2);
+
+  const primaryHit = {...secondaryHit, viewport: new WebMercatorViewport({id: 'view-0'})};
+  current.onHover!(secondaryHit, moveEvent);
+  current.onHover!(primaryHit, moveEvent);
+  current.onHover!(leave, leaveEvent);
+  expect(replacementPrimaryHover.mock.calls).toEqual([
+    [leave, leaveEvent],
+    [primaryHit, moveEvent],
+    [leave, leaveEvent]
+  ]);
+  expect(secondaryHover).toHaveBeenCalledTimes(3);
 });
 
 test('controller-only updates never replace omitted views with undefined', () => {

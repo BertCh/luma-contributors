@@ -71,6 +71,19 @@ function fixture(cancelPan = false) {
       }
     }
   };
+  const targetGestures: string[] = [];
+  const targetManager = {
+    emit(event: GestureEvent) {
+      let stopped = false;
+      current._forwardEventToCurrentLayer({
+        ...event,
+        stopImmediatePropagation: () => {
+          stopped = true;
+        }
+      });
+      if (!stopped) targetGestures.push(event.type);
+    }
+  };
   const context: {deck: object; viewport: typeof viewport; layerManager: object} = {
     deck: {
       eventManager: manager,
@@ -91,10 +104,15 @@ function fixture(cancelPan = false) {
       extensions: unknown[];
       pickingDepth: number;
       pickingRadius: number;
+      eventTarget?: object;
     };
     id: string;
     state: {
-      _editableLayerState?: {pointerDownPicks: unknown; pressScreenCoords?: number[]};
+      _editableLayerState?: {
+        pointerDownPicks: unknown;
+        pressScreenCoords?: number[];
+        eventManager?: typeof manager | typeof targetManager;
+      };
       residentEditorQueue?: {events: (GestureEvent | MouseEvent)[]};
     } = {};
     context = context;
@@ -116,6 +134,12 @@ function fixture(cancelPan = false) {
     }
     initializeState() {
       this.state._editableLayerState = {pointerDownPicks: null};
+      this._addEventHandlers();
+    }
+    _addEventHandlers() {
+      this.state._editableLayerState!.eventManager = this.props.eventTarget
+        ? targetManager
+        : manager;
     }
     finalizeState() {
       this.finalized = true;
@@ -193,6 +217,7 @@ function fixture(cancelPan = false) {
     layer: current,
     calls,
     propagated,
+    targetGestures,
     mapGuards,
     deckClicks,
     deckClickHandlers,
@@ -202,6 +227,10 @@ function fixture(cancelPan = false) {
     pickTerrain,
     terrainLayers,
     viewport,
+    bindTarget(target?: object) {
+      current.props.eventTarget = target;
+      current._addEventHandlers();
+    },
     event(type: string, x = 10) {
       const stop = vi.fn();
       const event = {type, offsetCenter: {x, y: 20}, srcEvent: {}, stopImmediatePropagation: stop};
@@ -267,7 +296,7 @@ test('native editor keeps constructor and props, resolves all depth hits, and ne
   expect(context.layer).toBeInstanceOf(context.original.constructor);
   expect(context.layer.props.mode).toBe(context.original.props.mode);
   expect(context.layer.props.data).toBe(context.original.props.data);
-  // deck.gl 10 ships WGSL for PathStyleExtension, so the editor dash is that extension as is.
+  // The native dash stays installed alongside the editor's depth-only extension.
   expect(
     context.layer.props.extensions.map(extension => (extension as object).constructor.name)
   ).toEqual(['PathStyleExtension', 'ResidentEditorPickingExtension']);
@@ -466,6 +495,42 @@ test('native mousedown ownership avoids synchronous pointer conversion, while as
     expect(context.propagated).toEqual(ownsPan ? [] : ['panstart']);
     expect(context.errors).toEqual([]);
   }
+});
+
+test.each([
+  true,
+  false
+])('pan replays through the custom target manager while selection clicks stay with Deck (owns pan=%s)', async ownsPan => {
+  const context = fixture(ownsPan);
+  context.bindTarget({});
+  context.event('panstart');
+  context.event('panend');
+  context.recognizedClick();
+  await settled();
+  expect(context.calls.map(call => call.type)).toEqual(['panstart', 'panend']);
+  expect(context.targetGestures).toEqual(ownsPan ? ['panend'] : ['panstart', 'panend']);
+  expect(context.propagated).toEqual(['click']);
+  expect(context.errors).toEqual([]);
+});
+
+test('target rebind drops the pending pick and queued gestures before dispatching new input', async () => {
+  const context = fixture();
+  const firstTarget = {};
+  context.bindTarget(firstTarget);
+  context.delay();
+  context.event('panstart', 10);
+  context.event('panend', 20);
+  context.bindTarget({});
+  context.bindTarget(firstTarget);
+  context.event('panstart', 30);
+  context.event('panend', 40);
+  context.finish();
+  await settled();
+  expect(context.pick.mock.calls.map(call => call[2].x)).toEqual([10, 30, 40]);
+  expect(context.calls.map(call => call.pointer?.screenCoords[0])).toEqual([30, 40]);
+  expect(context.targetGestures).toEqual(['panstart', 'panend']);
+  expect(context.propagated).toEqual([]);
+  expect(context.errors).toEqual([]);
 });
 
 test('recognized selection clicks use the editor multi-pick, skip duplicate native edits, and remove their listener on finalize', async () => {

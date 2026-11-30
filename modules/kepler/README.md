@@ -1,7 +1,7 @@
 # GPU compute adapters for kepler.gl
 
-Compatibility testing targets luma.gl `10.0.0-alpha.16` and Apache Arrow 17. The required peer
-ranges are `~10.0.0-alpha.16` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`
+Compatibility testing targets luma.gl `10.0.0` and Apache Arrow 17. The required peer
+ranges are `~10.0.0` for `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph`
 and `>=17.0.0` for `apache-arrow`. Completed checks are recorded in the
 [alpha package contract](https://github.com/visgl/luma-contributors/blob/master/dev-docs/release-package.md#tested-dependencies-and-accepted-peers).
 

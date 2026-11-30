@@ -4,7 +4,7 @@
 
 import {expect, test, vi} from 'vitest';
 import {WebMercatorViewport} from '@deck.gl/core';
-import {modifyPolygonWindingDirection, WINDING} from '@math.gl/polygon';
+import {modifyPolygonWindingDirection} from '@math.gl/geometry/polygon';
 import {Buffer, type Device} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {cellToBoundary, cellToLatLng} from 'h3-js';
@@ -473,6 +473,6 @@ function createDeferred<Value>(): {promise: Promise<Value>; resolve(value: Value
 
 function nativeColumnVertices(positions: Float64Array): number[] {
   const normalized = positions.slice();
-  modifyPolygonWindingDirection(normalized, WINDING.COUNTER_CLOCKWISE);
+  modifyPolygonWindingDirection(normalized, 'counter-clockwise');
   return Array.from(Float32Array.from(normalized.subarray(0, 12)));
 }

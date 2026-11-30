@@ -4,7 +4,7 @@
 
 import {expect, it} from 'vitest';
 import * as arrow from 'apache-arrow';
-import {writeWKB} from '@math.gl/arrow/wkb';
+import {writeWKB} from '@math.gl/core/arrow';
 import {prepareKeplerGeometrySourceFromArrow} from '../../../../examples/deck/kepler-compute/src/geometry-preparation/geometry-gpu-vectors';
 import {convertGeoArrowVectorToDenseUnion} from '@luma.gl/graph/arrow';
 import oracle from './wkb-center-oracle.json';

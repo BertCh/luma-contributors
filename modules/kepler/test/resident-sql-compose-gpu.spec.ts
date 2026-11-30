@@ -193,6 +193,28 @@ test('a composed join runs WHERE, GROUP BY, expressions and ORDER BY/LIMIT on th
   );
 });
 
+test('a composed join gathers quoted columns and orders by a reserved output alias', async () => {
+  const {session, runtime} = await makeRuntime();
+  session.importArrowDataset({
+    id: 'shipments',
+    table: new arrow.Table({
+      order_id: arrow.makeVector(new Uint32Array([1, 2])),
+      limit: arrow.makeVector(new Int32Array([5, 8])),
+      'tracking"id': arrow.makeVector(new Int32Array([10, 20]))
+    })
+  });
+  const {execution, result} = await run(
+    runtime,
+    session,
+    'SELECT s.limit, s."tracking""id", o.amount AS "order" FROM orders o JOIN shipments s ON o.order_id = s.order_id ORDER BY "order" DESC'
+  );
+  expect(execution.materialization).toBe('resident');
+  expect(result).toEqual([
+    {limit: 8, 'tracking"id': 20, order: orderRows[1].amount},
+    {limit: 5, 'tracking"id': 10, order: orderRows[0].amount}
+  ]);
+});
+
 test('multi-column ON keys: exact string pairs, hashed numbers (verified) and mixed keys', async () => {
   const {session, runtime} = await makeRuntime();
   const cases: {
@@ -265,7 +287,7 @@ test('numeric multi-column keys support LEFT, RIGHT, FULL, SEMI and ANTI through
   }));
   expect(normalize(left.result)).toEqual(normalize(leftExpected));
   expect(leftExpected.some(row => row.score === null)).toBe(true);
-  const rightExpected = customerRows.flatMap(customer => {
+  const rightExpected = customerRows.flatMap<{order_id: number | null; score: number}>(customer => {
     const found = orderRows.filter(order => matchesPair(order, customer));
     return found.length
       ? found.map(order => ({order_id: order.order_id, score: customer.score}))

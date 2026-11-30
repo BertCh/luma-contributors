@@ -5,6 +5,9 @@
 import {Deck, OrthographicView} from '@deck.gl/core';
 import {
   GPUArcLayer,
+  GPUArrowHeadLayer,
+  GPUFlowCirclesLayer,
+  GPUFlowLinesLayer,
   GPULineLayer,
   GPUScatterplotLayer
 } from '../../../../examples/deck/kepler-compute/gpu-layers/index';
@@ -14,6 +17,21 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, test, vi} from 'vitest';
 
 const VIEWPORT_SIZE = 64;
+
+/** Offset picking identity without allocating a vector with more than 16 million rows. */
+class WrappedHighlightScatterplotLayer extends GPUScatterplotLayer {
+  override getShaders(shaders: {source: string}) {
+    const pickingCall = 'gpuVectorPickingColor(instanceIndex + scatterStyle.rowIndexOffset)';
+    expect(shaders.source).toContain(pickingCall);
+    return super.getShaders({
+      ...shaders,
+      source: shaders.source.replace(
+        pickingCall,
+        'gpuVectorPickingColor(instanceIndex + scatterStyle.rowIndexOffset + 0x1000000u)'
+      )
+    });
+  }
+}
 
 for (const kind of ['point', 'line', 'arc'] as const) {
   test(`GPU ${kind} selection updates rendering and picking without source readback`, async () => {
@@ -146,6 +164,9 @@ for (const kind of ['point', 'line', 'arc'] as const) {
               batchIndex: rowIndex,
               batchRowIndex: 0
             });
+            layer.disablePickingIndex(rowIndex);
+            expect(await deck.pickObjectAsync({x: horizontal, y: 32})).toBeNull();
+            layer.restorePickingColors();
           } else {
             expect(picked).toBeNull();
           }
@@ -172,6 +193,41 @@ for (const kind of ['point', 'line', 'arc'] as const) {
         expect(unmaskedPixels[(32 * VIEWPORT_SIZE + horizontal) * 4]).toBe(255);
         expect((await deck.pickObjectAsync({x: horizontal, y: 32}))?.index).toBe(rowIndex);
       }
+      if (kind === 'point') {
+        const wrappedLayer = new WrappedHighlightScatterplotLayer({
+          id: 'wrapped-highlight',
+          coordinateSystem: 'cartesian',
+          getPosition: positions,
+          getRadius: 5,
+          getFillColor: [0, 0, 255, 255],
+          highlightColor: [255, 0, 0, 255],
+          highlightedPrimitiveRange: [0, 0],
+          pickable: false
+        });
+        deck.setProps({layers: [wrappedLayer]});
+        await waitUntil(
+          () =>
+            Boolean(
+              wrappedLayer.state && wrappedLayer.getModels()[0]?.pipeline.linkStatus === 'success'
+            ),
+          () => deckError
+        );
+        const beforeHighlight = renderedFrames;
+        deck.redraw('wrapped row highlight');
+        await waitUntil(
+          () => renderedFrames > beforeHighlight,
+          () => deckError
+        );
+        const highlightedPixels = await readPixels(device, colorTexture);
+        const wrappedOffset = (32 * VIEWPORT_SIZE + 20) * 4;
+        const nextRowOffset = (32 * VIEWPORT_SIZE + 44) * 4;
+        expect(Array.from(highlightedPixels.slice(wrappedOffset, wrappedOffset + 4))).toEqual([
+          255, 0, 0, 255
+        ]);
+        expect(Array.from(highlightedPixels.slice(nextRowOffset, nextRowOffset + 4))).toEqual([
+          0, 0, 255, 255
+        ]);
+      }
       for (const spy of readSpies) expect(spy).not.toHaveBeenCalled();
       deck.finalize();
       deck = null;
@@ -187,6 +243,177 @@ for (const kind of ['point', 'line', 'arc'] as const) {
     }
   }, 30_000);
 }
+
+test('picking through overlapping line chunks exposes the rear row after ten exclusions', async () => {
+  const device = await getWebGPUTestDevice();
+  if (!device) throw new Error('WebGPU device unavailable');
+  const sourcePositions = makeVector(
+    device,
+    'float32x2',
+    Array.from({length: 11}, () => [-12, 0])
+  );
+  const targetPositions = makeVector(
+    device,
+    'float32x2',
+    Array.from({length: 11}, () => [12, 0])
+  );
+  const layer = new GPULineLayer({
+    id: 'overlapping-lines',
+    coordinateSystem: 'cartesian',
+    getSourcePosition: sourcePositions,
+    getTargetPosition: targetPositions,
+    getWidth: 8,
+    pickable: true,
+    parameters: {depthCompare: 'less-equal'}
+  });
+  const parent = document.createElement('div');
+  document.body.append(parent);
+  let deck: Deck<OrthographicView> | undefined;
+  let deckError: Error | null = null;
+  try {
+    deck = new Deck({
+      device,
+      parent,
+      width: VIEWPORT_SIZE,
+      height: VIEWPORT_SIZE,
+      useDevicePixels: false,
+      views: new OrthographicView({id: 'main'}),
+      initialViewState: {target: [0, 0], zoom: 0},
+      layers: [layer],
+      onError: error => {
+        deckError = error;
+      }
+    });
+    await waitUntil(
+      () =>
+        Boolean(
+          deck?.isInitialized &&
+            layer.state &&
+            layer.getModels()[0]?.pipeline.linkStatus === 'success'
+        ),
+      () => deckError
+    );
+    const pick = () => deck!.pickObjectAsync({x: VIEWPORT_SIZE / 2, y: VIEWPORT_SIZE / 2});
+    // Equal-depth fragments use less-equal, so later chunks cover earlier chunks.
+    for (let rowIndex = 10; rowIndex >= 0; rowIndex--) {
+      expect(await pick()).toHaveProperty('gpuVector', {
+        rowIndex,
+        batchIndex: rowIndex,
+        batchRowIndex: 0
+      });
+      if (rowIndex > 0) layer.disablePickingIndex(rowIndex);
+    }
+    layer.restorePickingColors();
+    expect((await pick())?.index).toBe(10);
+  } finally {
+    deck?.finalize();
+    for (const chunk of [...sourcePositions.data, ...targetPositions.data]) chunk.buffer.destroy();
+    parent.remove();
+  }
+}, 30_000);
+
+test.each([
+  'arrow',
+  'circles',
+  'straight',
+  'curved',
+  'animated-straight'
+] as const)('GPU %s picking discards the top object after Deck excludes it', async kind => {
+  const device = await getWebGPUTestDevice();
+  if (!device) throw new Error('WebGPU device unavailable');
+  const endpoints =
+    kind === 'arrow'
+      ? ([-18, 18] as const).map(horizontal =>
+          makeVector(device, 'float32x2', [
+            [horizontal, 0],
+            [horizontal, 0]
+          ])
+        )
+      : [];
+  const common = {
+    id: `overlapping-${kind}`,
+    coordinateSystem: 'cartesian',
+    pickable: true,
+    parameters: {depthCompare: 'always' as const, depthWriteEnabled: false}
+  };
+  const getColor = {value: Uint8Array.of(255, 0, 0, 255, 255, 0, 0, 255), size: 4};
+  const layer =
+    kind === 'arrow'
+      ? new GPUArrowHeadLayer({
+          ...common,
+          getSourcePosition: endpoints[0],
+          getTargetPosition: endpoints[1],
+          shape: 'triangle',
+          sizePixels: 12
+        })
+      : kind === 'circles'
+        ? new GPUFlowCirclesLayer({
+            ...common,
+            data: {
+              length: 2,
+              attributes: {
+                getPosition: {value: Float32Array.of(0, 0, 0, 0), size: 2},
+                getColor,
+                getInRadius: {value: Float32Array.of(8, 8), size: 1},
+                getOutRadius: {value: Float32Array.of(8, 8), size: 1}
+              }
+            }
+          })
+        : new GPUFlowLinesLayer({
+            ...common,
+            mode: kind,
+            animationTailLength: 1,
+            data: {
+              length: 2,
+              attributes: {
+                getSourcePosition: {value: Float32Array.of(-18, 0, -18, 0), size: 2},
+                getTargetPosition: {value: Float32Array.of(18, 0, 18, 0), size: 2},
+                getThickness: {value: Float32Array.of(0.5, 0.5), size: 1},
+                getColor,
+                getEndpointOffsets: {value: new Float32Array(4), size: 2},
+                getStaggering: {value: Float32Array.of(0.5, 0.5), size: 1}
+              }
+            }
+          });
+  const parent = document.createElement('div');
+  document.body.append(parent);
+  let deck: Deck<OrthographicView> | undefined;
+  let deckError: Error | null = null;
+  try {
+    deck = new Deck({
+      device,
+      parent,
+      width: VIEWPORT_SIZE,
+      height: VIEWPORT_SIZE,
+      useDevicePixels: false,
+      views: new OrthographicView({id: 'main'}),
+      initialViewState: {target: [0, 0], zoom: 0},
+      layers: [layer],
+      onError: error => {
+        deckError = error;
+      }
+    });
+    await waitUntil(
+      () =>
+        Boolean(
+          deck?.isInitialized &&
+            layer.state &&
+            layer.getModels()[0]?.pipeline.linkStatus === 'success'
+        ),
+      () => deckError
+    );
+    const pick = () => deck!.pickObjectsAsync({x: 10, y: 18, width: 44, height: 28});
+    expect((await pick()).map(info => info.index)).toEqual([1]);
+    layer.disablePickingIndex(1);
+    expect((await pick()).map(info => info.index)).toEqual([0]);
+  } finally {
+    deck?.finalize();
+    for (const vector of endpoints) {
+      for (const chunk of vector.data) chunk.buffer.destroy();
+    }
+    parent.remove();
+  }
+}, 30_000);
 
 function makeVector<Format extends 'float32x2' | 'uint32'>(
   device: Device,

@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, test} from 'vitest';
+import {Buffer} from '@luma.gl/core';
+import {NullDevice} from '@luma.gl/core/test-utils';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {expect, test, vi} from 'vitest';
 import {
   formatResidentSqlFloat,
   getResidentSqlNumericExpressionBody,
@@ -16,7 +20,10 @@ import {
   mirrorResidentSqlCastKernel,
   readResidentSqlOrderedKey
 } from '../../../examples/deck/kepler-compute/src/resident-sql-cast-kernel';
-import {makeResidentSqlValueDictionary} from '../../../examples/deck/kepler-compute/src/resident-sql-distinct';
+import {
+  findResidentSqlDistinctKeys,
+  makeResidentSqlValueDictionary
+} from '../../../examples/deck/kepler-compute/src/resident-sql-distinct';
 import {
   rewriteResidentSql,
   rewriteResidentSqlBetween,
@@ -46,6 +53,58 @@ const gather = (derived: ResidentSqlDerivedColumn, codes: number[]) => {
 const labelsOf = (derived: ResidentSqlDerivedColumn, codes: number[]) =>
   gather(derived, codes).map(word => (derived as {dictionary: readonly string[]}).dictionary[word]);
 const ALL_NAMES = NAMES.map((_, code) => code);
+
+test('known limitation: distinct admits a non-word-aligned view but loads from word zero', async () => {
+  const device = new NullDevice({});
+  Object.defineProperty(device, 'type', {value: 'webgpu'});
+  Object.defineProperty(device.limits, 'maxComputeWorkgroupsPerDimension', {
+    value: 65535
+  });
+  Object.defineProperty(device.limits, 'maxBufferSize', {value: 2 ** 30});
+  Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {
+    value: 2 ** 28
+  });
+  Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {
+    value: 16
+  });
+  const input = new Uint8Array([0, 1, 0, 0, 0, 0, 0, 0]);
+  const buffer = device.createBuffer({
+    data: input,
+    usage: Buffer.STORAGE | Buffer.COPY_SRC
+  });
+  const vector = new GPUVector({
+    name: 'key',
+    type: 'data',
+    format: 'uint32',
+    data: [new GPUData({format: 'uint32', buffer, byteOffset: 1, length: 1})]
+  });
+  const declared = new Error('Distinct graph declared');
+  const compile = vi.spyOn(GPUCommandGraph.prototype, 'compile');
+  let source: string | undefined;
+  const createShader = device.createShader.bind(device);
+  const shader = vi.spyOn(device, 'createShader').mockImplementation(props => {
+    if (!props.source.includes('let word = source[')) return createShader(props);
+    source = props.source;
+    throw declared;
+  });
+  try {
+    await expect(findResidentSqlDistinctKeys({device, vector, format: 'uint32'})).rejects.toBe(
+      declared
+    );
+    expect(compile).toHaveBeenCalledTimes(1);
+    expect(source).toContain('let word = source[sourceBase + index]');
+    const sourceBase = Number(source?.match(/const sourceBase: u32 = (\d+)u;/)?.[1]);
+    expect(sourceBase).toBe(0);
+    const words = new DataView(input.buffer);
+    expect(words.getUint32(vector.data[0].byteOffset, true)).toBe(1);
+    expect(words.getUint32(sourceBase * Uint32Array.BYTES_PER_ELEMENT, true)).toBe(256);
+  } finally {
+    shader.mockRestore();
+    compile.mockRestore();
+    buffer.destroy();
+    device.destroy();
+  }
+});
 
 test('BETWEEN becomes two comparisons, NOT BETWEEN two alternatives', () => {
   expect(rewriteResidentSqlBetween('SELECT a FROM t WHERE a BETWEEN 1 AND 5')).toBe(
@@ -99,7 +158,10 @@ test('string functions evaluate per dictionary label like the SQL definitions', 
   );
   expect(labelsOf(run("'<' || name || '>'"), ALL_NAMES)).toEqual(NAMES.map(name => `<${name}>`));
   // The result dictionary is deduplicated and sorted, so 'Carol' and 'carol' share a code under LOWER.
-  const lower = run('LOWER(name)') as {dictionary: readonly string[]; words: Uint32Array};
+  const lower = run('LOWER(name)') as {
+    dictionary: readonly string[];
+    words: Uint32Array;
+  };
   expect(new Set(lower.dictionary).size).toBe(lower.dictionary.length);
   expect(lower.words[2]).toBe(lower.words[3]);
   expect([...lower.dictionary]).toEqual([...lower.dictionary].sort());
@@ -117,7 +179,10 @@ test('string function results feed predicates, grouping and deduplicate repeated
     /^SELECT u, COUNT\(\*\) AS n FROM people WHERE \(__luma_sql_mask_\d+ = 1\) AND __luma_sql_expr_\d+ > 3 GROUP BY u$/
   );
   const mask = rewrite.derived.find(spec => spec.name.startsWith('__luma_sql_mask'))!;
-  const upper = rewrite.derived[0] as {words: Uint32Array; dictionary: readonly string[]};
+  const upper = rewrite.derived[0] as {
+    words: Uint32Array;
+    dictionary: readonly string[];
+  };
   // mask is evaluated over the codes of u (the new dictionary).
   expect(rewrite.derived.indexOf(mask)).toBeGreaterThan(0);
   expect((mask as {sourceColumn: string}).sourceColumn).toBe('u');
@@ -214,7 +279,7 @@ test('numeric CAST expressions: kernel body and CPU mirror agree with SQL arithm
   expect(run('code + 1', {code: 3_000_000_000}).valid).toBe(false);
   expect(run('age', {age: i32(1)}, {age: false}).valid).toBe(false);
   const body = getResidentSqlNumericExpressionBody(plan('age / 2 + score'), [true, false]);
-  expect(body).toContain('validityIn0[index]');
+  expect(body).toContain('validityIn0[validityIn0Base + index]');
   expect(body).toContain('let word = bitcast<u32>');
   expect(() => plan('UPPER(name)')).toThrow();
 });

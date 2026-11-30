@@ -5,7 +5,7 @@
 import {expect, it} from 'vitest';
 import {Buffer, type Device} from '@luma.gl/core';
 import {GPUVector} from '@luma.gl/graph/gpu-data';
-import {KeplerDatasetRegistry} from '@luma-contributors/kepler';
+import {GPUKeplerAggregation, KeplerDatasetRegistry} from '@luma-contributors/kepler';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {requireTestDevice} from '../../analysis/test/utils/require-test-device';
 import {
@@ -13,8 +13,10 @@ import {
   type NativeAggregationLayer
 } from '../../../examples/deck/kepler-compute/src/aggregation-runtime';
 import {getFirstAppearanceIndices} from '../../../examples/deck/kepler-compute/src/aggregation-scale-lookup';
+import {AggregationStatistics} from '../../../examples/deck/kepler-compute/src/aggregation-statistics-gpu';
+import {getAggregationStylePlan} from '../../../examples/deck/kepler-compute/src/aggregation-statistics-plan';
 
-function makeVector<Format extends 'uint32' | 'float32'>(
+function makeVector<Format extends 'uint32' | 'float32' | 'float32x2'>(
   device: Device,
   format: Format,
   values: Uint32Array | Float32Array
@@ -23,7 +25,7 @@ function makeVector<Format extends 'uint32' | 'float32'>(
     type: 'buffer',
     name: 'bin-order-column',
     format,
-    length: values.length,
+    length: values.length / (format === 'float32x2' ? 2 : 1),
     buffer: device.createBuffer({
       data: values,
       usage: Buffer.STORAGE | Buffer.VERTEX | Buffer.COPY_SRC | Buffer.COPY_DST
@@ -164,4 +166,101 @@ it('first-appearance indices work for dictionaries above 16,384 labels', async (
     .map((offset, row) => ({offset, row}))
     .sort((first, second) => first.offset - second.offset);
   expect(cellValues).toEqual(rowsByCell.map(({row}) => expectedIndices.get(codes[row])!));
+});
+
+it('grid boundary cells agree for counts, weighted sums and independently masked bin order', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  // Row 0 forms the first bin at x = 0 but is filtered out of the per-cell statistics.
+  const positions = makeVector(
+    device,
+    'float32x2',
+    Float32Array.of(0, 0, 3, 0, 1, 0, -1, 0, 0, 0, 5, 0, 3, 0, NaN, 0, 6, 0, 2, 0, 0, 1)
+  );
+  const selectionMask = makeVector(
+    device,
+    'uint32',
+    Uint32Array.of(0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1)
+  );
+  const binOrderMask = makeVector(
+    device,
+    'uint32',
+    Uint32Array.of(1, 1, 1, 1, 1, 1, 0, 1, 1, 0, 1)
+  );
+  const weights = makeVector(
+    device,
+    'float32',
+    Float32Array.of(99, 30, 20, 10, 11, 50, 99, 99, 99, 99, 70)
+  );
+  const categories = makeVector(device, 'uint32', Uint32Array.of(0, 3, 2, 3, 1, 0, 0, 0, 0, 0, 2));
+  const aggregation = new GPUKeplerAggregation({
+    device,
+    positions,
+    selectionMask,
+    topology: {kind: 'grid', origin: [-1, 0], cellSize: [1, 1], gridSize: [6, 2]}
+  });
+  const shared = {
+    device,
+    positions,
+    selectionMask,
+    binOrderMask,
+    layout: aggregation.layout,
+    counts: aggregation.counts.data[0],
+    columns: {weight: {values: weights}, category: {values: categories}},
+    palette: [0xff000000, 0xffffffff]
+  };
+  let sums: AggregationStatistics | undefined;
+  let modes: AggregationStatistics | undefined;
+  try {
+    sums = new AggregationStatistics({
+      ...shared,
+      id: 'boundary-sums',
+      plan: getAggregationStylePlan({
+        type: 'grid',
+        config: {
+          colorField: {name: 'weight'},
+          colorScale: 'linear',
+          visConfig: {colorAggregation: 'sum'}
+        }
+      })
+    });
+    modes = new AggregationStatistics({
+      ...shared,
+      id: 'boundary-modes',
+      categoryCounts: {color: 4},
+      plan: getAggregationStylePlan({
+        type: 'grid',
+        config: {
+          colorField: {name: 'category', type: 'string'},
+          colorScale: 'linear',
+          visConfig: {colorAggregation: 'mode'}
+        }
+      })
+    });
+    const encoder = device.createCommandEncoder();
+    aggregation.encode(encoder);
+    sums.encode(encoder);
+    modes.encode(encoder);
+    device.submit(encoder.finish());
+    const [countBytes, sumValues, scaleInput] = await Promise.all([
+      aggregation.counts.data[0].buffer.readAsync(0, 12 * Uint32Array.BYTES_PER_ELEMENT),
+      sums.readColorValues(),
+      modes.readScaleInput()
+    ]);
+    expect(Array.from(new Uint32Array(countBytes.slice().buffer))).toEqual([
+      1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0
+    ]);
+    expect(Array.from(sumValues)).toEqual([10, 11, 20, NaN, 30, 50, NaN, 70, NaN, NaN, NaN, NaN]);
+    expect(Array.from(scaleInput)).toEqual([1, 0, 2, NaN, 1, 3, NaN, 2, NaN, NaN, NaN, NaN]);
+  } finally {
+    const fence = device.createFence();
+    await fence.signaled;
+    fence.destroy();
+    sums?.destroy();
+    modes?.destroy();
+    aggregation.destroy();
+    for (const vector of [positions, selectionMask, binOrderMask, weights, categories]) {
+      vector.destroy();
+    }
+  }
 });

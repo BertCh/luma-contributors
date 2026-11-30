@@ -11,9 +11,14 @@ import {HeatmapBindingRuntime} from '../../../examples/deck/kepler-compute/src/h
 
 async function fixture() {
   const device = createNullWebGPUDevice();
-  vi.spyOn(device, 'getTextureFormatCapabilities').mockReturnValue({blend: true} as ReturnType<
-    typeof device.getTextureFormatCapabilities
-  >);
+  vi.spyOn(device, 'getTextureFormatCapabilities').mockImplementation(format => ({
+    format,
+    create: true,
+    render: true,
+    filter: true,
+    blend: true,
+    store: false
+  }));
   const session = new KeplerComputeSession({device, memoryBudgetBytes: 32 * 1024 * 1024});
   const dataset = session.importArrowDataset({
     id: 'points',

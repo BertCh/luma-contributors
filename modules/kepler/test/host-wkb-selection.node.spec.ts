@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import * as arrow from 'apache-arrow';
-import {writeWKB} from '@math.gl/arrow/wkb';
+import {writeWKB} from '@math.gl/core/arrow';
 import {Buffer} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {expect, it} from 'vitest';

@@ -7,6 +7,7 @@ import {createRequire} from 'node:module';
 import {dirname} from 'node:path';
 import {ComputePipeline, type ComputePipelineProps, type Device} from '@luma.gl/core';
 import {NullDevice} from '@luma.gl/core/test-utils';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
   KeplerComputeSession,
   type KeplerSessionExplorer,
@@ -101,10 +102,16 @@ class PlanningPipeline extends ComputePipeline {
 }
 
 test.each([
-  'production',
-  'former-too-small',
-  'registry-limited'
-] as const)('300k exact-sort compilation enforces the %s memory ceiling', async ceiling => {
+  {route: 'two-pass', ceiling: 'production'},
+  {route: 'two-pass', ceiling: 'former-too-small'},
+  {route: 'two-pass', ceiling: 'registry-limited'},
+  {route: 'sql', ceiling: 'production'},
+  {route: 'sql', ceiling: 'former-too-small'},
+  {route: 'sql', ceiling: 'registry-limited'}
+])('300k exact-sort compilation enforces the $ceiling memory ceiling on the $route route', async ({
+  route,
+  ceiling
+}) => {
   const rowCount = 300_000;
   const oldBudget = 8 * 1024 * 1024 + rowCount * 32;
   const budget =
@@ -113,17 +120,29 @@ test.each([
       : ceiling === 'registry-limited'
         ? 512 * 1024 * 1024
         : getPublishedTableSortMemoryBudgetBytes(rowCount);
-  const device = new NullDevice({_cachePipelines: false, _cacheShaders: false});
+  const device = new NullDevice({
+    _cachePipelines: false,
+    _cacheShaders: false
+  });
   Object.defineProperty(device, 'type', {value: 'webgpu'});
-  Object.defineProperty(device.limits, 'maxComputeWorkgroupsPerDimension', {value: 65535});
+  Object.defineProperty(device.limits, 'maxComputeWorkgroupsPerDimension', {
+    value: 65535
+  });
   Object.defineProperty(device.limits, 'maxBufferSize', {value: 2 ** 30});
-  Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {value: 2 ** 28});
-  Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {value: 16});
+  Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {
+    value: 2 ** 28
+  });
+  Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {
+    value: 16
+  });
   vi.spyOn(device, 'createComputePipeline').mockImplementation(props => {
     expect(session.registry.memoryUsage.reservedBytes.gpu).toBe(admissionBytes);
     return new PlanningPipeline(device, props!);
   });
-  const session = new KeplerComputeSession({device, memoryBudgetBytes: 256 * 1024 * 1024});
+  const session = new KeplerComputeSession({
+    device,
+    memoryBudgetBytes: 256 * 1024 * 1024
+  });
   const source = new arrow.Table({
     i64: arrow.makeVector(
       BigInt64Array.from(
@@ -135,7 +154,13 @@ test.each([
   const dataset = session.importArrowDataset({
     id: 'sliced',
     table: source,
-    normalization: {float64: {mode: 'round', maximumAbsoluteError: 0, maximumRelativeError: 1e-6}}
+    normalization: {
+      float64: {
+        mode: 'round',
+        maximumAbsoluteError: 0,
+        maximumRelativeError: 1e-6
+      }
+    }
   });
   const admissionBytes = Math.min(budget, session.registry.memoryUsage.availableBytes);
   const explorer = {
@@ -143,7 +168,14 @@ test.each([
     isCurrent: true,
     allowIncompletePopulation: false
   } as unknown as KeplerSessionExplorer;
-  const sorter = new ResidentTableGPUSorter({session, explorer, memoryBudgetBytes: budget});
+  const sorter = new ResidentTableGPUSorter({
+    session,
+    explorer,
+    memoryBudgetBytes: budget
+  });
+  Reflect.set(sorter, 'useSingleQueryWideSort', route === 'sql');
+  const allocations = vi.spyOn(device, 'createBuffer');
+  const compile = vi.spyOn(GPUCommandGraph.prototype, 'compile');
   try {
     expect(dataset.value.source.getChild('i64')!.data[0].offset).toBe(1);
     expect(sorter.planSort('i64', rowCount).route).toBe('gpu');
@@ -159,17 +191,40 @@ test.each([
           request: ResidentTableGPUSortRequest
         ): Promise<{reservation: KeplerMemoryReservation}>;
       }
-    ).getProgram({column: 'i64', direction: 'ascending', population: 'all', offset: 0, limit: 3});
+    ).getProgram({
+      column: 'i64',
+      direction: 'ascending',
+      population: route === 'sql' ? 'selected' : 'all',
+      offset: 0,
+      limit: 3
+    });
     if (ceiling === 'former-too-small') {
       await expect(preparing).rejects.toThrow(/including compiled scratch.*working memory budget/);
       expect(session.registry.memoryUsage.reservedBytes.gpu).toBe(0);
+      expect(allocations.mock.results.length).toBeGreaterThan(0);
+      for (const allocation of allocations.mock.results)
+        expect(allocation.value.destroyed).toBe(true);
     } else {
       const program = await preparing;
       expect(program.reservation.byteLength).toBeGreaterThan(oldBudget);
       expect(program.reservation.byteLength).toBeLessThanOrEqual(budget);
       expect(session.registry.memoryUsage.reservedBytes.gpu).toBe(program.reservation.byteLength);
+      if (route === 'sql') {
+        const retainedBytes = allocations.mock.results.reduce(
+          (total, allocation) =>
+            total + (allocation.value.destroyed ? 0 : allocation.value.byteLength),
+          0
+        );
+        expect(program.reservation.byteLength).toBe(retainedBytes);
+      }
     }
+    expect(
+      compile.mock.contexts.filter(
+        graph => (graph as GPUCommandGraph).id === 'kepler-table-wide-sort'
+      )
+    ).toHaveLength(route === 'sql' ? 1 : 0);
   } finally {
+    compile.mockRestore();
     await sorter.destroy();
     await session.destroy(Promise.resolve());
     device.destroy();

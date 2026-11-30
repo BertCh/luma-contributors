@@ -53,7 +53,7 @@ function makeVector<Format extends 'float32' | 'uint32'>(
 // Extruded polygon walls, fill and wireframe with brushing and highlight uniforms all enabled
 // (the Kepler resident configuration) must link a valid pipeline layout with the shadow module and
 // must darken the ground behind a tall extruded tower.
-for (const featureLevel of ['core', 'max'] as const) {
+for (const featureLevel of ['core', 'core-max'] as const) {
   test(`extruded polygon sides with brushing link with the shadow module and cast shadows on a ${featureLevel} device`, async () => {
     const device = await getWebGPUTestDevice(featureLevel);
     if (!device) throw new Error('Real WebGPU device required');

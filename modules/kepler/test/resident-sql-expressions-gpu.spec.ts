@@ -3,16 +3,27 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test} from 'vitest';
+import {Buffer} from '@luma.gl/core';
+import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import * as arrow from 'apache-arrow';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {requireTestDevice} from '../../analysis/test/utils/require-test-device';
 import {KeplerComputeSession} from '../src/session/compute-session';
 import {
   ResidentSqlGpuRuntime,
+  materializeResidentSqlArrow,
   type ResidentSqlExecution
 } from '../../../examples/deck/kepler-compute/src/resident-sql-gpu-runtime';
 import {formatResidentSqlFloat} from '../../../examples/deck/kepler-compute/src/resident-sql-expressions';
 import {compareResidentSqlStrings} from '../../../examples/deck/kepler-compute/src/resident-sql-strings';
+
+import {findResidentSqlDistinctKeys} from '../../../examples/deck/kepler-compute/src/resident-sql-distinct';
+import {
+  assembleSqlFrame,
+  buildResidentSqlDerivedFrame
+} from '../../../examples/deck/kepler-compute/src/resident-sql-derived';
+import {addResidentJoinKeyPass} from '../../../examples/deck/kepler-compute/src/resident-join-gpu-kernels';
 
 const NAMES = [' Bob ', 'alice', 'Carol', 'carol', null, 'dave smith', 'Zoë'];
 const CITIES = ['Paris', 'Rome', 'Oslo', 'Zurich'];
@@ -304,9 +315,218 @@ test('CAST numeric to VARCHAR lifts the old 65,536 distinct limit and refuses be
   const {SqlExecutionRefusal} = await import(
     '../../../examples/deck/kepler-compute/src/sql-backend-router'
   );
-  const vector = session.registry.getDataset<{columns: Record<string, never>}>('wide')!.value
-    .columns['id'];
+  const vector = session.registry.getDataset<{
+    columns: Record<string, never>;
+  }>('wide')!.value.columns['id'];
   await expect(
     findResidentSqlDistinctKeys({device, vector, format: 'uint32', maximumCount: 100})
   ).rejects.toBeInstanceOf(SqlExecutionRefusal);
+});
+
+test('resident SQL distinct and lookup honor independent value and validity slices', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const usage = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;
+  const valueWords = new Uint32Array(67);
+  valueWords.set([99, 99]);
+  valueWords.set([7, 8], 65);
+  const valueBuffer = device.createBuffer({data: valueWords, usage});
+  const validityBuffer = device.createBuffer({
+    data: new Uint32Array([0, 1, 0]),
+    usage
+  });
+  const values = new GPUVector({
+    name: 'value',
+    type: 'data',
+    format: 'uint32',
+    data: [
+      new GPUData({
+        format: 'uint32',
+        buffer: valueBuffer,
+        byteOffset: 260,
+        length: 2
+      })
+    ]
+  });
+  const validity = new GPUVector({
+    name: 'valid',
+    type: 'data',
+    format: 'uint32',
+    data: [
+      new GPUData({
+        format: 'uint32',
+        buffer: validityBuffer,
+        byteOffset: 4,
+        length: 2
+      })
+    ]
+  });
+  try {
+    expect(
+      await findResidentSqlDistinctKeys({
+        device,
+        vector: values,
+        validity,
+        format: 'uint32'
+      })
+    ).toEqual([7, 0xffffffff]);
+    const derived = buildResidentSqlDerivedFrame({
+      device,
+      base: assembleSqlFrame({value: values}, {value: validity}, {}),
+      specs: [
+        {
+          kind: 'valueLookup',
+          name: 'code',
+          hidden: false,
+          sourceColumn: 'value',
+          sourceFormat: 'uint32',
+          keys: new Uint32Array([7, 8]),
+          codes: new Uint32Array([0, 1]),
+          dictionary: ['seven', 'eight']
+        }
+      ]
+    });
+    try {
+      const result = await materializeResidentSqlArrow({
+        table: derived.frame.table,
+        validity: derived.frame.validity,
+        dictionaries: {code: ['seven', 'eight']}
+      });
+      // Read the GPU codes directly so dictionary labels cannot mask an incorrect lookup.
+      const codes = derived.frame.table.gpuVectors['code'].data[0];
+      const codeBuffer = codes.buffer instanceof Buffer ? codes.buffer : codes.buffer.buffer;
+      const codeBytes = await codeBuffer.readAsync(codes.byteOffset, 8);
+      expect([...new Uint32Array(codeBytes.buffer, codeBytes.byteOffset, 2)]).toEqual([0, 1]);
+      expect(result.getChild('code')?.isValid(0)).toBe(true);
+      expect(result.getChild('code')?.isValid(1)).toBe(false);
+    } finally {
+      derived.destroy();
+    }
+  } finally {
+    valueBuffer.destroy();
+    validityBuffer.destroy();
+  }
+});
+
+test('known limitation: resident SQL distinct reads word zero for a non-word-aligned view', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const buffer = device.createBuffer({
+    data: new Uint8Array([0, 1, 0, 0, 0, 0, 0, 0]),
+    usage: Buffer.STORAGE | Buffer.COPY_SRC
+  });
+  const vector = new GPUVector({
+    name: 'key',
+    type: 'data',
+    format: 'uint32',
+    data: [new GPUData({format: 'uint32', buffer, byteOffset: 1, length: 1})]
+  });
+  try {
+    // The view holds 1, but the legacy whole-buffer binding loads 256 from word zero.
+    expect(await findResidentSqlDistinctKeys({device, vector, format: 'uint32'})).toEqual([256]);
+  } finally {
+    buffer.destroy();
+  }
+});
+
+test('resident join key lookup and indexed atomics address their own views', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const usage = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;
+  const graph = new GPUCommandGraph<undefined>(device);
+  const buffers: Buffer[] = [];
+  const makeView = (id: string, words: number[], byteOffset: number) => {
+    const buffer = device.createBuffer({
+      data: new Uint32Array(byteOffset / 4 + words.length),
+      usage
+    });
+    buffer.write(new Uint32Array(words), byteOffset);
+    buffers.push(buffer);
+    return {
+      buffer,
+      view: graph.importGPUData(
+        id,
+        new GPUData({
+          format: 'uint32',
+          buffer,
+          byteOffset,
+          length: words.length
+        })
+      )
+    };
+  };
+  try {
+    const words = makeView('words', [0, 5], 0);
+    const table = makeView('table', [42], 256);
+    const validity = makeView('validity', [1, 1], 4);
+    const keys = makeView('keys', [0, 0], 260);
+    const ok = makeView('ok', [0, 0], 0);
+    const summary = makeView('summary', [0, 0, 0, 0], 260);
+    addResidentJoinKeyPass(graph, {
+      id: 'slice-key',
+      count: 2,
+      mode: 'string',
+      dropHighKeys: false,
+      dictionarySize: 1,
+      words: words.view,
+      table: table.view,
+      validity: validity.view,
+      key: keys.view,
+      ok: ok.view,
+      summary: summary.view
+    });
+    const compiled = graph.compile();
+    try {
+      const encoder = device.createCommandEncoder();
+      compiled.encode(encoder, {parameters: undefined});
+      device.submit(encoder.finish());
+      const read = async (buffer: Buffer, offset: number, length: number) => {
+        const bytes = await buffer.readAsync(offset, length * 4);
+        return [...new Uint32Array(bytes.buffer, bytes.byteOffset, length)];
+      };
+      expect(await read(keys.buffer, 256, 3)).toEqual([0, 42, 0]);
+      expect(await read(ok.buffer, 0, 2)).toEqual([1, 0]);
+      expect(await read(summary.buffer, 256, 5)).toEqual([0, 0, 0, 2, 0]);
+    } finally {
+      compiled.destroy();
+    }
+  } finally {
+    for (const buffer of buffers) buffer.destroy();
+  }
+});
+
+test('SQL gathers a nullable column alongside a real column named like its validity', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const session = new KeplerComputeSession({
+    device,
+    memoryBudgetBytes: 32 * 1024 * 1024
+  });
+  const runtime = new ResidentSqlGpuRuntime(session);
+  try {
+    const source = new arrow.Table({
+      x: arrow.vectorFromArray([91, 92, 7, null, 8], new arrow.Int32()),
+      'x-validity': arrow.makeVector(new Uint32Array([0, 0, 11, 12, 0]))
+    });
+    session.importArrowDataset({
+      id: 'collision',
+      table: source.slice(0, 2).concat(source.slice(2))
+    });
+    const {execution, result} = await run(
+      runtime,
+      'SELECT * FROM collision WHERE "x-validity" > 0'
+    );
+    expect(execution.materialization).toBe('resident');
+    expect(execution.dataset.value.source.schema.fields.map(field => field.name)).toEqual([
+      'x',
+      'x-validity'
+    ]);
+    expect(result.map(row => [row['x'], row['x-validity']])).toEqual([
+      [7, 11],
+      [null, 12]
+    ]);
+  } finally {
+    runtime.destroy();
+    await session.destroy(Promise.resolve());
+  }
 });

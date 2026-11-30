@@ -2,7 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, test} from 'vitest';
+import {NullDevice} from '@luma.gl/core/test-utils';
+import * as arrow from 'apache-arrow';
+import {expect, test, vi} from 'vitest';
+import {KeplerComputeSession} from '../src/session/compute-session';
+import {
+  ResidentSqlGpuRuntime,
+  type ResidentSqlQuery
+} from '../../../examples/deck/kepler-compute/src/resident-sql-gpu-runtime';
+import * as distinct from '../../../examples/deck/kepler-compute/src/resident-sql-distinct';
 import {
   planSqlRoute,
   runSqlWithFallback,
@@ -43,6 +51,47 @@ test('an execution-time refusal retries the same statement on DuckDB with the re
   expect(outcome.backend === 'duckdb' && outcome.reason).toMatch(/distinct values/);
   expect(duckDbRuns).toBe(1);
   expect(routes).toEqual(['gpu', 'duckdb']);
+});
+
+test('an aliased numeric GROUP BY that the resident planner declines runs on DuckDB', async () => {
+  const device = new NullDevice({});
+  Object.defineProperty(device, 'type', {value: 'webgpu'});
+  const session = new KeplerComputeSession({
+    device,
+    memoryBudgetBytes: 16 * 1024 * 1024
+  });
+  const runtime = new ResidentSqlGpuRuntime(session);
+  const readDistinct = vi.spyOn(distinct, 'findResidentSqlDistinctKeys').mockResolvedValue([0, 1]);
+  const executeGpu = vi.fn(
+    async (query: ResidentSqlQuery) => (await runtime.execute(query)).rowCount
+  );
+  const executeDuckDb = vi.fn(async () => {});
+  try {
+    session.importArrowDataset({
+      id: 'observations',
+      table: new arrow.Table({k: arrow.makeVector(new Uint32Array([0, 1]))})
+    });
+    await expect(
+      runSqlWithFallback({
+        sql: 'SELECT k AS group_key, COUNT(*) AS n FROM observations GROUP BY k',
+        planner: runtime.planner,
+        executeGpu,
+        executeDuckDb
+      })
+    ).resolves.toMatchObject({
+      backend: 'duckdb',
+      reason: 'GPUSQL grouped queries must group by every non-aggregate SELECT expression',
+      requiresArrowTransfer: true
+    });
+    expect(executeDuckDb).toHaveBeenCalledTimes(1);
+    expect(executeGpu).not.toHaveBeenCalled();
+    expect(readDistinct).not.toHaveBeenCalled();
+  } finally {
+    readDistinct.mockRestore();
+    runtime.destroy();
+    await session.destroy(Promise.resolve());
+    device.destroy();
+  }
 });
 
 test('other GPU failures are errors, not fallbacks, and planning refusals skip the GPU', async () => {

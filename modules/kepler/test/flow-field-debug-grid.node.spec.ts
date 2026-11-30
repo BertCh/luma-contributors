@@ -15,7 +15,7 @@ vi.mock('@deck.gl/layers', () => ({
     constructor(readonly props: Record<string, unknown>) {}
   }
 }));
-vi.mock('@luma.gl/graph/experimental/simulation', () => ({}));
+vi.mock('@luma.gl/graph/experimental-simulation', () => ({}));
 
 const {
   FlowFieldDebugGridCache,
@@ -99,6 +99,6 @@ describe('flow field debug grid', () => {
 // Remove mocked dependencies and their consumers before the next shared-worker spec.
 afterAll(() => {
   vi.doUnmock('@deck.gl/layers');
-  vi.doUnmock('@luma.gl/graph/experimental/simulation');
+  vi.doUnmock('@luma.gl/graph/experimental-simulation');
   vi.resetModules();
 });

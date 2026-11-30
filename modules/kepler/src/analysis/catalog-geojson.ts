@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {CatalogRasterInput} from './catalog-raster-input';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {EARTH_RADIUS_METERS, getGreatCircleDistanceMeters} from './catalog-geodesy';
 
 /** Coordinate systems a catalog binding can interpret explicitly; nothing is inferred. */

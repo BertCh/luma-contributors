@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
 
 /** Mean Earth radius of the spherical EPSG:4326 model used by every Kepler analysis (meters). */

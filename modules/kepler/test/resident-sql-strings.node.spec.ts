@@ -3,6 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test} from 'vitest';
+import {GPUDataFrame} from '@luma.gl/graph/gpu-dataframe';
+import {GPUSQLContext} from '@luma.gl/graph/gpu-sql';
+import {GPUTable} from '@luma.gl/graph/gpu-tables';
 import {
   castResidentSqlValue,
   classifyResidentSqlLikePattern,
@@ -327,30 +330,60 @@ test('CAST rounds half away from zero and refuses out-of-range values as null', 
     for (const target of TARGETS)
       for (const validity of [true, false])
         expect(getResidentSqlCastKernelBody(source, target, validity)).toContain(
-          'validityOut[index]'
+          'validityOut[validityOutBase + index]'
         );
 });
 
-test('GROUP BY adds or reuses a COUNT(*) presence column to drop empty dictionary slots', () => {
-  const added = rewriteResidentSql(
-    'SELECT city, SUM(amount) AS total FROM places GROUP BY city',
-    find
-  )!;
-  expect(added.groupPresenceColumn).toBe(`${RESIDENT_SQL_HIDDEN_PREFIX}group_count`);
-  expect(added.sql).toBe(
-    `SELECT city, SUM(amount) AS total, COUNT(*) AS ${added.groupPresenceColumn} FROM places GROUP BY city`
+test('generated projections preserve reserved and escaped schema identifiers in GPUSQL', () => {
+  const columns = {
+    limit: {format: 'sint32'},
+    Order: {format: 'uint32'},
+    'he said "hello"': {format: 'float32'},
+    city: {format: 'uint32', dictionary: CITIES}
+  } as const;
+  const findPlaces = (name: string) => (name === 'places' ? {name, columns} : undefined);
+  const star = rewriteResidentSql("SELECT * FROM places WHERE city LIKE 'B%'", findPlaces)!;
+  expect(star.sql).toBe(
+    `SELECT "limit", "Order", "he said ""hello""", city FROM places WHERE (${star.derived[0].name} = 1)`
   );
-  const reused = rewriteResidentSql('SELECT city, COUNT(*) AS n FROM places GROUP BY city', find);
-  expect(reused!.groupPresenceColumn).toBe('n');
-  const named = rewriteResidentSql(
+  const frame = new GPUDataFrame({
+    table: new GPUTable({
+      schema: {
+        fields: [
+          ...Object.entries(columns).map(([name, {format}]) => ({
+            name,
+            format,
+            nullable: false,
+            metadata: new Map()
+          })),
+          {name: star.derived[0].name, format: 'uint32', nullable: false, metadata: new Map()}
+        ],
+        metadata: new Map()
+      }
+    })
+  });
+  expect(new GPUSQLContext({places: frame}).query(star.sql).explain().columns).toEqual(
+    Object.keys(columns)
+  );
+  expect(rewriteResidentSql('SELECT CAST(count AS DOUBLE) AS limit FROM places', find)?.sql).toBe(
+    'SELECT "limit" FROM places'
+  );
+  expect(rewriteResidentSql('SELECT CAST(limit AS INTEGER) FROM places', findPlaces)?.sql).toBe(
+    'SELECT "limit" FROM places'
+  );
+  expect(rewriteResidentSql('SELECT city AS "my ""city""" FROM places', find)?.sql).toBe(
+    'SELECT "my ""city""" FROM places'
+  );
+});
+
+test('grouped string filtering preserves the visible COUNT projection', () => {
+  const rewritten = rewriteResidentSql(
     "SELECT city, COUNT(*) AS n FROM places WHERE city LIKE 'B%' GROUP BY city",
     find
   )!;
-  expect(named.groupPresenceColumn).toBe('n');
-  expect(named.sql).not.toContain('group_count');
-  expect(
-    rewriteResidentSql('SELECT city, COUNT(*) FROM places GROUP BY city', find)!.groupPresenceColumn
-  ).toBe('count_all');
+  expect(rewritten.sql).toBe(
+    `SELECT city, COUNT(*) AS n FROM places WHERE (${rewritten.derived[0].name} = 1) GROUP BY city`
+  );
 });
 
 test('string expressions over three columns plan one multi-column lookup (bounded product)', () => {
