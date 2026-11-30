@@ -118,10 +118,6 @@ struct FlowLineVertex {
   @location(3) @interpolate(flat) pickingColor: vec3<f32>,
   @location(4) phase: f32,
 };
-fn encodePickingColor(rowIndex: u32) -> vec3<f32> {
-  let value = rowIndex + 1u;
-  return vec3<f32>(f32(value % 256u), f32((value / 256u) % 256u), f32((value / 65536u) % 256u)) / 255.0;
-}
 fn getBarycentric(vertexIndex: u32) -> vec3<f32> {
   let corner = vertexIndex % 3u;
   return vec3<f32>(select(0.0, 1.0, corner == 0u), select(0.0, 1.0, corner == 1u), select(0.0, 1.0, corner == 2u));
@@ -213,7 +209,7 @@ fn getStraightEdgeMask(vertexIndex: u32) -> vec3<f32> {
   output.color = colors;
   output.barycentrics = getBarycentric(vertexIndex);
   output.edgeMask = getStraightEdgeMask(vertexIndex);
-  output.pickingColor = encodePickingColor(instanceIndex);
+  output.pickingColor = picking_getPickingColorFromIndex(instanceIndex);
   output.phase = 0.0;
   return output;
 }
@@ -329,7 +325,7 @@ fn quadraticBezierTangent(p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>, t: f32) -
   output.color = colors;
   output.barycentrics = getBarycentric(vertexIndex);
   output.edgeMask = getCurvedEdgeMask(vertexIndex);
-  output.pickingColor = encodePickingColor(instanceIndex);
+  output.pickingColor = picking_getPickingColorFromIndex(instanceIndex);
   output.phase = 0.0;
   return output;
 }
@@ -347,7 +343,10 @@ export const GPU_FLOW_LINES_FRAGMENT_WGSL = /* wgsl */ `
     select(0.0, 1.0, flowLines.style.z > 0.5);
   let fillColor = vec4<f32>(input.color.rgb, input.color.a * layer.opacity);
   if (fillColor.a <= 0.0) { discard; }
-  if (picking.isActive > 0.5) { return vec4<f32>(input.pickingColor, 1.0); }
+  if (picking.isActive > 0.5) {
+    if (picking_isColorZero(input.pickingColor)) { discard; }
+    return vec4<f32>(input.pickingColor, 1.0);
+  }
   let color = mix(
     fillColor,
     vec4<f32>(flowLines.outlineColor.rgb, flowLines.outlineColor.a * fillColor.a),
@@ -396,7 +395,7 @@ fn getAnimatedCorner(vertexIndex: u32) -> vec2<f32> {
   output.color = colors;
   output.barycentrics = vec3<f32>(0.0);
   output.edgeMask = vec3<f32>(0.0);
-  output.pickingColor = encodePickingColor(instanceIndex);
+  output.pickingColor = picking_getPickingColorFromIndex(instanceIndex);
   output.phase = corner.x * length(sourceClip - targetClip) * NUM_PARTS - flowLines.animation.y * ANIMATION_SPEED_FACTOR + staggerings;
   return output;
 }
@@ -404,7 +403,10 @@ fn getAnimatedCorner(vertexIndex: u32) -> vec2<f32> {
   let tailLength = flowLines.animation.z;
   let alpha = input.color.a * layer.opacity * smoothstep(1.0 - tailLength, 1.0, fract(input.phase));
   if (alpha <= 0.0) { discard; }
-  if (picking.isActive > 0.5) { return vec4<f32>(input.pickingColor, 1.0); }
+  if (picking.isActive > 0.5) {
+    if (picking_isColorZero(input.pickingColor)) { discard; }
+    return vec4<f32>(input.pickingColor, 1.0);
+  }
   return vec4<f32>(input.color.rgb * alpha, alpha);
 }
 `;

@@ -33,6 +33,7 @@ import {
 } from './gpu-brushing';
 import {
   GPU_HIGHLIGHT_RANGE_WGSL,
+  GPU_VECTOR_HIGHLIGHT_PICKING_WGSL,
   gpuHighlightRange,
   setGPUHighlightRangeProps,
   type GPUHighlightRangeProps
@@ -105,6 +106,7 @@ type GPUSolidPolygonLayerState = {
 
 const GPU_SOLID_POLYGON_SHADER = /* wgsl */ `
 ${GPU_HIGHLIGHT_RANGE_WGSL}
+${GPU_VECTOR_HIGHLIGHT_PICKING_WGSL}
 ${GPU_GLOBE_WGSL}
 ${GPU_GEOMETRY_SELECTION_SHADER}
 ${GPU_POLYGON_EXTRUSION_SHADER}
@@ -119,18 +121,13 @@ struct VertexOutput {
   @location(4) globePosition: vec3<f32>,
 };
 
-fn encodePickingColor(rowIndex: u32) -> vec3<f32> {
-  let value = rowIndex + 1u;
-  return vec3<f32>(f32(value % 256u), f32((value / 256u) % 256u), f32((value / 65536u) % 256u)) / 255.0;
-}
-
 @vertex fn vertexMain(
   @location(0) positions: vec4<f32>,
   @location(1) colors: vec4<f32>,
   @location(2) rowIndices: u32,
   @builtin(vertex_index) vertexIndex: u32
 ) -> VertexOutput {
-  let pickingColor = encodePickingColor(rowIndices);
+  let pickingColor = gpuVectorPickingColor(rowIndices);
   geometry.worldPosition = positions.xyz;
   geometry.pickingColor = pickingColor;
   var output: VertexOutput;
@@ -153,7 +150,10 @@ fn encodePickingColor(rowIndex: u32) -> vec3<f32> {
 
 @fragment fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   if (input.selected == 0u || input.brushed < 0.5 || gpuGlobeIsCommonHidden(input.globePosition)) { discard; }
-  if (picking.isActive > 0.5) { return vec4<f32>(input.pickingColor, 1.0); }
+  if (picking.isActive > 0.5) {
+    if (picking_isColorZero(input.pickingColor)) { discard; }
+    return vec4<f32>(input.pickingColor, 1.0);
+  }
   let color = gpuHighlightRows(input.color, input.pickingColor);
   let alpha = color.a * layer.opacity;
   return vec4<f32>(color.rgb * alpha, alpha);
@@ -196,7 +196,7 @@ const GPU_POLYGON_SIDE_SHADER = GPU_SOLID_POLYGON_SHADER.replace(
   geometry.worldPosition = position;
   geometry.position = projected.commonPosition;
   geometry.normal = projectPolygonNormal(vec3<f32>(targetPosition.y-source.y, source.x-targetPosition.x, 0.0) * normalSign);
-  geometry.pickingColor = encodePickingColor(rowIndex);
+  geometry.pickingColor = gpuVectorPickingColor(rowIndex);
   output.position = projected.clipPosition;
   output.color = shadePolygon(getPolygonColor(rowIndex, vec4<f32>(0.0), true), geometry.normal, geometry.position);
   output.pickingColor = geometry.pickingColor;

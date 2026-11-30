@@ -11,9 +11,13 @@ import {
 } from './globe-wheel-controller';
 
 type DeckEventHandler = (...parameters: never[]) => unknown;
-type DeckEventName = 'onViewStateChange' | 'onHover' | 'onClick';
+type DeckEventName = 'onViewStateChange' | 'onClick';
 type DeckEventProps = Partial<Record<DeckEventName, DeckEventHandler>>;
 export type ResidentSplitDeckProps = DeckProps<View | View[] | null>;
+
+// Deck calls onHover on its props object and merges updates into that same object.
+// Remember the pane there so replacing an onHover handler preserves an outstanding hover.
+const secondaryHoverOwners = new WeakSet<ResidentSplitDeckProps>();
 
 /** Adapt full renders and incremental Deck updates without replacing omitted properties. */
 export function buildResidentSplitDeckProps(
@@ -51,7 +55,22 @@ export function buildResidentSplitDeckProps(
     };
   };
   route('onViewStateChange', (parameters: {viewId?: string}) => parameters?.viewId);
-  route('onHover', (info: {viewport?: {id: string}}) => info?.viewport?.id);
   route('onClick', (info: {viewport?: {id: string}}) => info?.viewport?.id);
+  if ('onHover' in props) {
+    const primaryHandler = props.onHover;
+    result.onHover = function (this: ResidentSplitDeckProps | undefined, info, event) {
+      const owner = this ?? result;
+      const viewId = info?.viewport?.id;
+      const useSecondary =
+        viewId === undefined ? secondaryHoverOwners.has(owner) : viewId === 'view-1';
+      if (viewId !== undefined && useSecondary) {
+        secondaryHoverOwners.add(owner);
+      } else {
+        secondaryHoverOwners.delete(owner);
+      }
+      const handler = useSecondary ? getSecondaryProps()?.onHover : primaryHandler;
+      return handler?.(info, event);
+    };
+  }
   return syncTopLevelController(result);
 }

@@ -24,8 +24,10 @@ import {VectorTileResidentRenderer} from './vector-tile-resident-layers';
 import {VectorTileLiveController} from './vector-tile-live-controller';
 import {makeVectorTileBufferFactory} from './vector-tile-live-gpu';
 import {renderVectorTileScopeStatus} from './vector-tile-live-status';
-import {createWebGPUEffectsPipeline} from './effects-wgsl-effects';
-import {createEffectsFilter} from './effects-webgpu-policy';
+import {
+  createKeplerWebGPUEffectsPipeline,
+  installKeplerEffectMetadata
+} from './effects-webgpu-policy';
 import {createDeviceRecovery, getEvictionRebuildSource, rebuildEvictedDataset} from './recovery';
 import {store} from './app-store';
 import {publicationsInProgress, removePublishedDataset} from './publication';
@@ -187,15 +189,11 @@ export const vectorTileLive: VectorTileLiveController = new VectorTileLiveContro
   onChange: () => renderVectorTileScopeStatus(vectorTileLive)
 });
 
-// Kepler's GLSL-only shadow and fog effects are skipped on WebGPU with a visible reason.
 const reportEffectMessage = (message: string) =>
   queueMicrotask(() => reportError(new Error(message)));
 
-// Distance fog, surface fog and lighting have WGSL replacements; shadow maps and unknown GLSL effects are skipped.
-export const webGPUEffectsPipeline = createWebGPUEffectsPipeline(
-  reportEffectMessage,
-  createEffectsFilter(reportEffectMessage)
-);
+installKeplerEffectMetadata();
+export const webGPUEffectsPipeline = createKeplerWebGPUEffectsPipeline(reportEffectMessage);
 
 export const filterWebGPUEffects = webGPUEffectsPipeline.filter;
 

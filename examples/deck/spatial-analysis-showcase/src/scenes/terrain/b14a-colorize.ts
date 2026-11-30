@@ -16,7 +16,7 @@ import {importGraphBuffer} from '../../engine/graph-buffers';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {COLORMAP_INDEXES, getRampWgsl, type RampName} from '../../engine/ramps';
 import type {SpatialAnalysisResources} from '../../engine/resources';
-import {safeMod} from '@math.gl/core';
+import {safeMod} from '@math.gl/core/matrix';
 
 /** RGB color, 0-255. */
 export type Rgb = readonly [number, number, number];

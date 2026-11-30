@@ -23,7 +23,7 @@ import {SummaryReader} from '../../engine/summary-reader';
 import {fetchBytes} from '../../data/loaders';
 import type {SceneContext, SceneInstance} from '../scene';
 import {createGraphViewer, createUtmFrame, UtmRasterLayer} from './b16-common';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const DATASET_ID = 'dixie-spectral';
 const SOURCE_WIDTH = 250;

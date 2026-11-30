@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFile, writeFile} from 'node:fs/promises';
-import {addMetersToLngLat, getDistanceScales} from '@math.gl/web-mercator';
+import {addMetersToLngLat, getDistanceScales} from '@math.gl/geospatial/web-mercator';
 
 // GEOS is the independent planar geometry oracle. The only shared math is the local display-frame
 // projection used by the showcase; projected source coordinates are rounded to float32 where the

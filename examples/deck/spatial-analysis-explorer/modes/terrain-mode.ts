@@ -46,7 +46,7 @@ import type {
 } from '../spatial-analysis-mode';
 import {formatCount, SpatialAnalysisResources} from '../spatial-analysis-resources';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Compile-time number of contour level slots; level `k` is `interval * (k + 1)`. */
 const CONTOUR_LEVEL_COUNT = 32;

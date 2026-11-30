@@ -5,7 +5,7 @@
 // Shared spherical geodesy for reference-check and data-prep scripts. Angle conversion comes from
 // math.gl; the haversine formula is kept verbatim (math.gl's turf distance is float-equivalent but
 // not bit-identical, and these scripts are numerical references for external tools).
-import {toRadians, toDegrees} from '@math.gl/core';
+import {toRadians, toDegrees} from '@math.gl/core/matrix';
 
 export {toRadians, toDegrees};
 

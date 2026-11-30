@@ -45,7 +45,7 @@ import {
   readDixieReference,
   UtmRasterLayer
 } from './b16-common';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Option state of the site-suitability scene. */
 export type SiteSuitabilityOptions = {

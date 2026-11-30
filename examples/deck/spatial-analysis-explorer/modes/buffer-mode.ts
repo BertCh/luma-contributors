@@ -37,7 +37,7 @@ import {
   type CompiledGraphTiming
 } from './vector-timing';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const MAXIMUM_DISTANCE = 200;
 const DEFAULT_DISTANCE = 30;

@@ -22,8 +22,9 @@
  */
 
 import type {Texture} from '@luma.gl/core';
-import type {ShaderPass} from '@luma.gl/shaders';
-import type {NumberArray16} from '@math.gl/core';
+import type {EffectDefinition} from '@luma.gl/engine';
+import type {ShaderModule} from '@luma.gl/shaders';
+import type {NumberArray16} from '@math.gl/core/types';
 import {RAY_GROUND_WGSL} from './effects-wgsl-fog-passes';
 
 export const SHADOW_MARCH_STEPS = 32;
@@ -121,7 +122,7 @@ fn keplerShadow_sampleColor(sourceTexture: texture_2d<f32>, sourceTextureSampler
 `;
 
 /** Screen-space directional shadows over the scene color using the scene depth attachment. */
-export const keplerShadowPass = {
+const keplerShadowModule = {
   name: 'keplerShadow',
   source: SHADOW_WGSL,
   bindingLayout: [
@@ -150,13 +151,24 @@ export const keplerShadowPass = {
     nearPlane: 0.1,
     farPlane: 1000,
     viewportSize: [1, 1]
-  },
-  passes: [{sampler: true}]
-} as const satisfies ShaderPass<
+  }
+} as const satisfies ShaderModule<
   Partial<KeplerShadowUniforms> & DepthBindings,
   KeplerShadowUniforms,
   DepthBindings
 >;
+
+export const keplerShadowEffect = {
+  name: keplerShadowModule.name,
+  passes: [
+    {
+      kind: 'sample',
+      module: keplerShadowModule,
+      inputs: {sourceTexture: 'previous'},
+      output: 'previous'
+    }
+  ]
+} as const satisfies EffectDefinition;
 
 type LightWithShadow = {shadow?: boolean; direction?: ArrayLike<number>};
 

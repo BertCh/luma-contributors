@@ -50,7 +50,7 @@ import type {
 import {formatCount, SpatialAnalysisResources} from '../spatial-analysis-resources';
 import {formatCompiledGraphTiming, measureCompiledGraph} from './vector-timing';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const CATEGORY_COUNT = 3;
 /** Dot capacity of the dot-density output. A total above it is clamped and flagged. */

@@ -14,7 +14,7 @@ import earcut from 'earcut';
 import type {LoadedDataset} from '../../data/catalog';
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
 import {LocalMetricProjection} from '../../engine/projection';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Row marker of a feature that has no value row (drawn by no colored fill). */
 export const NO_ROW = 0xffffffff;

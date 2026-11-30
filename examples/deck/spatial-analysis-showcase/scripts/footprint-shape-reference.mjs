@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFile, writeFile} from 'node:fs/promises';
-import {addMetersToLngLat, getDistanceScales} from '@math.gl/web-mercator';
+import {addMetersToLngLat, getDistanceScales} from '@math.gl/geospatial/web-mercator';
 
 // GEOS supplies an independent geometry oracle. Only the declared display-frame conversion
 // is reproduced here so CPU and GPU measures refer to identical float32 planar coordinates.

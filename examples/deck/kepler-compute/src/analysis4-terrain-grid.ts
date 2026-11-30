@@ -11,7 +11,7 @@ import {
   type NumericRasterSource
 } from './raster-tile-ingest';
 
-import {toDegrees} from '@math.gl/core';
+import {toDegrees} from '@math.gl/core/matrix';
 import {WGS84_SEMI_MAJOR_AXIS_METERS} from './earth-constants';
 
 /**

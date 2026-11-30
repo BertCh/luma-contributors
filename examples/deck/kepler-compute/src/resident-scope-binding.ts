@@ -57,7 +57,7 @@ import {
   type ResidentPlotMeasureSummary
 } from './resident-plot-measure';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Explicit scalar mapping, or exact word-time calendar metadata compiled by this provider. */
 export type ResidentScopePlot = {

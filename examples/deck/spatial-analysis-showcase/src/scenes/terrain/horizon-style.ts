@@ -17,7 +17,7 @@ import {
   makeSkylineTable,
   type TerrainGroundTone
 } from './terrain-palettes';
-import {safeMod} from '@math.gl/core';
+import {safeMod} from '@math.gl/core/matrix';
 
 /**
  * What the map shows. Each view adds one layer of the computation: `plain` is the unanalysed

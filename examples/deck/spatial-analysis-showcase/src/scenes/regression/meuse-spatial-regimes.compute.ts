@@ -14,7 +14,7 @@ import {addKernelPass} from '../../engine/mode-kernels';
 import {SpatialAnalysisResources} from '../../engine/resources';
 import type {SceneContext, SceneInstance} from '../scene';
 import {createNamedReader} from './b6-reader';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 export type MeuseSpatialRegimesOptions = {
   display: 'lime-group' | 'observed' | 'fitted' | 'residual';

@@ -42,7 +42,7 @@ import {
 } from '../geometry/wildfire-data';
 import type {SceneContext, SceneInstance} from '../scene';
 import {WildfireMercatorRasterLayer} from './wildfire-raster-layer';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Option state of the wildfire-terrain scene. */
 export type WildfireTerrainOptions = {

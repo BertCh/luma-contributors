@@ -15,7 +15,7 @@ import {getRegistryColors} from '../../cartography/hue-registry';
 import {formatCount, formatPercent, formatSigned} from '../../cartography/live-text';
 import type {ChartData} from '../chart-types';
 import {formatHourWindow} from './b1-nature-data';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** What is histogrammed over the selected records. */
 export type ValueKind = 'hour' | 'weekday' | 'month' | 'category' | 'researchGrade';

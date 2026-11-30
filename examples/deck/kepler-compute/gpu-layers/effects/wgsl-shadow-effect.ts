@@ -5,7 +5,7 @@
 import {LightingEffect, _LayersPass as LayersPass} from '@deck.gl/core';
 import type {EffectContext, Layer, LayersPassRenderOptions, Viewport} from '@deck.gl/core';
 import {Texture, type Device, type Framebuffer} from '@luma.gl/core';
-import {Matrix4, Vector3} from '@math.gl/core';
+import {Matrix4, Vector3} from '@math.gl/core/matrix';
 import {getWGSLShadowFallbackTexture, WGSL_SHADOW_MODULE_NAME} from './wgsl-shadow';
 import {
   getWGSLShadowFramePoints,

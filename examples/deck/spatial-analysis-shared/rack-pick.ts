@@ -5,7 +5,11 @@
 import type {Viewport} from '@deck.gl/core';
 import type {Buffer, Device} from '@luma.gl/core';
 import {Model} from '@luma.gl/engine';
-import {GPUIndexPickingTarget, type GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUIndexPickingTarget,
+  GPURenderInputs,
+  type GPUCommandGraph
+} from '@luma.gl/graph/gpu-core';
 import {importGraphBuffer} from './graph-buffers';
 import type {SpatialAnalysisResources} from './resources';
 
@@ -41,14 +45,31 @@ export function addRackPickPasses(
   });
   const positionsView = importGraphBuffer(graph, `${id}-positions`, positions, 'float32x2');
   const matrixView = importGraphBuffer(graph, `${id}-matrix`, buffers.matrix, 'float32', 20);
+  // A whole-buffer binding can include native WebGPU padding beyond the logical byte length.
+  const inputs =
+    graph.device.type === 'webgpu' &&
+    [positions, buffers.matrix].every(
+      buffer => buffer.byteLength > 0 && buffer.byteLength % 4 === 0
+    )
+      ? new GPURenderInputs({
+          storage: {
+            positions: {source: positionsView.buffer, access: 'read'},
+            matrixData: {source: matrixView.buffer, access: 'read'}
+          }
+        })
+      : undefined;
   const renderId = `${id}-render`;
   graph.addRenderPass({
     id: renderId,
     attachments: target.attachments,
-    resources: [
-      {buffer: positionsView, usage: 'storage-read'},
-      {buffer: matrixView, usage: 'storage-read'}
-    ],
+    ...(inputs
+      ? {inputs}
+      : {
+          resources: [
+            {buffer: positionsView, usage: 'storage-read'},
+            {buffer: matrixView, usage: 'storage-read'}
+          ]
+        }),
     compile: () => {
       const model = new Model(device, {
         id: `${id}-model`,
@@ -57,7 +78,7 @@ export function addRackPickPasses(
         isInstanced: true,
         vertexCount: 6,
         instanceCount: props.count,
-        bufferLayout: [],
+        bufferLayout: inputs?.bufferLayout ?? [],
         colorAttachmentFormats: ['rgba8unorm', 'rg32sint'],
         depthStencilAttachmentFormat: 'depth24plus',
         shaderLayout: {
@@ -71,12 +92,16 @@ export function addRackPickPasses(
       });
       return {
         getRenderPassProps: () => target.renderPassProps,
-        encode: ({renderPass, getBuffer}) => {
-          model.setBindings({
-            positions: getBuffer(positionsView),
-            matrixData: getBuffer(matrixView)
-          });
-          model.draw(renderPass);
+        encode: context => {
+          if (inputs) {
+            inputs.apply(model, context);
+          } else {
+            model.setBindings({
+              positions: context.getBuffer(positionsView),
+              matrixData: context.getBuffer(matrixView)
+            });
+          }
+          model.draw(context.renderPass);
         },
         destroy: () => model.destroy()
       };

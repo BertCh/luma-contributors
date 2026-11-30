@@ -20,7 +20,7 @@ import {
   makeSunHoursTable,
   type TerrainGroundTone
 } from './terrain-palettes';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** What the map draws: the shadow veil, the relief lit by a light, or a whole day integrated. */
 export type SunProduct = 'shadow' | 'light' | 'sun-hours' | 'insolation';

@@ -19,7 +19,7 @@ import {
   makeSignedClassTable,
   type TerrainGroundTone
 } from './terrain-palettes';
-import {clamp, safeMod, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toRadians} from '@math.gl/core/matrix';
 
 /** Every product the scene can display. */
 export type ReliefProduct =

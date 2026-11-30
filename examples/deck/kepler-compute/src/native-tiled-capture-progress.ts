@@ -4,7 +4,7 @@
 
 import {planImageTiles} from './native-tiled-capture';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Pure helpers for the "Large image (tiled)" section of the Export Image modal. */
 

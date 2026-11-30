@@ -24,7 +24,7 @@ import {
   UtmRasterLayer
 } from './b16-common';
 import {fetchBytes, fetchJson, getDataFileUrl} from '../../data/loaders';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Option state of the vegetation-trends scene. */
 export type VegetationTrendsOptions = {

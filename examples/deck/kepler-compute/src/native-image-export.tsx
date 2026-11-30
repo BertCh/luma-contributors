@@ -26,7 +26,7 @@ import {EMPTY_MAPBOX_STYLE, GEOCODER_LAYER_ID} from '@kepler.gl/constants';
 import {MapStateActions} from '@kepler.gl/actions';
 import {captureCanvas, composeMapImage, validateImageDimensions} from './native-image-capture';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 type ImageProps = ComponentProps<ReturnType<typeof PlotContainerFactory>>;
 type MapProps = ComponentProps<ReturnType<typeof MapContainerFactory>>;

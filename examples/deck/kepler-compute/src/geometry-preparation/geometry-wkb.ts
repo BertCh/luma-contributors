@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Vector, type DataType} from 'apache-arrow';
-import {parseWKB, type WellKnownGeometry} from '@math.gl/arrow/wkb';
+import {parseWKB, type WellKnownGeometry} from '@math.gl/core/arrow';
 import type {GeometrySourceBatch} from './geometry-gpu-vectors';
 
 /** Existing WKB reader handles endian/dialect/topology; this adapter retains Arrow row identity. */

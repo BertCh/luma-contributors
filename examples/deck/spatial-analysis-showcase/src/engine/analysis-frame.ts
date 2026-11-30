@@ -10,7 +10,7 @@ import {
   GPU_WGS84_FLATTENING
 } from '@luma-contributors/analysis/analysis-core';
 import type {GPUSpatialContext} from '@luma-contributors/analysis/analysis-core';
-import {toRadians, toDegrees} from '@math.gl/core';
+import {toRadians, toDegrees} from '@math.gl/core/matrix';
 
 /**
  * Analysis frames project longitude/latitude to planar meters for GPU analysis. The display-only

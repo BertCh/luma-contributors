@@ -38,7 +38,7 @@ import {
   type GPUInferenceAlternative,
   type GPUSpatialContext
 } from '@luma-contributors/analysis/analysis-core';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import type {
   AnalysisLegend,
   AnalysisModeCompute,

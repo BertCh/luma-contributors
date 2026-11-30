@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, toDegrees, toRadians} from '@math.gl/core/matrix';
 
 /** Longitude, latitude anchors for labels on non-point geometry. */
 export type LabelAnchor = [longitude: number, latitude: number];

@@ -7,7 +7,7 @@ import {displayBinKey, formatNumber, type ChartBin, type ChartRenderer} from '@k
 import {makeResidentChartSeriesLayout} from './resident-chart-series-layout';
 import './resident-chart-series-view.css';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 export type ResidentChartSeriesViewProps = {
   bins: readonly ChartBin[];

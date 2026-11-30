@@ -6,7 +6,8 @@ import {KeplerAllocationError} from '@luma-contributors/kepler';
 import type {KeplerDatasetRegistry, KeplerMemoryReservation} from '@luma-contributors/kepler';
 import {Buffer, type Device} from '@luma.gl/core';
 import {GPUData, type GPUVector} from '@luma.gl/graph/gpu-data';
-import {buildBitmapFontAtlas, buildSdfFontAtlas} from '@luma.gl/engine/text';
+import {buildSdfFontAtlas} from '@luma.gl/engine/text';
+import {buildBrowserFontAtlas, resolveBrowserFontAtlasSettings} from '@luma.gl/engine/text-fonts';
 import {
   KeplerMipmappedTextResources,
   getKeplerMipChainByteLength
@@ -156,9 +157,13 @@ export class StreamedPointLabelRuntime {
       buffer: 4,
       characterSet: vocabulary.characterSet.length ? vocabulary.characterSet : [' ']
     };
+    // Omit the bitmap cache key so other runtimes cannot extend this canvas and mapping.
     const fontAtlas = props.sdf
       ? buildSdfFontAtlas(atlasSettings)
-      : buildBitmapFontAtlas(atlasSettings);
+      : buildBrowserFontAtlas({
+          settings: resolveBrowserFontAtlasSettings(atlasSettings),
+          renderSettings: {mode: 'bitmap', threshold: 0, smoothing: 0}
+        });
     if (
       fontAtlas.width > this.device.limits.maxTextureDimension2D ||
       fontAtlas.height > this.device.limits.maxTextureDimension2D

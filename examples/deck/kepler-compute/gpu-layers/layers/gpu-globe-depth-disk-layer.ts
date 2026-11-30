@@ -13,7 +13,7 @@ import {
 import type {RenderPass} from '@luma.gl/core';
 import {Model} from '@luma.gl/engine';
 import type {ShaderModule} from '@luma.gl/shaders';
-import {vec3, type NumberArray3} from '@math.gl/core';
+import {vec3, type NumberArray3} from '@math.gl/core/matrix';
 import {getGlobeDepthDiskGeometry} from './globe-tile-occlusion';
 
 export type GPUGlobeDepthDiskLayerProps = LayerProps & {

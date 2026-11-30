@@ -5,7 +5,7 @@
 import type {GPUVector} from '@luma.gl/graph/gpu-data';
 import type {KeplerGeoJSONTripGPUVectors} from './geometry-preparation';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Per-vertex or per-trip channels that the trip runtime gathers into owned outputs. */
 export type TripOutputChannels = {

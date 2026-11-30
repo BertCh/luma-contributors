@@ -9,7 +9,7 @@ import {
   parseBandMath
 } from './raster-band-math';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {GPU_GLOBE_WGSL} from '../gpu-layers/layers/gpu-globe';
 
 /** Texture slots of the raster tile shader: four value bands, four validity masks, colormap, RGBA. */

@@ -79,7 +79,7 @@ import {
   type BasicsTables,
   type RuggednessBreaks
 } from './terrain-basics.style';
-import {toDegrees, toRadians} from '@math.gl/core';
+import {toDegrees, toRadians} from '@math.gl/core/matrix';
 
 export type {BasicsOptions, BasicsProduct};
 

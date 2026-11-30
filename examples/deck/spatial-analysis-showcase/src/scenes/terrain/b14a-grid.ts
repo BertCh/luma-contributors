@@ -9,7 +9,7 @@ import type {LoadedDataset, RasterSpec} from '../../data/catalog';
 import {fetchBytes, getDataFileUrl} from '../../data/loaders';
 import {LocalMetricProjection} from '../../engine/projection';
 import {getLatitudeFromMercatorY, getMercatorY} from '../../engine/web-mercator';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Circumference of the Web Mercator world in meters. */
 const WORLD_METERS = 2 * Math.PI * GPU_WGS84_SEMI_MAJOR_AXIS_METERS;

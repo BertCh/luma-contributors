@@ -5,7 +5,7 @@
 import type {FurnitureSpec, MapClockSpec, ScaleBarSpec, ScaleBarUnits} from '../cartography/types';
 import {h} from './dom';
 import './map-furniture.css';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {getWebMercatorMetersPerPixel} from '../engine/web-mercator';
 
 /** What the furniture needs besides the spec. */

@@ -8,7 +8,7 @@ import {postProcessGLTF} from '@luma.gl/engine/gltf';
 import type {GLTFPostprocessed} from '@luma.gl/engine/gltf';
 import {CUSTOM_SCENEGRAPH_MODEL_ID, TRIP_LAYER_SCENEGRAPH_MODELS} from '@kepler.gl/constants';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 export type TripMarkerModelConfiguration = {
   scenegraph?: string;

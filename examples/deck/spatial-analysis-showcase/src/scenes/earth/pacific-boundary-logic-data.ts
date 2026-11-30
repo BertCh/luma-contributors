@@ -4,7 +4,7 @@
 
 import type {LoadedDataset} from '../../data/catalog';
 import {unwrapLongitudeNear} from './ocean-drifters-data';
-import {clamp, toRadians} from '@math.gl/core';
+import {clamp, toRadians} from '@math.gl/core/matrix';
 
 export type PacificWindow = {
   id: 'A' | 'B';

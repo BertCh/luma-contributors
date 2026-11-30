@@ -7,12 +7,7 @@ import {createExampleViteConfig} from '../../vite.config.shared';
 import {createStandaloneViewerServePlugin} from './vite-inline-single-file-plugin';
 import {
   createKeplerComputeDeckCompatPlugin,
-  createKeplerComputeFilterPlugin,
-  patchDeckCoordinateSystemImport,
-  patchEditablePathLayerSource,
-  patchKeplerGlobeBackfaceCullSource,
-  patchKeplerComputeFilterSource,
-  patchTiles3DRemovedExtensionsSource
+  createKeplerComputeFilterPlugin
 } from './kepler-compute-transform';
 
 const repositoryDirectory = fileURLToPath(new URL('../../../', import.meta.url));
@@ -38,7 +33,7 @@ export default createExampleViteConfig({
         {find: /^@luma\.gl\/gltf$/, replacement: '@luma.gl/engine/gltf'},
         {find: /^@luma\.gl\/shadertools$/, replacement: '@luma.gl/shaders'},
         {
-          find: /^@kepler.gl\/utils\/jenks$/,
+          find: /^@kepler\.gl\/utils\/jenks$/,
           replacement: `${repositoryDirectory}node_modules/@kepler.gl/utils/dist/esm/jenks.js`
         },
         {find: /^process$/, replacement: `${repositoryDirectory}node_modules/process/browser.js`},
@@ -46,12 +41,10 @@ export default createExampleViteConfig({
           find: /^assert$/,
           replacement: `${repositoryDirectory}node_modules/assert/build/assert.js`
         },
+        // Legacy Kepler imports the math.gl 4 root. Its matrix and vector exports now live here.
+        {find: /^@math\.gl\/core$/, replacement: '@math.gl/core/matrix'},
         {
-          find: /^@math.gl\/core$/,
-          replacement: `${repositoryDirectory}examples/deck/kepler-compute/compat/math-core.js`
-        },
-        {
-          find: /^@loaders.gl\/compression$/,
+          find: /^@loaders\.gl\/compression$/,
           replacement: `${repositoryDirectory}examples/deck/kepler-compute/compat/compression.js`
         },
         {
@@ -92,66 +85,9 @@ export default createExampleViteConfig({
         '@loaders.gl/core/arrow-geometry/geometry-codecs'
       ],
       rolldownOptions: {
-        plugins: [
-          {
-            name: 'kepler-tiles3d-removed-extensions-optimizer',
-            transform(source, id) {
-              const normalized = id.replaceAll('\\', '/');
-              if (
-                !normalized.includes('/@loaders.gl/tiles-3d/') ||
-                !normalized.endsWith('/tiles-3d-source.js')
-              )
-                return null;
-              const patched = patchTiles3DRemovedExtensionsSource(source);
-              return patched === source ? null : {code: patched, map: null};
-            }
-          },
-          {
-            name: 'kepler-deck-10-coordinate-system-optimizer',
-            transform(source, id) {
-              const patched = patchDeckCoordinateSystemImport(source);
-              return patched === source ? null : {code: patched, map: null};
-            }
-          },
-          {
-            name: 'kepler-globe-label-cull-optimizer',
-            transform(source, id) {
-              if (
-                !id
-                  .replaceAll('\\', '/')
-                  .endsWith('/deckgl-layers/dist/esm/globe/globe-backface-cull.js')
-              )
-                return null;
-              const patched = patchKeplerGlobeBackfaceCullSource(source);
-              return patched === source ? null : {code: patched, map: null};
-            }
-          },
-          {
-            name: 'kepler-editable-path-anchor-optimizer',
-            transform(source, id) {
-              if (
-                !id
-                  .replaceAll('\\', '/')
-                  .endsWith('/editable-layers/dist/editable-layers/editable-path-layer.js')
-              )
-                return null;
-              const patched = patchEditablePathLayerSource(source);
-              return patched === source ? null : {code: patched, map: null};
-            }
-          },
-          {
-            name: 'kepler-resident-filter-plot-optimizer',
-            transform(source, id) {
-              if (
-                id.replaceAll('\\', '/').includes('/@kepler.gl/utils/') &&
-                id.endsWith('/filter-utils.js')
-              ) {
-                return {code: patchKeplerComputeFilterSource(source), map: null};
-              }
-              return null;
-            }
-          }
-        ]
+        // The dependency optimizer and production build select the same browser ESM entries.
+        // Share their transforms so the pinned source seams are patched in both pipelines.
+        plugins: [createKeplerComputeFilterPlugin(), createKeplerComputeDeckCompatPlugin()]
       }
     },
     server: {port: 5318, strictPort: true, open: false},

@@ -29,7 +29,7 @@ import {
   type SatelliteInfo,
   type TrackSubset
 } from './satellite-tracks';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Sensors with a nominal swath, in the order of the select option. */
 export const SWATH_SENSORS = [

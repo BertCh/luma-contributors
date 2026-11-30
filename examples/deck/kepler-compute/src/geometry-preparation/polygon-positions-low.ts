@@ -4,7 +4,7 @@
 
 import type {Vector} from 'apache-arrow';
 import {makeGeoArrowColumnFromArrowVector} from '@luma.gl/graph/arrow';
-import {materializeGeoArrowRows} from '@math.gl/arrow/geoarrow-utils';
+import {materializeGeoArrowRows} from '@math.gl/core/arrow';
 import type {ArrowMultiPolygonType} from '@luma.gl/engine/arrow';
 
 /**

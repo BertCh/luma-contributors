@@ -7,7 +7,7 @@ import {SolidPolygonLayer} from '@deck.gl/layers';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /**
  * Map panes of the offline viewer: one pane (single), two side-by-side panes with synchronized

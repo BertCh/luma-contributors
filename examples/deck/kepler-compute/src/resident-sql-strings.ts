@@ -132,8 +132,6 @@ export type ResidentSqlRewrite = {
   readonly sql: string;
   readonly tableName: string;
   readonly derived: readonly ResidentSqlDerivedColumn[];
-  /** Grouped queries: the COUNT(*) column that is zero for empty dictionary slots. */
-  readonly groupPresenceColumn?: string;
   /** Visible derived columns that carry field metadata (for example epoch-second time columns). */
   readonly columnMetadata: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** Numeric columns whose CAST to VARCHAR still needs a GPU distinct pass (placeholder plan). */
@@ -200,9 +198,15 @@ export function decodeResidentSqlIdentifier(text: string): string {
     : text;
 }
 
-/** Quotes a column name only when it is not a bare identifier. */
+/** Names that GPUSQL interprets as syntax in unqualified column expressions or aliases. */
+const GPU_SQL_KEYWORD_IDENTIFIER =
+  /^(SELECT|ARRAY|FROM|WHERE|LIMIT|OFFSET|AS|TRUE|FALSE|NULL|ALL|AND|OR|NOT|IN|IS|DISTINCT|ORDER|GROUP|HAVING|JOIN|UNION|CASE|CAST|WHEN|THEN|ELSE|END)$/i;
+
+/** Quotes a generated column reference or alias when GPUSQL requires it. */
 export function quoteResidentSqlIdentifier(name: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !GPU_SQL_KEYWORD_IDENTIFIER.test(name)
+    ? name
+    : `"${name.replaceAll('"', '""')}"`;
 }
 
 /** Compares strings by Unicode code point (the byte order of UTF-8), like DuckDB's default. */
@@ -737,7 +741,7 @@ function planExpressionRoot(
     const columnName = node.operand.name;
     const info = infoOf(columnName);
     const typeClass = classifyResidentSqlTypeName(node.typeName);
-    const operandText = tokens[root.prebuilt ? root.start : root.start + 2].text;
+    const operandText = quoteResidentSqlIdentifier(columnName);
     if (typeClass === 'varchar') {
       if (info.dictionary) return {kind: 'identity', text: operandText};
       // Numeric to VARCHAR: distinct values come from a GPU pass, resolved at execution.
@@ -998,7 +1002,6 @@ function rewriteExpressions(
     if (entry.pure && entry.item) {
       const isOwner = group.ownerStart === entry.root.start;
       let name = group.name!;
-      let text = entry.aliasToken ? entry.aliasToken.text : name;
       if (!isOwner) {
         // A second visible copy of the same expression is a zero-copy alias.
         const aliasName = entry.aliasToken
@@ -1010,18 +1013,17 @@ function rewriteExpressions(
         derived.push({kind: 'alias', name: aliasName, hidden: false, sourceColumn: group.name!});
         extra[aliasName] = plan.info;
         name = aliasName;
-        text = entry.aliasToken ? entry.aliasToken.text : aliasName;
       }
       edits.push({
         start: tokens[entry.item.start].start,
         end: tokens[entry.item.end - 1].end,
-        text
+        text: quoteResidentSqlIdentifier(name)
       });
     } else {
       edits.push({
         start: tokens[entry.root.start].start,
         end: tokens[entry.root.end - 1].end,
-        text: group.name!
+        text: quoteResidentSqlIdentifier(group.name!)
       });
     }
   }
@@ -1397,7 +1399,11 @@ export function rewriteResidentSql(
         throw new Error(`Alias "${alias}" collides with a source column`);
       derived.push({kind: 'alias', name: alias, hidden: false, sourceColumn: column});
       aliasSource.set(alias.toLowerCase(), column);
-      edits.push({start: itemTokens[0].start, end: itemTokens[2].end, text: itemTokens[2].text});
+      edits.push({
+        start: itemTokens[0].start,
+        end: itemTokens[2].end,
+        text: quoteResidentSqlIdentifier(alias)
+      });
     }
   }
   // ORDER BY a string column sorts by label rank when codes are not already label ordered.
@@ -1422,38 +1428,8 @@ export function rewriteResidentSql(
       appended.push(name);
     }
   }
-  // GROUP BY emits one dense row per dictionary slot; a COUNT(*) column tells which are occupied.
-  let groupPresenceColumn: string | undefined;
-  if (layout.clauseStart.group >= 0) {
-    for (const item of items) {
-      const itemTokens = layout.tokens.slice(item.start, item.end);
-      if (
-        toWord(layout.tokens, item.start) === 'COUNT' &&
-        itemTokens[1]?.text === '(' &&
-        itemTokens[2]?.text === '*' &&
-        itemTokens[3]?.text === ')'
-      ) {
-        groupPresenceColumn =
-          toWord(layout.tokens, item.start + 4) === 'AS' && itemTokens[5]
-            ? decodeResidentSqlIdentifier(itemTokens[5].text)
-            : 'count_all';
-        break;
-      }
-    }
-    if (!groupPresenceColumn) {
-      groupPresenceColumn = `${RESIDENT_SQL_HIDDEN_PREFIX}group_count`;
-      appended.push(`COUNT(*) AS ${groupPresenceColumn}`);
-    }
-  }
   const hasExtras = derived.length > 0;
-  if (
-    !hasExtras &&
-    !castEdits.length &&
-    !appended.length &&
-    !groupPresenceColumn &&
-    working === sql
-  )
-    return null;
+  if (!hasExtras && !castEdits.length && !appended.length && working === sql) return null;
   // Star must not leak derived columns into the output.
   if (hasExtras && items.length === 1 && layout.tokens[items[0].start].text === '*') {
     const names = Object.keys(baseColumns).map(quoteResidentSqlIdentifier);
@@ -1487,7 +1463,6 @@ export function rewriteResidentSql(
     tableName,
     derived,
     columnMetadata,
-    pendingValueColumns,
-    ...(groupPresenceColumn ? {groupPresenceColumn} : {})
+    pendingValueColumns
   };
 }

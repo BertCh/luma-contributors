@@ -160,10 +160,10 @@ export default defineScene<NatureClusterOptions>({
       default: 'sorted',
       expert: true,
       disabledWhen: state => state.method !== 'dbscan' || state.pipeline === 'recipe',
-      help: 'Sorted sums are bitwise reproducible; atomic float adds are a little faster when a few clusters hold most points but may differ in the last bits. Affects cluster centroids only, never labels.',
+      help: 'Sorted sums use a stable sort and fixed tree. Grouped sums use a fixed-order two-pass reduction and can round differently. This setting applies only to centroid coordinates.',
       options: [
         {value: 'sorted', label: 'Sorted (reproducible)'},
-        {value: 'atomic', label: 'Atomic float adds'}
+        {value: 'atomic', label: 'Grouped reduction'}
       ]
     },
     {

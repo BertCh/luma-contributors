@@ -4,7 +4,7 @@
 
 import type {Feature, Geometry} from 'geojson';
 
-import {clamp, toRadians} from '@math.gl/core';
+import {clamp, toRadians} from '@math.gl/core/matrix';
 
 /** Kepler 3.3 has no native replay: this walks drawn shapes and annotations in creation order. */
 export type DrawingReplayStep = {

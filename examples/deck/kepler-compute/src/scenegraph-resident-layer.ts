@@ -16,13 +16,13 @@ import {ScenegraphLayer, type ScenegraphLayerProps} from '@deck.gl/mesh-layers';
 import {load} from '@loaders.gl/core';
 import {GLTFLoader} from '@loaders.gl/scene/gltf';
 import {assert, Buffer, type CommandEncoder, type Device, type ShaderLayout} from '@luma.gl/core';
-import {Computation, DynamicBuffer, type Model} from '@luma.gl/engine';
+import {resolveBufferBindingSource} from '@luma.gl/core/dynamic';
+import {Computation, type Model} from '@luma.gl/engine';
 import {postProcessGLTF} from '@luma.gl/engine/gltf';
-import {areaLighting, ibl, pbrScene, type ShaderModule} from '@luma.gl/shaders';
 import type {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {toCorsSafeGcsUrl, type Layer as KeplerLayer} from '@kepler.gl/layers';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /**
  * Resident native Kepler "3D" layer: one instance of a glTF model per point. A compute pass reads
@@ -110,10 +110,6 @@ fn instanceMain(@builtin(global_invocation_id) globalId: vec3<u32>) {
   instanceRecords[base + 18u] = config.packedColor;
 }`;
 
-function getDataBuffer(data: GPUData): Buffer {
-  return data.buffer instanceof DynamicBuffer ? data.buffer.buffer : data.buffer;
-}
-
 /** Deck `calculateTransformMatrix` with unit scale: three columns, pitch/yaw/roll in degrees. */
 export function makeScenegraphOrientationColumns(
   orientation: readonly [number, number, number]
@@ -172,8 +168,8 @@ class ScenegraphInstances {
       shaderLayout,
       bindings: {
         instanceRecords: this.records,
-        positionValues: getDataBuffer(positions),
-        selectionValues: selection ? getDataBuffer(selection) : fallback,
+        positionValues: resolveBufferBindingSource(positions.buffer),
+        selectionValues: selection ? resolveBufferBindingSource(selection.buffer) : fallback,
         config: this.configuration
       }
     });
@@ -242,21 +238,6 @@ type ScenegraphChunkLayerProps = ScenegraphLayerProps<unknown> & {
 /** The unmodified Deck scenegraph shader and materials, fed by compute-written instances. */
 class ResidentScenegraphChunkLayer extends ScenegraphLayer<unknown, ScenegraphChunkLayerProps> {
   static override layerName = 'ResidentScenegraphChunkLayer';
-
-  override getShaders() {
-    const shaders = super.getShaders();
-    // Deck 9.4's WGSL PBR wrapper keeps only the `lighting` dependency; the luma.gl PBR source
-    // also calls the area-lighting, image-based-lighting and scene modules.
-    shaders.modules = shaders.modules.map((shaderModule: ShaderModule) =>
-      shaderModule.name === 'pbrMaterial' && shaderModule.dependencies
-        ? {
-            ...shaderModule,
-            dependencies: [...shaderModule.dependencies, areaLighting, ibl, pbrScene]
-          }
-        : shaderModule
-    );
-    return shaders;
-  }
 
   protected override _setModelAttributes(
     model: Model,

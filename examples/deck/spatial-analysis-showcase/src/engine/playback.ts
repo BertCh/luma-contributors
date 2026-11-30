@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {OptionSpec, SceneContext, SceneFrame} from '../scenes/scene';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /**
  * Playback clock for scenes that animate time.

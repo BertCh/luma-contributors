@@ -90,7 +90,7 @@ import {
 import {demSampleLine} from './terrain-furniture';
 import {createTerrainGround, rasterizeGlacierMask} from './terrain-ground';
 import {loadAlpsContext} from './terrain-places';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export type {SunOptions, SunProduct};
 

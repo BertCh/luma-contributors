@@ -703,7 +703,9 @@ export function getResidentSqlNumericExpressionBody(
   const lines: string[] = ['  var valid: u32 = 1u;'];
   plan.columns.forEach((column, columnIndex) => {
     if (validityFlags[columnIndex])
-      lines.push(`  if (validityIn${columnIndex}[index] == 0u) { valid = 0u; }`);
+      lines.push(
+        `  if (validityIn${columnIndex}[validityIn${columnIndex}Base + index] == 0u) { valid = 0u; }`
+      );
   });
   let counter = 0;
   const emit = (node: ResidentSqlNode): {name: string; type: 'int' | 'float'} => {
@@ -715,13 +717,17 @@ export function getResidentSqlNumericExpressionBody(
         const columnIndex = plan.columns.findIndex(column => column.name === node.name);
         const format = plan.columns[columnIndex].format;
         if (format === 'float32')
-          lines.push(`  let ${name} = bitcast<f32>(source${columnIndex}[index]);`);
+          lines.push(
+            `  let ${name} = bitcast<f32>(source${columnIndex}[source${columnIndex}Base + index]);`
+          );
         else if (format === 'sint32')
-          lines.push(`  let ${name} = bitcast<i32>(source${columnIndex}[index]);`);
+          lines.push(
+            `  let ${name} = bitcast<i32>(source${columnIndex}[source${columnIndex}Base + index]);`
+          );
         else
           lines.push(
-            `  if (source${columnIndex}[index] > 2147483647u) { valid = 0u; }`,
-            `  let ${name} = bitcast<i32>(source${columnIndex}[index]);`
+            `  if (source${columnIndex}[source${columnIndex}Base + index] > 2147483647u) { valid = 0u; }`,
+            `  let ${name} = bitcast<i32>(source${columnIndex}[source${columnIndex}Base + index]);`
           );
         return {name, type: format === 'float32' ? 'float' : 'int'};
       }

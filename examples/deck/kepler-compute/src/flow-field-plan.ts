@@ -4,7 +4,7 @@
 
 import {METERS_PER_DEGREE_LATITUDE, type FlowFieldColumnMode} from './flow-field-grid';
 
-import {clamp, toRadians} from '@math.gl/core';
+import {clamp, toRadians} from '@math.gl/core/matrix';
 
 /** Subset of the pinned Kepler flow-field `visConfig` that the GPU particle renderer consumes. */
 export type FlowFieldVisConfig = {

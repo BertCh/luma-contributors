@@ -45,7 +45,7 @@ import {addKernelPass} from './mode-kernels';
 import {SummaryReader} from './summary-reader';
 import {SizedPointLayer} from './trade-areas-layers';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const DEMAND_CELL_METERS = 250;
 /** Demand cells with fewer trip vertices are dropped. */

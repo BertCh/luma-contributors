@@ -66,7 +66,7 @@ import {formatCount, SpatialAnalysisResources} from '../spatial-analysis-resourc
 import {PairSegmentLayer, PathOutputLayer, PolygonFanLayer} from './geometry-layers';
 import {SummaryReader} from './summary-reader';
 
-import {clamp, toRadians} from '@math.gl/core';
+import {clamp, toRadians} from '@math.gl/core/matrix';
 import {copyCountToDrawRecord} from '../../spatial-analysis-shared/geometry-helpers';
 
 type GeometryView =

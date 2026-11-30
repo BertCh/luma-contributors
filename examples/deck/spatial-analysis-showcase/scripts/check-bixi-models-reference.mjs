@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {readFile, writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {addMetersToLngLat, getDistanceScales} from '@math.gl/web-mercator';
+import {addMetersToLngLat, getDistanceScales} from '@math.gl/geospatial/web-mercator';
 import {EARTH_RADIUS_METERS, measureHaversineDistance} from './lib/geodesy.mjs';
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));

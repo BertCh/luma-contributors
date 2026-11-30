@@ -22,7 +22,7 @@ import {GraphSwap} from '../../engine/graph-swap';
 import {SummaryReader} from '../../engine/summary-reader';
 import {geodesicCircle} from '../../cartography/reference-geometry';
 import type {SceneContext, SceneInstance} from '../scene';
-import {toRadians, toDegrees} from '@math.gl/core';
+import {toRadians, toDegrees} from '@math.gl/core/matrix';
 
 const EARTH_RADIUS_METERS = GPU_EARTH_MEAN_RADIUS_METERS;
 const EVENT_SAMPLE_LIMIT = 2_048;

@@ -8,7 +8,7 @@ import type {ClassTable} from '../../cartography/types';
 import {sampleRamp, type PaletteColor} from '../../engine/ramps';
 import type {MetricDefinition} from './b5-group-metrics';
 import type {Classification, FrozenBreaks} from './group-statistics.stats';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export {getCasingColor, getInkColor} from '../../cartography/hue-registry';
 

@@ -9,7 +9,7 @@
  */
 
 import type {LoadedDataset} from '../../data/catalog';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Polygon features in the layout `GPUPointInPolygonJoin` and the other joins read, in meters. */
 export type PolygonSet = {

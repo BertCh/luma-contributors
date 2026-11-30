@@ -3,11 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Buffer, Device} from '@luma.gl/core';
-import type {
-  CompiledGPUCommandGraph,
-  GPUCommandGraph,
-  GraphBufferHandle,
-  GraphDataView
+import {
+  GPUBufferCapture,
+  type CompiledGPUCommandGraph,
+  type GPUCommandGraph,
+  type GPUCommandNode,
+  type GraphBufferHandle,
+  type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
 
@@ -76,7 +78,7 @@ export function submitGraph(device: Device, compiled: CompiledGPUCommandGraph<un
 /**
  * Publishes a view into an application-owned sink with an ordinary copy node. The graph orders the
  * copy after earlier writers through the declared `copy-source` use, so the observed result is
- * the value at this point of the authored sequence. Uses only the public `addCopyPass()`.
+ * the value at this point of the authored sequence. Copies the byte prefix that fits both views.
  *
  * @param graph Graph that receives the copy node.
  * @param source Packed view to observe; its backing buffer needs `Buffer.COPY_SRC`.
@@ -89,9 +91,50 @@ export function addGraphCopy<Parameters>(
   sink: GraphDataView,
   options: {id: string; afterNode?: string}
 ): void {
+  const length = Math.min(source.length, sink.length);
+  const dependency = options.afterNode === undefined ? {} : {dependsOn: [options.afterNode]};
+  if (
+    length > 0 &&
+    source.buffer !== sink.buffer &&
+    !sink.buffer.transient &&
+    source.format === sink.format &&
+    source.rowByteLength === sink.rowByteLength &&
+    source.rowByteLength > 0 &&
+    source.byteStride === source.rowByteLength &&
+    sink.byteStride === sink.rowByteLength &&
+    source.byteOffset % 4 === 0 &&
+    sink.byteOffset % 4 === 0 &&
+    source.rowByteLength % 4 === 0
+  ) {
+    const prefix = (view: GraphDataView) =>
+      view.length === length
+        ? view
+        : graph.createDataView(view.buffer, {
+            format: view.format,
+            length,
+            byteOffset: view.byteOffset,
+            rowByteLength: view.rowByteLength
+          });
+    let capture: GPUCommandNode<Parameters> | undefined;
+    try {
+      [capture] = new GPUBufferCapture({
+        id: options.id,
+        source: prefix(source),
+        output: prefix(sink)
+      }).getCommandNodes(graph);
+    } catch {
+      // The original copy path still reports graph ownership errors through addCopyPass().
+    }
+    if (capture) {
+      graph.add({...capture, ...dependency});
+      return;
+    }
+  }
+
+  // Keep the original byte copy and graph validation for views outside the capture contract.
   graph.addCopyPass({
     id: options.id,
-    ...(options.afterNode !== undefined && {dependsOn: [options.afterNode]}),
+    ...dependency,
     resources: [
       {buffer: source, usage: 'copy-source'},
       {buffer: sink, usage: 'copy-destination'}

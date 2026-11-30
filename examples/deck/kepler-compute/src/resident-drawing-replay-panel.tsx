@@ -13,7 +13,7 @@ import {
   type DrawingReplayViewport
 } from './resident-drawing-replay';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export type ResidentDrawingReplayProps = {
   features: readonly Feature<Geometry>[];

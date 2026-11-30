@@ -300,16 +300,28 @@ export function planResidentSqlCompose(props: {
     if (!references.has(key)) references.set(key, located);
     return key;
   };
-  type Pending = {start: number; end: number; key?: string; star?: Located[]; append?: string};
+  type Pending = {start: number; end: number; key?: string; star?: Located[]};
   const pending: Pending[] = [];
   const aliases = new Set<string>();
-  for (let index = 1; index < statement.fromStart; index++)
-    if (
-      tokens[index - 1]?.text.toUpperCase() === 'AS' &&
-      tokens[index].kind === 'word' &&
-      tokens[index + 1]?.text !== '('
-    )
-      aliases.add(tokens[index].text.toLowerCase());
+  const edits: {start: number; end: number; text: string}[] = [];
+  let selectDepth = 0;
+  for (let index = 1; index < statement.fromStart; index++) {
+    const token = tokens[index];
+    if (token.text === '(') selectDepth++;
+    else if (token.text === ')') selectDepth--;
+    else if (
+      selectDepth === 0 &&
+      tokens[index - 1].text.toUpperCase() === 'AS' &&
+      token.kind === 'word'
+    ) {
+      const name = decodeResidentSqlIdentifier(token.text);
+      aliases.add(name.toLowerCase());
+      if (!token.text.startsWith('"')) {
+        const text = quoteResidentSqlIdentifier(name);
+        if (text !== token.text) edits.push({start: token.start, end: token.end, text});
+      }
+    }
+  }
   const visit = (from: number, to: number, inSelect: boolean) => {
     let depth = 0;
     let clause = inSelect ? 'SELECT' : '';
@@ -441,11 +453,7 @@ export function planResidentSqlCompose(props: {
     joinPlan.outputs.find(output => output.side === side && output.sourceColumn === column)!.name;
 
   // Output names for plain `SELECT b.x` items keep the SQL column name when no one else uses it.
-  const edits: {start: number; end: number; text: string}[] = [];
-  const outputNames = new Set<string>();
-  for (let index = 1; index < statement.fromStart; index++)
-    if (tokens[index - 1]?.text.toUpperCase() === 'AS' && tokens[index].kind === 'word')
-      outputNames.add(tokens[index].text.toLowerCase());
+  const outputNames = new Set(aliases);
   const itemOf = (entry: Pending) => {
     const tokenIndex = tokens.findIndex(token => token.start === entry.start);
     const nextText = tokens[tokenIndex + 1]?.text.toUpperCase();

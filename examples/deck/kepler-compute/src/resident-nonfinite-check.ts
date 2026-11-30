@@ -52,7 +52,7 @@ export async function hasResidentNonFiniteValues(props: {
           },
           flag: {view: flagView, access: 'atomic'}
         },
-        body: `  if (validity[index] != 0u && (values[index] & 0x7f800000u) == 0x7f800000u) { atomicOr(&flag[0], 1u); }`
+        body: `  if (validity[validityBase + index] != 0u && (values[valuesBase + index] & 0x7f800000u) == 0x7f800000u) { atomicOr(&flag[flagBase + 0], 1u); }`
       });
     compiled = graph.compile();
     props.assertCurrent();

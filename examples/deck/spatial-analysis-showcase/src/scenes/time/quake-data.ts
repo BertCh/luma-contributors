@@ -119,7 +119,7 @@ export function readQuakeEvents(
   const magnitudes = dataset.column<Float32Array>('magnitude');
   const depths = dataset.column<Float32Array>('depth');
   const types = dataset.column<Uint8Array>('type');
-  const timeOriginMs = Number(dataset.properties.timeOriginMs ?? QUAKE_DAY_ZERO_MS);
+  const timeOriginMs = Number(dataset.properties['timeOriginMs'] ?? QUAKE_DAY_ZERO_MS);
   const dayOffset = (timeOriginMs - QUAKE_DAY_ZERO_MS) / 86400000;
   const kept: number[] = [];
   for (let row = 0; row < seconds.length; row++) {

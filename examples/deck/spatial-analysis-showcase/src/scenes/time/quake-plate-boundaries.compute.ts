@@ -26,6 +26,7 @@ import {SummaryReader} from '../../engine/summary-reader';
 import type {ChartSeries} from '../chart-types';
 import type {SceneContext, SceneInstance} from '../scene';
 import {createViewImporter} from './b13-views';
+import {addQuakeCountTables} from './quake-count-tables';
 import {
   BOUNDARY_FAMILY_OF_CLASS,
   QUAKE_DEPTH_CLASS_COLORS,
@@ -43,7 +44,7 @@ import {
   type QuakeEvents
 } from './quake-data';
 import {QuakeEventLayer} from './quake-event-layer';
-import {toDegrees} from '@math.gl/core';
+import {toDegrees} from '@math.gl/core/matrix';
 
 /** Option state of the quake-plate-boundaries scene. */
 export type QuakePlateBoundariesOptions = {
@@ -232,23 +233,16 @@ export async function createQuakePlateBoundaries(
     const statisticsGraph = new GPUCommandGraph<void>(device, {id: `quake-statistics-${key}`});
     const s = createViewImporter(statisticsGraph, `${key}-statistics`);
     const mask = s('mask-magnitude', maskMagnitude, 'uint32', count);
-    const table = (name: string, rows: number) => {
-      const countsBuffer = buffer(`${name}-counts`, rows * 4);
-      return {
-        countsBuffer,
-        views: {
-          keys: s(`${name}-keys`, buffer(`${name}-keys`, rows * 4), 'uint32', rows),
-          counts: s(`${name}-counts`, countsBuffer, 'uint32', rows),
-          status: {
-            count: s(`${name}-count`, buffer(`${name}-count`, 4), 'uint32', 1),
-            overflow: s(`${name}-overflow`, buffer(`${name}-overflow`, 4), 'uint32', 1)
-          }
-        }
-      };
-    };
-    const distanceTable = table('distance', BIN_COUNT);
-    const classTable = table('class', CLASS_COUNT * BIN_COUNT);
-    const magnitudeTable = table('magnitude-table', MAGNITUDE_BIN_COUNT);
+    const createLegacyOutput = (name: string, rows: number) => ({
+      keys: s(`${name}-keys`, buffer(`${name}-keys`, rows * 4), 'uint32', rows),
+      status: {
+        count: s(`${name}-count`, buffer(`${name}-count`, 4), 'uint32', 1),
+        overflow: s(`${name}-overflow`, buffer(`${name}-overflow`, 4), 'uint32', 1)
+      }
+    });
+    const distanceCounts = buffer('distance-counts', BIN_COUNT * 4);
+    const classCounts = buffer('class-counts', CLASS_COUNT * BIN_COUNT * 4);
+    const magnitudeCounts = buffer('magnitude-table-counts', MAGNITUDE_BIN_COUNT * 4);
     const depthMeans = buffer('depth-means', BIN_COUNT * 4);
     const depthDeviations = buffer('depth-deviations', BIN_COUNT * 4);
     const depthPercentiles = buffer('depth-percentiles', BIN_COUNT * PERCENTILE_COUNT * 4);
@@ -276,39 +270,32 @@ export async function createQuakePlateBoundaries(
             }
           }
         ],
-        output: distanceTable.views
+        output: {
+          ...createLegacyOutput('distance', BIN_COUNT),
+          counts: s('distance-counts', distanceCounts, 'uint32', BIN_COUNT)
+        }
       })
     );
-    statisticsGraph.add(
-      new GPUGroupStatistics({
-        id: `${key}-class-by-distance`,
-        keys: s('key-class', keyClass, 'uint32', count),
-        mask,
-        keyCount: CLASS_COUNT * BIN_COUNT,
-        columns: [],
-        output: classTable.views
-      })
-    );
-    statisticsGraph.add(
-      new GPUGroupStatistics({
-        id: `${key}-magnitude-counts`,
-        keys: s('key-magnitude', keyMagnitude, 'uint32', count),
-        keyCount: MAGNITUDE_BIN_COUNT,
-        columns: [],
-        output: magnitudeTable.views
-      })
-    );
+    addQuakeCountTables(statisticsGraph, {
+      id: key,
+      classKeys: s('key-class', keyClass, 'uint32', count),
+      magnitudeKeys: s('key-magnitude', keyMagnitude, 'uint32', count),
+      mask,
+      classCounts: s('class-counts', classCounts, 'uint32', CLASS_COUNT * BIN_COUNT),
+      magnitudeCounts: s('magnitude-table-counts', magnitudeCounts, 'uint32', MAGNITUDE_BIN_COUNT),
+      createLegacyOutput
+    });
     const statistics = resources.track(await statisticsGraph.compileAsync());
     const reader = new SummaryReader(
       resources,
       `${key}-statistics`,
       [
-        {buffer: distanceTable.countsBuffer, size: BIN_COUNT * 4},
+        {buffer: distanceCounts, size: BIN_COUNT * 4},
         {buffer: depthMeans, size: BIN_COUNT * 4},
         {buffer: depthDeviations, size: BIN_COUNT * 4},
         {buffer: depthPercentiles, size: BIN_COUNT * PERCENTILE_COUNT * 4},
-        {buffer: classTable.countsBuffer, size: CLASS_COUNT * BIN_COUNT * 4},
-        {buffer: magnitudeTable.countsBuffer, size: MAGNITUDE_BIN_COUNT * 4}
+        {buffer: classCounts, size: CLASS_COUNT * BIN_COUNT * 4},
+        {buffer: magnitudeCounts, size: MAGNITUDE_BIN_COUNT * 4}
       ],
       bytes => {
         if (destroyed || current?.key !== key) return;

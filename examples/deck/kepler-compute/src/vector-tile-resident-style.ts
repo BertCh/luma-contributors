@@ -22,7 +22,7 @@ import {
 } from './native-style-plan';
 import type {DecodedTileFilter} from './vector-tile-decoded-batch';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export const VECTOR_TILE_MAXIMUM_FILTERS = 4;
 export const VECTOR_TILE_MAXIMUM_SELECT_VALUES = 7;

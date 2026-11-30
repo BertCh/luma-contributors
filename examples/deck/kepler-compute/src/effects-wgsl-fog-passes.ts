@@ -15,8 +15,9 @@
  */
 
 import type {Texture} from '@luma.gl/core';
-import type {ShaderPass} from '@luma.gl/shaders';
-import type {NumberArray16} from '@math.gl/core';
+import type {EffectDefinition} from '@luma.gl/engine';
+import type {ShaderModule} from '@luma.gl/shaders';
+import type {NumberArray16} from '@math.gl/core/types';
 
 /** Camera data both fog passes need, read from a Deck viewport. */
 export type FogCameraUniforms = {
@@ -148,7 +149,7 @@ fn keplerDistanceFog_sampleColor(sourceTexture: texture_2d<f32>, sourceTextureSa
 `;
 
 /** Kepler distance fog: depth-linearized fog with ground-plane ray distance for basemap pixels. */
-export const keplerDistanceFogPass = {
+const keplerDistanceFogModule = {
   name: 'keplerDistanceFog',
   source: DISTANCE_FOG_WGSL,
   bindingLayout: [
@@ -177,13 +178,24 @@ export const keplerDistanceFogPass = {
     nearPlane: 0.1,
     farPlane: 1000,
     viewportSize: [1, 1]
-  },
-  passes: [{sampler: true}]
-} as const satisfies ShaderPass<
+  }
+} as const satisfies ShaderModule<
   Partial<KeplerDistanceFogUniforms> & DepthBindings,
   KeplerDistanceFogUniforms,
   DepthBindings
 >;
+
+export const keplerDistanceFogEffect = {
+  name: keplerDistanceFogModule.name,
+  passes: [
+    {
+      kind: 'sample',
+      module: keplerDistanceFogModule,
+      inputs: {sourceTexture: 'previous'},
+      output: 'previous'
+    }
+  ]
+} as const satisfies EffectDefinition;
 
 export type KeplerSurfaceFogUniforms = {
   inverseMatrix: Readonly<NumberArray16>;
@@ -311,7 +323,7 @@ fn keplerSurfaceFog_sampleColor(sourceTexture: texture_2d<f32>, sourceTextureSam
 `;
 
 /** Kepler surface fog: fog below a metre height, optional animated-looking water pattern. */
-export const keplerSurfaceFogPass = {
+const keplerSurfaceFogModule = {
   name: 'keplerSurfaceFog',
   source: SURFACE_FOG_WGSL,
   bindingLayout: [
@@ -340,10 +352,21 @@ export const keplerSurfaceFogPass = {
     unitsPerMeter: 1,
     pattern: 0,
     viewportSize: [1, 1]
-  },
-  passes: [{sampler: true}]
-} as const satisfies ShaderPass<
+  }
+} as const satisfies ShaderModule<
   Partial<KeplerSurfaceFogUniforms> & DepthBindings,
   KeplerSurfaceFogUniforms,
   DepthBindings
 >;
+
+export const keplerSurfaceFogEffect = {
+  name: keplerSurfaceFogModule.name,
+  passes: [
+    {
+      kind: 'sample',
+      module: keplerSurfaceFogModule,
+      inputs: {sourceTexture: 'previous'},
+      output: 'previous'
+    }
+  ]
+} as const satisfies EffectDefinition;

@@ -22,7 +22,7 @@ import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis
 
 import type {AlpsGrid} from './b14a-grid';
 import type {AlpsTerrain} from './b14b-terrain';
-import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 
 /** Mean Earth radius in metres (the value the viewshed contributors use for curvature). */
 export const EARTH_RADIUS_METERS = GPU_EARTH_MEAN_RADIUS_METERS;

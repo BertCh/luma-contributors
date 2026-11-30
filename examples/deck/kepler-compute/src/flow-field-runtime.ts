@@ -14,7 +14,7 @@ import {
   FlowParticleSimulation,
   isFlowParticleSimulationSupported,
   type FlowParticleStepResult
-} from '@luma.gl/graph/experimental/simulation';
+} from '@luma.gl/graph/experimental-simulation';
 import {FlowParticleLayer, type FlowParticleLayerProps} from '../gpu-layers/index';
 import type {FlowFieldGrid} from './flow-field-grid';
 import type {FlowFieldGpuGrid} from './flow-field-gpu';

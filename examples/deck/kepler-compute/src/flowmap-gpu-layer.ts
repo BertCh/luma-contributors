@@ -158,7 +158,7 @@ type FlowmapGPULayerState = {
   layersData?: LayersData;
   highlightedObject?: HighlightedObject;
   pickingInfo?: PickInformation;
-  lastHoverTime?: number;
+  hoverSequence?: number;
   lastClickTime?: number;
   lockedDomains?: ScaleLockDomains;
   labels?: FlowLocationLabels;
@@ -261,15 +261,20 @@ export class FlowmapGPULayer extends CompositeLayer<FlowmapGPULayerProps> {
     super({
       ...props,
       onHover: ((info: PickInformation, event: SourceEvent) => {
-        const startTime = Date.now();
+        const hoverSequence = (this.state.hoverSequence ?? 0) + 1;
+        const {onHover} = props;
+        if (!info.picked || info.index < 0) {
+          this.setState({highlightedObject: undefined, pickingInfo: undefined, hoverSequence});
+          onHover?.(undefined, event);
+          return;
+        }
         this.setState({
           highlightedObject: this.getHighlightedObject(info),
-          lastHoverTime: startTime
+          hoverSequence
         });
-        const {onHover} = props;
         if (onHover) {
           void this.getFlowmapPickingInfo(info).then(pickingInfo => {
-            if ((this.state?.lastHoverTime ?? 0) <= startTime) {
+            if (this.state?.hoverSequence === hoverSequence) {
               this.setState({pickingInfo});
               onHover(pickingInfo, event);
             }
@@ -278,12 +283,13 @@ export class FlowmapGPULayer extends CompositeLayer<FlowmapGPULayerProps> {
       }) as never,
       onClick: ((info: PickInformation, event: SourceEvent) => {
         const startTime = Date.now();
+        const hoverSequence = this.state.hoverSequence;
         this.setState({lastClickTime: startTime});
         const {onClick} = props;
         if (onClick) {
           void this.getFlowmapPickingInfo(info).then(pickingInfo => {
             if ((this.state?.lastClickTime ?? 0) <= startTime) {
-              this.setState({pickingInfo});
+              if (this.state?.hoverSequence === hoverSequence) this.setState({pickingInfo});
               if (pickingInfo) onClick(pickingInfo, event);
             }
           });
@@ -298,9 +304,18 @@ export class FlowmapGPULayer extends CompositeLayer<FlowmapGPULayerProps> {
 
   /** Hover handlers set on the Deck component receive the resolved flow or location object. */
   override getPickingInfo({info}: {info: PickingInfo}): PickingInfo {
-    if (!info.object) {
-      const object = this.state?.pickingInfo?.object;
-      if (object) return {...info, object, picked: true};
+    const {sourceLayer} = info;
+    if (!info.picked || info.index < 0 || info.object != null || !sourceLayer) return info;
+    const cachedInfo = this.state?.pickingInfo;
+    const cachedSource = cachedInfo?.sourceLayer;
+    // Deck recreates sublayers on update. The id and data identify the same rendered source.
+    if (
+      cachedInfo?.object &&
+      cachedInfo.index === info.index &&
+      cachedSource?.id === sourceLayer.id &&
+      cachedSource.props.data === sourceLayer.props.data
+    ) {
+      return {...info, object: cachedInfo.object};
     }
     return info;
   }

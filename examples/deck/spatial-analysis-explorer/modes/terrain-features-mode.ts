@@ -71,7 +71,7 @@ import {MiniChart} from './point-pattern-chart';
 import {SummaryReader} from './summary-reader';
 import {formatCompiledGraphTiming, measureCompiledGraph} from './vector-timing';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Capacity of the compact summit list. */
 const SUMMIT_CAPACITY = 2048;

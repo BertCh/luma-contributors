@@ -16,7 +16,7 @@ import {SpatialAnalysisResources} from '../../engine/resources';
 import {SummaryReader} from '../../engine/summary-reader';
 import type {SceneContext, SceneFrame, SceneInstance} from '../scene';
 import {buildStreetEnclosureGeometry} from './street-enclosure-geometry';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 type Options = {
   view: 'footprints' | 'isovist' | 'profile' | 'limits';

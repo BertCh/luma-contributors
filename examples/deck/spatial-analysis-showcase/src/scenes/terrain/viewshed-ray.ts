@@ -19,7 +19,7 @@
 import {formatDistance, formatSigned} from '../../cartography/live-text';
 import type {ChartData} from '../chart-types';
 import type {RaySamples} from './cpu-dem';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** The tolerance settings of a sight line, as the `GPUTerrainViewshed` tolerance buffer takes them. */
 export type RayTolerance = {

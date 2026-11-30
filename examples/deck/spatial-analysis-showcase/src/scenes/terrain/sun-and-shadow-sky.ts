@@ -20,7 +20,7 @@ import type {DiagramChartData} from '../chart-types';
 import type {DemProbe} from './cpu-dem';
 import {getCompassName} from './b14b-terrain';
 import {formatDay, formatHour, getUtcFromZurich, type SunOptions} from './sun-and-shadow.style';
-import {clamp, safeMod, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toRadians} from '@math.gl/core/matrix';
 
 /** Directions of the CPU skyline (the GPU horizon map stores 16 of them by default). */
 export const SKYLINE_DIRECTIONS = 32;

@@ -14,7 +14,7 @@ import {toFloat32, toUint32} from './b14b-terrain';
 import type {AlpsContext} from './terrain-places';
 import {NAME_MATCH_METERS, SNAP_STATUS_IDS, getSnapStatusId} from './summits-style';
 import {SUMMIT_DROP_CLASSES, type SnapStatusId} from './terrain-palettes';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** One disc maximum found by the GPU: a cell that is the highest of its disc. */
 export type SummitCandidate = {

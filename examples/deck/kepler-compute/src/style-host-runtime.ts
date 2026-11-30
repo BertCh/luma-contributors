@@ -308,7 +308,11 @@ export class NativeStyleRuntime {
                 })
               );
               created.evaluator = evaluator;
-              const result = await evaluator.evaluate(this.props.session.device);
+              // luma.gl 10.0.0 keeps the source vector format in mapGPUData even when the chunks
+              // are cast, so the output format is stated explicitly.
+              const result = await evaluator.evaluate(this.props.session.device, {
+                format: 'float32'
+              });
               if (this.destroyed || entry.widened.get(field.name) !== created) {
                 evaluator.destroy();
                 return;

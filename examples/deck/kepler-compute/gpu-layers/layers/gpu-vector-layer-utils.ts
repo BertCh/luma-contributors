@@ -6,8 +6,8 @@ import type {PickingInfo} from '@deck.gl/core';
 import {assert, Buffer, type BufferLayout, type Device, type VertexFormat} from '@luma.gl/core';
 import type {GPUData, GPUVector, GPUVectorFormat} from '@luma.gl/graph/gpu-data';
 import {getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
-import {getGPUVectorModelBatches} from '@luma.gl/engine';
-import {DynamicBuffer} from '@luma.gl/core/dynamic';
+import {getGPUVectorModelBatches, type GPUVectorModelBatch} from '@luma.gl/engine';
+import {resolveBufferBindingSource} from '@luma.gl/core/dynamic';
 
 /** Maximum row count addressable by Deck's RGB picking color (zero is no hit). */
 export const GPU_VECTOR_MAXIMUM_PICKABLE_ROWS = 0xffffff;
@@ -41,12 +41,7 @@ export function makeGPUVectorSelectionLayout(selectionMask?: GPUVector<'uint32'>
 }
 
 /** One physical, row-aligned set of GPUVector chunks rendered as a model draw batch. */
-export type GPUVectorLayerBatch = {
-  batchIndex: number;
-  rowIndexOffset: number;
-  rowCount: number;
-  data: Record<string, GPUData>;
-};
+export type GPUVectorLayerBatch = GPUVectorModelBatch<GPUData>;
 
 /** Global row and physical chunk provenance attached to GPUVector layer picking results. */
 export type GPUVectorLayerPickingInfo = PickingInfo & {
@@ -76,7 +71,7 @@ export function getGPUVectorLayerBatches(
   ownerName: string,
   vectors: Record<string, GPUVector | undefined>,
   formats: Record<string, readonly GPUVectorFormat[]>
-): GPUVectorLayerBatch[] {
+): GPUVectorModelBatch<GPUData>[] {
   const entries = Object.entries(vectors).filter((entry): entry is [string, GPUVector] =>
     Boolean(entry[1])
   );
@@ -94,7 +89,7 @@ export function getGPUVectorLayerBatches(
 
 /** Returns the luma buffer behind a fixed-width GPUData chunk. */
 export function getGPUDataBuffer(data: GPUData): Buffer {
-  return data.buffer instanceof DynamicBuffer ? data.buffer.buffer : data.buffer;
+  return resolveBufferBindingSource(data.buffer);
 }
 
 /** Returns the first physical buffer used to initialize a GPUVectorModel attribute. */

@@ -50,7 +50,7 @@ import {formatCount, SpatialAnalysisResources} from '../spatial-analysis-resourc
 import {addKernelPass} from './mode-kernels';
 import {SummaryReader} from './summary-reader';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const MINIMUM_CELL_METERS = 200;
 const MAXIMUM_CELLS_PER_SIDE = 110;

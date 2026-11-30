@@ -6,7 +6,7 @@ import {GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from '@luma-contributors/analysis/anal
 import {LocalMetricProjection} from '../../engine/projection';
 import {getLatitudeFromMercatorY, getMercatorY} from '../../engine/web-mercator';
 import type {UtmFrame} from './b16-common';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Exact local Mercator analysis coordinates, separately mapped into deck's display frame. */
 export function createMercatorGridFrame(

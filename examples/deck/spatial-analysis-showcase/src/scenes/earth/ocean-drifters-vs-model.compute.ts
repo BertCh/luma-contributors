@@ -49,7 +49,7 @@ import {
   loadDrifters,
   OCEAN_REGIONS
 } from './ocean-drifters-data';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Option state of the ocean-drifters-vs-model scene. */
 export type OceanDriftersVsModelOptions = {

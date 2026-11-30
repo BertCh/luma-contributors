@@ -18,7 +18,7 @@ import {
 } from '@luma-contributors/kepler';
 import {KEPLER_CLUSTER_BUDGET_MESSAGE, type KeplerClusterRanges} from '@luma-contributors/kepler';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Native cluster controls that this adapter interprets. */
 export type ResidentClusterSettings = {

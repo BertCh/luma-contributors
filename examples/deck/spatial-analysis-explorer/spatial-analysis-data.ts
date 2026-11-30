@@ -3,9 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createGPULocalFrame, type GPULocalFrame} from '@luma-contributors/analysis/analysis-core';
-import {addMetersToLngLat, getDistanceScales} from '@math.gl/web-mercator';
+import {addMetersToLngLat, getDistanceScales} from '@math.gl/geospatial/web-mercator';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {getRoadClass} from '../spatial-analysis-shared/data-helpers';
 import {createSeededRandom} from '../spatial-analysis-shared/data-helpers';
 export {createSeededRandom} from '../spatial-analysis-shared/data-helpers';

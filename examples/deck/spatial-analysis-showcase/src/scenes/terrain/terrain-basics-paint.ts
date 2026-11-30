@@ -18,7 +18,7 @@
 import type {GraphDataView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {addKernelPass} from '../../engine/mode-kernels';
 import {COLORMAP_INDEXES, getRampWgsl, type RampName} from '../../engine/ramps';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Most classes one paint pass holds (seven slope classes fit). */
 export const MAXIMUM_PAINT_CLASSES = 8;

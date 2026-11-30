@@ -32,7 +32,7 @@ import {
   buildEarthquakePairData,
   type EarthquakePairEvent
 } from './earthquake-pair-structure-data';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const DEPTH_COLORS: readonly (readonly [number, number, number, number])[] = [
   [30, 84, 118, 255],

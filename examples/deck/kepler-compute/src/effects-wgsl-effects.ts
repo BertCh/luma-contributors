@@ -24,16 +24,22 @@
 import {WGSLShadowLightingEffect, type WGSLShadowLightingEffectOptions} from '../gpu-layers/index';
 import type {Effect, EffectContext, PostRenderOptions} from '@deck.gl/core';
 import type {Device, Framebuffer, Texture} from '@luma.gl/core';
-import {BackgroundTextureModel, ShaderPassRenderer} from '@luma.gl/engine';
+import {BackgroundTextureModel, EffectRenderer} from '@luma.gl/engine';
 import {
   type FogViewportLike,
   getFogCameraUniforms,
-  keplerDistanceFogPass,
-  keplerSurfaceFogPass
+  keplerDistanceFogEffect,
+  keplerSurfaceFogEffect
 } from './effects-wgsl-fog-passes';
-import {getShadowPassUniforms, keplerShadowPass} from './effects-wgsl-shadow-pass';
+import {getShadowPassUniforms, keplerShadowEffect} from './effects-wgsl-shadow-pass';
 
 export type WgslFogKind = 'distance' | 'surface' | 'shadow';
+
+const EFFECT_DEFINITIONS = {
+  distance: keplerDistanceFogEffect,
+  surface: keplerSurfaceFogEffect,
+  shadow: keplerShadowEffect
+};
 
 type KeplerFogProps = {
   density?: number;
@@ -115,7 +121,7 @@ export class WgslFogEffect implements Effect {
   /** Set on the screen-space shadow fallback: the real shadow map effect it defers to. */
   shadowMapEffect?: WGSLShadowLightingEffect;
   private device?: Device;
-  private renderer?: ShaderPassRenderer;
+  private renderer?: EffectRenderer;
   private presenter?: BackgroundTextureModel;
   private width = 0;
   private height = 0;
@@ -134,15 +140,7 @@ export class WgslFogEffect implements Effect {
 
   setup({device}: Pick<EffectContext, 'device'>): void {
     this.device = device;
-    this.renderer = new ShaderPassRenderer(device, {
-      shaderPasses: [
-        this.kind === 'distance'
-          ? keplerDistanceFogPass
-          : this.kind === 'surface'
-            ? keplerSurfaceFogPass
-            : keplerShadowPass
-      ]
-    });
+    this.renderer = new EffectRenderer(device, {effects: [EFFECT_DEFINITIONS[this.kind]]});
   }
 
   /**
@@ -200,10 +198,13 @@ export class WgslFogEffect implements Effect {
 
   private readonly runPostRender = (options: PostRenderOptions): Framebuffer => {
     const {inputBuffer} = options;
-    const depthTexture = inputBuffer.depthStencilAttachment?.texture;
+    // Deck passes the scene depth of its first render buffer to every post effect. Both swap
+    // buffers carry a depth attachment on WebGPU, but only the first one holds scene depth, so
+    // the input buffer's own attachment is used only when Deck supplies none.
+    const depthTexture = options.depthTexture ?? inputBuffer.depthStencilAttachment?.texture;
     const sourceTexture = inputBuffer.colorAttachments[0]?.texture;
     if (!this.device || !this.renderer || !depthTexture || !sourceTexture) {
-      // Same as Kepler: only the first post effect of the chain still owns the depth attachment.
+      // Without scene depth the effect passes its input through unchanged.
       this.skippedFrameCount++;
       return this.presentInput(options);
     }
@@ -213,18 +214,13 @@ export class WgslFogEffect implements Effect {
       this.width = width;
       this.height = height;
     }
-    const passName =
-      this.kind === 'distance'
-        ? 'keplerDistanceFog'
-        : this.kind === 'surface'
-          ? 'keplerSurfaceFog'
-          : 'keplerShadow';
+    const {module} = EFFECT_DEFINITIONS[this.kind].passes[0];
     const viewport = options.viewports?.[0] as FogViewportLike | undefined;
     const output = this.renderer.renderToTexture({
       sourceTexture,
       bindings: {depthTexture},
       uniforms: {
-        [passName]:
+        [module.name]:
           this.kind === 'shadow'
             ? getShadowPassUniforms(
                 this.source.directionalLights,

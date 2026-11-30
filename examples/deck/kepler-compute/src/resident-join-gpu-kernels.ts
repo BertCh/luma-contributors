@@ -7,6 +7,8 @@ import {Kernel} from '@luma.gl/graph';
 import {
   getBoundedDispatchLayout,
   getBoundedInvocationIndexSource,
+  getViewBinding,
+  getViewElementOffset,
   type GPUCommandGraph,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
@@ -32,7 +34,7 @@ export type ResidentJoinPassBindings = Record<
 
 const literal = (value: number) => `${value}u`;
 
-/** Adds one compute pass over `count` invocations; `body` sees `index` and the named bindings. */
+/** Adds a pass over `count` rows. Index each binding with its own `<name>Base` plus a logical index. */
 export function addResidentJoinPass(
   graph: GPUCommandGraph<undefined>,
   props: {
@@ -44,10 +46,15 @@ export function addResidentJoinPass(
   }
 ): void {
   const names = Object.keys(props.bindings);
+  // Resident admission permits byte offsets that a WGSL u32 array cannot address.
+  // Keep the original whole-buffer route for those views and for empty operands.
+  const usesViewBinding = (view: GraphDataView<'uint32'>) =>
+    view.length > 0 && view.byteOffset % Uint32Array.BYTES_PER_ELEMENT === 0;
   const declarations = names
     .map((name, location) => {
-      const {access} = props.bindings[name];
-      return `@group(0) @binding(${location}) var<storage, ${access === 'read' ? 'read' : 'read_write'}> ${name}: array<${access === 'atomic' ? 'atomic<u32>' : 'u32'}>;`;
+      const {access, view} = props.bindings[name];
+      return `const ${name}Base: u32 = ${literal(usesViewBinding(view) ? getViewElementOffset(view) : 0)};
+@group(0) @binding(${location}) var<storage, ${access === 'read' ? 'read' : 'read_write'}> ${name}: array<${access === 'atomic' ? 'atomic<u32>' : 'u32'}>;`;
     })
     .join('\n');
   const dispatch = (device: Device) =>
@@ -99,7 +106,13 @@ ${props.body}
         encode: ({computePass, getBuffer}) =>
           kernel.dispatch(computePass, {
             bindings: Object.fromEntries(
-              names.map(name => [name, getBuffer(props.bindings[name].view.buffer)])
+              names.map(name => {
+                const {view} = props.bindings[name];
+                return [
+                  name,
+                  usesViewBinding(view) ? getViewBinding(view, getBuffer) : getBuffer(view.buffer)
+                ];
+              })
             ),
             ...layout
           }),
@@ -137,13 +150,13 @@ export function addResidentJoinKeyPass(
   let decode: string;
   if (props.mode === 'string')
     decode = `
-    if (word >= ${literal(props.dictionarySize)}) { atomicOr(&summary[2], 2u); }
-    else { keyValue = table[word]; okValue = select(0u, 1u, keyValue != NO_KEY); }`;
+    if (word >= ${literal(props.dictionarySize)}) { atomicOr(&summary[summaryBase + 2], 2u); }
+    else { keyValue = table[tableBase + word]; okValue = select(0u, 1u, keyValue != NO_KEY); }`;
   else if (props.mode === 'float32')
     decode = `
     let value = bitcast<f32>(word);
     if (abs(value) <= 16777216.0 && value == floor(value)) { keyValue = bitcast<u32>(i32(value)); okValue = 1u; }
-    else { atomicOr(&summary[2], 1u); }`;
+    else { atomicOr(&summary[summaryBase + 2], 1u); }`;
   else
     decode = `
     keyValue = word;
@@ -163,14 +176,14 @@ export function addResidentJoinKeyPass(
     },
     body: `
   // Static use keeps summary in the pipeline layout for integer keys, which never write it.
-  let summaryWord = atomicLoad(&summary[3]);
-  let word = words[index] + (summaryWord & 0u);
+  let summaryWord = atomicLoad(&summary[summaryBase + 3]);
+  let word = words[wordsBase + index] + (summaryWord & 0u);
   var keyValue = 0u;
   var okValue = 0u;
-  if (${props.validity ? 'validity[index] != 0u' : 'true'}) {${decode}
+  if (${props.validity ? 'validity[validityBase + index] != 0u' : 'true'}) {${decode}
   }
-  key[index] = keyValue;
-  ok[index] = okValue;${props.notOk ? '\n  notOk[index] = 1u - okValue;' : ''}${props.rowIds ? '\n  rowIds[index] = index;' : ''}`
+  key[keyBase + index] = keyValue;
+  ok[okBase + index] = okValue;${props.notOk ? '\n  notOk[notOkBase + index] = 1u - okValue;' : ''}${props.rowIds ? '\n  rowIds[rowIdsBase + index] = index;' : ''}`
   });
 }
 
@@ -201,19 +214,19 @@ export function addResidentJoinRunPass(
       matchedRun: {view: props.matchedRun, access: 'write'}
     },
     body: `
-  let row = sortedRows[index];
-  let isValid = rightOk[row] != 0u;
-  let key = rightKey[row];
+  let row = sortedRows[sortedRowsBase + index];
+  let isValid = rightOk[rightOkBase + row] != 0u;
+  let key = rightKey[rightKeyBase + row];
   var start = 0u;
   if (isValid) {
     start = 1u;
     // Valid rows are a prefix of the order, so the previous position is valid too.
-    if (index > 0u && rightKey[sortedRows[index - 1u]] == key) { start = 0u; }
+    if (index > 0u && rightKey[rightKeyBase + sortedRows[sortedRowsBase + index - 1u]] == key) { start = 0u; }
   }
-  sortedKeys[index] = key;
-  validAt[index] = select(0u, 1u, isValid);
-  runStart[index] = start;
-  matchedRun[index] = 0u;`
+  sortedKeys[sortedKeysBase + index] = key;
+  validAt[validAtBase + index] = select(0u, 1u, isValid);
+  runStart[runStartBase + index] = start;
+  matchedRun[matchedRunBase + index] = 0u;`
   });
 }
 
@@ -254,21 +267,21 @@ export function addResidentJoinProbePass(
       emit: {view: props.emit, access: 'write'}
     },
     body: `
-  let validCount = validIncluded[${literal(props.rightCount - 1)}];
+  let validCount = validIncluded[validIncludedBase + ${literal(props.rightCount - 1)}];
   var lower = 0u;
   var found = 0u;
-  if (leftOk[index] != 0u && validCount > 0u) {
-    let key = leftKey[index];
+  if (leftOk[leftOkBase + index] != 0u && validCount > 0u) {
+    let key = leftKey[leftKeyBase + index];
     var high = validCount;
     while (lower < high) {
       let middle = lower + (high - lower) / 2u;
-      if (sortedKeys[middle] < key) { lower = middle + 1u; } else { high = middle; }
+      if (sortedKeys[sortedKeysBase + middle] < key) { lower = middle + 1u; } else { high = middle; }
     }
     var upper = lower;
     high = validCount;
     while (upper < high) {
       let middle = upper + (high - upper) / 2u;
-      if (sortedKeys[middle] <= key) { upper = middle + 1u; } else { high = middle; }
+      if (sortedKeys[sortedKeysBase + middle] <= key) { upper = middle + 1u; } else { high = middle; }
     }
     found = upper - lower;
     ${
@@ -279,9 +292,9 @@ export function addResidentJoinProbePass(
           : ''
     }
   }
-  lowerBound[index] = lower;
-  matches[index] = found;
-  emit[index] = select(${props.keepUnmatchedLeft ? '1u' : '0u'}, found, found > 0u);`
+  lowerBound[lowerBoundBase + index] = lower;
+  matches[matchesBase + index] = found;
+  emit[emitBase + index] = select(${props.keepUnmatchedLeft ? '1u' : '0u'}, found, found > 0u);`
   });
   // Separate pass: the default per-stage limit is 8 storage buffers and the probe already uses 7.
   addResidentJoinPass(graph, {
@@ -294,7 +307,7 @@ export function addResidentJoinProbePass(
       matchedRun: {view: props.matchedRun, access: 'atomic'}
     },
     body: `
-  if (matches[index] > 0u) { atomicStore(&matchedRun[runIncluded[lowerBound[index]] - 1u], 1u); }`
+  if (matches[matchesBase + index] > 0u) { atomicStore(&matchedRun[matchedRunBase + runIncluded[runIncludedBase + lowerBound[lowerBoundBase + index]] - 1u], 1u); }`
   });
 }
 
@@ -323,8 +336,8 @@ export function addResidentJoinUnmatchedPass(
     },
     body: `
   var matched = 0u;
-  if (index < validIncluded[${literal(props.count - 1)}]) { matched = matchedRun[runIncluded[index] - 1u]; }
-  unmatched[sortedRows[index]] = ${props.emitUnmatchedRight ? 'select(1u, 0u, matched != 0u)' : '0u'};`
+  if (index < validIncluded[validIncludedBase + ${literal(props.count - 1)}]) { matched = matchedRun[matchedRunBase + runIncluded[runIncludedBase + index] - 1u]; }
+  unmatched[unmatchedBase + sortedRows[sortedRowsBase + index]] = ${props.emitUnmatchedRight ? 'select(1u, 0u, matched != 0u)' : '0u'};`
   });
 }
 
@@ -355,10 +368,10 @@ export function addResidentJoinSummaryPass(
       summary: {view: props.summary, access: 'atomic'}
     },
     body: `
-  atomicStore(&summary[0], leftIncludedLow[${literal(props.leftCount - 1)}]);
-  atomicStore(&summary[1], unmatchedIncluded[${literal(props.rightCount - 1)}]);
-  atomicStore(&summary[3], validIncluded[${literal(props.rightCount - 1)}]);
-  if (leftIncludedHigh[${literal(props.leftCount - 1)}] != 0u) { atomicOr(&summary[2], 4u); }`
+  atomicStore(&summary[summaryBase + 0], leftIncludedLow[leftIncludedLowBase + ${literal(props.leftCount - 1)}]);
+  atomicStore(&summary[summaryBase + 1], unmatchedIncluded[unmatchedIncludedBase + ${literal(props.rightCount - 1)}]);
+  atomicStore(&summary[summaryBase + 3], validIncluded[validIncludedBase + ${literal(props.rightCount - 1)}]);
+  if (leftIncludedHigh[leftIncludedHighBase + ${literal(props.leftCount - 1)}] != 0u) { atomicOr(&summary[summaryBase + 2], 4u); }`
   });
 }
 
@@ -407,11 +420,11 @@ export function addResidentJoinFillPass(
     var high = ${literal(props.leftCount)};
     while (low < high) {
       let middle = low + (high - low) / 2u;
-      if (leftIncludedLow[middle] > index) { high = middle; } else { low = middle + 1u; }
+      if (leftIncludedLow[leftIncludedLowBase + middle] > index) { high = middle; } else { low = middle + 1u; }
     }
     leftRow = low;
-    if (matches[low] > 0u) {
-      rightRow = sortedRows[lowerBound[low] + (index - (leftIncludedLow[low] - emit[low]))];
+    if (matches[matchesBase + low] > 0u) {
+      rightRow = sortedRows[sortedRowsBase + lowerBound[lowerBoundBase + low] + (index - (leftIncludedLow[leftIncludedLowBase + low] - emit[emitBase + low]))];
     }
   } else {
     let unmatchedOrdinal = index - ${literal(props.leftTotal)};
@@ -419,12 +432,12 @@ export function addResidentJoinFillPass(
     var high = ${literal(props.rightCount)};
     while (low < high) {
       let middle = low + (high - low) / 2u;
-      if (unmatchedIncluded[middle] > unmatchedOrdinal) { high = middle; } else { low = middle + 1u; }
+      if (unmatchedIncluded[unmatchedIncludedBase + middle] > unmatchedOrdinal) { high = middle; } else { low = middle + 1u; }
     }
     rightRow = low;
   }
-  leftRows[index] = leftRow;
-  rightRows[index] = rightRow;`
+  leftRows[leftRowsBase + index] = leftRow;
+  rightRows[rightRowsBase + index] = rightRow;`
   });
   // Separate pass keeps every kernel within the default 8 storage buffers per shader stage.
   addResidentJoinPass(graph, {
@@ -437,7 +450,7 @@ export function addResidentJoinFillPass(
       rightValid: {view: props.rightValid, access: 'write'}
     },
     body: `
-  leftValid[index] = select(1u, 0u, leftRows[index] == NO_ROW);
-  rightValid[index] = select(1u, 0u, rightRows[index] == NO_ROW);`
+  leftValid[leftValidBase + index] = select(1u, 0u, leftRows[leftRowsBase + index] == NO_ROW);
+  rightValid[rightValidBase + index] = select(1u, 0u, rightRows[rightRowsBase + index] == NO_ROW);`
   });
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {toDegrees, toRadians} from '@math.gl/core';
+import {toDegrees, toRadians} from '@math.gl/core/matrix';
 
 /**
  * Tiled PNG capture. The existing single-pass export keeps its 8,192 pixels per side / 16 megapixel

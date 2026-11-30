@@ -11,7 +11,7 @@ import {
 } from '../../engine/analysis-frame';
 import type {BarChartData, LineChartData} from '../scene';
 import {createTrackSet, type AnalysisTrackSet} from '../movement/b12-tracks';
-import {clamp, safeMod, toDegrees} from '@math.gl/core';
+import {clamp, safeMod, toDegrees} from '@math.gl/core/matrix';
 
 /**
  * Shared helpers of the three storm scenes (cell tracks, warning verification, outage exposure):

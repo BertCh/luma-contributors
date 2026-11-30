@@ -348,7 +348,7 @@ async function createHabitatConnectivityInstance(
   addGraphCopy(
     graph,
     landscape.outputs.landscape,
-    float('landscape-summary-output', buffers.landscape, 4),
+    view('landscape-summary-output', buffers.landscape, 'float32x4', 1),
     {id: 'publish-landscape-summary', afterNode: 'landscape-metrics-landscape-summary'}
   );
   addGraphCopy(
@@ -363,7 +363,7 @@ async function createHabitatConnectivityInstance(
   addGraphCopy(
     graph,
     proximity.outputs.metrics,
-    float('proximity-metrics-output', buffers.proximityMetrics, PATCH_CAPACITY * 4),
+    view('proximity-metrics-output', buffers.proximityMetrics, 'float32x4', PATCH_CAPACITY),
     {id: 'publish-proximity-metrics', afterNode: 'patch-proximity-patch-summary'}
   );
   const walkingModel = {

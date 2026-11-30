@@ -33,7 +33,7 @@ import {
   getMercatorY as getScaledMercatorY
 } from '../../engine/web-mercator';
 import type {SpatialAnalysisResources} from '../../engine/resources';
-import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 import type {AlpsRasterSpec} from './b14a-grid';
 
 /** Circumference of the Web Mercator world in meters (2 pi times the WGS84 semi-major axis). */

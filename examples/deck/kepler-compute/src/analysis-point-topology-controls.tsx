@@ -9,7 +9,7 @@ import {
 } from '@luma-contributors/kepler';
 import type {PointWeightTopology} from './analysis-point-weights-settings';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Scalar dependencies restore saved recipes without resetting unsaved controls on every render. */
 export function usePointTopology(

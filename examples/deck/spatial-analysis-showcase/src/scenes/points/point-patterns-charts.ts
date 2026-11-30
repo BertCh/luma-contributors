@@ -21,7 +21,7 @@ import type {
   MultiplesChartData
 } from '../chart-types';
 import {ENVELOPE_RUNS, type CurveEnvelope} from './point-patterns-envelope';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Palette slot of the observed amber series. */
 export const OBSERVED_SLOT = 4;

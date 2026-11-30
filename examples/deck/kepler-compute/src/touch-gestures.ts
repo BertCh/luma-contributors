@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp, safeMod, toDegrees} from '@math.gl/core';
+import {clamp, safeMod, toDegrees} from '@math.gl/core/matrix';
 
 /** A pointer position in client (CSS pixel) coordinates. */
 export type GesturePoint = {x: number; y: number};

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Layer} from '@deck.gl/core';
-import {safeMod, toDegrees} from '@math.gl/core';
+import {safeMod, toDegrees} from '@math.gl/core/matrix';
 import type {Buffer, CommandEncoder} from '@luma.gl/core';
 import {
   getGPUTimeWindowFilterParameterValues,

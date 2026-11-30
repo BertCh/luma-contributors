@@ -4,7 +4,7 @@
 
 import {getGPUPointDensityHexagonCenter} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import type {GPUKeplerAggregationLayout} from '@luma-contributors/kepler';
-import {worldToLngLat} from '@math.gl/web-mercator';
+import {worldToLngLat} from '@math.gl/geospatial/web-mercator';
 
 /** Native `renderCountLabels` datum: the cell's geographic center and its point count. */
 export type AggregationCountLabel = {position: [number, number]; count: number};

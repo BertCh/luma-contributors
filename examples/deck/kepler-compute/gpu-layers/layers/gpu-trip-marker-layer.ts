@@ -14,7 +14,6 @@ import {
 } from '@deck.gl/core';
 import {ScenegraphLayer, type ScenegraphLayerProps} from '@deck.gl/mesh-layers';
 import {assert, type CommandEncoder} from '@luma.gl/core';
-import {areaLighting, ibl, pbrScene, type ShaderModule} from '@luma.gl/shaders';
 import type {GPUVector, VertexList} from '@luma.gl/graph/gpu-data';
 import {
   getGPUVectorPickingProvenance,
@@ -88,23 +87,6 @@ type GPUTripScenegraphLayerProps = ScenegraphLayerProps<unknown> & {
 /** The unmodified Deck scenegraph shader and materials, fed by compute-written instances. */
 class GPUTripScenegraphLayer extends ScenegraphLayer<unknown, GPUTripScenegraphLayerProps> {
   static override layerName = 'GPUTripScenegraphLayer';
-
-  override getShaders() {
-    const shaders = super.getShaders();
-    // Deck 9.4's WGSL PBR wrapper keeps only the `lighting` dependency; the luma.gl PBR source
-    // also calls the area-lighting, image-based-lighting and scene modules.
-    shaders.modules = shaders.modules.map((shaderModule: ShaderModule) =>
-      shaderModule.name === 'pbrMaterial' && shaderModule.dependencies
-        ? {
-            ...shaderModule,
-            dependencies: [...shaderModule.dependencies, areaLighting, ibl, pbrScene]
-          }
-        : shaderModule
-    );
-    // Deck 10 builds the globe tangent basis east-correct, so the scenegraph shader needs no
-    // east/north sign compensation here (deck 9 required one).
-    return shaders;
-  }
 
   override draw(parameters: Parameters<ScenegraphLayer['draw']>[0]): void {
     // The scenegraph is created asynchronously; instances are only needed once it can draw.

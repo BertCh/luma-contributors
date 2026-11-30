@@ -28,7 +28,7 @@ import {
   type SphericalBoundarySource
 } from './spherical-boundaries-data';
 import {unwrapLongitudeNear} from './ocean-drifters-data';
-import {clamp, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, toDegrees, toRadians} from '@math.gl/core/matrix';
 
 export type SphericalBoundariesOptions = {
   view: 'source' | 'contains' | 'overlay' | 'cover';

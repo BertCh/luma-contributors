@@ -12,7 +12,7 @@
 import type {BarChartData, ChartSeries, LineChartData} from '../scene';
 import {formatBearing, type HorizonView, PANORAMA_START_DEGREES} from './horizon-style';
 import type {SightRay} from './horizon-ray';
-import {safeMod} from '@math.gl/core';
+import {safeMod} from '@math.gl/core/matrix';
 
 /** A catalogue peak as the panorama plots it. */
 export type PanoramaPeak = {

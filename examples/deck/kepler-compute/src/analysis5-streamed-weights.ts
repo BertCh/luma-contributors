@@ -5,6 +5,7 @@
 import {Buffer, type Device} from '@luma.gl/core';
 import type {GPUVector} from '@luma.gl/graph/gpu-data';
 import {
+  GPUBufferCapture,
   GPUCommandGraph,
   GPUMask,
   type CompiledGPUCommandGraph,
@@ -103,7 +104,7 @@ type StreamedEntry = {
   retired: boolean;
 };
 
-/** Copies a (possibly chunked) vector into one caller-owned buffer; source chunks are borrowed. */
+/** Copies borrowed, word-aligned scalar chunks into one caller-owned buffer. */
 function addCopyVectorToView<Format extends 'float32' | 'uint32'>(
   graph: GPUCommandGraph,
   id: string,
@@ -118,23 +119,7 @@ function addCopyVectorToView<Format extends 'float32' | 'uint32'>(
         byteOffset: destination.byteOffset + rowOffset * 4,
         length: chunk.length
       });
-      graph.addCopyPass({
-        id: `${id}-${index}`,
-        resources: [
-          {buffer: chunk, usage: 'copy-source'},
-          {buffer: target, usage: 'copy-destination'}
-        ],
-        compile: () => ({
-          encode: ({commandEncoder, getBuffer}) =>
-            commandEncoder.copyBufferToBuffer({
-              sourceBuffer: getBuffer(chunk),
-              sourceOffset: chunk.byteOffset,
-              destinationBuffer: getBuffer(target),
-              destinationOffset: target.byteOffset,
-              size: chunk.length * 4
-            })
-        })
-      });
+      graph.add(new GPUBufferCapture({id: `${id}-${index}`, source: chunk, output: target}));
     }
     rowOffset += chunk.length;
   }

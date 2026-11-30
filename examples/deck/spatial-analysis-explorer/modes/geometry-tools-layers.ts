@@ -31,7 +31,7 @@ import {
 import {addKernelPass} from './mode-kernels';
 import {SummaryReader} from './summary-reader';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /**
  * Bespoke layer of the Geometry tools mode: {@link TriangleListLayer} draws a non-indexed triangle

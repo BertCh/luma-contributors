@@ -25,7 +25,7 @@ import {decodeRasterImage, fetchBytes, getDataFileUrl} from '../../data/loaders'
 import {SpatialAnalysisRasterLayer} from '../../engine/layers';
 import type {SpatialAnalysisRasterLayerProps} from '../../engine/layers';
 import {LocalMetricProjection} from '../../engine/projection';
-import {toDegrees} from '@math.gl/core';
+import {toDegrees} from '@math.gl/core/matrix';
 
 export {PATCH_COLORS, SEVERITY_COLORS, SEVERITY_NAMES} from './b16-colors';
 

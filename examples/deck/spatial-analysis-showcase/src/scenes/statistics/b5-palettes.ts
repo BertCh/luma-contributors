@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Packs 0-255 channels into the rgba8 layout of the classification contributors (r in the low byte). */
 export function packColor(r: number, g: number, b: number, a = 255): number {

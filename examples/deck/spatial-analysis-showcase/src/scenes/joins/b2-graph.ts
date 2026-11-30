@@ -18,7 +18,7 @@ import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {importGraphBuffer, submitGraph} from '../../engine/graph-buffers';
 import type {SpatialAnalysisResources} from '../../engine/resources';
 import type {LineSet, PolygonSet} from './b2-geometry';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** A polygon set uploaded once and shared by every graph of a scene. */
 export type PolygonBuffers = {

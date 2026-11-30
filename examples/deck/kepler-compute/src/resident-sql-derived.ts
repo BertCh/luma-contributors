@@ -222,8 +222,8 @@ export function buildResidentSqlDerivedFrame(props: {
             lookupTable: read(view(tableBuffer!, Math.max(1, spec.words.length), 0)),
             output
           },
-          body: `  let code = source[index];
-  if (code < LOOKUP_COUNT) { output[index] = lookupTable[code]; } else { output[index] = 0u; }`
+          body: `  let code = source[sourceBase + index];
+  if (code < LOOKUP_COUNT) { output[outputBase + index] = lookupTable[lookupTableBase + code]; } else { output[outputBase + index] = 0u; }`
         });
       } else if (spec.kind === 'valueLookup') {
         addResidentJoinPass(graph, {
@@ -243,8 +243,8 @@ export function buildResidentSqlDerivedFrame(props: {
         const sizes = [spec.firstSize, spec.secondSize, ...(spec.extraSizes ?? [])];
         const validityCount = validityViews.filter(Boolean).length;
         const columnLines = (columnIndex: number, entryName: string, validName: string) =>
-          `  let code${columnIndex} = source${columnIndex}[index];
-${validityViews[columnIndex] ? `  if (validityIn${columnIndex}[index] == 0u) { ${validName} = 0u; }\n` : ''}  if (code${columnIndex} >= SIZE_${columnIndex}) { ${validName} = 0u; }
+          `  let code${columnIndex} = source${columnIndex}[source${columnIndex}Base + index];
+${validityViews[columnIndex] ? `  if (validityIn${columnIndex}[validityIn${columnIndex}Base + index] == 0u) { ${validName} = 0u; }\n` : ''}  if (code${columnIndex} >= SIZE_${columnIndex}) { ${validName} = 0u; }
   ${entryName} = ${entryName} * SIZE_${columnIndex} + min(code${columnIndex}, SIZE_${columnIndex} - 1u);`;
         const sizeConstants = sizes.map((size, i) => `const SIZE_${i}: u32 = ${size}u;`).join('\n');
         const sourceBindings = (indices: number[]) => ({
@@ -271,8 +271,8 @@ ${validityViews[columnIndex] ? `  if (validityIn${columnIndex}[index] == 0u) { $
             body: `  var valid: u32 = 1u;
   var entry: u32 = 0u;
 ${indices.map(i => columnLines(i, 'entry', 'valid')).join('\n')}
-  if (valid != 0u) { output[index] = lookupTable[entry]; } else { output[index] = 0u; }
-${validityOut ? '  validityOut[index] = valid;' : ''}`
+  if (valid != 0u) { output[outputBase + index] = lookupTable[lookupTableBase + entry]; } else { output[outputBase + index] = 0u; }
+${validityOut ? '  validityOut[validityOutBase + index] = valid;' : ''}`
           });
         } else {
           // Many columns: fold two columns per pass into a running entry (0xffffffff = invalid),
@@ -301,13 +301,13 @@ ${validityOut ? '  validityOut[index] = valid;' : ''}`
               },
               body: `  var valid: u32 = 1u;
   var entry: u32 = 0u;
-${previous ? '  entry = previousEntry[index];\n  if (entry == 0xffffffffu) { valid = 0u; entry = 0u; }' : ''}
+${previous ? '  entry = previousEntry[previousEntryBase + index];\n  if (entry == 0xffffffffu) { valid = 0u; entry = 0u; }' : ''}
 ${indices.map(i => columnLines(i, 'entry', 'valid')).join('\n')}
 ${
   last
-    ? `  if (valid != 0u) { output[index] = lookupTable[entry]; } else { output[index] = 0u; }
-${validityOut ? '  validityOut[index] = valid;' : ''}`
-    : '  if (valid != 0u) { entryOut[index] = entry; } else { entryOut[index] = 0xffffffffu; }'
+    ? `  if (valid != 0u) { output[outputBase + index] = lookupTable[lookupTableBase + entry]; } else { output[outputBase + index] = 0u; }
+${validityOut ? '  validityOut[validityOutBase + index] = valid;' : ''}`
+    : '  if (valid != 0u) { entryOut[entryOutBase + index] = entry; } else { entryOut[entryOutBase + index] = 0xffffffffu; }'
 }`
             });
             previous = entryBuffer;
@@ -329,8 +329,8 @@ ${validityOut ? '  validityOut[index] = valid;' : ''}`
           body: `${getResidentSqlNumericExpressionBody(spec.plan, hasValidity)}
   var result: u32 = 0u;
 ${getResidentSqlCastConversionBody(spec.plan.resultFormat, spec.target)}
-  output[index] = select(0u, result, valid != 0u);
-  validityOut[index] = valid;`
+  output[outputBase + index] = select(0u, result, valid != 0u);
+  validityOut[validityOutBase + index] = valid;`
         });
       } else {
         addResidentJoinPass(graph, {

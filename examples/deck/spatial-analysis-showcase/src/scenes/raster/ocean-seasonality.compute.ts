@@ -23,7 +23,7 @@ import type {SceneContext, SceneInstance} from '../scene';
 import {fetchBytes, fetchJson, getDataFileUrl, type GeoJsonCollection} from '../../data/loaders';
 import {buildPolygonMesh} from '../../cartography/polygon-mesh';
 import {OCEAN_MODEL_STATUS_COLORS} from './ocean-seasonality-data';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 export type OceanSeasonalityOptions = {
   series: 'anomaly' | 'sst';

@@ -15,7 +15,7 @@ import {BoundedByteCollector, serializeSelectedSource} from './source-export';
 
 import {materializeResidentRows} from './resident-materialization';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export type AnalysisExportFormat = 'json' | 'arrow' | 'csv';
 type ExportOptions = Omit<KeplerSelectionExportOptions, 'columns' | 'mode'> &

@@ -6,7 +6,7 @@ import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis
 import type {LoadedDataset} from '../../data/catalog';
 import {createTrackSet, type TrackSet} from '../movement/b12-tracks';
 import {getGreatCircleDistanceMeters} from '../../cartography/reference-geometry';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /**
  * Shared data helpers of the ocean-drifters scenes: the 2017 Global Drifter Program tracks

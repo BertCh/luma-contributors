@@ -22,7 +22,7 @@ import {
   type SunTables
 } from './sun-and-shadow.style';
 import type {ValueStats} from './b14a-session';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** A cell under the pointer: the displayed raster's value and the elevation. */
 export type HoverCell = {value: number; elevation: number; column: number; row: number};

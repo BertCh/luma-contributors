@@ -105,7 +105,7 @@ import {
   snapPeaksToDem,
   snapLngLatToHighestCell
 } from './terrain-places';
-import {clamp, safeMod, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toRadians} from '@math.gl/core/matrix';
 
 export type {ReliefOptions, ReliefProduct};
 

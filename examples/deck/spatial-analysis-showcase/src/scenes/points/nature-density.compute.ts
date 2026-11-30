@@ -43,7 +43,7 @@ import {
   readNatureColumns,
   type NatureColumns
 } from './b1-nature-data';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Option state of the nature-density scene. */
 export type NatureDensityOptions = {

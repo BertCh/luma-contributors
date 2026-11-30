@@ -15,10 +15,11 @@ import {
   GPUDataFrame,
   column,
   literal,
-  type CompiledGPUDataFrameGlobalSort,
+  CompiledGPUDataFrameGlobalSort,
   type GPUDataFrameQueryParameters
 } from '@luma.gl/graph/gpu-dataframe';
-import {GPUTable} from '@luma.gl/graph/gpu-tables';
+import {GPUTable, type GPUTypeMap} from '@luma.gl/graph/gpu-tables';
+import {GPUSQLContext} from '@luma.gl/graph/gpu-sql';
 import type {
   KeplerArrowDataset,
   KeplerComputeSession,
@@ -38,7 +39,7 @@ import {
   type WideSortKind
 } from './resident-table-sort-keys';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 type KeyColumns = {value: 'uint32'; selected: 'uint32'};
 type PassColumns = {value: 'uint32'};
@@ -76,6 +77,8 @@ export class ResidentTableGPUSorter {
   private tail: Promise<void> = Promise.resolve();
   private destroyed = false;
   private destruction?: Promise<void>;
+  // Keep the production route until the headless row-ID parity test qualifies the SQL route.
+  private useSingleQueryWideSort = false;
 
   constructor(
     private readonly props: {
@@ -151,19 +154,28 @@ export class ResidentTableGPUSorter {
     requestRevision: number
   ): Promise<{rows: Uint32Array; totalCount: number} | null> {
     if (!this.isCurrent(requestRevision)) return null;
-    const selection = await this.props.explorer.readSelectedCount();
-    if (!selection || !this.isCurrent(requestRevision)) return null;
-    const rowCount = this.lease.dataset.value.source.numRows;
-    const totalCount = request.population === 'selected' ? selection.selectedCount : rowCount;
+    const explorer = this.props.explorer;
+    let revision: number | null;
+    let totalCount: number;
+    if (request.population === 'selected') {
+      const selection = await explorer.readSelectedCount();
+      if (!selection) return null;
+      revision = selection.revision;
+      totalCount = selection.selectedCount;
+    } else {
+      revision = await explorer.readReadyRevision();
+      totalCount = this.lease.dataset.value.source.numRows;
+    }
+    if (revision === null || !this.isCurrent(requestRevision)) return null;
     const length = clamp(totalCount - request.offset, 0, request.limit);
     if (length === 0) return {rows: new Uint32Array(0), totalCount};
     const program = await this.getProgram(request);
     if (!this.isCurrent(requestRevision)) return null;
-    if (program.revision !== selection.revision) {
+    if (program.revision !== revision) {
       const encoder = this.props.session.device.createCommandEncoder();
       program.encode(encoder);
       this.props.session.device.submit(encoder.finish());
-      program.revision = selection.revision;
+      program.revision = revision;
     }
     const bytes = await program.rows.readAsync(program.rowsOffset + request.offset * 4, length * 4);
     if (!this.isCurrent(requestRevision)) return null;
@@ -211,7 +223,9 @@ export class ResidentTableGPUSorter {
       const program =
         orderKind === 'dictionary-string'
           ? this.makeDictionaryProgram(key, request, reservation, owned)
-          : this.makeWideProgram(key, request, orderKind as WideSortKind, reservation, owned);
+          : this.useSingleQueryWideSort
+            ? this.makeWideSqlProgram(key, request, orderKind as WideSortKind, reservation, owned)
+            : this.makeWideProgram(key, request, orderKind as WideSortKind, reservation, owned);
       if (program.accountedByteLength > admissionBytes)
         throw new Error(
           `GPU table sort needs ${program.accountedByteLength} bytes including compiled scratch, exceeding its working memory budget of ${admissionBytes} bytes`
@@ -256,7 +270,9 @@ export class ResidentTableGPUSorter {
     request: ResidentTableGPUSortRequest,
     selectedFilter: boolean,
     owned: {destroy(): void}[]
-  ): CompiledGPUDataFrameGlobalSort<Columns> & {readonly transientByteLength: number} {
+  ): CompiledGPUDataFrameGlobalSort<Columns> & {
+    readonly transientByteLength: number;
+  } {
     const table = new GPUTable<Columns>({
       vectors: Object.fromEntries(
         Object.entries(vectors).map(([name, vector]) => [
@@ -370,7 +386,8 @@ export class ResidentTableGPUSorter {
       rowsOffset: indices.byteOffset,
       reservation,
       encode: encoder => {
-        this.encodeFlatCopy(encoder, this.props.explorer.selectionMask, selected.buffer);
+        if (request.population === 'selected')
+          this.encodeFlatCopy(encoder, this.props.explorer.selectionMask, selected.buffer);
         if (validity && flatValidity) this.encodeFlatCopy(encoder, validity, flatValidity.buffer);
         remap.encode(encoder, {parameters: undefined});
         query.encode(encoder);
@@ -379,6 +396,87 @@ export class ResidentTableGPUSorter {
         for (const resource of owned.reverse()) resource.destroy();
       }
     };
+  }
+
+  private makeWideSqlProgram(
+    key: string,
+    request: ResidentTableGPUSortRequest,
+    kind: WideSortKind,
+    reservation: KeplerMemoryReservation,
+    owned: {destroy(): void}[]
+  ): SortProgram {
+    const value = this.lease.dataset.value;
+    const rowCount = value.source.numRows;
+    const words = readWideWords(value.source.getChild(request.column)!, kind, rowCount);
+    const low = this.makeFlatVector('table-sort-lo', rowCount, owned, words.lo);
+    const high = this.makeFlatVector('table-sort-hi', rowCount, owned, words.hi);
+    const valid = this.makeFlatVector('table-sort-valid', rowCount, owned, words.valid);
+    const selected = this.makeFlatVector('table-sort-selected', rowCount, owned);
+    const inputs = [low, high, valid, selected];
+    const vectors = Object.fromEntries(
+      Object.entries({lo: low, hi: high, selected}).map(([name, input]) => [
+        name,
+        new GPUVector({
+          name,
+          type: 'data',
+          format: 'uint32',
+          data: input.vector.data,
+          ownsData: false
+        })
+      ])
+    );
+    const table = new GPUTable<GPUTypeMap>({vectors});
+    for (const schema of [table.schema, ...table.batches.map(batch => batch.schema)])
+      schema.fields.find(field => field.name === 'hi')!.nullable = true;
+    const frame = new GPUDataFrame({table, validity: {hi: valid.vector}});
+    try {
+      const graph = new MeteredCommandGraph<GPUDataFrameQueryParameters>(
+        this.props.session.device,
+        {id: 'kepler-table-wide-sort'}
+      );
+      const direction = request.direction === 'ascending' ? 'ASC' : 'DESC';
+      const where = request.population === 'selected' ? ' WHERE selected = 1' : '';
+      const query = new GPUSQLContext({sort_keys: frame})
+        .query(
+          `SELECT hi FROM sort_keys${where} ORDER BY hi ${direction} NULLS LAST, lo ${direction}`
+        )
+        .compile(graph);
+      owned.push(query);
+      if (!(query instanceof CompiledGPUDataFrameGlobalSort))
+        throw new Error('GPU table sort did not produce a global permutation');
+
+      const buffers = new Set(inputs.map(input => input.buffer));
+      for (const vector of [
+        query.selectionMask,
+        query.rowIndices,
+        query.selectedCounts,
+        query.globalRowIndices,
+        query.globalSelectedCount
+      ])
+        for (const chunk of vector.data) buffers.add(getBuffer(chunk));
+      const accountedByteLength =
+        graph.transientByteLength +
+        [...buffers].reduce((sum, buffer) => sum + buffer.byteLength, 0);
+      const indices = query.globalRowIndices.data[0];
+      return {
+        key,
+        revision: -1,
+        accountedByteLength,
+        rows: getBuffer(indices),
+        rowsOffset: indices.byteOffset,
+        reservation,
+        encode: encoder => {
+          if (request.population === 'selected')
+            this.encodeFlatCopy(encoder, this.props.explorer.selectionMask, selected.buffer);
+          query.encode(encoder);
+        },
+        destroy: () => {
+          for (const resource of owned.reverse()) resource.destroy();
+        }
+      };
+    } finally {
+      frame.destroy();
+    }
   }
 
   private makeWideProgram(
@@ -441,7 +539,8 @@ export class ResidentTableGPUSorter {
       rowsOffset: 0,
       reservation,
       encode: encoder => {
-        this.encodeFlatCopy(encoder, this.props.explorer.selectionMask, selected.buffer);
+        if (request.population === 'selected')
+          this.encodeFlatCopy(encoder, this.props.explorer.selectionMask, selected.buffer);
         first.encode(encoder);
         gather.encode(encoder, {parameters: undefined});
         second.encode(encoder);

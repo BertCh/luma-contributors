@@ -70,7 +70,7 @@ import {
   snapPeaksToDem,
   terrainLabel
 } from './terrain-places';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export type {LandformOptions, LandformProduct};
 

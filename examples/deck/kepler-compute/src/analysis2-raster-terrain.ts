@@ -15,7 +15,7 @@ import {
   type RasterZonalStatistics
 } from './raster-zonal';
 
-import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 import {WGS84_SEMI_MAJOR_AXIS_METERS} from './earth-constants';
 
 /**

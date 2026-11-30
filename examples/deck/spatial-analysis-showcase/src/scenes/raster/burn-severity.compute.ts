@@ -45,7 +45,7 @@ import {
   UtmRasterLayer
 } from './b16-common';
 import {PATCH_COLORS, SEVERITY_COLORS, SEVERITY_NAMES} from './b16-colors';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Option state of the burn-severity scene. */
 export type BurnSeverityOptions = {

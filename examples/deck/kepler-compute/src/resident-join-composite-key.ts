@@ -301,13 +301,13 @@ export function addResidentJoinCompositeKeyPass(
   let decode: string;
   if (component.kind === 'string')
     decode = `
-    if (word >= ${literal(table!.length)}) { atomicOr(&summary[2], 2u); compOk = 0u; }
-    else { comp = table[word]; if (comp == NO_KEY) { compOk = 0u; comp = 0u; } }`;
+    if (word >= ${literal(table!.length)}) { atomicOr(&summary[summaryBase + 2], 2u); compOk = 0u; }
+    else { comp = table[tableBase + word]; if (comp == NO_KEY) { compOk = 0u; comp = 0u; } }`;
   else if (format === 'float32')
     decode = `
     let value = bitcast<f32>(word);
     if (abs(value) <= 16777216.0 && value == floor(value)) { comp = bitcast<u32>(i32(value)); }
-    else { atomicOr(&summary[2], 1u); compOk = 0u; }`;
+    else { atomicOr(&summary[summaryBase + 2], 1u); compOk = 0u; }`;
   else if (format === 'uint32' && shouldDropResidentJoinHighKeys(format, other))
     decode = `
     if (word >= 0x80000000u) { compOk = 0u; } else { comp = word; }`;
@@ -323,9 +323,9 @@ export function addResidentJoinCompositeKeyPass(
       loop {
         if (low >= high) { break; }
         let middle = (low + high) / 2u;
-        if (table[middle] < comp) { low = middle + 1u; } else { high = middle; }
+        if (table[tableBase + middle] < comp) { low = middle + 1u; } else { high = middle; }
       }
-      if (low < ${literal(component.rankKeys!.length)} && table[low] == comp) { comp = low; } else { compOk = 0u; comp = 0u; }
+      if (low < ${literal(component.rankKeys!.length)} && table[tableBase + low] == comp) { comp = low; } else { compOk = 0u; comp = 0u; }
     }`;
   const hashing = component.kind === 'numeric' && props.hashes && !ranked;
   addResidentJoinPass(graph, {
@@ -341,28 +341,30 @@ export function addResidentJoinCompositeKeyPass(
       summary: {view: props.summary, access: 'atomic'}
     },
     body: `
-  var okValue = ${props.first ? '1u' : 'valid[index]'};
-  var radix = ${props.first ? '0u' : 'keyWords[index]'};${
-    props.hashes ? `\n  var hashValue = ${props.first ? literal(HASH_SEED) : 'hashes[index]'};` : ''
+  var okValue = ${props.first ? '1u' : 'valid[validBase + index]'};
+  var radix = ${props.first ? '0u' : 'keyWords[keyWordsBase + index]'};${
+    props.hashes
+      ? `\n  var hashValue = ${props.first ? literal(HASH_SEED) : 'hashes[hashesBase + index]'};`
+      : ''
   }
   var compOk = 1u;
   var comp = 0u;
   // Static use keeps summary in the pipeline layout for components that never write it.
-  let summaryWord = atomicLoad(&summary[3]);
-  let word = words[index] + (summaryWord & 0u);
-  if (${props.validity ? 'validity[index] == 0u' : 'false'}) { compOk = 0u; } else {${decode}
+  let summaryWord = atomicLoad(&summary[summaryBase + 3]);
+  let word = words[wordsBase + index] + (summaryWord & 0u);
+  if (${props.validity ? 'validity[validityBase + index] == 0u' : 'false'}) { compOk = 0u; } else {${decode}
   }
   okValue = okValue * compOk;${
     hashing
       ? `\n  hashValue = (hashValue ^ comp) * ${literal(HASH_PRIME)};\n  hashValue = hashValue ^ (hashValue >> 15u);`
       : ''
-  }${props.hashes ? '\n  hashes[index] = hashValue;' : ''}${
+  }${props.hashes ? '\n  hashes[hashesBase + index] = hashValue;' : ''}${
     component.kind === 'string' || ranked
       ? `\n  radix = radix + comp * ${literal(component.radixStride)};`
       : ''
   }
-  keyWords[index] = radix;
-  valid[index] = okValue;`
+  keyWords[keyWordsBase + index] = radix;
+  valid[validBase + index] = okValue;`
   });
 }
 
@@ -385,10 +387,10 @@ export function addResidentJoinCompositeFinishPass(
       hashes: {view: props.hashes, access: 'read'}
     },
     body: `
-  var hashValue = hashes[index];
+  var hashValue = hashes[hashesBase + index];
   hashValue = hashValue ^ (hashValue >> 16u);
   hashValue = hashValue * 0x85ebca6bu;
   hashValue = hashValue ^ (hashValue >> 13u);
-  keyWords[index] = (hashValue % ${literal(props.plan.hashModulus)}) * ${literal(props.plan.radixProduct)} + keyWords[index];`
+  keyWords[keyWordsBase + index] = (hashValue % ${literal(props.plan.hashModulus)}) * ${literal(props.plan.radixProduct)} + keyWords[keyWordsBase + index];`
   });
 }

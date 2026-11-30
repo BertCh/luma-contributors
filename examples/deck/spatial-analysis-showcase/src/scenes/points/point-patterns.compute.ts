@@ -110,7 +110,7 @@ import {
   type GlobalEnvelopeResult,
   type GlobalEnvelopeStatistic
 } from './point-patterns-global-envelope';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** A p-value for a readout: three decimals below 0.1, two above, `p < 0.001` below that. */
 function formatPValue(p: number): string {

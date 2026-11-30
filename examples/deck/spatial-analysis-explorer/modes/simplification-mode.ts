@@ -35,7 +35,7 @@ import type {
 import {formatCount, SpatialAnalysisResources} from '../spatial-analysis-resources';
 import {KeptSegmentLayer} from './simplification-layers';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Compile-time cap on Douglas-Peucker rounds (five graph nodes each). */
 const MAXIMUM_ITERATIONS = 64;

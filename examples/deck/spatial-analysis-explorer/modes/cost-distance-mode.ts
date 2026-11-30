@@ -53,7 +53,7 @@ import type {
 import {formatCount, SpatialAnalysisResources} from '../spatial-analysis-resources';
 import {addPathSegmentsPass, addSlopeFrictionPass} from './terrain-kernels';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Compile-time relaxation limit; the graph stops early on the GPU once costs converge. */
 const MAXIMUM_ITERATIONS = 128;

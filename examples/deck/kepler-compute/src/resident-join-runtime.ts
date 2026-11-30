@@ -740,7 +740,7 @@ export async function executeResidentJoin(props: {
               access: 'read-write'
             }
           },
-          body: `  matches[index] = ${index === 0 ? '' : 'matches[index] * '}select(0u, 1u, leftValues[index] == rightValues[index]);`
+          body: `  matches[matchesBase + index] = ${index === 0 ? '' : 'matches[matchesBase + index] * '}select(0u, 1u, leftValues[leftValuesBase + index] == rightValues[rightValuesBase + index]);`
         });
       });
     }

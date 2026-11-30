@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUSpatialContext} from '@luma-contributors/analysis/analysis-core';
-import {addMetersToLngLat, getDistanceScales} from '@math.gl/web-mercator';
+import {addMetersToLngLat, getDistanceScales} from '@math.gl/geospatial/web-mercator';
 export {createSeededRandom} from '../../../spatial-analysis-shared/data-helpers';
 
 /** Bbox half-diagonal beyond which {@link LocalMetricProjection} exceeds about 1% scale error. */

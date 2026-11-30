@@ -37,7 +37,7 @@ import {
   type BlockRelationshipsData
 } from './block-relationships-data';
 import type {BlockRelationshipsOptions} from './block-relationships-options';
-import {toDegrees} from '@math.gl/core';
+import {toDegrees} from '@math.gl/core/matrix';
 
 const BUILDING_COUNT = 3;
 const SHARED_RUN_CAPACITY = 64;

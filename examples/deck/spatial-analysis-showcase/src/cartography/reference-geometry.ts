@@ -21,7 +21,7 @@ import {
   getWebMercatorMetersPerPixel,
   WEB_MERCATOR_RADIUS_METERS
 } from '../engine/web-mercator';
-import {safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 import type {LngLat} from './types';
 
 /** Mean earth radius in metres (IUGG), the sphere every function here assumes. */

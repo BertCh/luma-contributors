@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {LngLat} from '../cartography/types';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {MAX_MERCATOR_LATITUDE} from './annotation-geodesic';
 
 /** An axis-aligned box in CSS pixels. */

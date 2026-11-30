@@ -26,7 +26,7 @@ import {
   type PacificWindow
 } from './pacific-boundary-logic-data';
 import {unwrapLongitudeNear} from './ocean-drifters-data';
-import {clamp, toDegrees} from '@math.gl/core';
+import {clamp, toDegrees} from '@math.gl/core/matrix';
 
 export type PacificBoundaryLogicOptions = {
   analysis: 'contains' | 'convex' | 'arc';

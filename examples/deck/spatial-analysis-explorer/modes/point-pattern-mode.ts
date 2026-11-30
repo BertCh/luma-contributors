@@ -82,7 +82,7 @@ import {addKernelPass} from './mode-kernels';
 import {MiniChart} from './point-pattern-chart';
 import {formatCompiledGraphTiming, measureCompiledGraph} from './vector-timing';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Number of categories analyzed (the most frequent ones). */
 const GROUP_COUNT = 6;

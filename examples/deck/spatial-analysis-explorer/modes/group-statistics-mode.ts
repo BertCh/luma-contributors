@@ -66,7 +66,7 @@ import {
   SlotSlices
 } from './group-statistics-layers';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Quadbin resolution of the zones (cell edge about 0.9 km at New York's latitude). */
 const ZONE_RESOLUTION = 15;

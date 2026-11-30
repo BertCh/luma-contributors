@@ -44,7 +44,7 @@ import type {PaletteColor} from '../../engine/ramps';
 import {sampleRamp} from '../../engine/ramps';
 import {ALPINE_TINTS, CONTOUR_STYLE, getReliefTintColor} from '../../engine/relief';
 import type {LegendSpec} from '../scene';
-import {clamp, safeMod} from '@math.gl/core';
+import {clamp, safeMod} from '@math.gl/core/matrix';
 
 /** The tone of the ground a table is drawn on: `ctx.ground()`. */
 export type TerrainGroundTone = MapGround;

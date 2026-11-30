@@ -57,7 +57,7 @@ import {
   type CityData,
   type PathSet
 } from './b3-city-data';
-import {safeMod, toDegrees} from '@math.gl/core';
+import {safeMod, toDegrees} from '@math.gl/core/matrix';
 
 /** Option state of the buffers-and-shapes scene. */
 export type BuffersAndShapesOptions = {

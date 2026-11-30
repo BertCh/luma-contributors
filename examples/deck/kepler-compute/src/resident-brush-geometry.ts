@@ -4,7 +4,7 @@
 
 import type {KeplerSpatialSelection} from '@luma-contributors/kepler';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 export const BRUSH_CIRCLE_SEGMENT_COUNT = 48;
 const METERS_PER_DEGREE_LATITUDE = 111320;

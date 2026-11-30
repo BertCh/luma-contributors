@@ -4,13 +4,12 @@
 
 /** Structural view of the deck.gl layer internals needed to count owned GPU buffers. */
 type MeasurableBuffer = {readonly byteLength?: number};
-type MeasurableAttribute = {
-  readonly buffer?: MeasurableBuffer | null;
-  readonly state?: {readonly externalBuffer?: unknown};
-};
+type OwnedAttribute = {readonly buffer?: MeasurableBuffer | null};
+type MeasurableAttribute = OwnedAttribute & {readonly state?: {readonly externalBuffer?: unknown}};
 export type MeasurableDeckLayer = {
   readonly id: string;
   readonly parent?: MeasurableDeckLayer | null;
+  getAttributeManager?(): {getAttributes(): Record<string, OwnedAttribute>} | null;
   readonly state?: {
     readonly attributeManager?: {getAttributes?(): Record<string, MeasurableAttribute>};
   } | null;
@@ -21,13 +20,19 @@ export type MeasurableDeckLayer = {
 
 export type LayerRenderBuffers = Readonly<{bytes: number; bufferCount: number}>;
 
-function getAttributes(layer: MeasurableDeckLayer): MeasurableAttribute[] {
+function getAttributes(layer: MeasurableDeckLayer): Record<string, MeasurableAttribute> {
+  try {
+    const attributes = layer.getAttributeManager?.()?.getAttributes();
+    if (attributes) return attributes;
+  } catch {
+    // The accessor may be unavailable during finalization.
+  }
   try {
     const manager = layer.state?.attributeManager ?? layer.internalState?.attributeManager;
-    return Object.values(manager?.getAttributes?.() ?? {});
+    return manager?.getAttributes?.() ?? {};
   } catch {
     // A layer that is mid-finalization has no readable attributes; count it as zero.
-    return [];
+    return {};
   }
 }
 
@@ -62,9 +67,10 @@ export function measureLayerRenderBuffers(
     ownerId ??= keplerLayerIds.find(id => deckLayer.id.startsWith(`${id}-`));
     const total = ownerId ? totals.get(ownerId) : undefined;
     if (!total) continue;
-    for (const attribute of getAttributes(deckLayer)) {
-      const buffer = attribute.buffer;
-      if (!buffer || attribute.state?.externalBuffer || seen.has(buffer)) continue;
+    for (const {buffer, state} of Object.values(getAttributes(deckLayer))) {
+      // Deck retains its own allocation while an external binding is active.
+      // Structural attributes can also expose the borrowed handle as their buffer.
+      if (!buffer || buffer === state?.externalBuffer || seen.has(buffer)) continue;
       seen.add(buffer);
       total.bytes += buffer.byteLength ?? 0;
       total.bufferCount++;

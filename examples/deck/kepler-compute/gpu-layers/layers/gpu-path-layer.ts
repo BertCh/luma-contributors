@@ -34,6 +34,7 @@ import {
 } from './gpu-vector-layer-utils';
 import {
   GPU_HIGHLIGHT_RANGE_WGSL,
+  GPU_VECTOR_HIGHLIGHT_PICKING_WGSL,
   gpuHighlightRange,
   setGPUHighlightRangeProps,
   type GPUHighlightRangeProps
@@ -113,6 +114,7 @@ const GPU_PATH_SHADER_LAYOUT: ShaderLayout = {
 
 const GPU_PATH_SHADER = /* wgsl */ `
 ${GPU_HIGHLIGHT_RANGE_WGSL}
+${GPU_VECTOR_HIGHLIGHT_PICKING_WGSL}
 ${GPU_GLOBE_WGSL}
 ${GPU_GEOMETRY_SELECTION_SHADER}
 @group(0) @binding(auto) var<storage, read> pathValues: array<f32>;
@@ -178,11 +180,6 @@ struct VertexOutputs {
   @location(9) brushed: f32,
   @location(10) globePosition: vec3<f32>,
 };
-
-fn encodePickingColor(rowIndex: u32) -> vec3<f32> {
-  let value = rowIndex + 1u;
-  return vec3<f32>(f32(value % 256u), f32((value / 256u) % 256u), f32((value / 65536u) % 256u)) / 255.0;
-}
 
 fn unpackPathColor(colorWord: u32) -> vec4<f32> {
   return vec4<f32>(
@@ -289,7 +286,7 @@ ${GPU_PATH_JOINS_SHADER}
   let visible = widthPixels > 0.0 && isGeometryRowSelected(inputs.rowIndex) && (nativeTrips || !temporalEnabled || (endMeasure >= pathLayerStyle.currentTime - pathLayerStyle.trailLength && startMeasure <= pathLayerStyle.currentTime));
   // Native Trips measures the complete extruded segment, including cap/join extensions.
   let vertexMeasure = mix(startMeasure, endMeasure, select(corner.x, join.pathPosition.y / max(join.pathLength, 0.000001), pathLayerStyle.temporalMode == 2u));
-  let pickingColor = encodePickingColor(inputs.rowIndex);
+  let pickingColor = gpuVectorPickingColor(inputs.rowIndex);
   geometry.worldPosition = mix(startWorld.xyz, endWorld.xyz, corner.x);
   geometry.pickingColor = pickingColor;
   var output: VertexOutputs;
@@ -327,7 +324,10 @@ ${GPU_PATH_JOINS_SHADER}
   let clipTrailStart = pathLayerStyle.temporalMode != 2u || pathLayerStyle.timestampMode == 0u || pathLayerStyle.fadeTrail != 0u;
   if (pathLayerStyle.temporalMode != 0u && ((clipTrailStart && input.measure < trailStart) || input.measure > pathLayerStyle.currentTime)) { discard; }
   let trailOpacity = select(1.0, clamp((input.measure - trailStart) / max(pathLayerStyle.trailLength, 0.000001), 0.0, 1.0), pathLayerStyle.temporalMode == 2u && pathLayerStyle.fadeTrail != 0u);
-  if (picking.isActive > 0.5) { return vec4<f32>(input.pickingColor, 1.0); }
+  if (picking.isActive > 0.5) {
+    if (picking_isColorZero(input.pickingColor)) { discard; }
+    return vec4<f32>(input.pickingColor, 1.0);
+  }
   let coverage = select(1.0, smoothstep(-0.5, 0.5, edgePixels), pathLayerStyle.antialiasing != 0u);
   let highlighted = gpuHighlightRows(input.color, input.pickingColor);
   return deckgl_premultiplied_alpha(vec4<f32>(highlighted.rgb, highlighted.a * trailOpacity * coverage));

@@ -4,7 +4,7 @@
 
 import type {Viewport} from '@deck.gl/core';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {PICK_TARGET_SIZE} from '../../spatial-analysis-shared/rack-pick';
 
 export {

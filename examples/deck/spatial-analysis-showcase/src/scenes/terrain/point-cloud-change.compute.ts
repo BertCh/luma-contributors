@@ -25,7 +25,7 @@ import {SummaryReader} from '../../engine/summary-reader';
 import type {SceneContext, SceneInstance} from '../scene';
 import type {BarChartData} from '../chart-types';
 import type {PointCloudChangeOptions} from './point-cloud-change.types';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 type ChangeSettings = Pick<
   PointCloudChangeOptions,

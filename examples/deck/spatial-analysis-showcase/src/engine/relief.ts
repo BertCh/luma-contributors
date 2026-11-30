@@ -5,7 +5,7 @@
 import {Buffer, type Device} from '@luma.gl/core';
 import {GPU_EARTH_MEAN_RADIUS_METERS} from '@luma-contributors/analysis/analysis-core';
 import type {SpatialAnalysisRasterLayerProps} from './layers';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /**
  * The relief ground helper (SYNTHESIS G16, section 1.2 "Relief"): one place that composites the

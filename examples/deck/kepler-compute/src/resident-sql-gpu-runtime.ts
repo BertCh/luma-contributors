@@ -20,12 +20,7 @@ import {
 import type {GPUTypeMap} from '@luma.gl/graph/gpu-tables';
 import {Buffer} from '@luma.gl/core';
 import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
-import {
-  CompiledGPUDataFrameGlobalSort,
-  CompiledGPUDataFrameGroupedAggregation,
-  CompiledGPUDataFrameJoin,
-  GPUDataFrame
-} from '@luma.gl/graph/gpu-dataframe';
+import {CompiledGPUDataFrameJoin, GPUDataFrame} from '@luma.gl/graph/gpu-dataframe';
 import {GPUCommandGraph, GPUGather, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {GPUSQLContext, type GPUSQLQuery} from '@luma.gl/graph/gpu-sql';
 import {
@@ -36,6 +31,7 @@ import {
   type KeplerResidentColumnSchema
 } from '@luma-contributors/kepler';
 import {
+  filterResidentSqlDenseGroups,
   inlineResidentSqlCtes,
   planResidentSqlBatchGathers,
   planResidentSqlMaterialization,
@@ -81,6 +77,7 @@ import {
 } from './resident-sql-aggregate-tail';
 import {
   decodeResidentSqlIdentifier,
+  quoteResidentSqlIdentifier,
   RESIDENT_SQL_HIDDEN_PREFIX,
   rewriteResidentSql,
   rewriteResidentSqlBetween,
@@ -129,7 +126,7 @@ export function assignResidentSqlTableNames(names: readonly string[]): Map<strin
 /**
  * Published GPUSQLContext accepts only bare identifier table names, while resident datasets are
  * named by their ids ("resident-observations"). Tables are registered under their bare identifier
- * form, and double-quoted references to the original id in the statement text are rewritten to it.
+ * form, and SQL references to their ids are rewritten to those registered names.
  */
 export function createResidentSqlContext(
   tables: Readonly<Record<string, GPUDataFrame>>
@@ -140,17 +137,24 @@ export function createResidentSqlContext(
     registered[GPU_SQL_IDENTIFIER.test(name) ? name : quotedToBare.get(name.toLowerCase())!] =
       frame;
   const context = new GPUSQLContext(registered);
-  if (!quotedToBare.size) return context;
   return {
-    query: (sql, options) =>
-      context.query(rewriteQuotedResidentTableNames(sql, quotedToBare), options)
+    query: (sql, options) => {
+      // The resident planner supports line comments, including join policy directives.
+      const statement = sql.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|--[^\r\n]*/g, token =>
+        token.startsWith('--') ? ' '.repeat(token.length) : token
+      );
+      const text = rewriteQuotedResidentTableNames(statement, quotedToBare);
+      const query = context.query(text, options);
+      return query.explain().execution === 'dense-grouping'
+        ? context.query(filterResidentSqlDenseGroups(text), options)
+        : query;
+    }
   };
 }
 
 /**
- * Rewrites double-quoted dataset ids to their internal names where they name a table: after FROM or
- * JOIN, or as the qualifier of a column reference. Column identifiers, output aliases and string
- * literals keep their text.
+ * Rewrites dataset ids to their internal names where they name a table, and quotes keyword-shaped
+ * table names. Column identifiers, output aliases and string literals keep their text.
  */
 export function rewriteQuotedResidentTableNames(
   sql: string,
@@ -164,9 +168,10 @@ export function rewriteQuotedResidentTableNames(
   }
   const edits: {start: number; end: number; text: string}[] = [];
   const rewritePart = (part: string, start: number) => {
-    if (!part.startsWith('"')) return;
-    const bare = quotedToBare.get(decodeResidentSqlIdentifier(part).toLowerCase());
-    if (bare) edits.push({start, end: start + part.length, text: bare});
+    const text = part.startsWith('"')
+      ? quotedToBare.get(decodeResidentSqlIdentifier(part).toLowerCase())
+      : quoteResidentSqlIdentifier(part);
+    if (text && text !== part) edits.push({start, end: start + part.length, text});
   };
   tokens.forEach((token, index) => {
     if (token.kind !== 'word') return;
@@ -177,7 +182,8 @@ export function rewriteQuotedResidentTableNames(
     const [first, second] = parts;
     if (second !== undefined) {
       rewritePart(first!, token.start);
-      if (followsTableKeyword) rewritePart(second, token.end - second.length);
+      if (followsTableKeyword || !second.startsWith('"'))
+        rewritePart(second, token.end - second.length);
     } else if (followsTableKeyword) {
       rewritePart(first!, token.start);
     }
@@ -193,7 +199,11 @@ export function rewriteQuotedResidentTableNames(
 
 export type ResidentSqlRegistration = {
   /** Tables the planner can see right now, with the reason a dataset was left out. */
-  readonly tables: readonly {name: string; datasetId: string; columnCount: number}[];
+  readonly tables: readonly {
+    name: string;
+    datasetId: string;
+    columnCount: number;
+  }[];
   readonly skipped: readonly {datasetId: string; reason: string}[];
 };
 
@@ -219,8 +229,6 @@ export type ResidentSqlQuery =
       /** Derived string/CAST columns the plan reads; freed after execution. */
       readonly derived: ResidentSqlDerivedFrame | null;
       readonly release: () => void;
-      /** Grouped queries: COUNT(*) column used to drop empty dictionary slots. */
-      readonly groupPresenceColumn?: string;
       /** Field metadata of visible derived columns (epoch-second time columns). */
       readonly columnMetadata?: Readonly<Record<string, Readonly<Record<string, string>>>>;
       /** ORDER BY / LIMIT of an aggregate: a second stage over the aggregate's resident result. */
@@ -258,10 +266,12 @@ export type ResidentSqlScope = {
   readonly context: ResidentSqlContext;
   readonly tables: Readonly<Record<string, GPUDataFrame>>;
   /** Lower-case table name to its frame, row count and column info. */
-  findEntry(
-    name: string
-  ):
-    | {readonly frame: GPUDataFrame; readonly rowCount: number; readonly info: ResidentSqlTableInfo}
+  findEntry(name: string):
+    | {
+        readonly frame: GPUDataFrame;
+        readonly rowCount: number;
+        readonly info: ResidentSqlTableInfo;
+      }
     | undefined;
 };
 
@@ -431,7 +441,9 @@ export class ResidentSqlGpuRuntime {
     // Derived columns are built at execution; their statements are parsed then.
     if (!rewrite || !rewrite.derived.length) {
       const frame = assembleSqlFrame(vectors, validity, dictionaries);
-      new GPUSQLContext({[composed.tableName]: frame}).query(rewrite ? rewrite.sql : aggregateText);
+      createResidentSqlContext({[composed.tableName]: frame}).query(
+        rewrite ? rewrite.sql : aggregateText
+      );
     }
     return {kind: 'composed', sql, composed, nullableColumns};
   }
@@ -580,12 +592,9 @@ export class ResidentSqlGpuRuntime {
     });
     if (!rewrite)
       return {kind: 'dataframe', sql, query: context.query(text), derived: null, release: () => {}};
-    const presence = {
-      ...(rewrite.groupPresenceColumn ? {groupPresenceColumn: rewrite.groupPresenceColumn} : {}),
-      ...(Object.keys(rewrite.columnMetadata).length
-        ? {columnMetadata: rewrite.columnMetadata}
-        : {})
-    };
+    const metadata = Object.keys(rewrite.columnMetadata).length
+      ? {columnMetadata: rewrite.columnMetadata}
+      : {};
     const pendingColumns = rewrite.pendingValueColumns;
     const refine = (planned: () => void) =>
       pendingColumns.length
@@ -624,7 +633,7 @@ export class ResidentSqlGpuRuntime {
         query: context.query(rewrite.sql),
         derived: null,
         release: () => {},
-        ...presence,
+        ...metadata,
         ...refine(() => {})
       };
     const entry = scope.findEntry(rewrite.tableName.toLowerCase())!;
@@ -659,7 +668,7 @@ export class ResidentSqlGpuRuntime {
         query,
         derived: built,
         release,
-        ...presence,
+        ...metadata,
         ...refine(release)
       };
     } catch (error) {
@@ -885,7 +894,6 @@ export class ResidentSqlGpuRuntime {
   ): Promise<ResidentSqlExecution> {
     const first = await this.executeDataframe(
       planned.query,
-      planned.groupPresenceColumn,
       sources,
       planned.columnMetadata,
       planned.syntheticDictionaryColumns
@@ -917,7 +925,6 @@ export class ResidentSqlGpuRuntime {
       try {
         return await this.executeDataframe(
           outer.query,
-          outer.groupPresenceColumn,
           [{datasetId: first.dataset.id, revision: first.dataset.revision}],
           planned.columnMetadata
         );
@@ -943,7 +950,6 @@ export class ResidentSqlGpuRuntime {
 
   private async executeDataframe(
     query: GPUSQLQuery,
-    groupPresenceColumn?: string,
     sources?: readonly {datasetId: string; revision: number}[],
     columnMetadata?: Readonly<Record<string, Readonly<Record<string, string>>>>,
     syntheticDictionaryColumns?: ReadonlySet<string>
@@ -979,12 +985,24 @@ export class ResidentSqlGpuRuntime {
         const bytes = await getBuffer(data).readAsync(data.byteOffset, 4);
         return new Uint32Array(bytes.buffer, bytes.byteOffset, 1)[0];
       };
+      const plan = planResidentSqlMaterialization(compiled, query.explain());
       const readbackArrow = async (reason: string): Promise<ResidentSqlExecution> => {
         // Explicit, bounded Arrow readback; the reason is surfaced to the host.
         const table = await materializeResidentSqlArrow({
           table: compiled.table,
           validity: compiled.validity,
-          dictionaries: compiled.dictionaries as Record<string, readonly string[]>
+          dictionaries: compiled.dictionaries as Record<string, readonly string[]>,
+          ...(plan.kind === 'batches'
+            ? {
+                rowIndices: plan.rowIndices,
+                selectedCounts: plan.selectedCounts
+              }
+            : plan.kind === 'global-sort'
+              ? {
+                  globalRowIndices: plan.globalRowIndices,
+                  globalSelectedCount: plan.globalSelectedCount
+                }
+              : {})
         });
         if (!isCurrent()) throw new Error('SQL sources changed during execution');
         if (!table.numRows)
@@ -993,8 +1011,6 @@ export class ResidentSqlGpuRuntime {
         adopted = true;
         return {dataset, rowCount: table.numRows, materialization: 'arrow', fallbackReason: reason};
       };
-      const plan = planResidentSqlMaterialization(compiled);
-      if (plan.kind === 'readback') return await readbackArrow(plan.reason);
       if (compiled instanceof CompiledGPUDataFrameJoin) {
         // Join output capacity exceeded or right keys not unique: results would be incomplete.
         const flags = await Promise.all([
@@ -1004,50 +1020,18 @@ export class ResidentSqlGpuRuntime {
         if (flags.some(Boolean))
           throw new SqlExecutionRefusal('GPU join exceeded its bounds or right keys repeat');
       }
+      if (plan.readbackReason) return await readbackArrow(plan.readbackReason);
       let gathers: readonly ResidentSqlBatchGather[];
       let rowCount: number;
-      // GROUP BY returns every dictionary slot; keep only slots that have rows (SQL semantics).
-      let denseCompaction: {buffer: Buffer; liveCount: number} | null = null;
-      if (
-        plan.kind === 'dense' &&
-        groupPresenceColumn &&
-        compiled instanceof CompiledGPUDataFrameGroupedAggregation
-      ) {
-        const presence = compiled.table.gpuVectors[groupPresenceColumn];
-        if (presence) {
-          const data = presence.data[0];
-          const bytes = await getBuffer(data).readAsync(data.byteOffset, plan.rowCount * 4);
-          const counts = new Uint32Array(bytes.buffer, bytes.byteOffset, plan.rowCount);
-          const live = Array.from(counts.keys()).filter(slot => counts[slot] !== 0);
-          if (live.length !== plan.rowCount) {
-            const buffer = device.createBuffer({
-              id: 'sql-live-groups',
-              data: live.length ? Uint32Array.from(live) : new Uint32Array(1),
-              usage: STORAGE_USAGE
-            });
-            scratch.push(buffer);
-            retained.add(buffer);
-            denseCompaction = {buffer, liveCount: live.length};
-          }
-        }
-      }
-      if (denseCompaction) {
-        gathers = denseCompaction.liveCount
-          ? [{sourceChunkIndex: null, rowCount: denseCompaction.liveCount}]
-          : [];
-        rowCount = denseCompaction.liveCount;
-      } else if (plan.kind === 'dense') {
+      if (plan.kind === 'dense') {
         gathers = [{sourceChunkIndex: 0, rowCount: plan.rowCount}];
         rowCount = plan.rowCount;
       } else if (plan.kind === 'global-sort') {
-        // Only for CompiledGPUDataFrameGlobalSort; indices address the whole source.
-        const count = await readCount(
-          (compiled as CompiledGPUDataFrameGlobalSort).globalSelectedCount.data[0]
-        );
+        const count = await readCount(plan.globalSelectedCount.data[0]);
         gathers = count ? [{sourceChunkIndex: null, rowCount: count}] : [];
         rowCount = count;
       } else {
-        const counts = await Promise.all(compiled.selectedCounts.data.map(readCount));
+        const counts = await Promise.all(plan.selectedCounts.data.map(readCount));
         ({gathers, rowCount} = planResidentSqlBatchGathers(counts));
       }
       if (!isCurrent()) throw new Error('SQL sources changed during execution');
@@ -1093,6 +1077,7 @@ export class ResidentSqlGpuRuntime {
         id: `resident-sql-gather-${this.resultSequence}`
       });
       const bufferHandles = new Map<Buffer, ReturnType<typeof gatherGraph.importBuffer>>();
+      const outputResourceIds = new Set<string>();
       const importShared = (buffer: Buffer, label: string) => {
         let handle = bufferHandles.get(buffer);
         if (!handle) {
@@ -1104,20 +1089,7 @@ export class ResidentSqlGpuRuntime {
         }
         return handle;
       };
-      const rowIdentity = (index: number): GPUData => {
-        const gather = gathers[index];
-        if (denseCompaction)
-          return new GPUData({
-            format: 'uint32',
-            buffer: denseCompaction.buffer,
-            length: denseCompaction.liveCount,
-            ownsBuffer: false
-          });
-        if (plan.kind === 'global-sort')
-          return (compiled as CompiledGPUDataFrameGlobalSort).globalRowIndices.data[0];
-        return compiled.rowIndices.data[gather.sourceChunkIndex!];
-      };
-      const useCopy = plan.kind === 'dense' && !denseCompaction;
+      const useCopy = plan.kind === 'dense';
       const copyEncoder = device.createCommandEncoder({id: 'resident-sql-copy'});
       let nodeIndex = 0;
       const gatherInto = <Format extends 'float32' | 'sint32' | 'uint32'>(
@@ -1145,21 +1117,31 @@ export class ResidentSqlGpuRuntime {
               size: gather.rowCount * 4
             });
           } else {
-            const indexData = rowIdentity(gatherIndex);
+            const indexData =
+              plan.kind === 'global-sort'
+                ? plan.globalRowIndices.data[0]
+                : plan.rowIndices.data[gather.sourceChunkIndex!];
             const indexView: GraphDataView<'uint32'> = gatherGraph.createDataView(
               importShared(getBuffer(indexData), `sql-row-indices-${gatherIndex}`),
               {format: 'uint32', length: gather.rowCount, byteOffset: indexData.byteOffset}
             );
+            const gatherNodeIndex = nodeIndex++;
+            const legacyId = `sql-out-${label}-${gatherIndex}`;
+            // The ordinal form has no label separator, so it cannot match any legacy ID.
+            const outputId = outputResourceIds.has(legacyId)
+              ? `sql-out-${gatherNodeIndex}`
+              : legacyId;
+            outputResourceIds.add(outputId);
             gatherGraph.add(
               new GPUGather({
-                id: `sql-gather-${nodeIndex++}`,
+                id: `sql-gather-${gatherNodeIndex}`,
                 // Row indices are global source-row ids, so every batch gathers from the whole vector.
                 source: importedSource!,
                 indices: indexView,
-                output: gatherGraph.createDataView(
-                  importShared(output, `sql-out-${label}-${gatherIndex}`),
-                  {format, length: gather.rowCount}
-                )
+                output: gatherGraph.createDataView(importShared(output, outputId), {
+                  format,
+                  length: gather.rowCount
+                })
               })
             );
           }

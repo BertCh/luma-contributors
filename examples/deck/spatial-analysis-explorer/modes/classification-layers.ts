@@ -21,7 +21,7 @@ import {Buffer, type RenderPass} from '@luma.gl/core';
 import {Model} from '@luma.gl/engine';
 import {SpatialAnalysisRasterLayer} from '../spatial-analysis-layers';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {BLEND_PARAMETERS} from '../../spatial-analysis-shared/layer-constants';
 import {STYLE_COLOR_FUNCTION} from '../../spatial-analysis-shared/layer-constants';
 export {addBreaksSelectPass} from '../../spatial-analysis-shared/breaks-select-pass';

@@ -59,11 +59,14 @@ export const RESIDENT_HEATMAP_WORKING_MEMORY_BYTES = 512 * 512 * 8 + 8 + 65536;
 /** An explicit boundary: there is no lower-precision texture fallback. */
 export function getResidentHeatmapUnsupportedReason(device: Device): string | undefined {
   if (device.type !== 'webgpu') return 'Resident heatmaps require WebGPU';
+  const capabilities = device.getTextureFormatCapabilities('rgba16float');
   if (
     device.limits.maxTextureDimension2D < 512 ||
-    !device.getTextureFormatCapabilities('rgba16float').blend
+    !capabilities.render ||
+    !capabilities.filter ||
+    !capabilities.blend
   )
-    return 'Resident heatmaps require blendable rgba16float textures of size 512';
+    return 'Resident heatmaps require renderable, filterable, blendable rgba16float textures of size 512';
   return undefined;
 }
 
@@ -72,7 +75,7 @@ export function getResidentHeatmapUnsupportedReason(device: Device): string | un
  * Only the attribute/weight pass is replaced. Native renderLayer is configuration-only;
  * callers must bypass its CPU formatLayerData/filter path before creating this instance.
  * Call renderResidentHeatmapPasses from every preRender after resident producers encode;
- * updateState intentionally cannot consume inputs before that ordered producer stage.
+ * Deck's update and renderLayers only prepare density before that ordered producer stage.
  */
 export function makeResidentHeatmapLayer(nativeLayer: Layer, inputs: ResidentHeatmapInputs): Layer {
   // Pinned Kepler's CJS dependency and the ESM Deck export can have distinct constructor
@@ -113,6 +116,11 @@ export function makeResidentHeatmapLayer(nativeLayer: Layer, inputs: ResidentHea
         super.initializeState();
       }
 
+      override _setupTextureParams(): void {
+        // Deck can now prefer rgba32float. Keep the resident target format and memory budget.
+        this.setState({textureSize: 512, format: 'rgba16float', weightsScale: 1});
+      }
+
       override get isLoaded(): boolean {
         if (!super.isLoaded) return false;
         if (!this.props.visible) return true;
@@ -145,7 +153,9 @@ export function makeResidentHeatmapLayer(nativeLayer: Layer, inputs: ResidentHea
       override _setupAttributes(): void {}
       protected override _updateAttributes(): void {}
 
-      override _createWeightsTransform(): void {
+      override _createWeightsTransform(
+        _shaders: Parameters<HeatmapLayer['_createWeightsTransform']>[0]
+      ): void {
         const previous = this.state.residentWeightRuntime;
         const current = this.props.residentInputs;
         const texture = this.state.weightsTexture;
@@ -193,35 +203,40 @@ export function makeResidentHeatmapLayer(nativeLayer: Layer, inputs: ResidentHea
         };
       }
 
-      override _updateColorTexture(options: UpdateParameters<this>): void {
+      override _updateHeatmapState(options: UpdateParameters<this>): void {
+        super._updateHeatmapState(options);
+        // Kepler temporarily installs the Mercator density viewport during updateState.
+        // Globe rendering bypasses Deck's flat renderLayers, so capture it here.
+        const globe = this as unknown as KeplerGlobeHeatmap;
+        if (this.state.isWeightMapDirty && globe._isGlobeHeatmap?.()) {
+          this._updateWeightmap();
+        }
+      }
+
+      override _updateColorTexture(options: UpdateParameters<this>, normalized: boolean): void {
         // Native Kepler constructs a fresh bounded ramp on each render; reuse equal palettes.
         const residentPaletteKey = JSON.stringify(options.props.colorRange);
-        if (residentPaletteKey === this.state.residentPaletteKey) return;
-        super._updateColorTexture(options);
+        if (
+          residentPaletteKey === this.state.residentPaletteKey &&
+          normalized === this.state.normalizedColorRange
+        )
+          return;
+        super._updateColorTexture(options, normalized);
         this.setState({residentPaletteKey});
       }
 
-      override _updateWeightmap(): void {
+      override _updateWeightmap(_mask?: Record<string, unknown>): void {
         const {worldBounds, textureSize} = this.state;
         assert(worldBounds);
         const commonBounds = this._worldToCommonBounds(worldBounds, {
           useLayerCoordinateSystem: true
         });
-        const {colorDomain, aggregation} = this.props;
-        if (colorDomain && aggregation === 'SUM') {
-          const metersPerPixel =
-            (this.context.viewport.distanceScales.metersPerUnit[2] *
-              (commonBounds[2] - commonBounds[0])) /
-            textureSize;
-          this.state.colorDomain = [
-            colorDomain[0] * metersPerPixel,
-            colorDomain[1] * metersPerPixel
-          ];
-        } else {
-          this.state.colorDomain = colorDomain || [0, 0];
-        }
-        // Native updateState precedes resident producer effects. Do not submit density here:
-        // newly allocated masks and normalized weights may not have been encoded yet.
+        // Deck's flat triangle reads this scale for SUM. Resident weights are unscaled.
+        this.state.weightColorScale =
+          (this.context.viewport.distanceScales.metersPerUnit[2] *
+            (commonBounds[2] - commonBounds[0])) /
+          textureSize;
+        // The preRender effect submits density once the resident producers have encoded.
         this.state.residentDensityViewport = this.context.viewport;
         // Native globe framing reuses a smaller data-bounds frame; keep its world radius constant.
         const globe = this as unknown as KeplerGlobeHeatmap;
@@ -287,7 +302,7 @@ export function makeResidentHeatmapLayer(nativeLayer: Layer, inputs: ResidentHea
       override renderLayers(): ReturnType<HeatmapLayer['renderLayers']> {
         if (!(this as unknown as KeplerGlobeHeatmap)._isGlobeHeatmap?.())
           return super.renderLayers();
-        const {weightsTexture, maxWeightsTexture, colorTexture, colorDomain, worldBounds} =
+        const {weightsTexture, maxWeightsTexture, colorTexture, weightColorScale, worldBounds} =
           this.state;
         const {residentDensityViewport, residentCommonBounds} = this.state;
         // Deck 10 viewports carry subdivision intervals around the earth; the mesh wants degrees.
@@ -316,7 +331,19 @@ export function makeResidentHeatmapLayer(nativeLayer: Layer, inputs: ResidentHea
           );
           this.state.residentGlobeMeshKey = meshKey;
         }
-        const {updateTriggers, intensity, threshold, aggregation} = this.props;
+        const {updateTriggers, intensity, threshold, aggregation, colorDomain} = this.props;
+        // The resident globe triangle takes a value. Deck's flat triangle gets it at draw time.
+        let globeColorDomain: Readonly<[number, number]> = [0, 0];
+        if (colorDomain) {
+          if (aggregation !== 'SUM') {
+            globeColorDomain = colorDomain;
+          } else if (weightColorScale !== undefined) {
+            globeColorDomain = [
+              colorDomain[0] * weightColorScale,
+              colorDomain[1] * weightColorScale
+            ];
+          }
+        }
         return new ResidentGlobeHeatmapTriangleLayer(
           this.getSubLayerProps({id: 'globe-triangle-layer', updateTriggers}),
           {
@@ -329,7 +356,7 @@ export function makeResidentHeatmapLayer(nativeLayer: Layer, inputs: ResidentHea
             weightsTexture,
             intensity,
             threshold,
-            colorDomain
+            colorDomain: globeColorDomain
           }
         );
       }

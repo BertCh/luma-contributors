@@ -36,7 +36,7 @@ import {
   offsetLeader,
   plainCandidate
 } from './annotation-placement';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Minimal projection the overlay needs (the host adapts deck's Viewport to it). */
 export type AnnotationViewport = {

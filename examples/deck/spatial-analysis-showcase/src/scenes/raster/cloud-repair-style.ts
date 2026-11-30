@@ -1,4 +1,4 @@
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 // luma.gl
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors

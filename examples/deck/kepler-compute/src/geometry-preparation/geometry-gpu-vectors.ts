@@ -13,10 +13,10 @@ import {
   vectorFromArray,
   DataType
 } from 'apache-arrow';
-import {getGeoArrowRowView} from '@math.gl/arrow/geoarrow-utils';
+import {getGeoArrowRowView} from '@math.gl/core/arrow';
 import {decodeGeometrySourceWKB, normalizeEmptyWKBPoints} from './geometry-wkb';
 import {prepareGlobeGeometryParts, type KeplerGlobeGeometryOptions} from './geometry-globe';
-import type {WellKnownGeometry} from '@math.gl/arrow/wkb';
+import type {WellKnownGeometry} from '@math.gl/core/twkb';
 import {
   GEOMETRY_PROPERTY_NAMES,
   getGeometryFeatureProperties,

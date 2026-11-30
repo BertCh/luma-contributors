@@ -4,7 +4,7 @@
 
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {createFrontierKernelNode} from '../../engine/frontier-kernel';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export const FRONTIER_RESIDUAL_PARAMETER_LENGTH = 1;
 

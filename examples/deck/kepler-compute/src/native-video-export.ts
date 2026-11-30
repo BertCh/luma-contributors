@@ -4,7 +4,7 @@
 
 import {createCanvasFrameCapturer} from './webgpu-canvas-capture';
 
-import {safeMod} from '@math.gl/core';
+import {safeMod} from '@math.gl/core/matrix';
 
 /**
  * Animation and video capture of the live WebGPU map canvas.

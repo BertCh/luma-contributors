@@ -55,7 +55,7 @@ import {
   type RainfallVariable
 } from './b7-rainfall-style';
 import {B7TessellatedRasterLayer} from './b7-tessellated-raster-layer';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {getWebMercatorMetersPerPixel} from '../../engine/web-mercator';
 import {getViewRasterGrid} from '../../../../spatial-analysis-shared/geometry-helpers';
 

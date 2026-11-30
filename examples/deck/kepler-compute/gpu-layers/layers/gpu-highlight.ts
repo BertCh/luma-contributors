@@ -5,6 +5,21 @@
 import type {Model} from '@luma.gl/engine';
 import type {ShaderModule} from '@luma.gl/shaders';
 
+/** Preserves the RGB row identity used by color-pass highlights, including 24-bit wraps. */
+export const GPU_VECTOR_HIGHLIGHT_PICKING_WGSL = /* wgsl */ `
+fn gpuVectorPickingColor(rowIndex: u32) -> vec3<f32> {
+  if (picking.isActive > 0.5) {
+    return picking_getPickingColorFromIndex(rowIndex);
+  }
+  let encodedIndex = rowIndex + 1u;
+  return vec3<f32>(
+    f32(encodedIndex & 255u),
+    f32((encodedIndex >> 8u) & 255u),
+    f32((encodedIndex >> 16u) & 255u)
+  ) / 255.0;
+}
+`;
+
 /**
  * WGSL helper shared by GPUVector layers. It compares the instance's picking color with Deck's
  * highlighted object color in the fragment stage, so hover highlighting needs no CPU geometry,
@@ -12,10 +27,12 @@ import type {ShaderModule} from '@luma.gl/shaders';
  */
 export const GPU_HIGHLIGHT_WGSL = /* wgsl */ `
 fn gpuHighlightBlend(color: vec4<f32>) -> vec4<f32> {
-  let highlightColor = picking_normalizeColor4(picking.highlightColor);
+  // The picking module supplies semantic RGBA in the shader's 0–1 range.
+  let highlightColor = picking.highlightColor;
   let blendedAlpha = highlightColor.a + color.a * (1.0 - highlightColor.a);
   if (blendedAlpha <= 0.0) { return color; }
-  return vec4<f32>(mix(color.rgb, highlightColor.rgb, highlightColor.a / blendedAlpha), blendedAlpha);
+  let highlightWeight = vec3<f32>(highlightColor.a / blendedAlpha);
+  return vec4<f32>(mix(color.rgb, highlightColor.rgb, highlightWeight), blendedAlpha);
 }
 fn gpuHighlight(color: vec4<f32>, pickingColor: vec3<f32>) -> vec4<f32> {
   if (picking.isHighlightActive < 0.5) { return color; }

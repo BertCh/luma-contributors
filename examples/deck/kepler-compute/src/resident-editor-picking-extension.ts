@@ -2,72 +2,40 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {LayerExtension, type Layer} from '@deck.gl/core';
-import type {ShaderPlugin} from '@luma.gl/shaders';
+import {_pathShaderWGSL, LayerExtension, type Layer} from '@deck.gl/core';
 
-// Deck 10 alpha.1's PathLayer WGSL computes geometry.pickingColor, but its generic picking
-// plugin only contributes GLSL, and the path does not call the vertex FILTER_COLOR target.
-// Carry that already-encoded feature identity through the public path target instead. This
-// adapter is restricted to editor strokes; it adds no uniforms or alternative color decoder.
-export const RESIDENT_EDITOR_PICKING_PLUGIN: ShaderPlugin = {
-  name: 'residentEditorPicking',
-  interStageVariables: {
-    residentEditorPickingColor: {type: 'vec3<f32>', interpolation: 'flat'},
-    residentEditorPickingDepth: {type: 'f32'}
-  },
-  injections: [
-    {
-      stage: 'vertex',
-      target: 'DECKGL_FILTER_PATH_COLOR_VERTEX',
-      wgsl: 'residentEditorPickingColor = geometry.pickingColor;'
-    },
-    {
-      stage: 'vertex',
-      target: 'DECKGL_FILTER_GL_POSITION',
-      wgsl: 'residentEditorPickingDepth = (*position).z / (*position).w;'
-    },
-    {
-      stage: 'fragment',
-      target: 'DECKGL_FILTER_COLOR',
-      order: 100,
-      wgsl: `
-  if (picking.isActive > 0.5) {
-    if (!picking_isColorValid(residentEditorPickingColor)) { discard; }
-    if (picking.isAttribute > 0.5) {
-      *color = vec4<f32>(residentEditorPickingDepth, 0.0, 0.0, 1.0);
-    } else {
-      *color = vec4<f32>(residentEditorPickingColor, 1.0);
-    }
-  } else if (picking.isHighlightActive > 0.5) {
-    let highlightedColor = picking_normalizeColor(picking.highlightedObjectColor);
-    if (picking_isColorZero(abs(residentEditorPickingColor - highlightedColor))) {
-      let highlightAlpha = picking.highlightColor.a;
-      let blendedAlpha = highlightAlpha + (*color).a * (1.0 - highlightAlpha);
-      if (blendedAlpha > 0.0) {
-        *color = vec4<f32>(
-          mix((*color).rgb, picking.highlightColor.rgb, vec3<f32>(highlightAlpha / blendedAlpha)),
-          blendedAlpha
-        );
-      } else {
-        *color = vec4<f32>((*color).rgb, 0.0);
+const NATIVE_PICKING_PAYLOAD = 'var extensionColor = vec4<f32>(varyings.pathPickingColor, 1.0);';
+
+// Keep Deck's path coverage, dash discards, feature ID and highlight. The attribute pass needs
+// the rasterized depth, converted from WebGPU's [0, 1] to the [-1, 1] used by Deck's unproject.
+const EDITOR_PATH_SHADER = _pathShaderWGSL.replace(
+  NATIVE_PICKING_PAYLOAD,
+  `if (picking.isAttribute > 0.5) {
+        let depth = 2.0 * varyings.position.z - 1.0;
+        var extensionDepth = vec4<f32>(depth, 0.0, 0.0, 1.0);
+        DECKGL_FILTER_COLOR(&extensionDepth, fragmentGeometry);
+        return vec4<f32>(depth, 0.0, 0.0, 1.0);
       }
-    }
-  }
-`
-    }
-  ]
-};
+      ${NATIVE_PICKING_PAYLOAD}`
+);
 
-/** Restore source-feature picking and hover highlighting on native editor WGSL strokes. */
+/** Supplies depth to Deck's WebGPU attribute picking pass for editor strokes. */
 export class ResidentEditorPickingExtension extends LayerExtension {
   static override extensionName = 'ResidentEditorPickingExtension';
 
-  override getShaders(this: Layer): {plugins: ShaderPlugin[]} | null {
-    return this.context.device.type === 'webgpu' &&
-      this.id.startsWith('kepler_editor_layer-') &&
-      this.state &&
-      'pathTesselator' in this.state
-      ? {plugins: [RESIDENT_EDITOR_PICKING_PLUGIN]}
-      : null;
+  override getShaders(this: Layer): {source: string} | null {
+    if (
+      this.context.device.type !== 'webgpu' ||
+      !this.id.startsWith('kepler_editor_layer-') ||
+      !this.state ||
+      !('pathTesselator' in this.state)
+    ) {
+      return null;
+    }
+    if (EDITOR_PATH_SHADER === _pathShaderWGSL) {
+      throw new Error('Resident editor cannot locate the native WGSL picking payload');
+    }
+    // EditablePathLayer widens this source for picking after it calls PathLayer.getShaders().
+    return {source: EDITOR_PATH_SHADER};
   }
 }

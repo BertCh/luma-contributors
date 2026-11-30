@@ -8,7 +8,7 @@ import path from 'node:path';
 import {chromium} from 'playwright';
 import {PNG} from 'pngjs';
 import {WebMercatorViewport} from '@deck.gl/core';
-import {addMetersToLngLat} from '@math.gl/web-mercator';
+import {addMetersToLngLat} from '@math.gl/geospatial/web-mercator';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
 
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';

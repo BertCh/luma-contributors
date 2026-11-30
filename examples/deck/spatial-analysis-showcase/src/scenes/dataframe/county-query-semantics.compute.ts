@@ -469,18 +469,13 @@ export async function createCountyQuerySemantics(
   const nullQuery = frame
     .aggregate({counties: 'count'})
     .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-null-count'}));
-  const valid2016Query = frame
-    .filter(column('share2016').isValid())
-    .aggregate({valid: 'count'})
-    .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-valid-2016'}));
-  const valid2020Query = frame
-    .filter(column('share2020').isValid())
-    .aggregate({valid: 'count'})
-    .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-valid-2020'}));
-  const validQuery = frame
-    .filter(column('share2024').isValid())
-    .aggregate({valid: 'count'})
-    .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-valid-filter'}));
+  const validSharesQuery = frame
+    .aggregate({
+      valid2016: {count: 'share2016'},
+      valid2020: {count: 'share2020'},
+      valid2024: {count: 'share2024'}
+    })
+    .compile(new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-valid-shares'}));
   const nullFilterQuery = frame
     .filter(column('share2024').isNull())
     .aggregate({missing: 'count'})
@@ -602,8 +597,7 @@ export async function createCountyQuerySemantics(
     }
   }
   const diagnosticValidQuery = diagnosticFrame
-    .filter(column('share2024').isValid())
-    .aggregate({valid: 'count'})
+    .aggregate({valid: {count: 'share2024'}})
     .compile(
       new GPUCommandGraph<GPUDataFrameQueryParameters>(device, {id: 'county-valid-nan-diagnostic'})
     );
@@ -617,9 +611,7 @@ export async function createCountyQuerySemantics(
     ...joinQueries,
     lookupQuery,
     nullQuery,
-    valid2016Query,
-    valid2020Query,
-    validQuery,
+    validSharesQuery,
     nullFilterQuery,
     changeQuery,
     groupQuery,
@@ -641,23 +633,23 @@ export async function createCountyQuerySemantics(
     addSummary(query.contractViolation.data[0], 4);
   });
   addSummary(lookupQuery.lookupStatistics.data[0], 16);
-  addSummary(nullQuery.table.gpuVectors.counties.data[0], 4);
-  addSummary(valid2016Query.table.gpuVectors.valid.data[0], 4);
-  addSummary(valid2020Query.table.gpuVectors.valid.data[0], 4);
-  addSummary(validQuery.table.gpuVectors.valid.data[0], 4);
-  addSummary(nullFilterQuery.table.gpuVectors.missing.data[0], 4);
-  addSummary(changeQuery.table.gpuVectors.counties.data[0], 4);
-  addSummary(changeQuery.table.gpuVectors.meanChange.data[0], 4);
-  addSummary(groupQuery.table.gpuVectors.counties.data[0], 57 * 4);
-  addSummary(groupQuery.table.gpuVectors.meanShare.data[0], 57 * 4);
-  addSummary(expressionQuery.table.gpuVectors.validRows.data[0], 4);
-  addSummary(expressionQuery.table.gpuVectors.meanDemocraticShare.data[0], 4);
-  addSummary(expressionQuery.table.gpuVectors.meanRepublicanShare.data[0], 4);
-  addSummary(expressionQuery.table.gpuVectors.meanNormalizedMargin.data[0], 4);
-  addSummary(notAboveHalfQuery.table.gpuVectors.notAboveHalf.data[0], 4);
-  addSummary(notAboveHalfOrUnknownQuery.table.gpuVectors.notAboveHalfOrUnknown.data[0], 4);
-  addSummary(tieQuery.table.gpuVectors.ties.data[0], 4);
-  addSummary(nonTieQuery.table.gpuVectors.nonTies.data[0], 4);
+  addSummary(nullQuery.table.gpuVectors['counties'].data[0], 4);
+  addSummary(validSharesQuery.table.gpuVectors['valid2016'].data[0], 4);
+  addSummary(validSharesQuery.table.gpuVectors['valid2020'].data[0], 4);
+  addSummary(validSharesQuery.table.gpuVectors['valid2024'].data[0], 4);
+  addSummary(nullFilterQuery.table.gpuVectors['missing'].data[0], 4);
+  addSummary(changeQuery.table.gpuVectors['counties'].data[0], 4);
+  addSummary(changeQuery.table.gpuVectors['meanChange'].data[0], 4);
+  addSummary(groupQuery.table.gpuVectors['counties'].data[0], 57 * 4);
+  addSummary(groupQuery.table.gpuVectors['meanShare'].data[0], 57 * 4);
+  addSummary(expressionQuery.table.gpuVectors['validRows'].data[0], 4);
+  addSummary(expressionQuery.table.gpuVectors['meanDemocraticShare'].data[0], 4);
+  addSummary(expressionQuery.table.gpuVectors['meanRepublicanShare'].data[0], 4);
+  addSummary(expressionQuery.table.gpuVectors['meanNormalizedMargin'].data[0], 4);
+  addSummary(notAboveHalfQuery.table.gpuVectors['notAboveHalf'].data[0], 4);
+  addSummary(notAboveHalfOrUnknownQuery.table.gpuVectors['notAboveHalfOrUnknown'].data[0], 4);
+  addSummary(tieQuery.table.gpuVectors['ties'].data[0], 4);
+  addSummary(nonTieQuery.table.gpuVectors['nonTies'].data[0], 4);
   sortVariants.forEach(variant => {
     addSummary(variant.global.globalRowIndices.data[0], DISPLAY_ROWS * 4);
     variant.batches.rowIndices.data
@@ -670,8 +662,8 @@ export async function createCountyQuerySemantics(
       .slice(0, 8)
       .forEach(data => addSummary(data, Math.min(1, data.length) * 4));
   });
-  addSummary(diagnosticValidQuery.table.gpuVectors.valid.data[0], 4);
-  addSummary(diagnosticNullQuery.table.gpuVectors.missing.data[0], 4);
+  addSummary(diagnosticValidQuery.table.gpuVectors['valid'].data[0], 4);
+  addSummary(diagnosticNullQuery.table.gpuVectors['missing'].data[0], 4);
   const summaryReader = new SummaryReader(
     resources,
     'county-query-summary',
@@ -864,7 +856,7 @@ export async function createCountyQuerySemantics(
       );
       ctx.setReadout(
         'validNullFilters',
-        `isValid: 2016 ${formatCount(valid2016Rows)}, 2020 ${formatCount(valid2020Rows)}, 2024 ${formatCount(validRows)}; 2024 isNull: ${formatCount(nullRows)}`
+        `COUNT(share): 2016 ${formatCount(valid2016Rows)}, 2020 ${formatCount(valid2020Rows)}, 2024 ${formatCount(validRows)}; 2024 isNull: ${formatCount(nullRows)}`
       );
       ctx.setReadout(
         'changeSummary',

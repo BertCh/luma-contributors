@@ -90,10 +90,6 @@ struct FlowCircleVertex {
   @location(3) @interpolate(flat) outOfScale: f32,
   @location(4) @interpolate(flat) pickingColor: vec3<f32>,
 };
-fn encodePickingColor(rowIndex: u32) -> vec3<f32> {
-  let value = rowIndex + 1u;
-  return vec3<f32>(f32(value % 256u), f32((value / 256u) % 256u), f32((value / 65536u) % 256u)) / 255.0;
-}
 fn getCorner(vertexIndex: u32) -> vec2<f32> {
   // A square that minimally covers the unit circle.
   let corners = array<vec2<f32>, 6>(
@@ -121,13 +117,16 @@ fn getCorner(vertexIndex: u32) -> vec2<f32> {
   output.unitPosition = corner;
   output.unitRadii = vec2<f32>(inRadii, outRadii) / outerRadiusPixels;
   output.outOfScale = outOfScales;
-  output.pickingColor = encodePickingColor(instanceIndex);
+  output.pickingColor = picking_getPickingColorFromIndex(instanceIndex);
   return output;
 }
 @fragment fn fragmentMain(input: FlowCircleVertex) -> @location(0) vec4<f32> {
   let distanceToCenter = length(input.unitPosition);
   if (distanceToCenter > 1.0) { discard; }
-  if (picking.isActive > 0.5) { return vec4<f32>(input.pickingColor, 1.0); }
+  if (picking.isActive > 0.5) {
+    if (picking_isColorZero(input.pickingColor)) { discard; }
+    return vec4<f32>(input.pickingColor, 1.0);
+  }
   let emptyColor = flowCircles.emptyColor;
   let unitInRadius = input.unitRadii.x;
   let unitOutRadius = input.unitRadii.y;

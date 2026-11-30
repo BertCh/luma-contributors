@@ -49,7 +49,7 @@ import {SummaryReader} from '../../engine/summary-reader';
 import {ChoroplethFillLayer} from '../statistics/b5-choropleth-layer';
 import {buildPolygonMesh, createFeatureLocator, getPolygonLayout} from '../statistics/b5-geometry';
 import type {SceneContext, SceneInstance} from '../scene';
-import {safeMod, toRadians} from '@math.gl/core';
+import {safeMod, toRadians} from '@math.gl/core/matrix';
 
 /** Option state of the storm-outage-exposure scene. */
 export type StormOutageExposureOptions = {

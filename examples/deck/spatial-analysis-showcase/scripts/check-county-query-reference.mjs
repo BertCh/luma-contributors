@@ -34,17 +34,31 @@ async function option(id, name) {
 async function waitReadout(label, text) {
   await page.waitForFunction(({label,text}) => [...document.querySelectorAll('.readout')].some(row => row.querySelector('dt')?.textContent===label && row.querySelector('dd')?.textContent?.includes(text)),{label,text},{timeout:90_000});
 }
-try {
-  const url = new URL(baseUrl); url.hash = '#/story/county-query-semantics';
-  await page.goto(url.toString(),{waitUntil:'domcontentloaded'});
+async function openReadouts() {
   await page.waitForFunction(() => globalThis.spatialAnalysisShowcase?.ready || document.body.textContent?.includes('This analysis could not start:'),null,{timeout:60_000});
   assert.equal(await page.evaluate(() => globalThis.spatialAnalysisShowcase?.ready), true, await page.locator('body').innerText());
   await page.getByRole('tab',{name:'All controls',exact:false}).click();
+}
+try {
+  const url = new URL(baseUrl); url.hash = '#/story/county-query-semantics';
+  await page.goto(url.toString(),{waitUntil:'domcontentloaded'});
+  await openReadouts();
+  const formatCount = count => count.toLocaleString('en-US');
+  const valid2016 = formatCount(reference.years['2016'].finiteRows);
+  const valid2020 = formatCount(reference.years['2020'].finiteRows);
+  const valid2024 = formatCount(reference.years['2024'].finiteRows);
+  const missing2024 = formatCount(reference.years['2024'].missingRows);
+  const expectedCoverage =
+    `2016 ${valid2016}; 2020 ${valid2020}; 2024 ${valid2024} / ${formatCount(reference.countyRows)} finite`;
   await waitReadout('Finite 2024 observations','2,859');
   let observed = await readouts();
   assert.match(observed['Polygon/FIPS rows'],/3,109/);
   assert.match(observed['Nulls / lookup misses'],/250 explicit nulls; 250 lookup misses/);
-  assert.match(observed['GPU validity predicates'],/isValid: 2016 3,100, 2020 3,100, 2024 2,859; 2024 isNull: 250/);
+  assert.equal(observed['Finite 2024 observations'], expectedCoverage);
+  assert.equal(
+    observed['GPU validity predicates'],
+    `COUNT(share): 2016 ${valid2016}, 2020 ${valid2020}, 2024 ${valid2024}; 2024 isNull: ${missing2024}`
+  );
   assert.match(observed['2020→2024 share change'],/2,859 counties/);
   assert.match(observed['2020→2024 share change'],/-1\.68 percentage points/);
   assert.match(observed['Capacity / uniqueness'],/all outputs fit; unique keys/);
@@ -119,13 +133,42 @@ try {
     const batchLines = observed['First county from state-batch sorts'].split('\n');
     assert.equal(batchLines.length, expectedBatches.length);
     batchLines.forEach((line, index) => assert.ok(line.includes(expectedBatches[index]), `State head ${index}: ${line}`));
-    assert.match(observed['Finite 2024 observations'], /2,859/);
+    assert.equal(observed['Finite 2024 observations'], expectedCoverage);
     reports.push({scenario:`representation-${variant.representation}-${variant.direction}-${variant.placement}`,observed});
   }
   await option('nanMode', 'Unavailable / null');
   await waitReadout('Active validity representation', '2,859 valid / 250 null');
+  const verifiedScreenshot = await page.screenshot();
+
+  // The published 2016 and 2020 validity masks match. Invalidate one 2020 row to
+  // distinguish the two aggregate outputs while exercising the real scene readback.
+  const share2020Bytes = await readFile(
+    new URL('../public/data/us-elections/demTwoParty2020.bin', import.meta.url)
+  );
+  let firstFiniteOffset = 0;
+  while (
+    firstFiniteOffset < share2020Bytes.byteLength &&
+    !Number.isFinite(share2020Bytes.readFloatLE(firstFiniteOffset))
+  ) {
+    firstFiniteOffset += Float32Array.BYTES_PER_ELEMENT;
+  }
+  assert.ok(firstFiniteOffset < share2020Bytes.byteLength, 'The 2020 fixture must contain a finite share');
+  share2020Bytes.writeFloatLE(Number.NaN, firstFiniteOffset);
+  await page.route(new URL('data/us-elections/demTwoParty2020.bin', baseUrl).href, route =>
+    route.fulfill({body: share2020Bytes, contentType: 'application/octet-stream'})
+  );
+  await page.reload({waitUntil:'domcontentloaded'});
+  await openReadouts();
+  const reduced2020 = formatCount(reference.years['2020'].finiteRows - 1);
+  const expectedAsymmetricCoverage =
+    `2016 ${valid2016}; 2020 ${reduced2020}; 2024 ${valid2024} / ${formatCount(reference.countyRows)} finite`;
+  await waitReadout('Finite 2024 observations', ' finite');
+  observed = await readouts();
+  assert.equal(observed['Finite 2024 observations'], expectedAsymmetricCoverage);
+  reports.push({scenario:'asymmetric-year-validity',observed});
+
   assert.deepEqual(errors,[]);
-  await page.screenshot({path:outputFile.replace(/\.json$/,'-verified.png')});
+  await writeFile(outputFile.replace(/\.json$/,'-verified.png'), verifiedScreenshot);
 } catch(error) {
   reports.push({failure:String(error),visibleText:await page.locator('body').innerText()});
   await page.screenshot({path:outputFile.replace(/\.json$/,'-failure.png'),fullPage:true});
@@ -136,7 +179,7 @@ try {
   assert.ok(finalEvidenceResponse.ok, 'Production build evidence must remain available');
   const finalEvidence = await finalEvidenceResponse.json();
   const bundleUnchanged = finalEvidence.bundleSha256 === initialEvidence.bundleSha256;
-  await writeFile(outputFile,JSON.stringify({baseUrl,reports,errors,bundleSha256:initialEvidence.bundleSha256,finalBundleSha256:finalEvidence.bundleSha256,bundleUnchanged,passed:bundleUnchanged && reports.length===17 && errors.length===0 && !reports.some(report=>report.failure)},null,2)+'\n');
+  await writeFile(outputFile,JSON.stringify({baseUrl,reports,errors,bundleSha256:initialEvidence.bundleSha256,finalBundleSha256:finalEvidence.bundleSha256,bundleUnchanged,passed:bundleUnchanged && reports.length===18 && errors.length===0 && !reports.some(report=>report.failure)},null,2)+'\n');
   assert.ok(bundleUnchanged, 'The production bundle changed during numerical verification');
 }
 console.log(`Verified ${reports.length} county-query scenarios: ${outputFile}`);

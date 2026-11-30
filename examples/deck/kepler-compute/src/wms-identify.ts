@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp, toRadians} from '@math.gl/core';
+import {clamp, toRadians} from '@math.gl/core/matrix';
 import {WGS84_SEMI_MAJOR_AXIS_METERS} from './earth-constants';
 
 /**

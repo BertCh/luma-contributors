@@ -5,7 +5,7 @@
 import type {ResidentConsumerState} from './resident-consumer-state';
 import {readConsumerState} from './resident-consumer-state';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export type ResidentTooltipValue = string | number | boolean | null;
 export type ResidentTooltipFieldConfig = {name: string; format?: string | null};

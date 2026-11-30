@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {readFile, writeFile} from 'node:fs/promises';
-import {addMetersToLngLat, getDistanceScales} from '@math.gl/web-mercator';
+import {addMetersToLngLat, getDistanceScales} from '@math.gl/geospatial/web-mercator';
 
 const dataDirectory = new URL('../public/data/poopdeck-nyc-taxi-paths/', import.meta.url);
 const outputUrl = new URL(

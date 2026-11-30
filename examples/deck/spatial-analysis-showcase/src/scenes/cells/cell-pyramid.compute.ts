@@ -67,7 +67,7 @@ import {
   hashToUnit
 } from './b8-common';
 import {QuadbinTableLayer} from './b8-quadbin-layer';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {
   readCellComparisonSnapshot,
   type CellComparisonIdentity,

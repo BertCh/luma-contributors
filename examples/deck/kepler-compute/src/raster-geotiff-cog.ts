@@ -17,7 +17,7 @@ import {
   type NumericRasterValues
 } from './raster-tile-ingest';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Random-access bytes: a buffer, or an HTTP resource read with Range requests. */
 export type ByteSource = {

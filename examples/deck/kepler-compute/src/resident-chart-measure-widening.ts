@@ -35,7 +35,10 @@ export async function widenResidentChartMeasure(props: {
     evaluator = GPUVectorEvaluator.fromGPUVector(vector).mapGPUData(chunk =>
       castData(chunk, {inputFormat: vector.format, outputFormat: 'float32'})
     );
-    const widened = (await evaluator.evaluate(session.device)) as GPUVector<'float32'>;
+    // luma.gl 10.0.0 keeps the source vector format in mapGPUData even when the chunks are cast.
+    const widened = (await evaluator.evaluate(session.device, {
+      format: 'float32'
+    })) as GPUVector<'float32'>;
     const owned = evaluator;
     return {
       vector: widened,

@@ -20,7 +20,7 @@ import {
 import {Buffer, type RenderPass} from '@luma.gl/core';
 import {Model} from '@luma.gl/engine';
 import {getCompareState} from '../../engine/layers';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {BLEND_PARAMETERS} from '../../../../spatial-analysis-shared/layer-constants';
 
 /**

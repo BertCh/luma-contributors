@@ -72,7 +72,7 @@ import {
   SIZE_CLASS_LABELS,
   SWEEP_EPSILONS
 } from './nature-clusters-classes';
-import {clamp, toDegrees} from '@math.gl/core';
+import {clamp, toDegrees} from '@math.gl/core/matrix';
 
 /** Option state of the nature-clusters scene. */
 export type NatureClusterOptions = {

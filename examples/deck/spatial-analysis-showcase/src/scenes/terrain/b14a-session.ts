@@ -46,7 +46,7 @@ import {
 } from './b14a-colorize';
 import {ColorRasterLayer} from './b14a-layers';
 import type {TerrainGround} from './terrain-ground';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const HISTOGRAM_BINS = 1024;
 const MAXIMUM_CLASSES = 32;

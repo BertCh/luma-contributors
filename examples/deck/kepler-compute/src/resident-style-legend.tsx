@@ -7,7 +7,7 @@ import {LayerColorLegendFactory} from '@kepler.gl/components';
 import {getConsumerStateMessage, makeConsumerState} from './resident-consumer-state';
 import type {KeplerResidentStyleLegend} from '@luma-contributors/kepler';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export type ResidentStyleLegendSnapshot = {
   expected: Pick<

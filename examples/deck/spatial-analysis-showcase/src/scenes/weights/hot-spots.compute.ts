@@ -102,7 +102,7 @@ import {
   type WeightsCore,
   type WeightsSource
 } from './b4-weights-core';
-import {toRadians, toDegrees} from '@math.gl/core';
+import {toRadians, toDegrees} from '@math.gl/core/matrix';
 
 /** Where the hot spots are computed. */
 export type HotSpotSource = 'nature-cells' | 'us-counties' | 'chicago-tracts';

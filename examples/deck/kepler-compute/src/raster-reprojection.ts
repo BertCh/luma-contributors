@@ -4,7 +4,7 @@
 
 import type {NumericRasterCrs} from './raster-tile-ingest';
 
-import {clamp, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, toDegrees, toRadians} from '@math.gl/core/matrix';
 import {WGS84_SEMI_MAJOR_AXIS_METERS} from './earth-constants';
 
 const EARTH_RADIUS = WGS84_SEMI_MAJOR_AXIS_METERS;

@@ -19,7 +19,7 @@ import {getGPUSpatialJoinCapacityPlan} from '@luma-contributors/analysis/gpu-spa
 import type {ResidentJoinColumnFormat} from './resident-join-plan';
 import type {ResidentSpatialJoinGpuTechnique} from './resident-spatial-join-plan';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const WORKGROUP_SIZE = 64;
 

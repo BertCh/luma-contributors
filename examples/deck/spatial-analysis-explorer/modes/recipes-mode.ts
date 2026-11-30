@@ -26,7 +26,7 @@ import type {
 import type {RecipeParameter, RecipeScene, RecipeSceneHost} from './recipes-kit';
 import {RECIPE_ENTRIES} from './recipes-scenes';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const SLIDER_COUNT = 4;
 const TOGGLE_COUNT = 2;

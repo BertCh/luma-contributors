@@ -35,7 +35,7 @@ import {measureCompiledGraph} from '../../engine/vector-timing';
 import type {SceneContext, SceneInstance} from '../scene';
 import {createGraphViewer, formatFixed} from './b16-common';
 import {WIND_RAMP, WindPathLayer, WindTextureLayer, WindTrailLayer} from './b16-flow-layers';
-import {safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 
 /** Option state of the wind-flow scene. */
 export type WindFlowOptions = {

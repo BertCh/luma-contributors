@@ -11,7 +11,7 @@
  */
 
 import type {DemProbe, TerrainDem} from './cpu-dem';
-import {toDegrees, toRadians} from '@math.gl/core';
+import {toDegrees, toRadians} from '@math.gl/core/matrix';
 
 /** Refraction coefficient `k` of an option value; `none` is `k = 1` (no curvature drop at all). */
 export function getRefractionValue(refraction: 'none' | 'mt-image' | 'gdal'): number {

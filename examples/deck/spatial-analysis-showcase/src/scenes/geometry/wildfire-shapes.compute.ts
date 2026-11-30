@@ -40,7 +40,7 @@ import {
   YEAR_COLORS,
   type WildfireData
 } from './wildfire-data';
-import {toDegrees} from '@math.gl/core';
+import {toDegrees} from '@math.gl/core/matrix';
 
 /** What colors the fires. */
 export type ShapeMetric =

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Native MAX_CHART_POINTS: charts never plot more than this many groups. */
 export const MAXIMUM_RESIDENT_GROUPS = 1000;

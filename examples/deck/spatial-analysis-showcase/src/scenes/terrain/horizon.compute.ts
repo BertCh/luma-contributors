@@ -80,7 +80,7 @@ import {
   type TerrainGroundTone
 } from './terrain-palettes';
 import {formatElevationMeters, loadAlpsContext, terrainLabel} from './terrain-places';
-import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 
 /** Stride of the grid-wide `GPUTerrainHorizon`: the 2,331 x 2,181 DEM becomes 777 x 727, 40 m cells. */
 const GRID_STRIDE = 3;

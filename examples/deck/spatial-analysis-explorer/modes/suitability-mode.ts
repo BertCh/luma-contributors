@@ -81,7 +81,7 @@ import {
   type CompiledGraphTiming
 } from './vector-timing';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Criteria, in stack order. */
 const CRITERIA = ['slope', 'elevation', 'distance'] as const;

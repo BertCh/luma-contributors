@@ -17,7 +17,7 @@ import type {RasterTerrainOperation} from './analysis2-raster-terrain';
 import {padRasterTileWithHalo} from './analysis3-raster-terrain-gpu';
 import type {NumericRasterSource} from './raster-tile-ingest';
 
-import {toDegrees} from '@math.gl/core';
+import {toDegrees} from '@math.gl/core/matrix';
 import {WGS84_SEMI_MAJOR_AXIS_METERS} from './earth-constants';
 
 const WEB_MERCATOR_RADIUS = WGS84_SEMI_MAJOR_AXIS_METERS;

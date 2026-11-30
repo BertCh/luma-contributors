@@ -35,7 +35,7 @@ import {
   type GPUVectorLayerPickingInfo
 } from './gpu-vector-layer-utils';
 import {GPU_GLOBE_WGSL} from './gpu-globe';
-import {GPU_HIGHLIGHT_WGSL} from './gpu-highlight';
+import {GPU_HIGHLIGHT_WGSL, GPU_VECTOR_HIGHLIGHT_PICKING_WGSL} from './gpu-highlight';
 import {
   WGSL_SHADOW_VARYING_FIELDS,
   ensureWGSLShadowInputs,
@@ -95,6 +95,7 @@ function getArcShader(
 
 const GPU_ARC_SHADER = /* wgsl */ `
 ${GPU_HIGHLIGHT_WGSL}
+${GPU_VECTOR_HIGHLIGHT_PICKING_WGSL}
 ${GPU_GLOBE_WGSL}
 struct ArcStyle {
   sourceColor: vec4<f32>,
@@ -121,11 +122,6 @@ struct VertexOutput {
   @location(2) @interpolate(flat) selected: u32,
   ${WGSL_SHADOW_VARYING_FIELDS(3)}
 };
-
-fn encodePickingColor(rowIndex: u32) -> vec3<f32> {
-  let value = rowIndex + 1u;
-  return vec3<f32>(f32(value % 256u), f32((value / 256u) % 256u), f32((value / 65536u) % 256u)) / 255.0;
-}
 
 fn getCorner(vertexIndex: u32) -> vec2<f32> {
   let corners = array<vec2<f32>, 6>(
@@ -231,7 +227,7 @@ fn getProjectedArcPosition(sourcePosition: vec3<f32>, targetPosition: vec3<f32>,
   clipPosition = vec4<f32>(clipPosition.xy + project_pixel_size_to_clipspace(normal * corner.y * width * 0.5) * clipScale, clipPosition.z, clipPosition.w);
   if (globeHidden) { clipPosition = vec4<f32>(2.0, 2.0, 2.0, 1.0); }
   let progress = mix(startProgress, endProgress, corner.x);
-  let pickingColor = encodePickingColor(instanceIndex + arcStyle.rowIndexOffset);
+  let pickingColor = gpuVectorPickingColor(instanceIndex + arcStyle.rowIndexOffset);
   geometry.worldPosition = mix(startWorld, endWorld, corner.x);
   geometry.pickingColor = pickingColor;
   var output: VertexOutput;
@@ -250,7 +246,10 @@ fn getProjectedArcPosition(sourcePosition: vec3<f32>, targetPosition: vec3<f32>,
 
 @fragment fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   if (input.selected == 0u) { discard; }
-  if (picking.isActive > 0.5) { return vec4<f32>(input.pickingColor, 1.0); }
+  if (picking.isActive > 0.5) {
+    if (picking_isColorZero(input.pickingColor)) { discard; }
+    return vec4<f32>(input.pickingColor, 1.0);
+  }
   let color = gpuHighlight(input.color, input.pickingColor);
   let outputColor = vec4<f32>(color.rgb, color.a * layer.opacity);
   // Deck blends with premultiplied alpha; the filter also premultiplies when no shadow is active.

@@ -41,7 +41,7 @@ import {
   type RecipeSceneBuilder
 } from './recipes-kit';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 const HOT_SPOT_RESOLUTION = 15;
 /** Neighbor slots per study cell: a 3-cell metric band holds about 28 cell centers. */

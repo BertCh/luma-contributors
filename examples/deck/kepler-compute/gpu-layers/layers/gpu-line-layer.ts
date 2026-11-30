@@ -34,7 +34,7 @@ import {
   type GPUVectorLayerSelectionProps,
   type GPUVectorLayerPickingInfo
 } from './gpu-vector-layer-utils';
-import {GPU_HIGHLIGHT_WGSL} from './gpu-highlight';
+import {GPU_HIGHLIGHT_WGSL, GPU_VECTOR_HIGHLIGHT_PICKING_WGSL} from './gpu-highlight';
 import {
   WGSL_SHADOW_VARYING_FIELDS,
   ensureWGSLShadowInputs,
@@ -100,6 +100,7 @@ function getLineShader(
 
 const GPU_LINE_SHADER = /* wgsl */ `
 ${GPU_HIGHLIGHT_WGSL}
+${GPU_VECTOR_HIGHLIGHT_PICKING_WGSL}
 struct LineStyle {
   color: vec4<f32>,
   width: f32,
@@ -118,7 +119,6 @@ struct LineStyle {
 };
 @group(0) @binding(auto) var<uniform> lineStyle: LineStyle;
 struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32>, @location(1) @interpolate(flat) pickingColor: vec3<f32>, @location(2) @interpolate(flat) selected: u32, ${WGSL_SHADOW_VARYING_FIELDS(3)} };
-fn encodePickingColor(rowIndex: u32) -> vec3<f32> { let value = rowIndex + 1u; return vec3<f32>(f32(value % 256u), f32((value / 256u) % 256u), f32((value / 65536u) % 256u)) / 255.0; }
 fn getCorner(vertexIndex: u32) -> vec2<f32> {
   let corners = array<vec2<f32>, 6>(
     vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(0.0, 1.0),
@@ -155,7 +155,7 @@ fn getCorner(vertexIndex: u32) -> vec2<f32> {
   // Like Deck, the shadow map swap happens before the pixel extrusion is added.
   var clipPosition = shadow_setVertexPosition(commonPosition, mix(sourceClip, targetClip, corner.x));
   clipPosition = vec4<f32>(clipPosition.xy + project_pixel_size_to_clipspace(normal * corner.y * width * 0.5) * clipPosition.w, clipPosition.z, clipPosition.w);
-  let pickingColor = encodePickingColor(instanceIndex + lineStyle.rowIndexOffset);
+  let pickingColor = gpuVectorPickingColor(instanceIndex + lineStyle.rowIndexOffset);
   geometry.worldPosition = vec3<f32>(mix(sourcePositions, targetPositions, corner.x), mix(sourceAltitude, targetAltitude, corner.x)); geometry.pickingColor = pickingColor;
   var output: VertexOutput;
   output.position = clipPosition;
@@ -170,7 +170,10 @@ fn getCorner(vertexIndex: u32) -> vec2<f32> {
 }
 @fragment fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   if (input.selected == 0u) { discard; }
-  if (picking.isActive > 0.5) { return vec4<f32>(input.pickingColor, 1.0); }
+  if (picking.isActive > 0.5) {
+    if (picking_isColorZero(input.pickingColor)) { discard; }
+    return vec4<f32>(input.pickingColor, 1.0);
+  }
   // Interpolate straight RGBA first, then match Deck's premultiplied-alpha blend contract.
   let color = gpuHighlight(input.color, input.pickingColor);
   let alpha = color.a * layer.opacity;

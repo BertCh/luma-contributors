@@ -91,7 +91,7 @@ import {
   type CompiledGraphTiming
 } from './vector-timing';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Compile-time number of contour level slots (isolines levels and isobands breaks). */
 const LEVEL_SLOT_COUNT = 64;

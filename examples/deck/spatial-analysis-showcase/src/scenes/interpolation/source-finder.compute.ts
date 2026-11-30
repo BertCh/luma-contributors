@@ -14,7 +14,7 @@ import {
   FrontierSourceInference,
   getFrontierSourceParameterValues
 } from './frontier-source';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Live inverse-model assumptions. */
 export type SourceFinderOptions = {

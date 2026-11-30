@@ -16,7 +16,7 @@ import {
   getFrontierResidualDiffusionParameterValues
 } from './frontier-neural';
 import {prepareCloudRepairStyle, type CloudRepairStyle} from './cloud-repair-style';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export type CloudRepairPlace = 'pilbara' | 'plateau';
 export type CloudRepairDisplay = 'cloudy' | 'diffusion' | 'naive' | 'prior';

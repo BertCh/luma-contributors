@@ -172,16 +172,16 @@ const EDITABLE_PATH_ANCHOR = "'if (path.billboard != 0.0) {'";
 const EDITABLE_PATH_ANCHOR_IN_VERTEX_MAIN = "'if (path.billboard != 0.0) {\\n#ifdef DASH_ENABLED'";
 
 /**
- * `@deck.gl-community/editable-layers` 10.0.0-alpha.1 widens picking strokes by inserting WGSL
- * before the first `if (path.billboard != 0.0) {` of deck.gl 10.0.0-alpha.1's `path.wgsl`. That
- * text first occurs inside `getLineJoinOffset`, where `widthPixels` does not exist, so every
- * editor path shader fails to compile. The vertex entry point's occurrence is the only one
- * followed by `#ifdef DASH_ENABLED`; anchor on that one.
+ * Editable-layers 10.0.0-alpha.4's browser ESM entry widens picking strokes in WGSL before the
+ * first billboard branch. Deck 10.0.0-alpha.3 places that branch in getLineJoinOffset, outside
+ * the scope of widthPixels. Only the branch in the vertex entry is followed by #ifdef DASH_ENABLED.
  */
 export function patchEditablePathLayerSource(source: string): string {
-  return source.includes(EDITABLE_PATH_ANCHOR)
-    ? source.replace(EDITABLE_PATH_ANCHOR, EDITABLE_PATH_ANCHOR_IN_VERTEX_MAIN)
-    : source;
+  if (source.includes(EDITABLE_PATH_ANCHOR_IN_VERTEX_MAIN)) return source;
+  if (!source.includes(EDITABLE_PATH_ANCHOR)) {
+    throw new Error('Pinned editable path WGSL anchor changed; audit the picking width hook');
+  }
+  return source.replace(EDITABLE_PATH_ANCHOR, EDITABLE_PATH_ANCHOR_IN_VERTEX_MAIN);
 }
 
 const GLOBE_LABEL_CULL_WGSL = /* wgsl */ `
@@ -240,39 +240,81 @@ export function patchTiles3DRemovedExtensionsSource(source: string): string {
   );
 }
 
-export function createKeplerComputeDeckCompatPlugin(): Plugin {
-  return {
-    name: 'kepler-deck-10-coordinate-system',
-    enforce: 'pre',
-    transform(source, id) {
-      const normalized = id.replaceAll('\\', '/').split('?')[0];
-      if (!normalized.includes('/node_modules/') || !/\.(?:m?js)$/.test(normalized)) return null;
-      const compatible = normalized.endsWith('/deckgl-layers/dist/esm/globe/globe-backface-cull.js')
-        ? patchKeplerGlobeBackfaceCullSource(source)
-        : source;
-      const patchedConsumer = patchDeckCoordinateSystemImport(
-        normalized.endsWith('/editable-layers/dist/editable-layers/editable-path-layer.js')
-          ? patchEditablePathLayerSource(source)
-          : compatible
-      );
-      const patched =
-        normalized.includes('/@loaders.gl/tiles-3d/') && normalized.endsWith('/tiles-3d-source.js')
-          ? patchTiles3DRemovedExtensionsSource(patchedConsumer)
-          : patchedConsumer;
-      return patched === source ? null : {code: patched, map: null};
-    }
-  };
+/** Register Kepler's WebGL raster targets on Deck's shared GLSL assembler. */
+function patchKeplerRasterHooksSource(source: string): string {
+  const legacyImport = "import { ShaderAssembler } from '@luma.gl/shadertools';";
+  const assemblerImport = "import { getShaderAssembler } from '@deck.gl/core';";
+  const declaration = /export function ensureRasterHooksRegistered\(\) \{[^]*?\n\}/;
+  if (source.includes(assemblerImport) && source.includes('let rasterHooksRegistered = false;')) {
+    return source;
+  }
+  if (
+    !source.includes(legacyImport) ||
+    !declaration.exec(source)?.[0].includes('ShaderAssembler.getDefaultShaderAssembler()')
+  ) {
+    throw new Error('Pinned Kepler raster shader helper changed; audit the GLSL hooks');
+  }
+  return source.replace(legacyImport, assemblerImport).replace(
+    declaration,
+    `let rasterHooksRegistered = false;
+export function ensureRasterHooksRegistered() {
+  if (rasterHooksRegistered) return;
+  const assembler = getShaderAssembler('glsl');
+  for (const name of ['DECKGL_CREATE_COLOR', 'DECKGL_MUTATE_COLOR']) {
+    assembler.addShaderInjectionTarget({
+      name,
+      stage: 'fragment',
+      glsl: {parameters: 'inout vec4 image, vec2 coord'}
+    });
+  }
+  rasterHooksRegistered = true;
+}`
+  );
 }
 
-export function createKeplerComputeFilterPlugin(): Plugin {
+export function createKeplerComputeDeckCompatPlugin() {
+  return {
+    name: 'kepler-deck-10-compat',
+    enforce: 'pre',
+    transform: (source, moduleId) => {
+      const normalized = moduleId.replaceAll('\\', '/').split('?')[0];
+      if (!normalized.includes('/node_modules/') || !/\.(?:m?js)$/.test(normalized)) return null;
+      let patched = source;
+      if (normalized.endsWith('/@kepler.gl/deckgl-layers/dist/esm/globe/globe-backface-cull.js')) {
+        patched = patchKeplerGlobeBackfaceCullSource(source);
+      } else if (
+        normalized.endsWith(
+          '/@kepler.gl/deckgl-layers/dist/esm/raster/raster-layer/raster-layer-shaders.js'
+        )
+      ) {
+        patched = patchKeplerRasterHooksSource(source);
+      } else if (
+        normalized.endsWith(
+          '/@deck.gl-community/editable-layers/dist/editable-layers/editable-path-layer.js'
+        )
+      ) {
+        patched = patchEditablePathLayerSource(source);
+      } else if (
+        normalized.includes('/@loaders.gl/tiles-3d/') &&
+        normalized.endsWith('/tiles-3d-source.js')
+      ) {
+        patched = patchTiles3DRemovedExtensionsSource(source);
+      }
+      patched = patchDeckCoordinateSystemImport(patched);
+      return patched === source ? null : {code: patched, map: null};
+    }
+  } satisfies Plugin;
+}
+
+export function createKeplerComputeFilterPlugin() {
   return {
     name: 'kepler-resident-filter-plot',
     enforce: 'pre',
-    transform(source, id) {
-      const normalized = id.replaceAll('\\', '/').split('?')[0];
+    transform: (source, moduleId) => {
+      const normalized = moduleId.replaceAll('\\', '/').split('?')[0];
       if (!normalized.includes('/@kepler.gl/utils/') || !normalized.endsWith('/filter-utils.js'))
         return null;
       return {code: patchKeplerComputeFilterSource(source), map: null};
     }
-  };
+  } satisfies Plugin;
 }

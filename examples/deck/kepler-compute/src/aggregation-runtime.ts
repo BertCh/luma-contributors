@@ -33,7 +33,7 @@ import {
   type KeplerMemoryReservation,
   type GPUResidentScalarFormat
 } from '@luma-contributors/kepler';
-import {getDistanceScales, lngLatToWorld, MAX_LATITUDE} from '@math.gl/web-mercator';
+import {getDistanceScales, lngLatToWorld, MAX_LATITUDE} from '@math.gl/geospatial/web-mercator';
 import {AggregationStatistics} from './aggregation-statistics-gpu';
 import {
   widenResidentChartMeasure,

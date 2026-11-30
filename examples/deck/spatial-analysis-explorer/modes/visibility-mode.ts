@@ -76,7 +76,7 @@ import {
   type CompiledGraphTiming
 } from './vector-timing';
 
-import {clamp, toRadians} from '@math.gl/core';
+import {clamp, toRadians} from '@math.gl/core/matrix';
 import {VISIBILITY_NAMES} from '../../spatial-analysis-shared/layer-constants';
 
 /** Compile-time number of skyline azimuth divisions (0.5 degrees). */

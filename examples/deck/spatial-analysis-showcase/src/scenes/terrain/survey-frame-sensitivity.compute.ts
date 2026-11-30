@@ -14,7 +14,7 @@ import type {SceneContext, SceneInstance} from '../scene';
 import type {BarChartData} from '../chart-types';
 import {ColorRasterLayer} from './b14a-layers';
 import type {SurveyFrameSensitivityOptions} from './survey-frame-sensitivity.types';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 type DemGrid = {
   width: number;

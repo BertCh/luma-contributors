@@ -4,7 +4,7 @@
 
 import * as arrow from 'apache-arrow';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export const MAXIMUM_ORIGINAL_TABLE_CELLS = 16_384;
 export const MAXIMUM_ORIGINAL_TABLE_CHARACTERS = 1_048_576;

@@ -3,7 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from '@luma-contributors/analysis/analysis-core';
-import {getDistanceScales, lngLatToWorld, MAX_LATITUDE, worldToLngLat} from '@math.gl/web-mercator';
+import {
+  getDistanceScales,
+  lngLatToWorld,
+  MAX_LATITUDE,
+  worldToLngLat
+} from '@math.gl/geospatial/web-mercator';
 
 /**
  * Shared spherical Web Mercator helpers for the showcase. The Mercator formula comes from

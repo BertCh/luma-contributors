@@ -38,7 +38,7 @@ import {addKernelPass} from './mode-kernels';
 import {SummaryReader} from './summary-reader';
 import {formatCompiledGraphTiming, measureCompiledGraph} from './vector-timing';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const GRID_SIZE = 128;
 const CELL_COUNT = GRID_SIZE * GRID_SIZE;

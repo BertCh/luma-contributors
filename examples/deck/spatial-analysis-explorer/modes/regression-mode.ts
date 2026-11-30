@@ -118,7 +118,7 @@ import {addModelResultReadouts, countSingularGWRRows} from './regression-result-
 import {SummaryReader} from './summary-reader';
 import {createRegressionResidualDisplayNode} from '../../spatial-analysis-shared/regression-residual-display';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 type RegressionView = 'ols' | 'spatial' | 'error' | 'gwr' | 'composite' | 'inequality';
 

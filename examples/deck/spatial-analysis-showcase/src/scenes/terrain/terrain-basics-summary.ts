@@ -15,7 +15,7 @@ import type {TooltipContent, TooltipRow} from '../scene';
 import type {DemProbe} from './cpu-dem';
 import {ASPECT_SLOPE_ALPHA, getAspectColor, SLOPE_BREAKS} from './terrain-palettes';
 import type {BasicsOptions, BasicsTables} from './terrain-basics.style';
-import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 
 /** Bins of the slope histogram: one per degree from 0 to 90. */
 export const SLOPE_HISTOGRAM_BINS = 90;

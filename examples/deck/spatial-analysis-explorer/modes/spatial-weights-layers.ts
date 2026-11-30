@@ -32,7 +32,7 @@ import {importWeightsKitLoss} from './spatial-weights-imports';
 import type {SpatialAnalysisResources} from '../spatial-analysis-resources';
 import {addKernelPass} from './mode-kernels';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {SEGMENT_BODY} from '../../spatial-analysis-shared/layer-constants';
 import {FOCUS_BODY} from '../../spatial-analysis-shared/layer-constants';
 

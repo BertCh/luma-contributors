@@ -783,7 +783,7 @@ export function App(): React.JSX.Element {
             // ?maxLimits=1 requests the adapter maximum storage binding and buffer sizes, which
             // raises the neighbor-slot and large-column capacity checks (default limits are 128 MiB).
             ...(new URLSearchParams(window.location.search).get('maxLimits') === '1'
-              ? {featureLevel: 'max' as const}
+              ? {featureLevel: 'core-max' as const}
               : {})
           }
         }}

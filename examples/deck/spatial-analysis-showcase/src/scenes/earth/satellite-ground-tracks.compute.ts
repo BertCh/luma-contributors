@@ -30,7 +30,7 @@ import {
   type SatelliteTrackSet,
   type TrackSubset
 } from './satellite-tracks';
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 
 /** Option state of the ground-track scene. */
 export type SatelliteGroundTracksOptions = {

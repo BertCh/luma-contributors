@@ -73,7 +73,7 @@ import {addKernelPass} from './mode-kernels';
 import {SummaryReader} from './summary-reader';
 import {formatCompiledGraphTiming, measureCompiledGraph} from './vector-timing';
 
-import {toRadians} from '@math.gl/core';
+import {toRadians} from '@math.gl/core/matrix';
 import {addBasinClassPass} from '../../spatial-analysis-shared/terrain-passes';
 import {FILL_EPSILONS} from '../../spatial-analysis-shared/layer-constants';
 import {BASIN_PALETTE} from '../../spatial-analysis-shared/layer-constants';

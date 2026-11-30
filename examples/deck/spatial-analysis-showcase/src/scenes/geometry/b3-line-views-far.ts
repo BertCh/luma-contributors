@@ -50,7 +50,7 @@ import {
 } from './b3-common';
 import {KeptSegmentLayer, PathOutputLayer} from './b3-layers';
 import type {GreatCirclesOptions, LineOperationsOptions} from './b3-line-options';
-import {toRadians, toDegrees} from '@math.gl/core';
+import {toRadians, toDegrees} from '@math.gl/core/matrix';
 
 type Options = LineOperationsOptions;
 type WorldOptions = GreatCirclesOptions;

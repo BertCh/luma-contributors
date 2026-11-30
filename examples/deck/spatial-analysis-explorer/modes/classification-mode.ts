@@ -85,7 +85,7 @@ import {
   PackedColorRasterLayer
 } from './classification-layers';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const GRID_SIZE: readonly [number, number] = [160, 100];
 const HEXAGON_GRID_SIZE: readonly [number, number] = [72, 52];

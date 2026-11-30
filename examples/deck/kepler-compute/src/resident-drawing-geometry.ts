@@ -4,7 +4,7 @@
 
 import type {Feature, Geometry} from 'geojson';
 
-import {clamp, toRadians} from '@math.gl/core';
+import {clamp, toRadians} from '@math.gl/core/matrix';
 import {MEAN_EARTH_RADIUS_METERS} from './earth-constants';
 
 type Position = readonly number[];

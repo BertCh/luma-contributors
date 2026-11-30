@@ -45,7 +45,7 @@ import {
   HURRICANE_CATEGORIES,
   loadHurricaneTracks
 } from './hurricane-data';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** Option state of the hurricane landfall scene. */
 export type HurricaneLandfallOptions = {

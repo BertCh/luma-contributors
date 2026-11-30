@@ -5,7 +5,7 @@
 import './compare-divider.css';
 import type {CompareSpec} from '../scenes/scene';
 import {h, icon} from './dom';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 const KEY_STEP = 0.02;
 const KEY_STEP_LARGE = 0.1;

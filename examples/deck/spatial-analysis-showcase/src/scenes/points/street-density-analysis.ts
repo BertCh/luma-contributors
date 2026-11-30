@@ -17,7 +17,7 @@ import {
   MILE_PROFILE_BIN_METERS,
   ROSE_BIN_COUNT
 } from './street-density-look';
-import {safeMod, toDegrees} from '@math.gl/core';
+import {safeMod, toDegrees} from '@math.gl/core/matrix';
 
 /** The unique streets in local metres, as the density graph reads them. */
 export type StreetVertices = {

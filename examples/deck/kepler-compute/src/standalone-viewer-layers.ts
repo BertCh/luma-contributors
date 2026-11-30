@@ -41,7 +41,7 @@ import {
   type ColorTriple
 } from './standalone-viewer-scales';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 import {getGeographicViewportFit} from '@luma-contributors/analysis/geospatial-analysis';
 
 /** Builds deck.gl layers for every resident layer family from the saved Kepler configuration. */

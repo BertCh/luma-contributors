@@ -20,9 +20,9 @@
  * returns `null`, and callers fall back to Deck's native behavior.
  */
 
-import {MAX_LATITUDE} from '@math.gl/web-mercator';
+import {MAX_LATITUDE} from '@math.gl/geospatial/web-mercator';
 
-import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core';
+import {clamp, safeMod, toDegrees, toRadians} from '@math.gl/core/matrix';
 
 /** Radius of Deck's globe in common space. */
 export const GLOBE_COMMON_RADIUS = 256;

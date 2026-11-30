@@ -5,7 +5,7 @@
 import {readNumericGeoTIFF} from './raster-geotiff-reader';
 import type {NumericRasterSource} from './raster-tile-ingest';
 
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 export type BitmapBounds = readonly [west: number, south: number, east: number, north: number];
 export type BitmapCorners = readonly [

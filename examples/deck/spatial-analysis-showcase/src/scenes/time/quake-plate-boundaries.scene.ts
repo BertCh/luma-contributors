@@ -598,6 +598,7 @@ export default defineScene<QuakePlateBoundariesOptions>({
   GPUDistanceField, getGPUDistanceFieldParameterValues, makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
 import {GPUGroupStatistics} from '@luma-contributors/analysis/dataframe-analysis';
+import {GPUGroupAggregation} from '@luma.gl/graph/gpu-core';
 
 // Seeds: points along the PB2002 steps every 0.8 cells, family id as the seed id.
 distanceGraph.add(new GPUDistanceField({
@@ -614,7 +615,14 @@ statisticsGraph.add(new GPUGroupStatistics({
   columns: [{values: depth, statistics: ['mean', 'standardDeviation', 'percentiles'], output}],
   output: {keys, counts, status: {count, overflow}}
 }));
-// Counts by (depth class, bin) and by magnitude bin: the same contributor with no value column.
+// Use the count-only passes when neither padded dispatch exceeds the event count.
+// Otherwise the scene uses GPUGroupStatistics with no value columns.
+statisticsGraph.add(new GPUGroupAggregation({
+  keys: keyClass, mask: maskMagnitude, output: classCounts, operation: 'count'
+}));
+statisticsGraph.add(new GPUGroupAggregation({
+  keys: keyMagnitude, output: magnitudeCounts, operation: 'count'
+}));
 
 // Per change (parameter writes, no recompile):
 const grid = makeGPURasterMetadata({width: 1024, height: 1024, cellSize: cell, origin, rowDirection: 'north'});

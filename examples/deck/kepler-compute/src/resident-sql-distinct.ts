@@ -137,10 +137,10 @@ export async function findResidentSqlDistinctKeys(props: {
           keys: {view: makeView(keys, count), access: 'write'},
           values: {view: makeView(values, count), access: 'write'}
         },
-        body: `  let word = source[index];
+        body: `  let word = source[sourceBase + index];
 ${props.keySource ?? getResidentSqlOrderedKeySource(format)}
-${validityChunk ? '  if (validityIn[index] == 0u) { keys[index] = 0xffffffffu; } else { keys[index] = key; }' : '  keys[index] = key;'}
-  values[index] = index;`
+${validityChunk ? '  if (validityIn[validityInBase + index] == 0u) { keys[keysBase + index] = 0xffffffffu; } else { keys[keysBase + index] = key; }' : '  keys[keysBase + index] = key;'}
+  values[valuesBase + index] = index;`
       });
       graph.add(
         new GPUSort({
@@ -160,8 +160,8 @@ ${validityChunk ? '  if (validityIn[index] == 0u) { keys[index] = 0xffffffffu; }
           flags: {view: makeView(flags, count), access: 'write'}
         },
         body: `  var flag: u32 = 1u;
-  if (index > 0u && sorted[index] == sorted[index - 1u]) { flag = 0u; }
-  flags[index] = flag;`
+  if (index > 0u && sorted[sortedBase + index] == sorted[sortedBase + index - 1u]) { flag = 0u; }
+  flags[flagsBase + index] = flag;`
       });
       graph.add(
         new GPUScan({
@@ -180,7 +180,7 @@ ${validityChunk ? '  if (validityIn[index] == 0u) { keys[index] = 0xffffffffu; }
           included: {view: makeView(included, count), access: 'read'},
           unique: {view: makeView(unique, count), access: 'write'}
         },
-        body: '  if (flags[index] == 1u) { unique[included[index] - 1u] = sorted[index]; }'
+        body: '  if (flags[flagsBase + index] == 1u) { unique[uniqueBase + included[includedBase + index] - 1u] = sorted[sortedBase + index]; }'
       });
       const compiled = graph.compile();
       try {

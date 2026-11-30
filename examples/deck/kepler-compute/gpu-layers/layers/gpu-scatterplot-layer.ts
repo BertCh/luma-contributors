@@ -45,6 +45,7 @@ import {
 } from '../effects/wgsl-shadow';
 import {
   GPU_HIGHLIGHT_RANGE_WGSL,
+  GPU_VECTOR_HIGHLIGHT_PICKING_WGSL,
   gpuHighlightRange,
   setGPUHighlightRangeProps,
   type GPUHighlightRangeProps
@@ -132,6 +133,7 @@ function getScatterplotShaderSource(
   const positionComponents = positionFormat === 'float32x3' ? 3 : 2;
   return /* wgsl */ `
 ${GPU_HIGHLIGHT_RANGE_WGSL}
+${GPU_VECTOR_HIGHLIGHT_PICKING_WGSL}
 ${GPU_GLOBE_WGSL}
 struct ScatterStyle {
   color: vec4<f32>,
@@ -175,11 +177,6 @@ struct VertexOutput {
   ${WGSL_SHADOW_VARYING_FIELDS(7)}
 };
 
-fn encodePickingColor(rowIndex: u32) -> vec3<f32> {
-  let value = rowIndex + 1u;
-  return vec3<f32>(f32(value % 256u), f32((value / 256u) % 256u), f32((value / 65536u) % 256u)) / 255.0;
-}
-
 fn getCorner(vertexIndex: u32) -> vec2<f32> {
   let corners = array<vec2<f32>, 6>(
     vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0),
@@ -201,7 +198,7 @@ fn getCorner(vertexIndex: u32) -> vec2<f32> {
   @builtin(instance_index) instanceIndex: u32
 ) -> VertexOutput {
   let corner = ${mesh ? 'meshPositions.xy' : 'getCorner(vertexIndex)'};
-  let pickingColor = encodePickingColor(instanceIndex + scatterStyle.rowIndexOffset);
+  let pickingColor = gpuVectorPickingColor(instanceIndex + scatterStyle.rowIndexOffset);
   let position = ${positionComponents === 3 ? 'positions' : 'vec3<f32>(positions, 0.0)'};
   let positionLow = ${positionComponents === 3 ? 'positionsLow' : 'vec3<f32>(positionsLow, 0.0)'};
   geometry.worldPosition = position;
@@ -263,7 +260,10 @@ fn getCorner(vertexIndex: u32) -> vec2<f32> {
   }
 `
   }
-  if (picking.isActive > 0.5) { return vec4<f32>(input.pickingColor, 1.0); }
+  if (picking.isActive > 0.5) {
+    if (picking_isColorZero(input.pickingColor)) { discard; }
+    return vec4<f32>(input.pickingColor, 1.0);
+  }
   color = gpuHighlightRows(color, input.pickingColor);
   let alpha = color.a * layer.opacity * outerCoverage;
   // Deck uses premultiplied alpha blending, including antialiased outline coverage.

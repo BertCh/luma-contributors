@@ -16,13 +16,13 @@ export function getResidentSqlCastKernelBody(
   target: ResidentSqlCastTarget,
   hasSourceValidity: boolean
 ): string {
-  const header = `  let word = source[index];
-  var valid: u32 = ${hasSourceValidity ? 'validityIn[index]' : '1u'};
+  const header = `  let word = source[sourceBase + index];
+  var valid: u32 = ${hasSourceValidity ? 'validityIn[validityInBase + index]' : '1u'};
   var result: u32 = 0u;`;
   return `${header}
 ${getResidentSqlCastConversionBody(source, target)}
-  output[index] = select(0u, result, valid != 0u);
-  validityOut[index] = valid;`;
+  output[outputBase + index] = select(0u, result, valid != 0u);
+  validityOut[validityOutBase + index] = valid;`;
 }
 
 /**
@@ -108,16 +108,16 @@ export function getResidentSqlOrderedKeySource(source: ResidentSqlScalarFormat):
 
 /** WGSL body of the value-to-dictionary-code kernel (binary search over sorted ordered keys). */
 export function getResidentSqlValueLookupBody(source: ResidentSqlScalarFormat): string {
-  return `  let word = source[index];
+  return `  let word = source[sourceBase + index];
 ${getResidentSqlOrderedKeySource(source)}
   var low: u32 = 0u;
   var high: u32 = KEY_COUNT;
   loop {
     if (low >= high) { break; }
     let middle = (low + high) / 2u;
-    if (keysTable[middle] < key) { low = middle + 1u; } else { high = middle; }
+    if (keysTable[keysTableBase + middle] < key) { low = middle + 1u; } else { high = middle; }
   }
-  if (low < KEY_COUNT && keysTable[low] == key) { output[index] = codesTable[low]; } else { output[index] = 0xffffffffu; }`;
+  if (low < KEY_COUNT && keysTable[keysTableBase + low] == key) { output[outputBase + index] = codesTable[codesTableBase + low]; } else { output[outputBase + index] = 0xffffffffu; }`;
 }
 
 /** CPU mirror of {@link getResidentSqlCastKernelBody} over raw words. */

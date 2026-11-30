@@ -23,7 +23,7 @@ import type {MapAnnotation} from '../../cartography/types';
 import type {LoadedDataset} from '../../data/catalog';
 import {fetchGeoJson, type GeoJsonCollection} from '../../data/loaders';
 import type {TerrainDem} from './cpu-dem';
-import {clamp} from '@math.gl/core';
+import {clamp} from '@math.gl/core/matrix';
 
 /** A named summit of the context dataset. */
 export type ContextPeak = {
