@@ -1497,6 +1497,8 @@ and `GPUBufferSelection` and defaults to `true` for point queries from 4096 quer
 default to `false` because the measured sort cost exceeds the traversal saving.
 Lines default off: the measured 8192-line workload took 0.80 ms without sorting and 1.20 ms with sorting;
 explicit `querySort: true` remains available. Point sorting stays enabled; polygon defaults are unchanged.
+Nearest point queries skip ordering when every chunk has at most one row. If ordering is enabled
+and only one chunk contains rows, nearest uses the first Hilbert permutation directly.
 Line/polygon queries use the same source-row output addressing, including
 chunked scratch and foot-point outputs; polygon query topology is packed to keep every pass within eight storage
 bindings. Geometry sorting adds bounds and center passes. With a planar `radius` the second candidate pass keeps

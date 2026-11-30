@@ -69,7 +69,8 @@ Add these producers with `graph.add(new GPURasterNBR(props))` (likewise NDWI, EV
 For those four recipes use `graph.add`; upstream NDVI uses `.addToGraph(graph)`. EVI returns six band-math passes, SAVI three, and NDWI/NBR one each.
 Texture inputs add public `GPURasterTextureToBuffer` gather passes for the selected channel,
 resolving raw nodata, validity and calibration before band math. They read texture contents on every
-submission. Buffer inputs retain their existing band-math route.
+submission. EVI reuses the red and blue gathers for its offset operands, so three texture inputs
+declare three gathers and six band-math passes. Buffer inputs retain their existing band-math route.
 Repeated inspection on the same graph reuses those passes. It is safe to inspect with
 `getCommandNodes(graph)` and then schedule once with `graph.add(producer)`.
 The returned list is frozen and readonly; attempts to remove or reorder inspected passes cannot

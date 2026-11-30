@@ -8,7 +8,11 @@ Ready-to-file bodies for the first four filings are in the
 [typed buffer imports and CPU vector construction](./upstream-drafts/04-typed-buffer-and-cpu-vector.md).
 They distinguish installed alpha.16 source checks from historical GPU measurements. Nothing has been filed.
 
-Nothing has been filed upstream: no issue and no pull request. Historical measurements cover one adapter: headless Chromium WebGPU on Apple Metal. Repository pins now target `10.0.0-alpha.16` (2026-11-18); deck.gl remains 10.0.0-alpha.1 and math.gl 5.0.0-beta.8. The offline audit below supersedes old claims of API absence; it does not remeasure GPU behavior. No alpha.14 declaration snapshot is available for an exhaustive release diff.
+Nothing has been filed upstream. The current integration target is luma.gl `10.0.0`, with
+math.gl `5.0.5` and deck.gl `10.0.0-alpha.3` in the Kepler example. The
+[10.0.0 audit](./upstream-workarounds.md#1000-public-api-audit-2026-11-29) records public
+replacements and remaining gaps. The older device measurements apply to the stated version
+and adapter (headless Chromium WebGPU on Apple Metal).
 
 ## Alpha.16 request disposition (2026-11-18)
 
@@ -55,6 +59,19 @@ Public `GPUCommandGraphInspector`/`GPUCommandGraphEncoding.readResource` from
 allocations and reject reused transients. They do not satisfy intermediate retention/capture;
 the local snapshot tap remains necessary for that contract.
 
+## 10.0.0 updates to existing requests
+
+- Named-port producer operations are delivered. `GPUCommandOperation` from
+  `@luma.gl/graph/gpu-core` accepts an operation contract and `createNodes`. It replaces
+  the generic contributor lowering (UPS-CPU-4). Typed packed authoring and the contributor
+  facade's domain checks and ownership remain separate.
+- Caller-CSR helpers are partly delivered. Degree, weak components and modularity take
+  packed views. Proposal 2 and draft 03 describe the remaining shared contract.
+- Fixed buffer capture is delivered. `GPUBufferCapture` from `@luma.gl/graph/gpu-core`
+  records a copy at an explicit graph position to a fixed output. Per-encode arena reservations,
+  capture labels and submission/discard handling keep stepped recording local.
+- Fixed-K iteration batches are delivered. Section 3 describes adoption and remaining gates.
+
 ## 1. Summary for the maintainer
 
 Original survey basis: about 570 kernel files (2,523 compute-node constructions) built only on the public entry points of @luma.gl/graph, core and shaders. Availability rechecked against 10.0.0-alpha.16 above; these counts are historical.
@@ -64,10 +81,10 @@ For most items below a first implementation with tests already exists: the luma.
 **Top five**
 
 1. Ship a kernel-node authoring factory. Local createWGSLKernelNode is called 2,523 times and new Kernel 12 times. One binding list produces the WGSL declarations, offsets, resource uses, bounded dispatch and limit checks that name the kernel and binding.
-2. Let published graph algorithms take a CSR that already lives in the caller's GPUCommandGraph. The affected degree/components/modularity/BFS/SSSP algorithms require a GPUGraphAlgorithmsTopology rebuilt from physical GPUVectors and physical outputs. Accept CSR as GraphDataViews plus node and edge masks. Public `GPUJacobiPCG` separately accepts caller CSR already; its schedule and EC03 adaptation are qualified above.
-3. 64-bit and multi-key keys throughout: GPUSort (keyBits at most 32), GPUHashJoin, GPUGroupAggregation (dense uint32 keys) and GPURunLengthEncode cannot take H3, Quadbin or Int64 ids.
-4. A deterministic sum mode. GPUGroupAggregation, GPUGridAggregation, GPURasterRegionMeasurements and modularity use float compare-exchange sums that depend on thread order. The local fixed-point accumulator can be contributed.
-5. A GPU-gated loop that is not unrolled. GPULoopOperation unrolls maximumIterations copies, so centrality is capped at 32,768 command nodes.
+2. Extend caller CSR support. The 10.0.0 degree, weak-component and modularity helpers consume packed views. A shared topology with selection and completeness, and traversal on caller CSR, remain open.
+3. 64-bit and multi-key keys throughout. Primitive `GPUSort` still accepts one uint32 key. The local wide-key sort, join and grouping contracts remain open despite SQL multi-key ordering and bounded pair joins.
+4. Exact and deterministic sums for the remaining primitives. `GPUGroupAggregation` now uses fixed-order float sum and mean, also used by `GPURasterRegionMeasurements`. Grid weighted sums and weighted graph modularity still use float compare-exchange. Exact fixed-point sums are a separate contract.
+5. Adopt fixed-K GPU-gated batches. `GPUIterationBatch` supplies reusable graphs and a convergence readback. Contributor adoption still needs compatible gates and persistent state (section 3).
 
 **Original correctness findings (current disposition above)**
 
@@ -85,7 +102,7 @@ For most items below a first implementation with tests already exists: the luma.
 **Export requests (current disposition above)**
 
 - Satisfied in alpha.16: `GPUSegmentedReduction`, `GPUSegmentedScan`, `GPUScatter`, `GPUJacobiPCG` from `@luma.gl/graph/gpu-core`.
-- getGPUComputeDispatchWorkgroups and gateGPUCommandNodes; without them a gated loop cannot gate a published primitive.
+- `setGPUComputeDispatchWorkgroups` and its type are public in 10.0.0. Expose the reader described in proposal 24. Standalone `gateGPUCommandNodes` remains internal.
 - getPlatformFP64Arithmetic and getClassicFP64Defines; the assembler picks the safe integer variant only on Apple.
 - getSpatialOperationNodes, validateRasterBand, and the GPUScalar type (public lowerers return it).
 - The two consumed H3 face tables as supported data (centres and axis azimuths; draft 05), and a standalone uint64 shader module with multiply and divide (pulling in dggs costs about 70 KB per kernel).
@@ -286,13 +303,25 @@ epsilon. Keep this investigation separate from filing the already satisfied form
 
 ### 2. Graph algorithms on caller CSR with masks; one self-loop rule
 
-Problem: `GPUGraphAlgorithmsTopology` (`gpu-graph-algorithms/gpu-graph-topology.d.ts`) rebuilds CSR from physical `GPUVector<'uint32'>` edge columns into separate physical outputs. A caller's `GraphDataView` CSR or per-frame closure mask cannot be supplied. For a masked road network, subtracting offsets counts closed slots too. Degree documents one contribution per undirected self-loop (`gpu-graph-degree.d.ts`); Modularity documents two (`gpu-graph-modularity.d.ts`). One vertex with a self-loop and an edge to a second has degree 2 but modularity volume 3.
+**Partly delivered in 10.0.0.** Public `addGPUGraphAlgorithmsDegree`,
+`addGPUGraphAlgorithmsConnectedComponents` and `addGPUGraphAlgorithmsModularity` in
+`@luma.gl/graph/gpu-graph-algorithms` accept caller-owned packed CSR views. Physical topology
+classes still rebuild adjacency when used, and BFS and SSSP still require physical topology
+and outputs. See [draft 03](./upstream-drafts/03-caller-csr-and-masks.md) for the current examples.
 
-Change: accept `GPUGraphAlgorithmsTopologyView` beside `GPUGraphAlgorithmsTopology`: CSR `GraphDataView`s (`offsets`, `neighbors`, optional `edgeIds`, `edgeWeights`), `nodeMask` and `slotMask` or a documented `neighbor >= nodeCount` sentinel; outputs as `GraphDataView`s on the caller's graph. State one self-loop rule, or expose `selfLoops: 'once' | 'twice'`. Use deterministic modularity accumulation (integer atomics unweighted; fixed-order tree weighted). This also supports REDCAP/AZP cut edges.
+Change: share a topology view across the helpers and traversal classes, with forward/reverse
+CSR, slot and node masks, and an independent completeness word. The degree helper counts a
+selected sentinel slot when supplied only an adjacency mask. Its vertex-mask route validates
+neighbors. It counts one contribution per loop, while network statistics requires two for
+undirected self-loops. Accept that convention explicitly. Modularity needs one representative
+per undirected edge in the published route. Symmetric CSR duplicates ordinary edges relative
+to loops. Preserve exact unweighted and deterministic weighted accumulation.
 
-Retires `createMaskedWeakComponentNodes` in `analysis-core/kernels/masked-weak-components.ts` (five callers), degree/modularity in `gpu-network/network-statistics/gpu-network-statistics.ts` (`GPUNetworkStatistics`), degree in `gpu-network/network-analysis/gpu-network-analytics-columns.ts` (`GPUNetworkAnalyticsColumns`), and potentially hop traversal in `gpu-network/network-analysis/gpu-network-neighborhood.ts` (`GPUNetworkNeighborhood`) and CSR construction in `gpu-network/network-noding/gpu-network-noding.ts` (`GPUNetworkNoding`). Enables PageRank, core number and label propagation on network views.
+Downstream deletion depends on the live-mask, sentinel and completeness cases in draft 03.
+Weak components also need the workload and scratch fixes in proposal 23. Keep method-specific
+network summaries, REDCAP behavior and road noding in the analysis package.
 
-Evidence: reading; local-rule specs `modules/analysis/test/gpu-network/network-analysis/gpu-network-analytics-columns.spec.ts` and `modules/analysis/test/gpu-terrain/terrain-decode/spike-repair-component-labels.spec.ts`. No same-input comparison with a published algorithm.
+Evidence: [graph-algorithms audit](./research/luma-10-upgrade-2026-11-29/audit/report-2.md).
 
 ### 3. `GPUHaversineDistance`: units and seam-safe subtraction
 
@@ -372,7 +401,7 @@ Evidence: declaration reading; `modules/analysis/test/gpu-raster/isolines/gpu-is
 
 ### 9. `GPUHashJoin` and `GPUGroupAggregation`: wide and sparse keys
 
-Problem: packed uint32 join keys and dense uint32 aggregation keys below `output.length` (`gpu-core/gpu-hash-join.d.ts`, `gpu-group-aggregation.d.ts`). H3 `0x8928308280fffff`, Quadbin and Arrow Int64 do not fit. Keys 7 and 4,000,000,000 require four billion output rows. Float compare-exchange sums depend on thread order; join has no row mask.
+Problem: packed uint32 join keys and dense uint32 aggregation keys below `output.length` (`gpu-core/gpu-hash-join.d.ts`, `gpu-group-aggregation.d.ts`). H3 `0x8928308280fffff`, Quadbin and Arrow Int64 do not fit. Keys 7 and 4,000,000,000 require four billion output rows. Dense float grouped sums in 10.0.0 are fixed-order and still round. Low-level hash join has no row mask.
 
 Change: `uint32x2` keys, low word first in storage, for hash index/join/grouping; compact sparse `(key, statistic)` output with count/overflow; left mask and 1:n aggregates over repeated right keys. Retires `GPUKeyLookup` in `dataframe-analysis/key-join/gpu-key-join.ts`, count/sum/mean/min/max of `GPUGroupStatistics` in `dataframe-analysis/group-statistics/gpu-group-statistics.ts` (moments/order statistics remain), and table build of `GPUCellAggregation` in `gpu-spatial-analysis/cell-aggregation/gpu-cell-aggregation.ts`. Evidence: declaration reading.
 
@@ -503,7 +532,7 @@ building block or a historical fork timing alone does not establish a current sp
 5. Separately prioritize count/compiler reports (12/13; send 13.3 to the browser first) and qualified feature requests 3–5, 7–11 and 14. Proposal **1 is closed** for the adopted grid formula; LUMA-103 remains a separate unverified bounds-query investigation, not a missing-export filing.
 6. Port proposal 15: helper exports, typed OOM, resource planning and atlas controls remain actionable. Split geometry/trips from math.gl dimensions. Send 15.6/15.8 to deck.gl with patch-preimage/render evidence; freeze viewport spawning pending measurements.
 
-Draft numbers and the alpha.16 target remain unchanged. Nothing has been filed.
+Draft numbers remain unchanged. Draft 03 now targets 10.0.0. Nothing has been filed.
 
 ### 15. Kepler port items (rechecked on luma.gl alpha.16; deck.gl 10.0.0-alpha.1)
 
@@ -529,7 +558,7 @@ implementation is faster on alpha.16.
 - `GPUTextResourcesProps` has `fontAtlas` and `id` only; the atlas texture is a one-level `2d-array` with `{minFilter: 'linear', magFilter: 'linear'}` and no `mipmapFilter` (`engine/dist/text/text-2d/gpu-text-resources.js`). The fork accepted `mipmaps` and set `mipmapFilter: 'linear'` with `mipLevels: 'auto'`.
 - Reproduction: build a bitmap atlas at the default 64 px, draw labels at 15 to 24 px with `GPUTextResources`, and compare with the deck.gl 10 `TextLayer` on the same text and font. The label paints one pixel narrower (about 290 differing pixels of about 360 painted, maximum channel error 167). Swapping in a `DynamicTexture` with `mipmaps: true`, `mipLevels: 'auto'` and `mipmapFilter: 'linear'` brings the same comparison under the original tolerance (12 differing pixels, error at most 12), in cartesian and geographic views, for three anchor and alignment settings.
 - `BrowserFontAtlasSettings` has no `cache`. `buildBitmapFontAtlas` always caches per font settings (three entries) and extends the shared canvas and mapping in place; the fork's `cache: false` returned a private atlas for explicit ownership (`modules/engine/src/text/fonts/build-bitmap-font-atlas.ts`).
-- Request: `mipmaps` on `GPUTextResourcesProps` (and the mip filter on the sampler when set), and `cache?: boolean` on the bitmap atlas settings.
+- 10.0.0 delivers private bitmap ownership through `buildBrowserFontAtlas` in `@luma.gl/engine/text-fonts`. Both Kepler label runtimes omit `cacheKey`. The remaining request is `mipmaps` on `GPUTextResourcesProps` with the mipmap filter enabled when requested.
 
 **15.5 Geometry, polygon-contiguity and trip preparation.** The fork's engine arrow module (`modules/engine/src/arrow/geometry/` at `e0ed33791`) prepared native GeoArrow, WKB and JSON geometry for GPU rendering, globe cutting, timed trips and fp64 residuals. The port re-homed it as 22 Kepler-prefixed symbols in `examples/deck/kepler-compute/src/geometry-preparation/` on public APIs. Request: a public geometry-preparation module in engine or graph/arrow. One finding for `@math.gl/arrow` (evidence: `spec`, `modules/kepler/test/resident-select-geometry.node.spec.ts`; the failing route was probed in the geometry stream): a `FixedSizeList(3, Field('value', Float64))` point vector throws `Ambiguous three-component coordinates` on the default, generic and explicit-dimension routes; unnamed three-wide lists should default to `xyz` or accept a dimension. The local helper `nameKeplerCoordinateDimension` renames the child field and shares the buffers.
 
@@ -539,7 +568,7 @@ implementation is faster on alpha.16.
 2. Hover clear on canvas leave. `DeckPicker.pickObject` and `pickObjects` return `{result: [], emptyInfo}` early when there are no viewports, without `processPickInfo`, so `lastPickedInfo` keeps the previous object. Reproduction: hover a pickable layer with `onHover` and a highlight, then move the pointer off the canvas; `onHover` is not called with a cleared info and the highlight stays. Fix: run `processPickInfo` with `pickedColor: null, pickedObjectIndex: -1` in that branch and return the infos that carry a layer.
 3. `isHovering` from `info.picked`. `Deck._onPointerMove` sets `cursorState.isHovering = result.length > 0` (`deck.ts`). A result array can hold infos with `picked: false` (a cleared layer), so the cursor keeps its picking style over empty space. Fix: `result.some(info => info.picked)`.
 
-Request: three small pull requests, or one, with these reproductions turned into tests in deck.gl's picking and effects suites.
+Alpha.3 now supplies scene depth and passes it to post effects on WebGPU. The regenerated patch retains canvas-leave and cursor handling plus async lifetime guards. File the outstanding hover fixes and the async gaps in proposal 26 with deck.gl.
 
 **15.7 Flow particle spawn region — frozen pending measurement.** `FlowParticleSimulation` in alpha.16 (`graph/dist/experimental/simulation/flow-particle-simulation.d.ts`) has `setField`, `reset` and `step` only. The fork's `setSpawnRegion(region)` (`modules/graph/src/experimental/simulation/flow-particle-simulation.ts`, `flow-particle-shaders.ts` at `e0ed33791`) added a `spawn` rectangle uniform in normalized field coordinates: particles spawn inside it and respawn when they leave it. Candidate reproduction: zoom a Flow Field layer to a tenth of the field; a uniform distribution would put roughly a hundredth of particles on screen (area argument, unmeasured). Measure visible particles, stepping cost and behavior with changing viewport/field before proposing a spawn-region API or crediting performance. The alpha.13 fork comparison alone does not establish alpha.16 benefit.
 
@@ -547,7 +576,7 @@ Request: three small pull requests, or one, with these reproductions turned into
 
 ## 3. GPU-resident iteration (PLAT-04)
 
-Public compute nodes already accept `condition: {source: 'gpu', mode: 'indirect', buffer, byteOffset}` (`GPUCommandGraphGPUIndirectCondition` in published `gpu-core/gpu-command-graph-types.d.ts`). Local `createWGSLActiveCountDispatch` and `createWGSLDispatchGate` in `analysis-core/kernels/wgsl-kernel-nodes.ts` use it. The missing request is a GPU-gated continuation that does not unroll the entire worst-case iteration budget, plus one convergence readback per batch of rounds. Published primitives also need public dispatch metadata or `gateGPUCommandNodes` so a caller can gate their exact dispatch geometry.
+Public compute nodes already accept `condition: {source: 'gpu', mode: 'indirect', buffer, byteOffset}` (`GPUCommandGraphGPUIndirectCondition` in published `gpu-core/gpu-command-graph-types.d.ts`). Local `createWGSLActiveCountDispatch` and `createWGSLDispatchGate` in `analysis-core/kernels/wgsl-kernel-nodes.ts` use it. Published `GPUIterationBatch` can run reusable fixed-K rounds with one convergence readback per batch. Existing conditioned frontier rounds and primitives without dispatch annotations still need an adapter. Proposal 24 covers public access to dispatch geometry.
 
 **Prepared-build reproduction and acceptance (GEO-115).** `GPUSpatialJoinPrepared` and
 `GPUStudyWindowPreparation` retain a geometry snapshot and a requested/applied generation pair.
@@ -573,7 +602,14 @@ No device execution, upstream implementation or build-skipping speedup is claime
 
 WGLog (arXiv 2607.17571, 2026-07-20), described in [research-gpu-landscape.md](./research/spatiotemporal-review-2026-11-09/research-gpu-landscape.md), reports approximately 2.5 ms for a 4-byte mapAsync readback (285 times a CUDA 4-byte copy) and 0.18 ms for an empty fence. Its GPU writes indirect arguments, dispatches zero after convergence, batches K = 30 rounds (adaptively halved), double buffers state and reads one fixpoint word per batch. Indirect dispatch alone gives 4.7 times, batching 15.4 times over readback-per-round on recursive joins; it runs in Chrome on M5 Pro. These are the paper's numbers, not measurements of this library.
 
-Proposed `GPUIterationBatch` (name open): record caller-controlled K copies of a subgraph, with a device-side active flag, a subgraph-written convergence word and one readback per batch; the host chooses the next K. Specify zero-workgroup behavior, double buffering to avoid read/write aliasing within a pass, and known-iteration/early-convergence tests.
+**Partly delivered in 10.0.0.** `GPUIterationBatch` in `@luma.gl/graph/gpu-core` caches
+a graph for fixed K, compiles a shorter tail, and uses one convergence readback per batch.
+The caller owns persistent state. The host chooses a batch instance or run budget at a
+boundary. The API has no callback to change K inside a run. Its gate needs annotated
+compute nodes with direct dispatch and cannot wrap existing conditions. Centrality's
+conditioned frontier, phase transitions and actual iteration status remain local. Verify
+state carry and early convergence before adopting batches in iterative contributors.
+[Graph runtime audit](./research/luma-10-upgrade-2026-11-29/audit/report-1.md).
 
 ## 4. Adapter limits, subgroups and buffer_view (PLAT-05)
 
@@ -793,7 +829,7 @@ package version exists in package.json, but package.json is outside the public e
 Do not import that private path or substitute core's revision.
 
 Both `createGPUComputationRecord` and `getGPUComputationRunId` currently default to the fixed
-integration target `@luma.gl/graph@10.0.0-alpha.16`; an independently resolved graph peer can
+integration target `@luma.gl/graph@10.0.0`; an independently resolved graph peer can
 change without changing that identity. Acceptance resolves two different graph revisions with
 otherwise identical capture inputs and no caller override: each default record identifies the
 actual loaded graph revision and the run IDs differ. Wire the export into both default paths
@@ -804,3 +840,685 @@ time and passes the existing optional `dependencyRevision` to both capture and r
 An analysis-package build-time constant cannot identify a later independently resolved peer.
 Requiring an override on every existing capture needs a maintainer decision; this proposal
 does not impose that requirement.
+
+## 7. Defects and gaps found on 10.0.0
+
+### 20. Infer the mapped GPUVector format after a cast
+
+Problem: `GPUVectorEvaluator.mapGPUData()` in `@luma.gl/graph/gpu-simple-graph` retains the
+source format of a fixed-width vector even when all mapped chunks change format. Alpha.16
+inferred the result format from the transformed chunks.
+
+Reproduction: register the backend from `@luma.gl/graph/gpu-simple-graph-cpu` for `'null'` and use a `NullDevice`.
+Create a `sint32` vector with chunks `[-2,4]` and `[3]`. Call
+`GPUVectorEvaluator.fromGPUVector(vector).mapGPUData(chunk => castData(chunk, {inputFormat: 'sint32', outputFormat: 'float32'}))`
+and evaluate without a format override. The cast chunks declare `float32`. The enclosing vector
+still declares `sint32` and throws `GPUVector data chunks must share the declared format`.
+A `uint32` source with chunks `[2,4]` and `[3]` gives the same error when cast from `uint32`.
+
+Change: infer the result format from the mapped chunks unless the caller supplies it. Verify
+both casts return `float32` with the original chunk boundaries and converted values. Keep
+explicit overrides, reject mixed-format outputs, and cover a same-format map. Kepler's chart
+measure widening currently passes `{format: 'float32'}` to `evaluate()`. Its integer style
+widening still calls `evaluate(device)` without the override.
+[Upgrade evidence](./research/luma-10-upgrade-2026-11-29/README.md#behaviour-changes-found-in-lumagl-1000).
+
+### 21. Preserve the H3 longitude branch near the antimeridian
+
+Problem: for H3 key `0x8ff3ae556185a8e`, the published boundary projection in 10.0.0
+can emit `−180°` for vertices 3 and 4. A float32 source probe produced those values.
+h3-js puts all six vertices on the positive branch within about `0.0000527°`, and the local
+path rounds the two vertices to `+180°`. Connecting the published raw longitudes gives a
+nearly 360° edge to consumers that draw the ring as supplied.
+
+Change: avoid flipping a longitude that rounds to the seam in the H3 projection. Read back the
+six vertices through the public H3 boundary path. Assert both angular agreement with h3-js
+and raw longitude branch and edge spans for this cell. Check cells on either side and a cell
+that genuinely crosses the seam. The source probe awaits device confirmation. The local
+fixture is `modules/analysis/test/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry.spec.ts`.
+[Upgrade evidence](./research/luma-10-upgrade-2026-11-29/README.md#adoption-of-published-lumagl-features).
+
+### 22. Define S2 pole-corner longitude
+
+Problem: the published S2 boundary shader reaches `atan2(0, 0)` at the north-pole corner of
+cell `0x4400000000000000`. The result depends on the implementation. Give an exact pole a
+fixed longitude of `0°` before evaluating the ordinary longitude formula.
+
+Acceptance: decode this cell with the public `GPUDGGSCellBoundary` S2 path, read back the
+pole corner, and require finite `[0,90]` in longitude/latitude order. Check a south-pole
+corner and nearby non-pole corners against the existing coordinate rule. The pole issue was
+identified in shader source. [Spatial audit](./research/luma-10-upgrade-2026-11-29/audit/report-4.md).
+
+### 23. Caller-owned weak components workload and scratch
+
+Problem: run `addGPUGraphAlgorithmsConnectedComponents` on a caller-owned packed CSR graph
+with two vertices, three offset words, capacity for one neighbor, two output labels, a
+one-round budget and an output convergence word. The helper declares four compute commands.
+Preflight reports `[0,0,0,0]` command counts. The removed REDCAP delegation also used
+operation ID `districts` with the caller's output resource ID `districts-converged`. The helper
+generated that same resource ID for internal scratch. Check both a one-word status output and
+a status subview of a packed caller allocation.
+
+Change: attach workload for each dispatch and keep helper scratch IDs distinct from caller
+resource IDs. Compile the fixtures and require `[1,1,1,1]`, successful resource declaration,
+and a convergence write to the supplied view. Add an independent producer-loss port. With
+offsets `[0,1,1]` and neighbors `[1]`, loss `1` must suppress labels and convergence even
+if the stored adjacency fits. Also specify schedule-independent capped status. On
+`0 → 1 → 2 → 3` with two rounds, legal forward and reverse schedules can differ in the
+current convergence word. Retain the downstream weak-component kernel until these contracts
+hold. [CSR audit](./research/luma-10-upgrade-2026-11-29/audit/report-2.md).
+
+### 24. Public reader for compute dispatch workgroup metadata
+
+Problem: `@luma.gl/graph/gpu-core` exports `setGPUComputeDispatchWorkgroups` and the
+`GPUComputeDispatchWorkgroups` type. The setter returns a descriptor annotated with the
+recorded geometry. The reader `getGPUComputeDispatchWorkgroups` remains internal. Callers
+cannot recover the annotated geometry when composing third-party commands or distinguishing
+commands that need a local dispatch adapter.
+
+Change: export the reader and preserve its absent-metadata behavior. Test reading an
+annotated `[x,y,z]` from the returned descriptor and an absent value from a node without
+the annotation. Annotate sort-owned passes with the exact geometry they encode before
+removing the Louvain dispatch inference. The reader alone cannot supply metadata missing
+from a producer. [Graph runtime audit](./research/luma-10-upgrade-2026-11-29/audit/report-1.md).
+
+### 25. Public Quadbin cell boundary decoder
+
+Problem: `GPUDGGSCellBoundary` in `@luma.gl/graph/gpu-dggs` supports H3, A5, S2,
+quadkey and geohash. It has no Quadbin identifier format or decoder. The local
+`GPUCellGeometry` supports Quadbin, including row counts, invalid handling and packed output.
+
+Change: add a public route for packed Quadbin keys. In one batch use the cells from
+`quadbinPointToCell(10, 50, 8)` and `quadbinPointToCell(42, 85, 24)`, plus invalid keys
+`0n` and `1n`. For each valid key, decode its tile and require its four open Web Mercator
+tile corners in northwest, northeast, southeast, southwest order, with each point in
+longitude/latitude order. Require counts `[4,4,0,0]`, caller-stride output, clamped counts
+and zeroed unused slots. Check that invalid keys clear validity and count on a reused output.
+[Spatial audit](./research/luma-10-upgrade-2026-11-29/audit/report-4.md).
+
+### 26. Deck.gl asynchronous picking across layer replacement and rejection
+
+Target: deck.gl core `10.0.0-alpha.3` with the existing Yarn picking patch. An asynchronous ID
+or depth read can resolve after a same-ID layer replacement. Changed data can receive an
+index from the old draw, and shared data can still resolve on the stale layer. A rejected
+later read can skip restoration of the previously excluded index. A hover miss can also
+send its leave callback to an old layer.
+
+Change: snapshot leaf and composite ancestor data references at draw time, validate them
+after each read, and resolve matching hits and hover callbacks on live instances. Restore
+excluded indices in `finally`. Test changed and shared data during ID and depth reads,
+rectangle picking, previous-hover cleanup, and a rejected second read followed by a retry.
+Keep the existing canvas-leave and cursor regressions. The unapplied patch and exact
+fixtures are in the [deck core picker proposal](./research/luma-10-upgrade-2026-11-29/deck-core-patch-proposal/README.md).
+
+### 27. Support the existing helpers for external command-graph kernels
+
+An analysis library declaring a custom kernel needs to plan a multi-dimensional dispatch and
+generate the matching linear WGSL index. It also needs to validate packed values and `uint32` flags,
+reject overlapping logical views and price the aligned binding from a logical handle before the
+graph resolves a physical buffer. `@luma.gl/graph/gpu-core` exports helpers for all of these tasks
+in 10.0.0, with `@internal` on their declarations.
+
+Remove the tag from `GPUBoundedDispatchLayout`, `getBoundedDispatchLayout`,
+`getBoundedInvocationIndexSource`, `validatePackedView`, `validatePackedUint32View`,
+`doGraphDataViewsOverlap` and `getViewBindingRange`. Keep their signatures and behavior. The
+draft reproduces dispatch spill, packed and interleaved inputs, logical overlap and the aligned
+binding range using published entry points. [Draft 06](./upstream-drafts/06-supported-external-kernel-helpers.md).
+
+## 8. Domain-neutral API proposals from the 10.0.0 usage review
+
+The line counts below are gross retirement ceilings. A published implementation must pass the
+named acceptance cases before an analysis library can delegate. The fixtures include cases to
+add during adoption. [Usage review](./research/luma-10-upgrade-2026-11-29/optimal-use-review/README.md#6-domain-neutral-code-that-could-move-upstream).
+
+### 28. Audit declared WGSL memory and bindings
+
+Expose a host function taking one assembled WGSL module and its pipeline constants. Return
+declared private bytes, the largest function's local bytes and name, the sum across functions,
+local array and aggregate bytes, and raw and WebGPU-rounded workgroup bytes. Round each
+workgroup variable's store size up to 16 bytes for the latter. Count storage and uniform
+buffers, sampled and storage textures, and samplers. Resolve workgroup sizes in source order.
+Look up each pipeline override by its numeric `@id` as a string when present, or by its
+name otherwise. Use WGSL layout and lexical scope, including shadowing, inferred aggregate
+copies, aliases and explicit member size and alignment. For unresolved types, array lengths
+or dimensions, return identifying diagnostics in source order and mark affected totals as
+incomplete. Report declared storage before compiler optimization.
+
+In 10.0.0, `scanWGSLInterface` from `@luma.gl/shaders/wgsl` returns attributes and bindings or
+`null`. For `override N: u32; var<workgroup> scratch: array<u32, N>;` it returns the same empty
+interface for `N=2` and `N=9`. The auditor must return 8 and 36 raw bytes and 16 and 48 rounded
+bytes. `makeShaderBlockLayout` from `@luma.gl/core` lays out already described fields.
+
+Acceptance must retain the override, alignment, comment, scope, immutable initializer and
+unresolved-type fixtures in
+[`shader-memory.node.spec.ts`](../modules/analysis/test/utils/shader-memory.node.spec.ts),
+[`shader-memory-review.node.spec.ts`](../modules/analysis/test/utils/shader-memory-review.node.spec.ts),
+[`shader-memory-x1b.node.spec.ts`](../modules/analysis/test/utils/shader-memory-x1b.node.spec.ts),
+[`shader-memory-unknown-immutable.node.spec.ts`](../modules/analysis/test/utils/shader-memory-unknown-immutable.node.spec.ts)
+and [`wgsl-initializers.node.spec.ts`](../modules/analysis/test/utils/wgsl-initializers.node.spec.ts).
+For `@id(7) override N: u32 = 1u` and `array<u32, N>`, `{"7": 8192}` must report 32,768
+rounded workgroup bytes and trigger the existing workgroup-memory limit finding. Looking
+up `N` alone leaves the default in effect and reports 16 rounded bytes.
+The ceiling is about 1,060 lines across
+[`testing/wgsl-memory-usage.ts`](../modules/analysis/src/testing/wgsl-memory-usage.ts) and
+[`testing/wgsl-expression-type.ts`](../modules/analysis/src/testing/wgsl-expression-type.ts),
+with room for a compatibility facade.
+
+### 29. Serialize portable graph diagnostics
+
+Provide host serializers over a portable compiled graph description with ordered graph forms,
+node and resource IDs, namespace paths, labeled dependency edges and optional timing and counter
+sets. Emit Graphviz DOT with nested namespace clusters and optional resource nodes for the
+selected form (default to the last, with valid empty DOT when there is no match), a Model
+Explorer collection in form order with incoming edges and string attributes, and Chrome Trace
+Event JSON in measurement order. Use namespace depth for trace lanes and microseconds for
+timestamps and durations. Retain each set's relative origin, omit invalid durations, and
+permit disabling directed read-after-write flows. Preserve stable IDs, deterministic ordering
+and escaping. DOT emits edges with missing endpoints as supplied. Model Explorer retains
+the source ID on incoming edges to a listed node even when that source node is absent.
+Trace keeps metadata for a measurement naming an absent graph and skips its timed events,
+counters and flows. For a listed graph, a flow requires timings for both endpoints. At the
+record boundary, retain the separate errors for a mismatched run ID and a mismatched execution
+ID, including for a measurement naming an absent graph. Allow empty forms and timing sets.
+The serializers need neither a device nor a GPU readback.
+
+In 10.0.0, `inspectGPUGraphCompilation` from `@luma.gl/graph/gpu-graph` returns counts and
+lowering decisions. An empty graph has no DOT output from that API, and a timed producer and
+consumer with a read-after-write edge have no trace flow. `GPUTraceScene` from
+`@luma.gl/graph/gpu-trace` uploads packed host records into a GPU scene.
+
+Pass [`computation-record-exports.node.spec.ts`](../modules/analysis/test/computation-record/computation-record-exports.node.spec.ts)
+and [`review-record.node.spec.ts`](../modules/analysis/test/computation-record/review-record.node.spec.ts)
+through the record adapter. Preserve empty DOT, nested clusters and label escaping, Model Explorer
+incoming edges, identity rejection and trace units, counters and flows. Add a RAW edge
+from `missing` to `consumer` and require DOT to emit it and Model Explorer to retain
+`sourceNodeId: "missing"`. With matching run and execution IDs and an absent graph, require
+trace metadata and zero timed events, counters or flows. Keep separate checks for each
+identity mismatch. The ceiling is about 300 lines across
+[`export-chrome-trace.ts`](../modules/analysis/src/computation-record/export-chrome-trace.ts),
+[`export-graphviz-dot.ts`](../modules/analysis/src/computation-record/export-graphviz-dot.ts)
+and [`export-model-explorer.ts`](../modules/analysis/src/computation-record/export-model-explorer.ts).
+
+### 30. Compose fixed repeats in a caller's command graph
+
+Accept ordered compute stages and nonnegative integer repeat counts and return ordered command
+nodes for a caller-owned graph. Split only between complete rounds to meet caller-supplied
+dispatch and invocation limits. Preserve explicit compute-pass boundaries, child order,
+resource hazards including write-only and indirect uses, and GPU indirect conditions. Honor
+CPU conditions or reject them explicitly before graph mutation for a compute-only contract.
+Compile a distinct child once per composite and release completed children if a later compile
+fails. Reject a round that alone exceeds either budget or a child that cannot preserve its
+execution semantics. Report the aggregate workload without truncating totals and let the
+caller supply ordering hazards and IDs. Encoding stays on the caller's encoder, with no
+submission or continuation readback at a split.
+
+In 10.0.0, `GPUIterationBatch` from `@luma.gl/graph/gpu-core` owns submission and reads the
+four-byte active word at each batch boundary. A three-dispatch round repeated 1,000 times
+under a 2,048-dispatch cap must instead compose batches of 2,046 and 954 dispatches. With a
+per-round estimate of `2³¹` under a `0xffffffff` invocation cap, two rounds must compose as
+separate commands.
+
+Extend [`offset-assembly.node.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/geometry-refinement/offset-assembly.node.spec.ts)
+with both budget splits, write-only hazards, indirect offsets, CPU conditions and failure
+cleanup. Keep ordered output and continuation parity in
+[`offset-assembly.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/geometry-refinement/offset-assembly.spec.ts).
+The ceiling is 227 lines in
+[`geometry-refinement/offset-assembly-sequence.ts`](../modules/analysis/src/gpu-spatial-analysis/geometry-refinement/offset-assembly-sequence.ts),
+including assembly-specific hazard and pass-boundary policy that may remain.
+
+### 31. Validate generated WGSL identifiers
+
+Expose a pure boolean predicate for one complete, unescaped identifier string. Follow WGSL's
+Unicode identifier-start and identifier-continue rules, including an initial underscore
+followed by a valid continuation. Reject empty strings, a lone underscore, the double-underscore
+prefix, syntax keywords and reserved words. Return false for invalid spellings. Callers still
+check generated-name collisions and supply role-specific error messages.
+
+In 10.0.0, `scanWGSLInterface` from `@luma.gl/shaders/wgsl` scans a module. Its private token
+predicate uses ASCII and does not check WGSL reserved words. The public predicate must accept
+`Δ`, `_x` and `a0`, and reject `_`, `__x`, `1x`, `fn` and `union`.
+
+Use [`wgsl-generated-identifiers.node.spec.ts`](../modules/analysis/test/analysis-core/wgsl-generated-identifiers.node.spec.ts)
+for the language corpus, the Unicode example, collision checks and caller ID and role
+diagnostics. The ceiling is 180 to 188 lines in
+[`analysis-core/kernels/wgsl-identifiers.ts`](../modules/analysis/src/analysis-core/kernels/wgsl-identifiers.ts),
+before retaining the diagnostic and collision checks.
+
+### 32. Plan ordered copies into one packed transient vector
+
+Accept a graph, a caller-supplied destination ID and a packed fixed-width data view or
+structurally recognized vector view, including views from another copy of the package. Return
+the packed view and the ordered copy nodes for the caller to add. Borrow a standalone storage
+view by identity. For a vector, including a singleton, allocate independent graph-owned
+storage with storage and both copy usages. Copy each nonempty chunk once at its cumulative
+row offset on every encode. Let the caller choose copy node IDs using the zero-based ordinal
+among nonempty chunks and supply the workload operation label. Each node reports one command,
+zero invocations and the copied bytes for both reads and writes. An empty vector gets a
+zero-length view with one backing row.
+Require a positive row size divisible by four and matching formats, ranges and totals. Validate
+four-byte copy alignment, source `COPY_SRC` for nonempty chunks and the destination device
+binding limit before graph mutation. Allow a caller-admission check against the planned copy
+count before allocating so a rejected plan can be retried with the same ID.
+
+In 10.0.0, `GPUBufferCapture` from `@luma.gl/graph/gpu-core` requires a nontransient destination
+view. It rejects even the transient destination for a one-chunk vector. `GPUGather` from the
+same entry needs an index stream and storage bindings. The requested copy counts for chunk
+lengths `[0,1,0]`, `[1,2]` and `[]` are one, two and zero. The last case needs four backing
+bytes for `uint32`. A standalone storage-only view can be borrowed, while a nonempty vector
+chunk with only storage usage must fail the copy preflight.
+
+Use [`graph-chunk-gather.node.spec.ts`](../modules/analysis/test/analysis-core/graph-chunk-gather.node.spec.ts)
+and [`graph-chunk-gather.spec.ts`](../modules/analysis/test/analysis-core/graph-chunk-gather.spec.ts)
+for identity, copy usage, repeated encoding, foreign prototypes, 32,769 chunks and same-ID retry.
+For `id = "gather"` and `[0,1,0]`, require the adapter to emit only `gather-copy-0` with
+operation `AnalysisChunkGather` and four bytes read and written for `uint32`. The graph
+must still admit this copy when the caller already owns a node named `gather-copy-1`.
+Retain foreign-vector and resource-accounting coverage in
+[`dispatch-accumulation-w3.spec.ts`](../modules/analysis/test/analysis-core/dispatch-accumulation-w3.spec.ts)
+and [`gpu-resource-counts.spec.ts`](../modules/analysis/test/analysis-core/gpu-resource-counts.spec.ts).
+The ceiling is 158 lines in
+[`analysis-core/kernels/graph-chunk-gather.ts`](../modules/analysis/src/analysis-core/kernels/graph-chunk-gather.ts).
+The existing export, 32,768-node admission rule and structured diagnostics need a local facade.
+
+### 33. Provide finite wide dyadic WGSL arithmetic
+
+Provide a binding-free shader module for finite binary32 inputs with a sign, a four-word
+significand and an independent signed exponent. Normalize nonzero significands to bit 120
+and define zero explicitly. Support exponent shifts, products of finite input significands
+with an optional two-word scale and exponent, aligned signed addition of up to five terms,
+and comparison of a square against a product of positive normalized factors using full-width
+products. Specify which low bits normalization and alignment discard and use nearest-even
+rounding when converting the retained significand to a binary32 fraction. The aligned
+fraction conversion takes a reference exponent. Return positive zero for a zero
+significand or an exponent difference (value minus reference) below `−126`, regardless of
+sign. Otherwise scale the rounded fraction by two to the power of that difference.
+Document the supported exponent range for intermediate operations. NaN, infinities,
+exponent overflow and nonpositive comparison factors are outside this finite route.
+Host entry points that accept those declarations should reject them before generating a shader.
+
+In 10.0.0, `fp64arithmetic` from `@luma.gl/shaders` supplies `mul_fp64` over pairs of
+binary32 words. Neither word can retain `2⁻¹⁰⁰ × 2⁻¹⁰⁰ = 2⁻²⁰⁰` for later rescaling.
+The proposed arithmetic is finite width. Alignment can discard `2⁻¹²¹` in a sum with
+`1` and `−1`, so include this cancellation control alongside a surviving small product.
+
+Extend [`splat-covariance-wgsl.spec.ts`](../modules/analysis/test/gpu-splat/splat-covariance-wgsl.spec.ts)
+and [`splat-covariance-wgsl.node.spec.ts`](../modules/analysis/test/gpu-splat/splat-covariance-wgsl.node.spec.ts)
+with these cases, rounding ties and coexistence with covariance declarations. In the GPU
+probe, align `2⁻⁶³ × 2⁻⁶⁴` to the exponent of `1 × 1`. Read the converted fraction as a
+`u32` and require `0x00000000` for both signs of the small product. At the difference of
+`−127`, scaling the positive `0.5` fraction with gradual underflow would give `0x00200000`.
+At `−126`, use the normalized significand words `(0x01ffffff, 0, 0, 0)`, high word first.
+Its fraction rounds to `1.0` and must produce the normal word `0x00800000`.
+Compare raw output words against the local implementation on the same device at adoption.
+Keep the contributor coverage in
+[`gpu-splat-frame.spec.ts`](../modules/analysis/test/gpu-splat/gpu-splat-frame.spec.ts),
+[`gpu-splat-voxel-merge.spec.ts`](../modules/analysis/test/gpu-splat/gpu-splat-voxel-merge.spec.ts)
+and [`gpu-splat-elevation-profile.spec.ts`](../modules/analysis/test/gpu-splat/gpu-splat-elevation-profile.spec.ts).
+The ceiling is 140 to 153 lines in
+[`splat-analysis/operations/splat-frame-dyadic-wgsl.ts`](../modules/analysis/src/splat-analysis/operations/splat-frame-dyadic-wgsl.ts).
+
+### 34. Reduce to a deterministic eligible argmax
+
+Accept a candidate count, caller bindings and a WGSL candidate hook yielding a float32 value and
+an eligibility flag for each source index. Write one float32 value and one uint32 index to
+caller-owned output views. A candidate must be eligible and strictly exceed the supplied
+threshold, so NaN never wins. Prefer the lowest original index on equal values. With no
+winner, including empty input, write the threshold and index zero. Use at most two
+dispatches with 256 candidates per group and two scratch words per group, without a
+candidate-materialization pass. Reject invalid counts, output shapes, unsafe binding ranges
+and over-limit dispatches during preflight.
+
+In 10.0.0, `GPUReduction` from `@luma.gl/graph/gpu-core` with `max` returns the single
+scalar `5` for equal eligible maxima at indices 255 and 256. The pair must be `(5,255)`.
+Its float finalizer produces zero for an invalid maximum, where a threshold of `−2` and
+no winner require `(−2,0)`. At 513 packed values the scalar route declares three nodes.
+
+Extend [`registration-argmax.spec.ts`](../modules/analysis/test/gpu-raster/remote-sensing/registration-argmax.spec.ts)
+with the cross-group tie, NaNs, an empty or all-ineligible set, values exactly at the threshold
+and the node and scratch bounds. The ceiling is 127 lines in
+[`remote-sensing/raster-kernel-utils.ts`](../modules/analysis/src/raster-analysis/remote-sensing/raster-kernel-utils.ts).
+
+### 35. Jump pointers with carried values
+
+Provide a single-round command and a whole-pass builder over caller-owned ping-pong pairs of
+packed uint32 pointers and zero or more aligned uint32 payloads. A round reads only the
+previous side. For pointer `p`, copy state on the `0xffffffff` sentinel. Otherwise read
+the next pointer at `p` and combine each payload with the value at `p` by wrapping add,
+unsigned minimum or replacement. A self-pointer stays in place and still combines its
+payload. Return nodes in round order and the final side `rounds % 2`. Allow an explicit
+nonnegative round count or default to at least one round and enough doublings for the
+declared length. Require every live pointer to be in range. Reject invalid declared
+counts, insufficient or aliased views and device binding or dispatch excess before
+adding nodes. Invalid device-side pointers are outside the contract.
+
+In 10.0.0, `GPUAncestorProjection` from `@luma.gl/graph/gpu-core` with pointers
+`[NONE,0]` and visibility `[1,0]` returns visible IDs `[0,0]`. With add payload
+`[2,3]`, a single jump must write payload `[2,5]`.
+
+Extend [`gpu-line-merge.node.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/line-merge/gpu-line-merge.node.spec.ts)
+with single-round and full-pass checks for the sentinel, self-pointer, several simultaneous
+payloads, all three rules, no payload and odd and even final sides. Require exact output
+in [`gpu-line-merge.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/line-merge/gpu-line-merge.spec.ts)
+and [`gpu-shared-paths.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/line-clip/gpu-shared-paths.spec.ts).
+The ceiling is 115 to 125 lines in
+[`line-merge/list-ranking.ts`](../modules/analysis/src/gpu-spatial-analysis/line-merge/list-ranking.ts).
+
+### 36. Build bounded compute nodes with runtime uniforms
+
+Expose a compute-node builder taking caller IDs and workload labels, storage views with
+access modes, a WGSL body and declarations, a logical invocation count, a supported
+power-of-two workgroup size and optional uint32 parameters. Bind the count, aligned
+binding-relative offsets and caller parameters as immutable uniform data. Keep shader
+source and pipeline identity stable across counts, offsets, parameter values and
+dispatch dimensions. Produce row-major 3D dispatch geometry and guard the linear index
+before uint32 overflow. Support both automatic tail guards and bodies that guard their
+own row work so every lane can reach workgroup barriers. Report one command, exact logical
+invocations and the actual dispatched workgroups.
+
+Support a 64-byte parameter record, including eight storage offsets plus two caller words
+when the record carries dispatch dimensions, or up to fifteen offsets when it carries
+only the count and offsets. Validate storage and uniform bindings, workgroup dimensions,
+index range and parameter capacity
+before allocation. Release node-owned uniforms on normal destruction and if kernel
+construction throws, preserving the failure. Treat proposal 27's supported layout helpers
+as building blocks for this higher-level contract.
+
+In 10.0.0, `Kernel` from `@luma.gl/graph` accepts shader source and dispatch arguments.
+`createGPUComputeCommandNode` from `@luma.gl/graph/gpu-core` adds the compute discriminator.
+Neither packs or owns the uniform. The latter entry's `getBoundedDispatchLayout` and
+`getBoundedInvocationIndexSource` are tagged `@internal`, and the generated index source
+embeds layout dimensions in WGSL. Counts 1 and 65 at byte offsets 0 and 12 must instead share
+one source, with count/offset prefixes `[1,0]` and `[65,3]` for the offset-only layout.
+If a pipeline factory throws after uniform allocation, the builder must destroy that buffer
+even though it never returned a compiled node.
+
+Extend [`gpu-group-statistics-chunks.node.spec.ts`](../modules/analysis/test/gpu-dataframe/group-statistics/gpu-group-statistics-chunks.node.spec.ts),
+[`raster-time-series-chunks-a.node.spec.ts`](../modules/analysis/test/gpu-raster/raster-time-series/raster-time-series-chunks-a.node.spec.ts)
+and [`raster-time-series-chunks-b.node.spec.ts`](../modules/analysis/test/gpu-raster/raster-time-series/raster-time-series-chunks-b.node.spec.ts)
+with the source, binding, workload and teardown checks. Require uneven chunk and 3D
+dispatch parity in [`gpu-group-statistics.spec.ts`](../modules/analysis/test/gpu-dataframe/group-statistics/gpu-group-statistics.spec.ts),
+[`raster-time-series-chunks-a.spec.ts`](../modules/analysis/test/gpu-raster/raster-time-series/raster-time-series-chunks-a.spec.ts)
+and [`raster-time-series-chunks-b.spec.ts`](../modules/analysis/test/gpu-raster/raster-time-series/raster-time-series-chunks-b.spec.ts).
+The ceilings are 104 lines in
+[`raster-time-series-chunks.ts`](../modules/analysis/src/raster-analysis/raster-time-series/raster-time-series-chunks.ts)
+and 112 in [`group-statistics-kernel.ts`](../modules/analysis/src/dataframe-analysis/group-statistics/group-statistics-kernel.ts).
+Shader conventions for row bases and tree widths remain with the caller.
+
+### 37. Compare physical backing buffers
+
+Expose a public alias query for imported buffer bindings and the backing buffers of graph
+views. Compare native buffer identity after unwrapping supported dynamic buffers, across
+module formats. When the backend has no object or function native handle, use core buffer
+object identity. The answer is backing identity regardless of byte range. A graph-level
+construction query uses defaults and reports unknown if different handles lack resolved
+backing. At encode time use the current bindings after overrides. Report unresolved inputs
+explicitly without guessing whether later transient allocations alias. Validate device
+ownership and keep range, alignment and co-binding checks with callers.
+
+In 10.0.0, `doGraphDataViewsOverlap` from `@luma.gl/graph/gpu-core` is tagged `@internal`
+and compares logical handles and intervals. Two overlapping views imported under separate
+IDs over the same buffer return false. That also happens with two core wrappers sharing
+one native handle. `CompiledGPUCommandGraph.encode`, available through the same entry,
+rejects the latter alias during binding resolution when both imports are active and one
+is writable. That error arrives after construction and supplies no reusable predicate.
+
+Extend [`clustering-review1.node.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/spatial-clustering/clustering-review1.node.spec.ts)
+and [`regression-storage-preflight.node.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/spatial-regression/regression-storage-preflight.node.spec.ts)
+with same-wrapper and shared-native-wrapper imports, dynamic/raw pairs, missing defaults,
+and rebinds creating or removing an alias. Preserve each caller's logical range, aligned
+binding, disjoint read/write and empty-view policies, including a packed empty backing row
+where co-bound. The ceiling is 103 lines across
+[`spatial-output-validation.ts`](../modules/analysis/src/gpu-spatial-analysis/spatial-clustering/spatial-output-validation.ts)
+and [`regression-output-dispatches.ts`](../modules/analysis/src/gpu-spatial-analysis/spatial-regression/regression-output-dispatches.ts).
+Only the physical identity portions would delegate.
+
+### 38. Fuse several workgroup counters into a row kernel
+
+Expose a WGSL generator taking an ordered list of uint32 counter operations and target
+binding/word pairs, a row count and a caller row body. Within one dispatch, initialize
+workgroup counters with the identities for wrapping add, unsigned min and unsigned max.
+Run the row hook for live rows, then flush at most one atomic per counter per workgroup
+to the caller's initialized storage. Allow independently addressed words across multiple
+bindings. Keep both barriers outside the row hook so early returns and padded lanes
+reach them. Preserve existing output words when the aggregate is the identity. Define
+counter indices in declaration order. Reject invalid operations, indices or destinations
+in host declarations and check the declared workgroup, storage binding and scratch limits.
+
+In 10.0.0, `GPUGroupAggregation` from `@luma.gl/graph/gpu-core` takes one aggregate
+operation and one destination, and clears the destination on encode. A row body that
+may return early and updates add, min and max counters across two buffers needs one
+dispatch with a caller hook, which the class does not expose.
+
+Use [`gpu-network-coarsening.node.spec.ts`](../modules/analysis/test/gpu-network/network-coarsening/gpu-network-coarsening.node.spec.ts)
+for the generated source and one-dispatch checks. Extend the GPU fixtures in
+[`gpu-network-coarsening.spec.ts`](../modules/analysis/test/gpu-network/network-coarsening/gpu-network-coarsening.spec.ts)
+and [`gpu-network-statistics.spec.ts`](../modules/analysis/test/gpu-network/network-statistics/gpu-network-statistics.spec.ts)
+with three counters across two buffers, a skipped row, a partial workgroup, initialized
+destinations and a no-contribution control. The ceiling is 97 lines in
+[`gpu-network/network-workgroup-counters.ts`](../modules/analysis/src/gpu-network/network-workgroup-counters.ts).
+Row classification stays with the caller.
+
+### 39. Compile and reuse an embedded compute schedule
+
+Expose a parent compute command taking an ordered finite schedule of child compute
+commands and nonnegative repetition counts. Each distinct child compiles once per
+parent. Encode the schedule in order on each use of the parent, reusing the compiled
+children. Sum the child workloads with checked arithmetic. Carry through child execution
+metadata, including conditions and dependencies, and describe the union of resource
+ranges and access modes without dropping writes. Accept whole-buffer handles and
+subviews. Reject unsupported child semantics, resource uses or over-budget schedules
+before mutation. Destroy each compiled child once, including after partial failure.
+The parent uses the enclosing graph's encoder and submission lifecycle.
+
+In 10.0.0, the fixed `GPULoopOperation` lowering in `@luma.gl/graph/gpu-core` lowers each
+child on every iteration. The same entry's `GPUIterationBatch` reads the continuation
+word per submission. Two distinct child commands repeated 100 times should instead
+produce one parent, two child compiles, 200 child encodes per parent encode and two
+destroys. A failure compiling the second child must destroy the first. A write-only
+child must still appear as a write in the parent hazard description.
+
+Extend [`terrain-tiled-boundary.node.spec.ts`](../modules/analysis/test/gpu-terrain/terrain-processing/terrain-tiled-boundary.node.spec.ts)
+with lifecycle counts, write-only hazards, whole-buffer handles, failure cleanup and an odd
+alternation that checks the final child encodes. For output parity use the forced-tiled
+5 × 5 irregular partition in
+[`terrain-review.spec.ts`](../modules/analysis/test/gpu-terrain/terrain-processing/terrain-review.spec.ts).
+The outlet accumulation must be exactly 25, with the existing accumulation, status and
+reach ID checks across the partition. Keep the `5 × tiles + 512` plan budget in
+[`terrain-tiled-contract.node.spec.ts`](../modules/analysis/test/gpu-terrain/terrain-processing/terrain-tiled-contract.node.spec.ts),
+which pins 3,072 planned nodes for 512 tiles. The ceiling is 75 to 90 lines in
+[`terrain-processing/terrain-tiled-sequence.ts`](../modules/analysis/src/gpu-terrain/terrain-processing/terrain-tiled-sequence.ts).
+Keep alternating-round construction and caller workload attribution where needed.
+
+### 40. Borrow typed lanes and word pairs from readback bytes
+
+Provide a host reader over an `ArrayBuffer`, a `Uint8Array` subview or a typed word
+view. Interpret bytes in little-endian order within the supplied subview, even when
+the byte offset is unaligned. Match typed arrays by actual element type across realms.
+Expose scalar float32/uint32 lane reads with a minimum-length check and two-word
+reads in source order with exact-pair or indexed-row validation. In pair mode accept
+signed or unsigned word views and numeric arrays or array-likes with checked integer
+lanes in `[−2³¹, 2³² − 1]`. Preserve signed words as signed numbers and unsigned words as
+unsigned numbers. Validate whole four-byte elements and complete pairs, reject
+`DataView`, mismatched typed views and non-integer or out-of-range indices, and report
+type or range errors that callers can translate. Read only requested values without
+a readback-sized copy. Subsequent reads reflect mutations to the borrowed storage.
+
+In 10.0.0, `GPUReadbackTicket.read` from `@luma.gl/graph/gpu-core` returns bytes.
+It does not decode the unaligned subview `78 56 34 12` at offset 1 as `0x12345678`,
+or read a pair from a byte subview starting at offset 1 as `[1,2]`.
+`makeArrowTableFromGPUAnalyticsTable` from `@luma.gl/graph/arrow` materializes an Arrow
+table from a table description. It has no borrowing pair decoder for
+`Int32Array.of(-1,2)`, which must produce `[-1,2]`. An indexed read at row 0.5 must
+fail. The existing pair callers already use validated integer rows.
+
+Extend [`arrow-wide-decoding.node.spec.ts`](../modules/analysis/test/dataframe-analysis/column-profile/arrow-wide-decoding.node.spec.ts)
+and [`pointcloud-review-round1.node.spec.ts`](../modules/analysis/test/gpu-pointcloud/pointcloud-review-round1.node.spec.ts)
+with cross-realm arrays, unaligned byte views, fractional and out-of-range indices,
+wrong element types, incomplete words or pairs and visible backing mutation. The
+ceilings are 65 lines in
+[`wide-numeric-word-readback.ts`](../modules/analysis/src/dataframe-analysis/column-profile/wide-numeric-word-readback.ts)
+and 45 to 50 in
+[`pointcloud-readback.ts`](../modules/analysis/src/pointcloud-analysis/operations/pointcloud-readback.ts).
+The callers retain port-specific diagnostics.
+
+### 41. Generate an in-invocation fixed-order pairwise sum
+
+Expose a WGSL generator taking a uint32 count expression, a float32 term expression,
+optional per-term setup and a result identifier. Default the result name to `sum` and
+bind the zero-based `u32` index as `${name}Item` in both setup and the term. Evaluate
+setup and the term once per index in ascending source order. On each binary carry,
+merge adjacent equally sized blocks with the earlier block on the left. Starting from
+positive zero, fold the remaining blocks from smallest to largest, with each block on the
+left of the accumulator. Return statements declaring the float32 result in the enclosing invocation,
+using at most 32 float32 slots for a uint32 count. An empty range produces zero.
+Reject invalid result identifiers at generation. Require valid typed WGSL expressions
+and propagate shader compilation errors through the ordinary pipeline API.
+
+In 10.0.0, `GPUReduction` from `@luma.gl/graph/gpu-core` takes array views and writes to
+an output view. For `[2²⁴,1,−2²⁴,1]`, the portable halving-stride tree gives 2 and
+adjacent pairs give 1 in float32. `GPUSegmentedReduction` from the same entry takes
+segmented input views. Both require graph dispatches and have no per-term setup
+hook embedded in a caller's invocation.
+
+Extend [`hierarchical-row-tile-merge.node.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/spatial-regression/hierarchical-row-tile-merge.node.spec.ts)
+and [`hierarchical-row-tile-merge.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/spatial-regression/hierarchical-row-tile-merge.spec.ts)
+with the four-term counterexample, empty input and `[2²⁴,0,0,0,1,0,−2²⁴]`, which
+gives 1 when the smallest block is folded first and 0 when the largest is folded first.
+Compile the existing tile-merge term `tilePartial[tilePartialOffset + sumItem * TERM_COUNT + index]`
+and a named-result case that uses the named index in both setup and the term.
+Retain the float32 controls in
+[`math-review-tile-merge-sums.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/spatial-regression/math-review-tile-merge-sums.spec.ts).
+The ceiling is 65 lines in
+[`spatial-regression/pairwise-sum-wgsl.ts`](../modules/analysis/src/gpu-spatial-analysis/spatial-regression/pairwise-sum-wgsl.ts).
+
+### 42. Expose a size-aware CPU priority queue
+
+Expose a generic CPU min-heap with a caller comparator, push, peek, pop and a
+constant-time size query. Peek and pop return undefined on empty and leave size at
+zero. Accept entries up to host collection limits and retain JavaScript number
+precision in comparator keys. Specify equal-comparison behavior in the heap, including
+left-child preference when two children compare equal and keeping a parent in place
+when it compares equal to the inserted or moved item. A caller can supply a discovery
+sequence or a lexicographic key for its own tie policy. The caller enforces any
+capacity policy by checking size before insertion.
+
+In 10.0.0, `GPUCommandGraph` from `@luma.gl/graph/gpu-core` uses the internal
+`GPUPlanningHeap` in transient allocation planning. That heap is absent from the
+published entry in both module formats and has no size query. At a full frontier,
+the caller must stop before pushing another candidate. At capacity one with cost
+2 already queued, pushing cost 1 and then popping would process the unadmitted
+candidate first. Near-equal Float64 costs and discovery-order ties also have to survive.
+
+Extend [`cpu-alternative-routes-operation.node.spec.ts`](../modules/analysis/test/gpu-network/alternative-routes/cpu-alternative-routes-operation.node.spec.ts)
+with a full-frontier control. Use
+[`cpu-map-matching-operation.node.spec.ts`](../modules/analysis/test/gpu-network/map-matching/cpu-map-matching-operation.node.spec.ts)
+and [`cpu-network-centrality-operation.node.spec.ts`](../modules/analysis/test/gpu-network/network-centrality/cpu-network-centrality-operation.node.spec.ts)
+for Float64 keys, discovery-order and cost-only ties, and add empty and size-transition
+controls. The ceiling is 60 to 70 lines of heap mechanics across
+[`cpu-network-centrality-operation.ts`](../modules/analysis/src/gpu-network/network-centrality/cpu-network-centrality-operation.ts),
+[`cpu-map-matching-operation.ts`](../modules/analysis/src/gpu-network/map-matching/cpu-map-matching-operation.ts)
+and [`cpu-alternative-routes-operation.ts`](../modules/analysis/src/gpu-network/alternative-routes/cpu-alternative-routes-operation.ts).
+Route comparison and frontier policy remain with callers.
+
+### 43. Intersect vector chunk boundaries across module formats
+
+Expose an aligner taking a graph and an ordered tuple of equal-length fixed-width data
+or vector views. Recognize graph vectors structurally across module formats. Return a
+tuple of borrowed subviews for each positive-length span in source row order, split
+at the union of operand chunk boundaries. Skip empty chunks and return no spans for
+zero rows. Preserve each operand's format, backing handle, stride and view-relative
+offset. Reuse whole views and preserve identity for repeated operands at the same
+slice. Reject unequal lengths, invalid chunk totals and incompatible graph ownership
+before producing slices. No buffer allocation, copies or graph nodes are needed.
+
+In 10.0.0, `GPUGather` from `@luma.gl/graph/gpu-core` relies on a private chunk
+discriminator using `instanceof GraphVectorView`. Passing a two-chunk ESM vector
+of packed uint32 indices to the CommonJS gather takes the packed-index error path.
+The requested aligner treats two one-row chunks as two spans and preserves identity
+when the same operand appears twice in either span. The internal
+`alignGraphVectorViews` is absent from the published entry in both module formats.
+
+Extend the foreign-vector and empty-vector controls in
+[`core-host-contracts.node.spec.ts`](../modules/analysis/test/analysis-core/core-host-contracts.node.spec.ts)
+to cover mixed ESM/CommonJS alignment, uneven boundaries, empty chunks, offset and
+stride, length mismatch and repeated-operand identity. Keep callers covered by
+[`aggregation-statistics-plan.node.spec.ts`](../modules/kepler/test/aggregation-statistics-plan.node.spec.ts)
+and [`resident-suitability-missing.spec.ts`](../modules/kepler/test/resident-suitability-missing.spec.ts).
+The ceiling is about 60 lines in
+[`luma-gaps/graph-vector-chunks.ts`](../examples/deck/kepler-compute/src/luma-gaps/graph-vector-chunks.ts).
+
+### 44. Publish binding-free WGSL word functions
+
+Expose three independently usable WGSL capabilities without storage, uniforms or
+dispatches. Full-width unsigned multiplication takes two uint32 words and returns
+the exact 64-bit product as high word then low word. Lowbias32 takes one uint32 and
+returns the xor-shift and multiply hash with shift counts 16, 15 and 16, factors
+`0x7feb352d` and `0x846ca68b`, and multiplication modulo `2³²`. Morton spread
+takes the low 16 bits of a uint32 and puts them into the even bit positions, with
+zeros in the odd positions. Its inverse extracts only the even bits of a uint32.
+All uint32 inputs are defined, including values above `0xffff` for spread. Type
+mismatches follow WGSL validation. Specify linkable names for co-use in one shader.
+
+In 10.0.0, the integer arithmetic path of `fp64arithmetic` from `@luma.gl/shaders`
+contains a multiply for binary32 significands. Extending that helper to
+`0xffffffff × 0xffffffff` would wrap its cross-product sum and yield
+`(0xfffefffe,0x00000001)` instead of `(0xfffffffe,0x00000001)`.
+`GPUHashIndex` from `@luma.gl/graph/gpu-core` embeds lowbias32 in its index shaders
+but offers no binding-free hash for callers. Require `0x80000000` to hash to
+`3427483940u` and `0xffffffff` to hash to `1734902346u`. The `dggs` module from
+`@luma.gl/shaders` decodes packed Quadkey
+digits and S2 Hilbert orientation. It does not supply masked Morton spreading,
+for which `spread(0x10000)` must be zero.
+
+Extend [`wgsl-words-search.spec.ts`](../modules/analysis/test/utils/wgsl-words-search.spec.ts)
+with BigInt product checks covering both cross-product carries, CPU/GPU lowbias32 edge
+vectors and the masked Morton probe.
+Assemble a shader that calls each function alone and a shader that calls them together
+using `assembleWGSLShader` from `@luma.gl/shaders/wgsl`. Load the published helpers and
+assembler through their public entry points with ESM `import` and CommonJS `require`.
+Require one definition per used function and no added bindings in either format.
+Check compact-after-spread over all 65,536 low words and odd-bit masking.
+Preserve low-word-first consumer order in
+[`wide-numeric-contract.spec.ts`](../modules/analysis/test/dataframe-analysis/column-profile/wide-numeric-contract.spec.ts),
+Philox parity in [`philox-open-unit-float.spec.ts`](../modules/analysis/test/utils/philox-open-unit-float.spec.ts)
+and Morton consumers in
+[`gpu-cell-aggregation.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/cell-aggregation/gpu-cell-aggregation.spec.ts),
+[`gpu-cell-geometry.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry.spec.ts)
+and [`gpu-polygon-triangulation.spec.ts`](../modules/analysis/test/gpu-spatial-analysis/polygon-triangulation/gpu-polygon-triangulation.spec.ts).
+
+The combined ceiling is 40 to 60 duplicated WGSL lines. Multiply sites are
+[`uint64-wgsl.ts`](../modules/analysis/src/analysis-core/kernels/uint64-wgsl.ts),
+[`philox-random.ts`](../modules/analysis/src/analysis-core/kernels/philox-random.ts),
+[`cell-keys.ts`](../modules/analysis/src/gpu-spatial-analysis/cell-aggregation/cell-keys.ts)
+and [`wide-numeric-gpu-wgsl.ts`](../modules/analysis/src/dataframe-analysis/column-profile/wide-numeric-gpu-wgsl.ts).
+The shader hash is in [`hash-uint32.ts`](../modules/analysis/src/analysis-core/kernels/hash-uint32.ts).
+Morton sites include that same `cell-keys.ts` and
+[`wgsl-common.ts`](../modules/analysis/src/analysis-core/kernels/wgsl-common.ts),
+[`polygon-triangulation-earcut-wgsl.ts`](../modules/analysis/src/analysis-core/polygon-triangulation/polygon-triangulation-earcut-wgsl.ts),
+[`cell-topology-wgsl.ts`](../modules/analysis/src/gpu-spatial-analysis/cell-topology/cell-topology-wgsl.ts)
+and [`gpu-cell-geometry.ts`](../modules/analysis/src/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry.ts).
+Keep CPU twins, caller word-order adapters and domain-specific packing rules.
+
+### 45. Release the shader when synchronous Kernel construction fails
+
+In luma.gl 10.0.0, the published `Kernel` from `@luma.gl/graph` acquires a shader
+from its shader factory before calling the synchronous `createComputePipeline`. If
+that call throws, construction exits without a kernel instance for the caller to
+destroy. The shader release currently lives in `Kernel.destroy()`. The review's
+uncached probe recorded one shader creation and zero shader destructions. With
+caching enabled, the failed acquisition also leaves an unmatched cache reference.
+
+Release the acquired shader through the same factory if synchronous pipeline
+construction throws. Preserve the original pipeline error and the existing ownership
+on success. Use the factory release path so cleanup respects other kernels that
+share the shader.
+
+Test with a pipeline factory that throws a known error after recording the shader
+argument. Without shader caching, assert one creation, one destruction and the same
+error object. With caching, keep a successful kernel sharing the source. Assert the
+failed construction releases exactly its own reference and leaves the other kernel
+usable. Then destroy the successful kernel and verify ordinary final release.
+
+The analysis group-statistics and raster time-series node builders now destroy their
+own uniforms on this failure path. Their injected-failure tests cover uniform
+ownership. Shader ownership stays with `Kernel`.

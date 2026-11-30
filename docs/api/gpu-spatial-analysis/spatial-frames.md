@@ -146,7 +146,7 @@ code; only `createGPUSpatialFrameFromCRS` pulls the runtime in.
 
 ## Frames and the published projection classes
 
-The published projection entry points (`prepareCRSProjection` of `@luma.gl/graph/gpu-project/crs`,
+The published projection entry points (`prepareCRSProjection` of `@luma.gl/graph/gpu-project-crs`,
 and the plans and programs of `@luma.gl/graph/gpu-project`) take CRS strings and an optional
 `destinationOrigin`. They do not take a `GPUSpatialFrame`. To project into a frame, pass the frame's `crs` as the target CRS. Pass the
 frame's `origin` as `destinationOrigin` only when that origin is a point in the target CRS that

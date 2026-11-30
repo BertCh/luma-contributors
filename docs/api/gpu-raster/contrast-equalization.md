@@ -97,8 +97,9 @@ Knot ordering uses exact integer cross-products: compare `sourceCDF * referenceC
 `referenceCDF * sourceCount`, rather than comparing rounded float32 quantiles. Once the bracketing
 reference counts `lowerCount, upperCount` are known, compute the interpolation fraction as
 `(sourceCDF * referenceCount - lowerCount * sourceCount) /
-((upperCount - lowerCount) * sourceCount)`. The shared uint64 WGSL helpers keep products (at most
-2^48) and their difference exact; only this final ratio and value interpolation use float32.
+((upperCount - lowerCount) * sourceCount)`. The shared uint64 WGSL helpers keep the integer
+products and their difference exact. The combined population limit keeps each product below
+2^62. The final ratio and value interpolation use float32.
 This preserves one-count CDF gaps even when both normalized knots would round to the same float.
 For source counts `[16777215, 1]` and reference counts `[12582911, 1]`, the first source bin maps
 to 0.25; public scikit-image gives 0.25000000034924597 using float64 quantiles.
@@ -114,24 +115,27 @@ bins or choose tighter domains when that distinction matters.
 
 | Limit | Reason |
 | --- | --- |
-| Source/reference cells, each at most 16,777,216 | 64 MiB packed scalar bindings; exact float32 counts |
-| Reflected CLAHE tile cells, at most 16,777,216 | Bounds virtual padding work and histogram totals |
-| Total histogram bins across tiles, at most 16,777,216 | Each histogram, scan and map binding is at most 64 MiB |
+| Source and reference cells, each at most 4,294,967,295 | Cell counts fit uint32 |
+| Combined source and reference cells for histogram matching, at most 4,294,967,295 | The shared uint32 CDF scan spans both histograms |
+| Total cells across reflected CLAHE tiles, at most 4,294,967,295 | The CLAHE histogram population fits uint32 |
+| Total histogram bins across CLAHE tiles or both matching histograms, at most 4,294,967,295 | Histogram indices fit uint32 |
 | `binCount` from 2 through 256 | Bounds per-tile redistribution and inverse-CDF lookup |
 | Tile width/height from 1 through 256 | At most 65,536 virtual samples per tile; safe integer map products |
 
 Limits and shapes are validated at construction. Input and reference buffer values and validity
 must hold exactly one row per grid cell; declared formats, native nodata, texture channels and
 extents are checked through the published, non-owning `GPURaster` API. Output views may have
-extra rows, which are left untouched. Device storage-binding limits include the aligned binding
-prefix for nonzero view byte offsets and are checked at
-the start of `getCommandNodes`, before scratch or node declarations. Histogram clearing,
-integer atomic binning, clipping, scan, mapping and apply are separate GPU passes. No invocation
-walks over a data-sized range of pixels; clipping and inverse lookup walk only bounded histogram
-bins. `estimatedCommandNodeCount` reserves 16 nodes for the published scan and eight per band
-canonicalization, plus the contributor's fixed passes. Kernel audits check the actual count at
-maximum cells, histogram length and bin count. Counts and CDFs are deterministic integers;
-float32 interpolation can vary by a few ulps across devices.
+extra rows, which are left untouched. At the start of `getCommandNodes`, the contributor checks
+packed buffer views and scratch against the device's `maxStorageBufferBindingSize` and
+`maxBufferSize` before declaring scratch or nodes. Binding sizes include the aligned prefix for
+nonzero view byte offsets. Histogram clearing, integer atomic binning, clipping, scan, mapping
+and apply are separate GPU passes. No invocation walks over a data-sized range of pixels.
+Clipping and inverse lookup walk only bounded histogram bins. `estimatedCommandNodeCount`
+reserves 16 nodes for the published scan, one per band
+canonicalization and six fixed passes. The estimate is 24 nodes for histogram matching and 23
+for CLAHE. Kernel audits check those estimates on 4,096 × 4,096 fixtures, including the maximum
+bin count and a CLAHE histogram with 16,777,216 bins. Counts and CDFs are deterministic integers.
+Float32 interpolation can vary by a few ulps across devices.
 
 Tile larger images explicitly. CLAHE depends on the contextual tile lattice and neighboring
 mappings: independently processing arbitrary image chunks can produce seams. Preserve tile

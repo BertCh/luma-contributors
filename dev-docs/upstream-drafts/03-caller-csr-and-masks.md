@@ -1,40 +1,35 @@
 # Let graph algorithms consume CSR views and live selection masks
 
-Status: draft, not filed. Target: `@luma.gl/graph` 10.0.0-alpha.16.
+Status: draft, not filed. Target: `@luma.gl/graph` 10.0.0.
 
-Alpha.16 public API disposition: **not satisfied** in `@luma.gl/graph/gpu-graph-algorithms`.
-Public `GPUJacobiPCG` from `@luma.gl/graph/gpu-core` accepts caller CSR views for solves;
-that does not add the requested ports to degree, components, BFS or SSSP.
+**Partly delivered.** The public `@luma.gl/graph/gpu-graph-algorithms` entry exports
+`addGPUGraphAlgorithmsDegree`, `addGPUGraphAlgorithmsConnectedComponents` and
+`addGPUGraphAlgorithmsModularity` for caller-owned packed views. See
+[the 10.0.0 graph-algorithms audit](../research/luma-10-upgrade-2026-11-29/audit/report-2.md).
 
 ## Problem
 
-An application can produce compressed sparse row adjacency inside a `GPUCommandGraph`, with
-`GraphDataView<'uint32'>` offsets and neighbors and optional aligned weights. Published graph
-algorithms cannot directly consume that representation or apply per-node/per-slot input selection.
-This prevents composition with GPU-produced adjacency and closures that change between submissions.
+A `GPUCommandGraph` can produce compressed sparse row adjacency with
+`GraphDataView<'uint32'>` offsets and neighbors. The three helpers can consume packed CSR on the
+same graph. Each defines its own inputs. BFS and SSSP still take physical topology and physical
+outputs. PageRank, core number and label propagation still require physical topology.
 
-Verified against installed `dist/gpu-graph-algorithms`:
-
-- `GPUGraphAlgorithmsTopologyProps` requires `GPUGraphAlgorithmsData` (physical source/target
-  `GPUVector` columns) and caller-allocated physical adjacency vectors. `addToGraph` declares a
-  topology rebuild from those source edges. Each output must have a distinct physical allocation.
-- `GPUGraphAlgorithmsDegreeProps`, `GPUGraphAlgorithmsConnectedComponentsProps`,
-  `GPUGraphAlgorithmsBreadthFirstSearchProps` and `GPUGraphAlgorithmsSingleSourceShortestPathProps`
-  require that topology class, with physical `GPUVector` outputs. They expose no input node/slot mask.
-- BFS's existing `mask` is an **output reachability mask**. It does not select input nodes or edges.
-- `gpu-graph-degree-internals.js` calculates `offsets[index + 1] - offsets[index]`; it never reads
-  neighbors or a closure mask. This is correct for its documented stored-adjacency degree but cannot
-  represent live degree over masked slots without rebuilding offsets.
-
-The algorithms already have `addToGraph(commandGraph)`; missing graph attachment is not the issue.
-The gap is accepting existing logical views with explicit selection semantics. These are verified
-API restrictions, not a claim that an existing supported invocation returns an incorrect result.
+The remaining gap is a common view contract with forward and reverse adjacency, live masks and
+independent producer completeness. Degree's slot-mask-only branch counts selected slots without
+checking neighbor IDs. Its vertex-mask branch checks both endpoints and rejects invalid
+neighbors, but degree still counts each accepted self-loop once. Modularity requires one
+representative per undirected edge. It counts symmetric CSR slots as separate edges and still uses
+floating-point compare-exchange accumulation. The weak-component helper accepts forward CSR,
+vertex and slot masks, skips neighbors outside the vertex range, and detects a terminal
+offset above capacity. Its independent producer-loss input, capped status, preflight workload
+and resource naming remain open. See
+[proposal 23](../upstream-proposals.md#23-caller-owned-weak-components-workload-and-scratch).
 
 ## Minimal compile-time reproduction
 
-This uses only published luma.gl types. Given views in a caller's graph, there is no accepted degree
-invocation for them. Remove the two `@ts-expect-error` lines to see alpha.16 reject both ports.
-The annotations let the example itself typecheck while asserting the restrictions remain present.
+The physical degree class still rejects logical topology and output ports in 10.0.0. Remove
+the two `@ts-expect-error` lines to see those diagnostics. The helper example below shows the
+packed-view route that the release added.
 
 ```typescript
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -55,9 +50,9 @@ export function reproduceMissingCSRPorts(
     }
   };
   return {
-    // @ts-expect-error alpha.16 requires GPUGraphAlgorithmsTopology, not CSR views.
+    // @ts-expect-error 10.0.0 degree class requires GPUGraphAlgorithmsTopology, not CSR views.
     topology,
-    // @ts-expect-error alpha.16 requires a physical GPUVector output.
+    // @ts-expect-error 10.0.0 degree class requires a physical GPUVector output.
     output
   };
 }
@@ -73,7 +68,7 @@ nodeMask    = [1, 1, 1]
 slotMask    = [1, 0, 1]       // close only 0→2
 ```
 
-Use `seeds = [0]` and `maxDepth: 2` for **both submissions**. Alpha.16 defaults to one hop;
+Use `seeds = [0]` and `maxDepth: 2` for **both submissions**. Published BFS defaults to one hop;
 that default would reach only `[0, 1, 0xffffffff]` through the first mask.
 Stored outgoing degree is `[2, 1, 0]`; requested live outgoing degree is **`[1, 1, 0]`**. BFS from
 0 with this two-hop budget has live distances **`[0, 1, 2]`**, versus `[0, 1, 1]` without the slot mask. On the same compiled
@@ -82,8 +77,8 @@ graph, change `slotMask` to `[0, 1, 0]`: live degree becomes **`[1, 0, 0]`** and
 
 ## Proposed API
 
-Add a public view representation accepted beside the existing topology by algorithms. A proposed
-shape, using the existing “vertex” terminology:
+Extend the new helpers with a shared view representation and expose it for traversal. A
+proposed shape, using the existing “vertex” terminology:
 
 ```typescript
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -107,15 +102,15 @@ export type GPUGraphAlgorithmsTopologyView = {
   nodeMask?: GraphDataView<'uint32'>;     // nonzero selects a vertex
 };
 
-// Proposed view branch of degree props, for typechecking the reproduction above.
+// Proposed degree view contract, for typechecking the reproduction above.
 export type GPUGraphAlgorithmsViewDegreeProps = {
   topology: GPUGraphAlgorithmsTopologyView;
   output: GraphDataView<'uint32'>;
 };
 ```
 
-Degree/components/BFS/SSSP should accept the existing `GPUGraphAlgorithmsTopology` or this view
-topology, with equivalent `GraphDataView` output ports alongside their existing physical ports.
+Keep the existing physical classes and packed-view helpers. Let degree, components, BFS and
+SSSP also consume this view topology and write to `GraphDataView` outputs.
 Each direction must declare completeness: `guaranteed-complete` is a caller guarantee, while
 `tracked` supplies a graph-owned, GPU-resident one-row `uint32` overflow view (zero complete,
 nonzero incomplete). An omitted declaration is a type/construction error. A mutable producer that
@@ -156,10 +151,32 @@ Semantics to settle in the implementation:
   twice in its volume convention. Preserve/document each existing convention or add an explicit
   `selfLoops: 'once' | 'twice'` option for degree. This request must not silently change old results.
 
-Start with degree and connected components, then BFS/SSSP; extend PageRank and community algorithms
-under the same representation once their selection and status semantics are covered. Weighted
+Extend degree and connected components first, then add BFS and SSSP view routes. Extend PageRank
+and community algorithms once their selection and status semantics are covered. Weighted
 modularity's deterministic accumulation is a separate numerical requirement, not delivered merely
 by accepting CSR views.
+
+With an all-live vertex mask and the triangle's slot mask, 10.0.0 accepts the caller's offsets,
+neighbors and output. Give each declaration on the same graph a unique `id`, such as `degree-a`
+and `degree-b` for two masks and outputs. The completeness and self-loop requirements above
+still apply to downstream adoption.
+
+```typescript
+import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import {addGPUGraphAlgorithmsDegree} from '@luma.gl/graph/gpu-graph-algorithms';
+
+export function addMaskedDegree<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  offsets: GraphDataView<'uint32'>,
+  neighbors: GraphDataView<'uint32'>,
+  vertexMask: GraphDataView<'uint32'>,
+  adjacencyMask: GraphDataView<'uint32'>,
+  output: GraphDataView<'uint32'>
+): void {
+  addGPUGraphAlgorithmsDegree(graph, {id, offsets, neighbors, vertexMask, adjacencyMask, output});
+}
+```
 
 ## Alternatives and acceptance
 
@@ -189,10 +206,10 @@ Two additional exact acceptance fixtures:
   Identical stored adjacency must not erase this independent completeness input.
 
 The downstream headless regression file is
-`modules/analysis/test/analysis-core/upstream-drafts.spec.ts`. Until the proposed view API exists,
-it probes BFS and overflow using the published physical-topology route, and sentinel degree/components
-using the existing downstream consumer. The BFS baseline materializes each slot mask as sentinel
-neighbors before submission; it does not test GPU-resident mask consumption by a nonexistent API.
+`modules/analysis/test/analysis-core/upstream-drafts.spec.ts`. It probes BFS and overflow
+using the published physical-topology route and sentinel degree/components using the existing
+downstream consumer. The BFS baseline materializes each slot mask as sentinel
+neighbors before submission; GPU-resident mask consumption remains an acceptance case for a caller-CSR BFS route.
 Port these fixtures unchanged in meaning to the upstream view route when implementing it. No GPU
 result from that regression file has been observed while preparing this draft.
 

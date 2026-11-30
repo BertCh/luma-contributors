@@ -1,7 +1,7 @@
 # luma.gl contributors
 
 GPU analysis operations, computation lenses and kepler.gl adapters built on
-[luma.gl](https://luma.gl). Integration target: published luma.gl `10.0.0-alpha.16`.
+[luma.gl](https://luma.gl). Integration target: published luma.gl `10.0.0`.
 
 ## Run your first computation
 
@@ -22,11 +22,11 @@ Find an operation through the [API task chooser](docs/api/README.md#find-an-oper
 
 | Package | Contents |
 | --- | --- |
-| `@luma-contributors/analysis` | Spatial analysis, network, terrain, dataframe, raster and point-cloud operations |
+| `@luma-contributors/analysis` | Spatial analysis, network, terrain, dataframe, raster, point-cloud and [Gaussian splat analysis](docs/api/splat-analysis.md) |
 | `@luma-contributors/lenses` | Computation lenses, computation views and scenario packs that document the operations |
 | `@luma-contributors/kepler` | Explicit GPU compute and lifecycle adapters for kepler.gl |
 
-Examples are in `examples/deck/spatial-analysis-showcase` and
+The deck.gl examples are in `examples/deck/spatial-analysis-showcase` and
 `examples/deck/spatial-analysis-explorer`.
 
 ## Relationship to luma.gl
@@ -38,7 +38,7 @@ of luma.gl APIs. A few small WGSL helpers are pinned copies, each registered in
 `dev-docs/upstream-first-plan.md`.
 
 `apache-arrow >=17.0.0` is a required peer of analysis, including for native imports of the
-authoring and network entry points. The accepted luma.gl peer range is `~10.0.0-alpha.16`,
+authoring and network entry points. The accepted luma.gl peer range is `~10.0.0`,
 which also permits stable 10.0.x versions. The integration target and the accepted range are
 separate: see the [alpha package contract](dev-docs/release-package.md) for installation and
 packed-consumer verification.
@@ -54,6 +54,7 @@ Plans go in `dev-docs/roadmap.md`; see `dev-docs/README.md` for the dev-docs ind
 | `docs/lens-records` | Generated lens records used by the docs and lens tests |
 | `dev-docs` | Roadmap, contributor contract, coverage matrix, upstream workarounds and proposals, research |
 | `examples/deck` | Spatial analysis showcase and explorer; `kepler-compute` is a registered workspace whose deck.gl 10 port is still being qualified |
+| `examples/splat/analysis-lab` | Thirteen lenses for one synthetic splat scene, with depth, elevation, viewshed and LiDAR among the products. [Gaussian Splat Analysis Lab](examples/splat/analysis-lab/README.md) |
 | `website` | Static docs site (TanStack Start, prerendered); `yarn website-dev`, `yarn website-build` |
 | `scripts` | Build, export verification, upstream-first guard and the original split scripts |
 | `CHANGELOG.md` | Release history |
@@ -78,6 +79,14 @@ The [runner](scripts/typecheck-tests.mjs) preserves all caller `NODE_OPTIONS`, i
 supplied heap limit, and adds an 8,192 MiB heap only when no heap limit is supplied. Each project
 has its own incremental cache; `.typecheck/test-family-stages.json` records the ordinary test roots
 and configurations. Imported source dependencies remain part of their test programs.
+`--roots <file|->` and `--source-roots <file|->` typecheck only the listed specs or source files (a
+merged program under `.typecheck/scoped/`). Standalone runs skip families whose recorded inputs are
+unchanged, which is not a certification; `--no-skip` disables it, and `yarn verify` always passes it.
+Every compiling run writes a JSON summary (default under `.typecheck/`, or `--summary-file`); `--generate-only` writes none unless it generates zero stages. The first run after the November 2026 runner
+change rechecks every family once.
+
+While iterating, `yarn test-quick` (Node only) and `yarn test-changed` select the specs a change
+can affect; see [AGENTS.md](AGENTS.md) and [testing gates](dev-docs/testing-gates.md#test-tiers-and-change-based-selection-ti).
 The [exclusion manifest](test/kepler-compute-example-specs.json) records `excludedFromTypecheck`;
 `excludedFromRuns` separately controls runtime test exclusions. Consult the landed runner and
 manifest rather than assuming those sets or memory policies are the same.

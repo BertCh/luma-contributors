@@ -343,8 +343,13 @@ nothing; `createWGSLKernelNode` then costs one `WeakMap` lookup. Nodes of publis
 primitives (`GPUScan`, `GPUSort`, `GPUReduction`, `GPUGroupAggregation`, raster neighbourhoods) are
 not built by the helper and carry only published facts.
 
-Dependency edges are inferred from declared resource usage at buffer or texture granularity, in
-scheduled order, so a few edges can be conservative. `describeGPUCommandGraphEncoding(stats, props)`
+Dependency edges are inferred in scheduled order from declared resource usage. Buffers are tracked
+as whole resources. Textures are tracked by overlapping mip, array-layer and aspect ranges,
+including attachment reads. Incomplete texture declarations can yield conservative edges.
+Without an operation name, a workload retains its nonzero numeric fields and any supplied
+variant. Preflight represents omitted numeric fields as zero, so explicit zero bounds also
+appear as unknown in anonymous workloads. If no fields remain, the workload entry is absent.
+A command count alone leaves the invocation bound unknown. `describeGPUCommandGraphEncoding(stats, props)`
 describes the realized passes of one encoding. Per-node pass membership is not published by
 luma.gl, so it is inferred; when that disagrees with the pass count, each compute node is listed in
 its own pass and the graph is marked `passGrouping: 'unknown'`. Pass ids `pass-<n>` number compute

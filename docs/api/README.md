@@ -30,6 +30,7 @@ Choose a task before allocating buffers. These destinations also appear in the s
 | Transform or summarise a raster | [Raster operations chooser](./gpu-raster/operations.md) |
 | Filter or aggregate table columns | [Dataframe analysis](./gpu-dataframe-analysis.md) |
 | Filter or register point clouds | [Point cloud analysis](./pointcloud-analysis.md) |
+| Analyze a Gaussian splat scene | [Gaussian splat analysis](./splat-analysis.md) and [synthetic analysis lab](./splat-analysis.md#worked-compositions) |
 | Transform coordinates | [Geospatial analysis](./geospatial.md) |
 | Refine geometry | [Geometry refinement](./gpu-geometry-refinement.md) |
 | Inspect a computation visually | [Computation views](./computation-views.md) |
@@ -473,6 +474,7 @@ external analytical table validity maps are not implicitly attached to a bare nu
 | [`@luma-contributors/analysis/dataframe-analysis`](/docs/api/gpu-dataframe-analysis) | Analysis contributors over luma.gl GPU Dataframe columns: profiles, group statistics, joins, and standardization. |
 | [`@luma-contributors/analysis/geospatial-analysis`](/docs/api/geospatial) | Geospatial contexts, datum grid transforms and point buffers layered on luma.gl GPU Project. |
 | [`@luma-contributors/analysis/pointcloud-analysis`](/docs/api/pointcloud-analysis) | Point cloud neighborhoods, features, ground classification, registration, and change. |
+| [`@luma-contributors/analysis/splat-analysis`](/docs/api/splat-analysis) | Image products, geometry extraction, scene analysis, and ray queries over Gaussian splats. |
 | [`@luma-contributors/analysis/computation-record`](/docs/api/computation-record) | Recorded executions of a computation as plain data, for the lens views. |
 | [`@luma-contributors/analysis/analysis-core`](/docs/api/gpu-spatial-analysis/concepts) | Shared kernels and contracts used by the analysis entries. |
 

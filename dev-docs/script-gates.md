@@ -208,8 +208,22 @@ Markdown are written only beneath the requested output directory.
 visibility. Installed packages outside core/shaders/graph/engine are rejected; engine is allowed only
 under examples and tests, not production package source. `_internal`, non-public/deep paths and
 production re-exports fail. Analysis-owned source directories are fixed; only `index.ts` may sit
-directly in `modules/analysis/src`. The contributor checker separately derives public family roots
-from every package export, including analysis-core and nested entries. Named infrastructure
+directly in `modules/analysis/src`.
+
+The same gate checks named imports in the three packages' sources and tests, `examples/deck` and
+`examples/splat` against `scripts/upstream-first-internal-baseline.json`. It follows the installed
+public entry point's declaration re-exports and reads `@internal` from the resolved declaration.
+Type-only imports, aliases, imports inside ambient modules and JavaScript JSDoc `@import` tags count
+under the exported name. Each allowance identifies one file, export name and entry point. The gate
+prints totals by export name and entry point, and fails on both new sites and stale allowances.
+`yarn check-upstream-first --all` also lists matching sites.
+After deleting an import or upgrading to declarations that remove a tag, run
+`yarn check-upstream-first --update-internal-baseline` to prune stale allowances. The command reports
+any new sites and writes the baseline only if all remaining sites were already allowed and the other
+upstream-first checks pass.
+
+The contributor checker separately derives public family roots from every package export, including
+analysis-core and nested entries. Named infrastructure
 exceptions are the package forwarding barrel, computation-record and gpu-spatial-analysis/ontology.
 They are exact entry exceptions, not subtree exemptions for root-file coverage. Root directories
 come from emitted file targets under `./dist/`: direct/non-index targets, native module suffixes
@@ -224,6 +238,8 @@ contributors in `pointcloud-analysis/operations`; geospatial implementations liv
 `geospatial-analysis/viewport-bounds`. Both entry roots contain only `index.ts`, and their thirteen
 root-file baseline allowances have been removed. A comment, annotation or unrelated string does not
 register a contributor: the actual catalog construction inputs must contain it.
+The Gaussian splat entry follows the same root rule with its implementations in
+`splat-analysis/operations`.
 Registration matches the public package entry point and exported name, following barrel aliases.
 The spatial and network `addVisibilityGraphRecipe` exports need separate qualified catalog records;
 one cannot satisfy the other's registration. Missing-registration diagnostics name the entry point.

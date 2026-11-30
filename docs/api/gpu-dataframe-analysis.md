@@ -622,6 +622,8 @@ for (const rationalProbabilities of [undefined, ratios]) {
   (0 with no finite values, 1 when they are all equal). Infinities are missing for every edge, so
   `e[0]` and `e[k]` bound the inner edges. Kernels of unselected methods return at
   once, except the two radix sorts of `'maximum-breaks'`, which run every frame when compiled.
+  When exact or monotone natural breaks and maximum breaks are compiled together, they share the
+  input-key sort. Maximum breaks still sorts the gaps separately.
   Natural-breaks layers and refinement rounds and head/tail rounds read their index from a GPU
   state word and are dispatched indirectly, so the pipeline count does not grow with
   `maximumClassCount` and finished rounds launch no workgroups. Moments use a fixed-order Chan merge, so every output is bitwise

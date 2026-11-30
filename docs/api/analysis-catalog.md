@@ -110,14 +110,15 @@ explicit conflicts.
 Find an operation: [spatial](#spatial-analysis-chooser), [network](#network-chooser),
 [terrain](#terrain-chooser), [raster](#raster-analysis-chooser),
 [dataframe](#dataframe-analysis-chooser), [geospatial](#geospatial-chooser),
-[point cloud](#point-cloud-analysis-chooser), or [computation records and views](#computation-records-and-views-chooser).
+[point cloud](#point-cloud-analysis-chooser), [Gaussian splat](#gaussian-splat-analysis-chooser),
+or [computation records and views](#computation-records-and-views-chooser).
 
 ## The operator catalog
 
 The interactive catalog links to recorded runs. The operator catalog is a data model that lists
-every exported contributor class and every `add*Recipe` function of all nine entry
+every exported contributor class and every `add*Recipe` function of all ten entry
 points: `analysis-core`, `computation-record`, `gpu-spatial-analysis`, `gpu-network`,
-`gpu-terrain`, `raster-analysis`, `dataframe-analysis`, `pointcloud-analysis` and
+`gpu-terrain`, `raster-analysis`, `dataframe-analysis`, `pointcloud-analysis`, `splat-analysis` and
 `geospatial-analysis`. `analysis-core` includes the four fitting producers
 [`GPUFittingCoordinateEncoder`](./analysis-core/fitting-kernels.md#gpufittingcoordinateencoder), [`GPUFittingGradientSums`](./analysis-core/fitting-kernels.md#gpufittinggradientsums), [`GPUFittingMinibatchOrder`](./analysis-core/fitting-kernels.md#gpufittingminibatchorder) and
 [`GPUAdamStep`](./analysis-core/fitting-kernels.md#gpuadamstep). A test fails when an exported contributor or recipe has no entry.
@@ -125,7 +126,7 @@ points: `analysis-core`, `computation-record`, `gpu-spatial-analysis`, `gpu-netw
 Each operator has a capability family named for what it does (`network-routing`,
 `terrain-hydrology`, `raster-focal`, `raster-time-series`, `dataframe-aggregation`,
 `pointcloud-ground`), its package, input and output data kinds, an optional one-line `summary`,
-`dimensionality` (`'2d+time'` for temporal operators, `'3d'` for point clouds),
+`dimensionality` (`'2d+time'` for temporal operators, `'3d'` for point clouds and splat scenes),
 and the tests and documentation that cover it.
 
 All 261 original spatial descriptors now have summaries from public TSDoc, with editorial overrides
@@ -974,6 +975,7 @@ Other owners are printed explicitly. Choose the row matching your inputs and des
 | Smooth rates for small populations? | `GPUEmpiricalBayesRates({clampPriorVariance: false})` pools all rows for PySAL parity; read `output.smoothedRates`. `GPUSpatialEmpiricalBayesRates` uses neighborhoods; the spatial form always clamps its local prior variance and has no such option. | [Read contract](./gpu-spatial-analysis/operators-statistics.md#gpuempiricalbayesrates) |
 | Viewshed? | `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainViewshed` handles one observer; cumulative visibility combines observers. | [Read contract](./gpu-terrain/operators.md#gputerrainviewshed) |
 | Fill holes in a raster? | `@luma-contributors/analysis/raster-analysis`: `GPURasterFillHoles` fills enclosed binary background; `GPURasterFillNoData` interpolates missing measurements. | [Read contract](./gpu-raster/expansion.md#operations-and-contracts) |
+| Analyze a Gaussian splat scene? | `@luma-contributors/analysis/splat-analysis` measures depth, elevation, visibility and Gaussian shape and extracts geometry from decoded 3D splats. | [Read contract](./splat-analysis.md) |
 | Extract point-cloud ground? | `@luma-contributors/analysis/pointcloud-analysis`: compare `GPUPointCloudGround` with morphological `GPUPointCloudSMRF`; retain neighborhood loss status. | [Read contract](./pointcloud-analysis.md) |
 | Snap GPS traces to roads? | `@luma-contributors/analysis/gpu-network`: `GPUMapMatching` uses ordered tracks; `GPUNetworkSnapping` locates independent points. | [Read contract](./gpu-network/operators.md#gpumapmatching) |
 | Where has vegetation declined? | `@luma.gl/graph/gpu-raster`: `GPURasterNDVI` is an upstream image index. Use temporal change monitoring for a trend; one index image does not establish decline. | [Read contract](./gpu-raster/raster-change-monitoring.md) |
@@ -1535,6 +1537,10 @@ IDs remain available. Coverage and recordings stay with their related task group
 ### Point cloud analysis chooser
 
 - [Point cloud analysis](./pointcloud-analysis.md)
+
+### Gaussian splat analysis chooser
+
+- [Gaussian splat analysis](./splat-analysis.md)
 
 ### Computation records and views chooser
 

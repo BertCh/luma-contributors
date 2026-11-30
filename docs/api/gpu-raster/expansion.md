@@ -544,7 +544,11 @@ normal float32 weight 1e-32. Zero support uses a safe denominator and remains in
 Reconstruction, fill holes, thinning and walking perform an additional check round to establish the
 final fixed point. The rounds run as GPU-gated iterations: once a round changes nothing, later rounds
 dispatch no work, so a generous `maximumIterations` costs only command nodes (see the contributor's
-`estimatedCommandNodeCount`, checked against the 32,768-node budget). The node budget fixes the largest accepted `maximumIterations`: 26,196 for walking cost, 26,209 for reconstruction, 26,207 for fill holes and 10,920 for skeletonization; one more is rejected at construction. The current values are
+`estimatedCommandNodeCount`, checked against the 32,768-node budget). The largest accepted
+`maximumIterations` is 26,207 for walking cost and fill holes and 10,920 for skeletonization.
+For reconstruction, the limit is 26,209 with two raw views, 26,208 with one raw view and one band,
+and 26,207 with two bands. Each band conversion uses one node. Construction rejects a budget
+one round above the applicable limit. The current values are
 **always published**, whether or not the run converged. `output.status.converged` is 1 only when a
 round changed nothing before the limit. Optional `output.status.iterationLimitReached` (1 when the
 limit stopped an unconverged run) and `output.status.iterationCount` (rounds that ran, including the

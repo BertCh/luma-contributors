@@ -297,6 +297,8 @@ graph.add(new GPUTransitionMatrix({classes, periodCount, classCount: 5, output: 
   `status.converged` are 0, and `probabilities`, `homogeneity` and `steadyStates` are NaN.
   Supplying a complete neighborhood and clearing the producer's loss flags restores ordinary
   results on the next submission.
+  A packing pass snapshots the input panel with a 64-word-aligned period stride. An unpacking pass
+  writes the contiguous lag panel after all period lag passes.
   Both spatial and LISA Markov validate all transition/diagnostic output shapes in their
   constructors, before declaring graph stages. Their writable outputs must be disjoint from
   every input, including both neighborhood loss flags. Transition outputs also require
@@ -305,8 +307,9 @@ graph.add(new GPUTransitionMatrix({classes, periodCount, classCount: 5, output: 
   optional `periodLag`, `parameters` (the `GPULocalMoran` view from
   `getGPUSpatialAutocorrelationParameterValues`, which carries the significance level), optional `mask`,
   `gating` and an `output` of `counts` and the optional `probabilities`, `rowTotals`, `ignored`,
-  `steadyStates`, `stateSparsity` and `quadrants`. It packs the values into a 64-aligned period stride, so
-  every period compiles the same pipelines, runs `GPULocalMoran` per period and counts moves
+  `steadyStates`, `stateSparsity` and `quadrants`. A packing pass snapshots the input panel with a
+  64-word-aligned period stride.
+  It runs `GPULocalMoran` per period with shared row-sized z-score scratch and counts moves
   between the five states (`GPU_LISA_MARKOV_STATE_COUNT`: 0 not significant, 1 HH, 2 LH, 3 LL, 4 HL). The
   layout is the same for both `gating` modes, so a legend never changes with the option.
   - `gating: 'none'` (default, giddy `LISA_Markov` parity): every valid row is in its quadrant, the signs of

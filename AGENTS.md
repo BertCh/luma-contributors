@@ -18,7 +18,8 @@
   use `yarn test-node --allowOnly` or `yarn test-headless --allowOnly`.
   The headed browser project has its own setting.
 - Benchmarks: `yarn test-benchmarks` (separate from ordinary correctness tests)
-- Examples: `cd examples/deck/spatial-analysis-showcase && yarn start`
+- Examples: `cd examples/deck/spatial-analysis-showcase && yarn start`; splat analysis lab:
+  `cd examples/splat/analysis-lab && yarn start`
 
 Large source typechecks normally use `NODE_OPTIONS=--max-old-space-size=8192`. The test-typecheck
 runner prints the effective options for each sequential family project and the example/website
@@ -34,6 +35,37 @@ Family projects resolve the root configuration through TypeScript, including com
 ambient types, and add `vite/client`, matching the Vite runtime
 used by Vitest for `import.meta.glob`, `import.meta.env` and raw asset imports. Generate configs
 without launching a compiler with `node scripts/typecheck-tests.mjs --generate-only`.
+
+## Choosing tests while iterating (tiers)
+Check a change with the smallest tier that covers it; keep `yarn verify` for merging. Every tier
+run prints `PARTIAL (tier ...)` and writes a `partial-tier` receipt to `.typecheck/tiers/`; verify
+refuses such receipts. Design and decisions: `dev-docs/research/test-infrastructure-2026-11-20/`.
+- `yarn test-quick`: the focused tier, Node only (lint and scoped typecheck of the change, then
+  selected Node specs). Safe in sandboxes without Chromium: headless selections print
+  `headless: NOT RUN (n files)`. Seconds to a few minutes.
+- `yarn test-changed`: the focused tier with headless specs (default `--tier focused`). Changed
+  specs, importers by symbol through barrels, and rule-table specs. Slow files
+  (`test/test-tiers.json`) and whole-tree structure specs are listed as deferred, never dropped silently.
+- `yarn test-changed --tier affected`: the whole importer closure, slow and structure specs included.
+  `--tier broad` adds the whole Node project. `--tier static` runs only lint and the scoped typecheck.
+- `yarn test-family <test dir>` runs every spec under one directory; `yarn test-slow` runs the slow manifest.
+  Either exits 4 with `no tests selected` when its inventory is empty.
+- Changes to test infrastructure (`package.json`, `yarn.lock`, `vitest.config.ts`, verify and policy
+  scripts, `test/utils`) escalate to `full`: run `yarn verify`. Compiler configuration (`tsconfig*`,
+  the typecheck runner) prints an owed whole `yarn typecheck-tests`; build and package scripts escalate
+  to `broad` and print their owed verify steps. Owed steps are listed, not run.
+- Useful options: `--files <paths>` (explicit paths instead of the git diff; git still supplies the
+  previous exports of tracked files), `--base <ref>`, `--dry-run` (prints
+  the plan with an ETA), `--explain <spec>` (why it was selected), `--json`, `--budget 10m`.
+- Headless runs, tier or verify, take one machine-wide lock (`/tmp/luma-contributors-headless-gpu.lock`,
+  override with `LUMA_CONTRIBUTORS_HEADLESS_LOCK`). A lock whose recorded process has died stops the
+  run with a message (a lock retained after a failed process cleanup says why); after checking that no
+  test browser survives, clear it with `node scripts/test-changed.mjs --clear-stale-lock`.
+- `node scripts/typecheck-tests.mjs --roots <file|->` typechecks only listed specs (`--source-roots`
+  for `modules/*/src` files); standalone runs skip families whose recorded inputs are unchanged
+  (not a certification; `--no-skip` disables it). Verify never skips.
+- Selection is static: computed paths, runtime registries and GPU interactions between files can
+  escape it. A passing tier is evidence for iteration, not a replacement for review or the full gate.
 
 ## Local verification and resource limits
 - `yarn verify` runs lint, upstream-first, contributor-contract, source typecheck, test typecheck,
@@ -67,16 +99,25 @@ without launching a compiler with `node scripts/typecheck-tests.mjs --generate-o
   the effective absolute heap: a lower command-line value can override a NODE_OPTIONS value above
   8192 MiB; an effective value above 8192 MiB is rejected. Percentage and malformed heap options
   are rejected in either position, even when overridden.
-- Node tests default to **one worker** in `vitest.config.ts`; verify also passes `--maxWorkers=1`.
-  Headless tests run sequentially in directory chunks with a fresh browser command per chunk.
-  `.typecheck/verify/headless-files.json` records the eligible files on disk; each JSON test report
+- Node tests default to **one worker** in `vitest.config.ts`. Verify runs Node in seven area
+  chunks from a data table (memory resets between chunks; two workers only where a measured
+  single-worker peak allows) and checks that the union equals the Node inventory.
+  Headless tests run sequentially in packed chunks (at most 24 files and about 120 s predicted;
+  slow-manifest files alone) with a fresh browser command per chunk; `--chunking directory`
+  restores one chunk per directory, and a failing packed chunk names its directories for a rerun.
+  `yarn verify --plan` prints the Node and headless chunk plans (labels and counts) without running
+  anything; add `--verbose` to list every file in each chunk.
+  `.typecheck/verify/<run-id>-headless-files.json` records the eligible files on disk; each JSON test report
   must contain exactly its chunk's files and a passing test in each file. Missing files, empty
   runs, wholly skipped files, missing devices and changed file membership cannot certify the gate.
+  Each Node area chunk must also contain at least one passing assertion.
 - Optional jobs are excluded from both Vitest and the disk inventory unless enabled: Delaunay and
   overlay A/B suites require `A5_AB=1`, the Vecchia study requires a nonempty
   `VITE_VECCHIA_FLOAT32_STUDY`, and lens capture requires `VITE_CAPTURE_LENS_RECORDS=1`.
   Invoke the desired headless file with its flag to opt in. Lens capture writes records and stays
   outside the default gate. Only the A5_AB flag is forwarded into the browser process shim.
+  `A5_AB=1` also enables, inside its file, the 1000-vertex overlay ring-capacity reproduction in
+  `overlay-face-labelling-executed.node.spec.ts`; the ordinary run checks the same overflow on a 40-vertex scene.
 - Ordinary browser/headless runs exclude every `-bench.spec.ts/js` and `-benchmark.spec.ts/js` file.
   `yarn test-benchmarks` selects those suffixes, prints the complete inventory and enables their
   boolean `VITE_*BENCHMARK`/`VITE_*PROFILE` entry gates. Size and alternate-route settings remain
@@ -134,10 +175,10 @@ without launching a compiler with `node scripts/typecheck-tests.mjs --generate-o
 - This repository contains only geospatial and analysis code. Everything else comes from **published**
   `@luma.gl/core`, `@luma.gl/shaders`, `@luma.gl/graph` (and, for examples and tests only,
   `@luma.gl/engine`) through their public package entry points. `yarn check-upstream-first` checks
-  the three packages, their tests and `examples/deck`; it does not traverse `website`, where ten
+  the three packages, their tests, `examples/deck` and `examples/splat`; it does not traverse `website`, where ten
   files import `@luma.gl/engine`. The integration target and accepted
   peer ranges are recorded separately in [the alpha package contract](dev-docs/release-package.md).
-  The integration target is `10.0.0-alpha.16`; peers accept `~10.0.0-alpha.16`.
+  The integration target is `10.0.0`; peers accept `~10.0.0`.
   A target or accepted range is not a claim that the complete GPU/release gate passed.
 - Never import a `@luma.gl/*` path with an `_internal` segment (even one listed in the package's
   exports), deep `dist` paths, or copied luma.gl source. Never fork,
@@ -145,12 +186,16 @@ without launching a compiler with `node scripts/typecheck-tests.mjs --generate-o
   The checker detects exporting an imported luma.gl binding by name, as default, or through a value
   alias. It allows a `CAPITAL_CASE` analysis constant equal to a `CAPITAL_CASE` upstream constant
   to name an analysis-domain limit; this allowance does not permit re-exporting luma.gl APIs.
+- Do not add named imports of luma.gl declarations tagged `@internal`. The guard rejects new and stale allowances.
+  Use `yarn check-upstream-first --all` to list sites.
+  Run `yarn check-upstream-first --update-internal-baseline` to prune stale allowances. Refresh fails if it finds new sites.
 - When luma.gl lacks something, in order: use the public API even if more verbose; adapt to
   luma.gl's design; drop the feature; last resort, a small helper named for the analysis domain.
 - luma.gl improvements go upstream as ordinary luma.gl pull requests. Do not carry them here.
 - Source implementations live only in analysis-owned directories of `modules/analysis/src`: `analysis-core`,
   `computation-record`, `gpu-spatial-analysis`, `gpu-network`, `gpu-terrain`, `testing`,
-  `dataframe-analysis`, `raster-analysis`, `pointcloud-analysis`, `geospatial-analysis`.
+  `dataframe-analysis`, `raster-analysis`, `pointcloud-analysis`, `splat-analysis`,
+  `geospatial-analysis`.
   The forwarding barrel `modules/analysis/src/index.ts` is the only permitted file directly under
   the source root.
 
@@ -167,6 +212,7 @@ without launching a compiler with `node scripts/typecheck-tests.mjs --generate-o
 ## Before committing
 - Always run `yarn lint-fix` after making changes.
 - Run the full `yarn verify` before merging; the local machine is the gate.
+- While iterating, use `yarn test-quick` or `yarn test-changed` (see tiers above), not whole-suite runs.
 
 ## Code style
 - TypeScript strict mode, semicolons, single quotes.

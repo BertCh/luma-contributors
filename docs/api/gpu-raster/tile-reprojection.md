@@ -116,8 +116,9 @@ storage binding and allocation limits. Sequential copy passes use four storage b
 of source tile count. `estimatedCommandNodeCount` is `3 + 2 * sources.length`: one mosaic clear,
 one allowance for final mosaic canonicalization, one sampler, and one canonicalization allowance
 plus one route per tile. The published buffer canonicalizer and texture-to-buffer converter each
-currently use one command node;
-tests check the actual graph does not exceed this estimate. Construction calls
+use one command node. The native-label route samples the assembled label words and validity
+directly, so it uses one fewer node and allocates two fewer full-mosaic scratch planes.
+Tests check that the actual graph fits this estimate. Construction calls
 `validateCommandNodeBudget` against 32,768 nodes, accepting at most **16,382 source tiles** and
 rejecting 16,383, including overlapping one-cell tiles. The error identifies `sources.length`.
 This check uses only list length and runs before copying or reading any tile metadata.

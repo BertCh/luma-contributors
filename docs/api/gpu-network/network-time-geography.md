@@ -41,10 +41,10 @@ computed both by NetworkX and by two `GPUNetworkReachability` runs.
 ## `GPUNetworkTravelTimePercentiles`
 
 Travel-time percentiles over a departure window, the analogue of r5r `time_window`. The window is
-`window = [first departure, step]` with `departureCount <= 60`. Each departure runs one
-`GPUNetworkTimeRouting` (FIFO earliest arrival on the restriction automaton) in the same graph. A
-vertex's travel time is its earliest arrival over its states minus the departure; per vertex the
-values are sorted and the `p`-th percentile is the value of rank `ceil(p / 100 * n)` (nearest rank).
+`window = [first departure, step]` with `departureCount <= 60`. Each departure runs a FIFO routing
+solve on the restriction automaton. The percentile kernel reads each vertex's minimum elapsed
+label over its states directly. It sorts the travel times per vertex and selects the value of
+rank `ceil(p / 100 * n)` for the `p`-th percentile (nearest rank).
 A departure that cannot reach the vertex counts as `+Infinity`. `output.reachedCounts` and
 `output.status` (`[valid, converged]` per departure) say how complete the numbers are.
 
@@ -80,10 +80,9 @@ These are per-window/per-departure limits, not total work across independent win
 drops those GPU dimension caps, including the departure and percentile caps, while an explicit
 `maximumRelaxations` still bounds each departure's sweeps.
 
-Reference tier: each departure uses one cooperative 64-lane workgroup, committing transitions in
-input order with a barrier per transition. Each departure also has a separate absolute-arrival
-publication dispatch: a window declares `2 + 2 * departureCount` nodes, including window preparation
-and final percentile publication. Three departures therefore declare eight nodes.
+Each departure declares one cooperative elapsed-time solve with one 64-lane workgroup. It commits
+transitions in input order with a barrier per transition. Including window preparation and final
+percentile publication, a window declares `2 + departureCount` nodes. Three departures declare five nodes.
 `estimatedCommandNodeCount` matches this declaration; it is not an execution-time or
 dispatch-completion certificate. Arbitrary departure lists are not supported. This describes the
 implementation; fresh GPU qualification is pending.
@@ -109,8 +108,10 @@ at departure 100 becomes `[60, 0.5]` at departure 0 and preserves travel time 60
 For piecewise arrival samples `(departure, arrival)`, subtract
 `origin` from **both** columns. Shift the window's first departure by the same origin; its step
 is unchanged. Choose an origin that preserves nonnegative departures and admissible FIFO samples.
-The GPU solve uses elapsed labels and publishes absolute arrivals separately, so rounding an
-absolute arrival does not choose its predecessor. The new arithmetic's GPU regression remains queued.
+The standalone GPU `GPUNetworkTimeRouting` uses elapsed labels to choose predecessors and
+publishes rounded absolute arrivals in a separate pass. The percentile graph consumes elapsed
+labels directly. At departure `2^24`, a unit-cost edge contributes travel time `1` even though
+the absolute arrival rounds to the departure in float32.
 
 Pure CPU routing and percentile results include `unrepresentable`: one uint32 word per routing
 state or per vertex-major selected-percentile row, respectively. It is 1 when a finite internal

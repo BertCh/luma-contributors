@@ -8,8 +8,8 @@ Status date: 2026-11-07. Ported from the luma.gl branch matrix (audit of 2026-10
 - **Partial**: relevant behavior exists but a named mode, guarantee or integration step is missing.
 - **Excluded**: intentionally out of scope; the reason is stated.
 - An unlisted function is unassessed, not implemented and not excluded.
-- Counts are inventory counts, not a percentage of upstream functionality. Inventory: **144 rows**: 137 implemented subsets, 1 partial, 6 excluded, 0 planned. One row is Partial in this repository: KG06 (SQL engine is in published luma.gl).
-- Status was carried over from the branch. "Implemented" here means the symbol is defined and exported in this repository (or published luma.gl) and has a source contract. It has not been re-verified by running every test.
+- The inventory has **150 rows** with 143 implemented subsets, 1 partial and 6 excluded. KG06 is partial because the SQL engine is in published luma.gl.
+- "Implemented" means the symbol is defined and exported in this repository (or published luma.gl) and has a source contract. The matrix records coverage by function.
 
 ## Where to import from
 
@@ -25,9 +25,15 @@ The **LIB entry point** column names the directory under `modules/analysis/src` 
 | `dataframe-analysis` | `@luma-contributors/analysis/dataframe-analysis` |
 | `raster-analysis` | `@luma-contributors/analysis/raster-analysis` |
 | `pointcloud-analysis` | `@luma-contributors/analysis/pointcloud-analysis` |
+| `splat-analysis` | `@luma-contributors/analysis/splat-analysis` |
 | `geospatial-analysis` | `@luma-contributors/analysis/geospatial-analysis` |
 
-Rows marked "Published" name `@luma.gl/graph` symbols and have no code here; they were recorded against `10.0.0-alpha.10`, and the published exports were not walked again for the integration target `10.0.0-alpha.16` (see [release-package.md](./release-package.md)). Every other symbol in this table was found by grep in `modules/analysis/src` and is reachable through its directory barrel (`index.ts`) on 2026-11-07. The `B-` rows are baselines that existed before the expansion; the other IDs come from the backlog.
+Rows marked "Published" name `@luma.gl/graph` symbols. The original inventory used
+`10.0.0-alpha.10`. The current integration target is `10.0.0`.
+The published exports were not walked again for the integration target `10.0.0`.
+See the [alpha package contract](./release-package.md) for the current dependency target.
+The local rows name exports from `modules/analysis/src`. The `B-` rows are baselines from
+before the expansion.
 
 Reference library links are in the archived matrix.
 
@@ -109,6 +115,22 @@ Reference library links are in the archived matrix.
 | PC04 | Implemented | PDAL filters.smrf | Separate progressive morphology and parameter-compatible SMRF; sorted-cell minima, exact ring-bounded eight-neighbor fill and repeated-cross diamond morphology. Four actual PDAL 2.8.4 fixtures agree completely. The one-million-point SMRF run (opt-in benchmark) uses a grid capped at 256 by 256 cells and `window: 4`, not the default 18-cell window; its cost is set by the raster and the window, not the point count (window up to 64 cells, cut up to 32). | `pointcloud-analysis`: `GPUPointCloudGround`, `GPUPointCloudSMRF` |
 | PC05 | Implemented | PDAL filters.icp | Initialized point-to-point Horn and rank-aware point-to-plane Gauss–Newton ICP, static indexed correspondence, block moments, Huber/Tukey rejection, masks and convergence history. Actual PDAL point-to-point transform reference; one-million-point benchmark (opt-in) that passes `targetGrid`; without a grid the source-target pair tests are capped at 2^27. | `pointcloud-analysis`: `GPUPointCloudICP` |
 | PC06 | Implemented | PDAL filters.m3c2 | Aligned oriented-cylinder changes, sample roughness/support, projected registration covariance and linear/quadrature Gaussian intervals. Optional supplied Gaussian spatial covariance integrates exact pairwise mean variance; independent SciPy oracle and 91 supported actual PDAL M3C2 upstream golden rows. | `pointcloud-analysis`: `GPUPointCloudChange` |
+
+## Gaussian splat scenes
+
+These operations consume packed, decoded Gaussian columns in a local Cartesian frame. See the
+[Gaussian splat analysis API](../docs/api/splat-analysis.md) for the limits, output flags and
+compositions, and the [family design](./research/splat-analysis-2026-11-27/README.md) for the formulas
+and reference methods.
+
+| ID | Status | Reference | Supported subset or target | LIB entry point |
+| --- | --- | --- | --- | --- |
+| SPL.frame | Implemented | EWA and 3D Gaussian splatting | Perspective and orthographic projection, planar restriction, bounded tile lists and front-to-back compositing for per-pixel or per-row measurements. | `splat-analysis`: `GPUSplatFrame`, `GPUSplatCoverage`, `GPUSplatDepth`, `GPUSplatNormals`, `GPUSplatDepthVariance`, `GPUSplatAttributeRaster`, `GPUSplatContribution` |
+| SPL.survey | Implemented | North-up survey grids and repeat-survey detection limits | Orthomosaic, surface elevations, transects, sections, viewshed and two-epoch change with a detection level and optional cut and fill. | `splat-analysis`: `GPUSplatOrthomosaic`, `GPUSplatToDSM`, `GPUSplatViewshed`, `GPUSplatElevationProfile`, `GPUSplatCrossSection`, `GPUSplatChangeDetection` |
+| SPL.geometry | Implemented | TSDF fusion and Marching Cubes | Depth unprojection, Gaussian point sampling, regular voxel fields, weighted camera-z integration and capacity-bounded triangle extraction. | `splat-analysis`: `GPUSplatDepthToPointCloud`, `GPUSplatToPointCloud`, `GPUSplatToVoxelGrid`, `GPUSplatTSDFFusion`, `GPUSplatToMesh` |
+| SPL.prepare | Implemented | Similarity transforms and Gaussian moment matching | Georeference, select or merge Gaussians by voxel or group key. Rigid registration composes with the point-cloud ICP and host similarity helpers. | `splat-analysis`: `GPUSplatTransform`, `GPUSplatSelection`, `GPUSplatVoxelMerge`, `GPUSplatSimplify` |
+| SPL.neighbors | Implemented | Gaussian covariance and Bhattacharyya overlap | Principal axes, shape, overlap, surrounding density, outlier detection and bounded graph clustering on scene-aligned point-cloud neighbour lists. | `splat-analysis`: `GPUSplatShapeStatistics`, `GPUSplatPrincipalAxes`, `GPUSplatOverlap`, `GPUSplatDensity`, `GPUSplatOutlierDetection`, `GPUSplatClustering` |
+| SPL.rays | Implemented | Gaussian peak response along a ray | Cell-indexed finite rays, simulated LiDAR, cosine-weighted sky openness and weighted direct solar exposure. | `splat-analysis`: `GPUSplatRayGrid`, `GPUSplatRaycast`, `GPUSplatSimulateLiDAR`, `GPUSplatSkyViewFactor`, `GPUSplatSolarExposure` |
 
 ## Interpolation and prediction
 

@@ -145,10 +145,14 @@ wholly inside one command; run on a quiescent checkout. Successful partial captu
 changed-input evidence in `inputChanges` and remain partial without failing solely because their
 requested outputs changed inputs.
 
-Node uses a fresh JSON report with one worker and reconciles it against `listTestFiles(ROOT, 'node',
+Node runs in seven area chunks from a data table in `scripts/verification-policy.mjs`, each with a
+fresh JSON report and its recorded worker count (two only where a measured single-worker peak
+allows; `VITEST_MAX_WORKERS`/`VITEST_MIN_WORKERS` are removed from the child environment). The union
+of the chunks is reconciled against `listTestFiles(ROOT, 'node',
 environment)`. Missing, unexpected, duplicate, failed and empty suites fail; failed or unknown
 assertion statuses fail. Explicit `skipped` and `todo` assertions remain visible and are allowed in
-Node, including an explicitly skipped file. The installed reporter maps queued/runnable tests to
+Node, including an explicitly skipped file, but each Node area chunk must contain at least one passing
+assertion, so a wholly skipped area cannot qualify. The installed reporter maps queued/runnable tests to
 `pending`; pending is rejected as unfinished evidence. Headless still requires a passing assertion
 in every selected file. Both inventories are checked again after execution. Existing runtime
 exclusions and their explicit opt-ins still apply; inventory reconciliation does not silently enable
@@ -157,8 +161,18 @@ them.
 Selections are persisted before launch. `attemptedSteps` includes a launched failing step;
 `executedSteps` retains successfully completed steps. Fresh Node and headless JSON reports have
 run-specific filenames, digests and byte lengths, including failed reports, so later runs cannot
-overwrite earlier evidence. Each headless command must account for its exact directory chunk and
-file arguments. Malformed or incomplete receipt evidence cannot qualify a stage.
+overwrite earlier evidence. Each headless command must account for its exact chunk and file arguments. Chunks are packed by
+default (`planHeadlessChunks`: at most 24 files and about 120 s predicted from the latest reports,
+each slow-manifest file alone); the plan, with each chunk's directories, is in the receipt, and
+`--chunking directory` gives one chunk per directory. Before each step's chunks, `vitest list
+--filesOnly` must discover the same files as the inventory. Each headless chunk holds the
+machine-wide headless lock (`scripts/test-selection/headless-lock.mjs`); a stale lock fails the
+chunk instead of being cleared, and a failed release fails an otherwise passing run.
+The typecheck-tests step always runs with `--no-skip` and `--summary-file`; qualification requires a
+summary with every stage passed and stage names matching the generated stage list.
+Receipts of kind `partial-tier`, or with a `tier` field, never qualify.
+Input-identity checkpoints between commands reuse a file's hash while its stat is unchanged; the
+start and finish identities hash every byte. Malformed or incomplete receipt evidence cannot qualify a stage.
 
 The receipt retains selected files, per-suite passing counts and explicit skip identities/statuses,
 commands and arguments, effective Node options, one-worker policy, opt-ins, disk/RSS ceilings,
@@ -237,3 +251,41 @@ complete runs record matching or differing comparisons before any `--write` acce
 receipt files are never overwritten. Environment/generator failures do not supply comparison
 receipts. The census validates receipts and source/output digests rather than treating a configured
 manifest entry as a completed run. This guide does not claim corpus regeneration or device replay.
+
+## Test tiers and change-based selection (TI)
+
+`scripts/test-changed.mjs` (`yarn test-changed`, `test-quick`, `test-slow`, `test-family`) selects
+and runs a partial check for a change. Design, measurements and decisions:
+[research/test-infrastructure-2026-11-20](./research/test-infrastructure-2026-11-20/README.md).
+
+- The dependency graph (`scripts/test-selection/graph.mjs`) parses every file with the TypeScript
+  parser, without a type checker, and traces each imported name through barrels to its defining
+  module. Side-effect imports, `?raw`, dynamic imports with literal specifiers, `import.meta.glob`
+  and path literals in specs that read files are edges. Files outside the repository are never read.
+  The cache is `.typecheck/selection/`; changed files are always re-read.
+- `scripts/test-selection/select.mjs` applies tiers: `static`, `focused` (default: changed specs,
+  symbol importers to depth 2 with adaptive deepening), `affected` (whole closure), `broad` (adds
+  the whole Node project). Each tier includes the one below it.
+- `scripts/test-selection-rules.json` declares what the graph cannot see: escalation globs
+  (test infrastructure escalates to `full`, meaning `yarn verify`; compiler configuration owes a
+  whole `yarn typecheck-tests`; build and package scripts escalate to `broad` with owed verify steps,
+  which are printed and not run) and always-run
+  specs per path glob, each with a `when` trigger (`always`, `structural` for added, deleted, renamed
+  or export-changing files, `wgsl` for files containing kernel source). `test-selection-rules.node.spec.ts`
+  fails when a glob matches nothing, a listed spec is gone, or a tree-walking spec is uncovered.
+- `test/test-tiers.json` lists slow files (over 8 s in-file; a file leaves after two runs at or under 5 s: the first is recorded as `belowLeaveRuns: 1`, the second removes the entry)
+  with measured seconds and a reason. `focused` lists them as deferred; `affected`, `broad`,
+  `yarn test-slow` and `yarn verify` run them. Whole-tree structure specs are deferred the same way
+  for content-only edits.
+- Nothing is dropped silently: deferred slow and structure specs, budget drops (`--budget`,
+  `--max-node`, `--max-headless`; changed specs are never dropped) and uncovered source files are
+  printed and recorded in the `partial-tier` receipt under `.typecheck/tiers/`.
+- Scoped checks: Biome on the changed files; `typecheck-tests --roots`/`--source-roots` (merged
+  program, `--wait` on the scoped lock); `check-contributor-contract --paths <changed sources>` at
+  `static`/`focused` (cross-file findings need the unscoped run, which `affected` and above use;
+  skipped when no source file changed); `check-upstream-first` unscoped.
+- Headless selections take the machine-wide lock and run in chunks of at most 60 files with the same
+  report reconciliation as verify. `yarn test-quick` never runs headless and prints `headless: NOT RUN`.
+- What a tier cannot certify: computed paths, runtime registries and interactions between files can
+  escape static selection, and chunking differs from verify. It is iteration evidence only.
+

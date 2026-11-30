@@ -22,7 +22,7 @@ Read/write edges are inferred from declared usage in scheduled order at whole-bu
 
 `createWGSLKernelNodeAnnotation` in `computation-record/describe-command-graph.ts` produces operation, source hash and body hash, entry point, workgroup size, dispatch, constants and typed bindings from that table. Full source text is included only when `sourceText` is enabled. Explicit `recordNode` annotations take precedence field by field.
 
-Published alpha.16 has a separate compile opt-in: `graph.compile({kernelMetadata: 'layout'})`
+Published luma.gl 10.0.0 has a separate compile opt-in: `graph.compile({kernelMetadata: 'layout'})`
 or `compileAsync` with the same option collects declared entry point, workgroup size and binding
 name/type/group/location in `preflight.nodes[].kernel`. Use `'source'` to include WGSL text too;
 ordinary `compile()`/`compileAsync()` collects neither. Metadata coverage is per compute node:
