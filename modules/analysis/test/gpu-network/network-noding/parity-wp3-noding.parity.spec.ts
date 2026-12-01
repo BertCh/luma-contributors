@@ -74,7 +74,7 @@ for (const fixture of nodingTrials) {
                 positions: output('piece-positions', 'float32x2', vertexCount + 8),
                 lineOffsets: output('piece-offsets', 'uint32', pieceCapacity + 1)
               },
-              sourceIds: output('source-ids', 'uint32', pieceCapacity),
+              sourceFeatureRows: output('source-ids', 'uint32', pieceCapacity),
               status: {
                 count: output('piece-count', 'uint32', 1),
                 requiredCount: output('piece-required', 'uint32', 1),

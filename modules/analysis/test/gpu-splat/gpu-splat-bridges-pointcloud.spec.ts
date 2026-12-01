@@ -56,7 +56,7 @@ it('unprojects nadir splat depth into a point-cloud surface on the DSM grid', as
       }
     });
     fixture.graph.add(depthProducer);
-    const depthRaster = depthProducer.port.firstSurface!;
+    const depthRaster = depthProducer.port.firstSurface;
     expect(depthRaster.statistic, 'typed raster identifies its depth statistic').toBe(
       'firstSurface'
     );
@@ -196,7 +196,7 @@ it('distinguishes a depth hole from a valid ground point at the local origin', a
     };
     fixture.graph.add(
       new GPUSplatDepthToPointCloud({
-        depthRaster: depthProducer.port.firstSurface!,
+        depthRaster: depthProducer.port.firstSurface,
         output: {positions: positions.view, validity: pointValidity.view, status: pointsStatus}
       })
     );

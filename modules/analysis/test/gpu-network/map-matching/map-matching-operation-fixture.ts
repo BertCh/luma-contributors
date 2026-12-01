@@ -191,7 +191,7 @@ export function getMatchingGraphInputs(
     result['tableOffsets'] = {format: 'uint32', values: table.offsets};
     result['tableTargets'] = {format: 'uint32', values: table.targets};
     result['tableCosts'] = {format: 'float32', values: table.costs};
-    result['tableCostLimit'] = {format: 'float32', values: table.costLimit};
+    result['tableCostLimit'] = {format: 'float32', values: table.builtCostLimit ?? table.costLimit};
     if (table.complete) result['tableComplete'] = {format: 'uint32', values: table.complete};
   }
   return result;

@@ -215,7 +215,7 @@ const GEOMETRY_BINDINGS: readonly CatalogOperationBinding[] = [
     id: 'geometry-maximum-inscribed-circle',
     title: 'Maximum inscribed circle',
     summary: 'The largest circle inside each polygon, centered at the pole of inaccessibility.',
-    capabilityIds: ['coverage-geometry-refinement'],
+    capabilityIds: ['geometry-normalization-and-refinement'],
     contributorNames: ['GPUMaximumInscribedCircle'],
     inputs: [POLYGONS_INPUT],
     parameters: [
@@ -522,8 +522,8 @@ const GEOMETRY_BINDINGS: readonly CatalogOperationBinding[] = [
     title: 'Concave hull',
     summary:
       'Concave hull of all vertices, optionally per group, by trimming long Delaunay boundary triangles.',
-    capabilityIds: ['expansion-footprints'],
-    contributorNames: ['GPUConcaveHull', 'GPURatioConcaveHull', 'GPUGroupConcaveHull'],
+    capabilityIds: ['geometry-normalization-and-refinement'],
+    contributorNames: ['GPURatioConcaveHull'],
     inputs: [makeInputSpec('features', 'Features', FEATURES_ANY, 5000, 5000)],
     parameters: [
       makeNumberParameter('ratio', 'Concavity ratio (1 = convex hull)', 0.3, 0, 1),
@@ -907,7 +907,7 @@ const GEOMETRY_BINDINGS: readonly CatalogOperationBinding[] = [
     title: 'Offset curve',
     summary:
       'Parallel offset of lines to the left (positive) or right (negative) with mitre joins.',
-    capabilityIds: ['geometry-editing', 'coverage-geometry-refinement'],
+    capabilityIds: ['geometry-editing', 'geometry-normalization-and-refinement'],
     contributorNames: ['GPUOffsetCurve', 'GPUOffsetCurveComponents'],
     inputs: [LINES_INPUT],
     parameters: [
@@ -940,7 +940,7 @@ const GEOMETRY_BINDINGS: readonly CatalogOperationBinding[] = [
     id: 'line-loop-removal',
     title: 'Line loop removal',
     summary: 'Cuts self-intersection loops out of lines, replacing them by the crossing point.',
-    capabilityIds: ['coverage-geometry-refinement'],
+    capabilityIds: ['geometry-normalization-and-refinement'],
     contributorNames: ['GPULineLoopRemoval'],
     inputs: [LINES_INPUT],
     parameters: [CRS],
@@ -996,7 +996,7 @@ const GEOMETRY_BINDINGS: readonly CatalogOperationBinding[] = [
     id: 'polygon-precision-reduction',
     title: 'Polygon precision reduction',
     summary: 'Snaps polygon vertices to a grid and removes rings that collapse.',
-    capabilityIds: ['coverage-geometry-refinement'],
+    capabilityIds: ['geometry-normalization-and-refinement'],
     contributorNames: ['GPUPolygonPrecisionReduction'],
     inputs: [POLYGONS_INPUT],
     parameters: [

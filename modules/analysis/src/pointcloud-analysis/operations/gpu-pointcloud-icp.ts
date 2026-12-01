@@ -274,7 +274,7 @@ function getPointCloudICPInitialTransform(
 }
 
 /**
- * Bounded GPU point-to-point ICP with distance rejection and Horn's rigid least-squares solve.
+ * Bounded GPU iterative closest point registration with point-to-point and point-to-plane metrics and distance rejection.
  * Per-frame: input contents and parameters (maximumDistance, robust scale, convergence tolerances
  * and initialTransform). Compile-time: maximumIterations, metric, robust
  * method, targetGrid, origin and view shapes. Centered block moments merge through a fixed-order, bounded 256-way tree;

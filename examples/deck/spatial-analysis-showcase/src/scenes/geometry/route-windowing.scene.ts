@@ -242,6 +242,6 @@ export default defineScene<RouteWindowingOptions>({
         : `graph.add(new GPULineClipByPolygon({
   lines: {kind: 'lines', positions, lineOffsets}, polygons: loopPolygon,
   mode: '${state.view}', intersectionCapacity: 256, candidateCapacity: 2048,
-  output: {pieces: {geometry: {positions: clippedPositions, lineOffsets: clippedOffsets}, sourceIds, status}}
+  output: {pieces: {geometry: {positions: clippedPositions, lineOffsets: clippedOffsets}, sourceFeatureRows, status}}
 }));`
 });

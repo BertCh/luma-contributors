@@ -10,7 +10,6 @@ import {
   type GPUGraphVectorFormat
 } from '@luma.gl/graph/gpu-core';
 import {CPUData, CPUVector, getGPUVectorFormatInfo} from '@luma.gl/graph/gpu-data';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../src/analysis-core/operations/gpu-contributor-operation';
 
 /** Packed rows of one graph value. */
 export type OperationGraphRows = Float32Array | Uint32Array | Int32Array;
@@ -68,7 +67,7 @@ export function getCPUVectorRows(vector: CPUVector): OperationGraphRows {
  * Builds a luma.gl `GPUGraph` from the inputs and operations, runs it once through the published
  * mixed executor and returns the requested graph values as packed rows read on the CPU.
  *
- * Contributor operations are lowered with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. Use it to run a
+ * Uses built-in command-operation lowering. Use it to run a
  * `GPU<Name>Operation` and its `CPU<Name>Operation` on the same inputs and compare the outputs.
  * The compiled graph and every operation that has a `destroy()` are destroyed before it returns,
  * so pass each operation instance to one call only.
@@ -78,7 +77,7 @@ export async function runOperationGraph(
   props: OperationGraphProps
 ): Promise<Record<string, OperationGraphRows>> {
   const graph = new GPUGraph({id: props.id ?? 'operation-graph'});
-  const inputs: Record<string, CPUVector> = {};
+  const inputs: Record<string, CPUVector> = Object.create(null);
   for (const [name, input] of Object.entries(props.inputs)) {
     const vector = makeCPUVector(input.format, input.values);
     graph.addInput(name, gpuGraph.vector(input.format, {length: vector.length}));
@@ -89,12 +88,11 @@ export async function runOperationGraph(
   }
   const compiled = graph.compile(device, {
     outputs: props.outputs,
-    outputLocations: Object.fromEntries(props.outputs.map(name => [name, 'cpu' as const])),
-    lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+    outputLocations: Object.fromEntries(props.outputs.map(name => [name, 'cpu' as const]))
   });
   try {
     const outputs = (await compiled.run({inputs})) as Record<string, unknown>;
-    const rows: Record<string, OperationGraphRows> = {};
+    const rows: Record<string, OperationGraphRows> = Object.create(null);
     for (const name of props.outputs) {
       const output = outputs[name];
       if (!(output instanceof CPUVector)) {

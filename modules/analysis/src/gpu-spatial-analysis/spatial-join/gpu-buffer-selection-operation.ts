@@ -160,7 +160,7 @@ export function createBufferSelectionOperation(
     createContributor: getView =>
       new GPUBufferSelection({
         id,
-        points: resolvePointJoinGeometry(id, 'points', points, getView) as never,
+        points: resolvePointJoinGeometry(id, 'points', points, getView),
         features:
           features.kind === 'segments'
             ? {
@@ -168,7 +168,7 @@ export function createBufferSelectionOperation(
                 starts: resolveSegmentEndpoint(id, 'featureStarts', features.starts, getView),
                 ends: resolveSegmentEndpoint(id, 'featureEnds', features.ends, getView)
               }
-            : (resolvePointJoinGeometry(id, 'features', features, getView) as never),
+            : resolvePointJoinGeometry(id, 'features', features, getView),
         radius: getView<'float32'>('distance'),
         candidateCapacity,
         leafCapacity,

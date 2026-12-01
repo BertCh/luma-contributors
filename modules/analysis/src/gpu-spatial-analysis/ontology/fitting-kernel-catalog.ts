@@ -24,7 +24,7 @@ const FITTING_KERNEL_CAPABILITY_DEFINITION: CatalogCapabilityDefinition = {
   summary:
     'Fixed-order gradients, budgeted Adam steps, seeded row orders and spatial coordinate encodings.',
   inputs: ['attributes', 'points', 'parameters'],
-  outputs: ['attributes', 'summary'],
+  outputs: ['attributes'],
   coordinateModels: ['none', 'planar', 'spherical'],
   outputBound: 'fixed-sized',
   operators: [
@@ -106,7 +106,7 @@ export const FITTING_KERNEL_OPERATORS: readonly GPUAnalysisOperator[] = (
       tags: [],
       package: '@luma-contributors/analysis/analysis-core',
       inputs: ['attributes', 'parameters'],
-      outputs: ['attributes', 'summary'],
+      outputs: ['attributes'],
       dimensionality: 'mixed',
       topology: 'unspecified',
       cardinality: 'fixed-sized',

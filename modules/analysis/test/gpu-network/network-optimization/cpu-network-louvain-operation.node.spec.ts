@@ -15,6 +15,7 @@ import {
   type NetworkLouvainOperationProps
 } from '../../../src/gpu-network/network-optimization/gpu-network-louvain-operation';
 import {constructNetworkOperationContributor} from '../../utils/network-operation-test-utils';
+import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 
 const PROPS: NetworkLouvainOperationProps = {
   id: 'louvain-test',
@@ -23,6 +24,95 @@ const PROPS: NetworkLouvainOperationProps = {
   parameters: 'parameters',
   output: {communities: 'communities', objectiveTrace: 'trace', summary: 'summary'}
 };
+
+const ZERO_GRAPH = {nodeCount: 1, weights: [0], trace: [0], summary: [1, 1, 0, 0]};
+
+it.each([
+  {
+    ...ZERO_GRAPH,
+    maximumLevels: undefined,
+    maximumIterations: undefined,
+    length: 129,
+    levels: 8,
+    iterations: 16
+  },
+  {...ZERO_GRAPH, maximumLevels: 2, maximumIterations: 3, length: 7, levels: 2, iterations: 3},
+  {
+    nodeCount: 2,
+    weights: [0, 1, 1, 0],
+    trace: [-0.5, 0],
+    summary: [1, 0, 1, 1],
+    maximumLevels: 1,
+    maximumIterations: 1,
+    length: 2,
+    levels: 1,
+    iterations: 1
+  }
+])('keeps the captured $length-row Louvain budget in both operations', async expected => {
+  const props = {
+    ...PROPS,
+    nodeCount: expected.nodeCount,
+    maximumLevels: expected.maximumLevels,
+    maximumIterations: expected.maximumIterations
+  };
+  const gpu = new GPUNetworkLouvainOperation(props);
+  const cpu = new CPUNetworkLouvainOperation(props);
+  props.maximumLevels = 4;
+  props.maximumIterations = 5;
+  expect(gpu.outputs['objectiveTrace'].length).toBe(expected.length);
+  const contributor = constructNetworkOperationContributor(gpu, {
+    weights: {format: 'float32', length: expected.weights.length},
+    parameters: {format: 'float32', length: 2}
+  });
+  expect(contributor).toMatchObject({
+    props: {
+      maximumLevels: expected.levels,
+      maximumIterations: expected.iterations
+    }
+  });
+  const device = createNullWebGPUDevice();
+  try {
+    const result = await runOperationGraph(device, {
+      inputs: {
+        weights: {format: 'float32', values: Float32Array.from(expected.weights)},
+        parameters: {format: 'float32', values: Float32Array.of(1, 0)}
+      },
+      outputs: ['communities', 'trace', 'summary'],
+      operations: [cpu]
+    });
+    expect(result['trace']).toHaveLength(expected.length);
+    expect(result['trace'].subarray(0, expected.trace.length)).toEqual(
+      Float32Array.from(expected.trace)
+    );
+    expect(result['trace'].subarray(expected.trace.length).every(Number.isNaN)).toBe(true);
+    expect(result['summary']).toEqual(Uint32Array.from(expected.summary));
+  } finally {
+    gpu.destroy();
+    device.destroy();
+  }
+});
+
+it('accepts a directed one-edge CSR when the options expose directed through a prototype getter', () => {
+  class DirectedOptions {
+    readonly nodeCount = 2;
+
+    get directed() {
+      return true;
+    }
+  }
+  const result = computeNetworkLouvainOnCPU(
+    {
+      topology: {
+        offsets: Uint32Array.of(0, 1, 1),
+        neighbors: Uint32Array.of(1),
+        weights: Float32Array.of(1)
+      },
+      parameters: Float32Array.of(1, 0)
+    },
+    new DirectedOptions()
+  );
+  expect(result.summary[0]).toBe(1);
+});
 
 function buildWeights(nodeCount: number, directed: boolean): Float32Array {
   const weights = new Float32Array(nodeCount ** 2);

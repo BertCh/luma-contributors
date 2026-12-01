@@ -213,34 +213,28 @@ async function runMatching(
         fixture.nodePositions[target * 2 + 1] - fixture.nodePositions[source * 2 + 1]
       );
     });
-    routeTable = {
-      offsets: output('table-offsets', 'uint32', nodeCount + 1),
-      targets: output('table-targets', 'uint32', capacity),
-      costs: output('table-costs', 'float32', capacity),
+    const table = new GPUNetworkCostTable({
+      id: 'table',
+      topology: {
+        offsets: topology.offsets,
+        neighbors: topology.neighbors,
+        weights: input('table-weights', lengths, 'float32')
+      },
       costLimit: input('table-cost-limit', Float32Array.of(routeTableOptions.costLimit), 'float32'),
-      status: {complete: output('table-complete', 'uint32', 1)}
-    };
-    graph.add(
-      new GPUNetworkCostTable({
-        id: 'table',
-        topology: {
-          offsets: topology.offsets,
-          neighbors: topology.neighbors,
-          weights: input('table-weights', lengths, 'float32')
-        },
-        costLimit: routeTable.costLimit,
-        laneCount: 32,
-        output: {
-          offsets: routeTable.offsets,
-          targets: routeTable.targets,
-          costs: routeTable.costs,
-          status: {
-            complete: routeTable.status?.complete,
-            overflow: output('table-overflow', 'uint32', 1)
-          }
+      laneCount: 32,
+      output: {
+        offsets: output('table-offsets', 'uint32', nodeCount + 1),
+        targets: output('table-targets', 'uint32', capacity),
+        costs: output('table-costs', 'float32', capacity),
+        builtCostLimit: output('table-built-limit', 'float32', 1),
+        status: {
+          complete: output('table-complete', 'uint32', 1),
+          overflow: output('table-overflow', 'uint32', 1)
         }
-      })
-    );
+      }
+    });
+    graph.add(table);
+    routeTable = table.outputTable;
   }
   graph.add(
     new GPUMapMatching({

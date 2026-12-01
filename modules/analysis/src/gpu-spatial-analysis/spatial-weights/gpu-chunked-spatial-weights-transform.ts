@@ -84,6 +84,8 @@ export type GPUChunkedSpatialWeightsTransformProps = {
  * whole scratch CSR (linear in the chunk count, see {@link GPUChunkedSpatialWeightsTranspose}) and
  * looks the reverse weight up there. Results equal the whole transform at any chunking; `double` and
  * `variance` sums can differ from the whole sum only by float32 association of the partials.
+ * Root and chunk status views are forwarded for downstream weights algebra to combine.
+ * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
  *
  * Per-frame: weight/output contents and a shared bandwidth parameter view. Compile-time:
  * operation, kernel, adaptive versus fixed bandwidth, chunk topology and optional views.

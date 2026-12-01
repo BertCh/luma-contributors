@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
 import {
-  getRasterGridAffineFromSplatGrid,
   getSplatNadirCamera,
   GPUSplatToDSM,
   type GPUSplatRasterGrid
@@ -37,7 +35,6 @@ export function getPlaneElevation(east: number, north: number) {
 
 export function addBridgePlane(fixture: BridgeFixture) {
   const {width, height} = PLANE_GRID;
-  const grid = getRasterGridAffineFromSplatGrid(PLANE_GRID);
   const camera = getSplatNadirCamera(PLANE_GRID, {topElevation: 24, bottomElevation: 0});
   const {scene, mask} = makeBridgeScene(fixture, {
     positions: [-1, 3.5, getPlaneElevation(-1, 3.5), 1, 3.5, getPlaneElevation(1, 3.5)],
@@ -55,34 +52,31 @@ export function addBridgePlane(fixture: BridgeFixture) {
   const validity = bridgeUint(fixture, width * height);
   const validCount = bridgeUint(fixture);
   const candidateOverflow = bridgeUint(fixture);
-  fixture.graph.add(
-    new GPUSplatToDSM({
-      frame: frame.port,
-      scene,
-      splatDepth: 'ray-maximum',
-      output: {
-        elevations: elevations.view,
-        validity: validity.view,
-        status: {validCount: validCount.view, candidateOverflow: candidateOverflow.view}
-      }
-    })
-  );
+  const dsm = new GPUSplatToDSM({
+    frame: frame.port,
+    scene,
+    splatDepth: 'ray-maximum',
+    elevationRaster: {grid: PLANE_GRID, bandId: 'splat-elevation'},
+    output: {
+      elevations: elevations.view,
+      validity: validity.view,
+      status: {validCount: validCount.view, candidateOverflow: candidateOverflow.view}
+    }
+  });
+  fixture.graph.add(dsm);
+  const elevation = dsm.outputElevation;
+  if (!elevation) throw new Error('bridge DSM must publish its elevation raster');
   // The maximum-density ray's horizontal gradient differs from the tangent plane by
   // tan(20°) * r * (1 + tan²(20°)) / (1 + r*tan²(20°)), r = (0.01/4)².
   // At <3.2 m from either centre this contributes <9e-6 m. The remaining tolerance
   // covers float32 quaternion normalization, depth evaluation and subtraction.
-  const band = makeGPURasterBand(elevations.view, grid, {
-    id: 'splat-elevation',
-    validity: validity.view
-  });
   return {
+    ...elevation,
     frame,
     scene,
     mask,
-    grid,
     elevations,
     validity,
-    band,
     validCount,
     frameOverflow,
     candidateOverflow

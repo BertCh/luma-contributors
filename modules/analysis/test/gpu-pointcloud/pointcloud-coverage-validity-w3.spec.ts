@@ -16,6 +16,54 @@ import {makeGPURasterBand} from '../../src/raster-analysis/raster-grid/gpu-raste
 import {requireTestDevice} from '../../src/testing/require-test-device';
 import {makeSpatialFixture, readFloats, readIntegers} from '../spatial-test-utils';
 
+it('publishes ground elevations with converted validity, coverage evidence and a datum', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const positions = fixture.view('float32x3', Float32Array.of(105, 205, 0, 115, 205, 7));
+    const classifications = fixture.view('uint32', Uint32Array.of(2, 1));
+    const terrain = fixture.view('float32', new Float32Array(2));
+    const coverage = fixture.view('uint32', new Uint32Array(2));
+    const terrainValidity = fixture.view('uint32', Uint32Array.of(9, 9));
+    const surfaces = new GPUPointCloudSurfaces({
+      positions: positions.view,
+      classifications: classifications.view,
+      grid: {origin: [100, 200], width: 2, height: 1, cellSize: 10},
+      elevationRaster: {
+        verticalDatum: 'ellipsoidal',
+        coverageValidity: {
+          output: {
+            terrainValidity: terrainValidity.view,
+            surfaceValidity: fixture.view('uint32', new Uint32Array(2)).view,
+            canopyValidity: fixture.view('uint32', new Uint32Array(2)).view
+          }
+        }
+      },
+      output: {
+        terrain: terrain.view,
+        surface: fixture.view('float32', new Float32Array(2)).view,
+        canopy: fixture.view('float32', new Float32Array(2)).view,
+        coverage: coverage.view
+      }
+    });
+    const elevation = surfaces.outputElevation;
+    expect(elevation?.grid.affine).toEqual([10, 0, 100, 0, -10, 210]);
+    expect(elevation?.verticalDatum).toBe('ellipsoidal');
+    expect(elevation?.band.verticalDatum).toBe('ellipsoidal');
+    expect(elevation?.band.storage.values).toBe(terrain.view);
+    expect(elevation?.band.validity).toBe(terrainValidity.view);
+    expect(elevation?.status.coverage).toBe(coverage.view);
+    fixture.graph.add(surfaces);
+    await fixture.run();
+    expect(await readFloats(terrain.buffer)).toEqual([0, 0]);
+    expect(await readIntegers(terrainValidity.buffer)).toEqual([1, 0]);
+    expect(await readIntegers(coverage.buffer)).toEqual([3, 1]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
 it.each([
   false,
   true

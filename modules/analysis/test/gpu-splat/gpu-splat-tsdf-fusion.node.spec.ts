@@ -19,7 +19,7 @@ import {
   type GPUSplatCamera,
   type GPUSplatTSDFFusionProps
 } from '@luma-contributors/analysis/splat-analysis';
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
 
@@ -52,7 +52,9 @@ function makeFixture(
         status: {
           count: createTransientView(graph, 'count', 'uint32', 1),
           nonfiniteDepthCount: createTransientView(graph, 'nonfinite-depth-count', 'uint32', 1),
-          candidateOverflow: createTransientView(graph, 'fusion-overflow', 'uint32', 1)
+          candidateOverflow: createTransientView(graph, 'fusion-overflow', 'uint32', 1),
+          invalidParameters: createTransientView(graph, 'fusion-invalid-parameters', 'uint32', 1),
+          complete: createTransientView(graph, 'fusion-complete', 'uint32', 1)
         }
       }
     });
@@ -190,7 +192,7 @@ it('snapshots camera kind, dimensions, reset and nested port maps before declari
 
     const nodes = fusion.getCommandNodes(graph);
     expect(nodes).toHaveLength(fusion.estimatedCommandNodeCount);
-    expect(nodes).toHaveLength(11);
+    expect(nodes).toHaveLength(12);
     expect(nodes.map(node => node.id)).toContain('gpu-splat-tsdf-fusion-reset-weights');
     const sources = getParsedKernelSources(nodes);
     const [integration] = sources.getConfigurations('gpu-splat-tsdf-fusion-integrate');
@@ -236,8 +238,8 @@ it('estimates the extra reduction levels of a larger grid without reset or a def
         weights: createTransientView(graph, 'wide-weights', 'float32', 257)
       }
     });
-    expect(fusion.estimatedCommandNodeCount).toBe(9);
-    expect(fusion.getCommandNodes(graph)).toHaveLength(9);
+    expect(fusion.estimatedCommandNodeCount).toBe(10);
+    expect(fusion.getCommandNodes(graph)).toHaveLength(10);
   });
 });
 
@@ -279,29 +281,52 @@ it('validates independent upstream status maps and stages their combined gate', 
       pixelWeights: createTransientView(graph, 'pixel-weights', 'float32', 4)
     });
     const nodes = fusion.getCommandNodes(graph);
-    expect(fusion.estimatedCommandNodeCount).toBe(9);
-    expect(nodes).toHaveLength(9);
+    expect(fusion.estimatedCommandNodeCount).toBe(10);
+    expect(nodes).toHaveLength(10);
     const sources = getParsedKernelSources(nodes);
     const [gate] = sources.getConfigurations('gpu-splat-tsdf-fusion-observation-status');
     expect(gate.source).toContain(
-      'upstreamStatus0[upstreamStatus0Offset] != 0u || upstreamStatus1[upstreamStatus1Offset] == 0u'
+      'let capacityLoss = upstreamStatus0[upstreamStatus0Offset] != 0u;'
     );
+    expect(gate.source).toContain('capacityLoss || upstreamStatus1[upstreamStatus1Offset] == 0u');
     for (const {id, source, constants} of sources.configurations) {
       expect(auditWGSLModule(source, constants), id).toEqual([]);
     }
   });
 });
 
-it('rejects inherited and nonenumerable unwritten certificates on the original status map', () => {
+it('rejects inherited and nonenumerable unwritten status on the original map', () => {
   makeFixture((graph, props) => {
-    const complete = createTransientView(graph, 'stale-complete', 'uint32', 1);
-    const inherited = Object.assign(Object.create({complete}), props.output.status);
-    const nonenumerable = Object.defineProperty({...props.output.status}, 'complete', {
-      value: complete
+    const converged = createTransientView(graph, 'stale-converged', 'uint32', 1);
+    const inherited = Object.assign(Object.create({converged}), props.output.status);
+    const nonenumerable = Object.defineProperty({...props.output.status}, 'converged', {
+      value: converged
     });
     for (const status of [inherited, nonenumerable]) {
       expect(() => new GPUSplatTSDFFusion({...props, output: {...props.output, status}})).toThrow(
-        'gpu-splat-tsdf-fusion output.status.complete is unsupported'
+        'gpu-splat-tsdf-fusion output.status.converged is unsupported'
+      );
+    }
+  });
+});
+
+it('requires scalar writers for invalid parameters and the submission certificate', () => {
+  expectTypeOf<
+    Pick<GPUSplatTSDFFusionProps['output']['status'], 'invalidParameters' | 'complete'>
+  >().toEqualTypeOf<{
+    invalidParameters: GraphDataView<'uint32'>;
+    complete: GraphDataView<'uint32'>;
+  }>();
+  makeFixture((graph, props) => {
+    for (const field of ['invalidParameters', 'complete'] as const) {
+      const status = {...props.output.status};
+      Reflect.deleteProperty(status, field);
+      expect(() => new GPUSplatTSDFFusion({...props, output: {...props.output, status}})).toThrow(
+        `output.status.${field} must be given`
+      );
+      status[field] = createTransientView(graph, `wide-${field}`, 'uint32', 2);
+      expect(() => new GPUSplatTSDFFusion({...props, output: {...props.output, status}})).toThrow(
+        `output.status.${field} must have 1 rows`
       );
     }
   });
@@ -374,7 +399,14 @@ it('refuses to overwrite an upstream Fusion nonfinite-depth tally passed with it
         status: {
           count: props.output.status.nonfiniteDepthCount,
           nonfiniteDepthCount: createTransientView(graph, 'downstream-nonfinite', 'uint32', 1),
-          candidateOverflow: createTransientView(graph, 'downstream-overflow', 'uint32', 1)
+          candidateOverflow: createTransientView(graph, 'downstream-overflow', 'uint32', 1),
+          invalidParameters: createTransientView(
+            graph,
+            'downstream-invalid-parameters',
+            'uint32',
+            1
+          ),
+          complete: createTransientView(graph, 'downstream-complete', 'uint32', 1)
         }
       }
     };
@@ -453,7 +485,7 @@ it('rejects a separate raw certificate beside a real typed Depth port', () => {
       }
     });
     const typed = {
-      depthRaster: depth.port.expected!,
+      depthRaster: depth.port.expected,
       grid: props.grid,
       truncation: props.truncation,
       maximumWeight: props.maximumWeight,

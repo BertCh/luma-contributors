@@ -44,7 +44,7 @@ export type CPUNetworkCostTableOptions = {
 };
 /** CSR outputs and one-word statuses. There is no separate count port in GPUNetworkCostTable. */
 export type CPUNetworkCostTableResult = {
-  /** Captured cutoff; bind this retained value as the matcher routeTable.costLimit. */
+  /** Captured cutoff; bind this retained value as the matcher routeTable.builtCostLimit. */
   builtCostLimit: Float32Array;
   offsets: Uint32Array;
   targets: Uint32Array;

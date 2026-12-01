@@ -45,6 +45,7 @@ for (const [reader, writer] of [[esm, cjs], [cjs, esm]]) {
   Object.defineProperty(device, 'type', {value: 'webgpu'});
   Object.defineProperty(device, 'limits', {value: {...device.limits,
     maxComputeWorkgroupsPerDimension: 65535, maxStorageBuffersPerShaderStage: 8,
+    maxComputeWorkgroupSizeX: 256, maxComputeInvocationsPerWorkgroup: 256,
     maxStorageBufferBindingSize: 134217728}});
   Object.defineProperty(device, 'props', {value: {...device.props, _cacheShaders: false, _cachePipelines: false}});
   const pipelineSources = [];

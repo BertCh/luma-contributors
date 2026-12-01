@@ -14,11 +14,8 @@ import {
   GPU_COLUMN_QUANTILES_PARAMETER_HEADER_LENGTH,
   GPU_COLUMN_QUANTILE_INTERPOLATION_CODES
 } from './column-quantiles-parameters';
-import {
-  GPUColumnQuantilesOperation,
-  snapshotColumnQuantilesOperationProps,
-  type ColumnQuantilesOperationProps
-} from './gpu-column-quantiles-operation';
+import {getColumnQuantilesOperationPorts} from './column-quantiles-operation-ports';
+import type {ColumnQuantilesOperationProps} from './gpu-column-quantiles-operation';
 
 export type CPUColumnQuantilesInput = {
   values: Float32Array;
@@ -139,31 +136,19 @@ export function computeColumnQuantilesOnCPU(
 /** CPU twin; drops the GPU radix slot and float32 rank limits. */
 export class CPUColumnQuantilesOperation extends GPUCPUOperation {
   constructor(inputProps: ColumnQuantilesOperationProps) {
-    const props = snapshotColumnQuantilesOperationProps(inputProps);
+    const {props, inputs, outputs} = getColumnQuantilesOperationPorts(inputProps);
     const id = props.id ?? 'column-quantiles';
     validateCapacity(id, 'rowCount', props.rowCount, 1);
     validateCapacity(id, 'quantileCount', props.quantileCount, 1);
-    new GPUColumnQuantilesOperation(props);
     super({
       id,
-      inputs: {
-        values: props.values,
-        parameters: props.parameters,
-        ...(props.mask !== undefined ? {mask: props.mask} : {}),
-        ...(props.rationalProbabilities !== undefined
-          ? {rationalProbabilities: props.rationalProbabilities}
-          : {})
-      },
-      outputs: {
-        [props.output.quantiles]: gpuGraph.vector('float32', {length: props.quantileCount}),
-        [props.output.validCount]: gpuGraph.vector('uint32', {length: 1}),
-        ...(props.output.outputMask !== undefined
-          ? {[props.output.outputMask]: gpuGraph.vector('uint32', {length: props.rowCount})}
-          : {}),
-        ...(props.output.filterBounds !== undefined
-          ? {[props.output.filterBounds]: gpuGraph.vector('float32', {length: 2})}
-          : {})
-      },
+      inputs,
+      outputs: Object.fromEntries(
+        Object.values(outputs).map(({value, format, length}) => [
+          value,
+          gpuGraph.vector(format, {length})
+        ])
+      ),
       execute({inputs}) {
         const values = getCPUOperationFloat32Rows(id, inputs, 'values');
         if (values.length !== props.rowCount)
@@ -181,16 +166,12 @@ export class CPUColumnQuantilesOperation extends GPUCPUOperation {
           },
           props.quantileCount
         );
-        return {
-          [props.output.quantiles]: result.quantiles,
-          [props.output.validCount]: result.validCount,
-          ...(props.output.outputMask !== undefined
-            ? {[props.output.outputMask]: result.outputMask}
-            : {}),
-          ...(props.output.filterBounds !== undefined
-            ? {[props.output.filterBounds]: result.filterBounds}
-            : {})
-        };
+        return Object.fromEntries(
+          Object.entries(outputs).map(([port, output]) => [
+            output.value,
+            result[port as keyof CPUColumnQuantilesResult]
+          ])
+        );
       }
     });
   }

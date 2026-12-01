@@ -17,6 +17,7 @@ import {
   type RasterTimeSeriesField,
   type RasterTimeSeriesScalarView
 } from './raster-time-series-chunks';
+import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphPorts,
   validateCapacity,
@@ -203,6 +204,7 @@ export class GPURasterCOLDMonitor<
 > implements GPUCommandNodeProducer
 {
   readonly id: string;
+  readonly props: GPURasterCOLDMonitorProps<Rows>;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkProps: readonly GPURasterCOLDMonitorProps<Rows>[];
   readonly minimumObservations: number;
@@ -212,7 +214,52 @@ export class GPURasterCOLDMonitor<
   readonly maximumFitCount: number;
   private readonly ticksPerYear: number;
 
-  constructor(readonly props: GPURasterCOLDMonitorProps<Rows>) {
+  constructor(input: GPURasterCOLDMonitorProps<Rows>) {
+    const captured = snapshotConstructionFields(input, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'bandCount',
+      'values',
+      'mask',
+      'parameters',
+      'dateAxis',
+      'minimumObservations',
+      'consecutiveCount',
+      'maximumCoefficientCount',
+      'maximumSegmentCount',
+      'maximumFitCount',
+      'output'
+    ]);
+    const dateAxis =
+      captured.dateAxis &&
+      snapshotConstructionFields(captured.dateAxis, ['acquisitionTimes', 'temporalContext']);
+    const props = Object.freeze({
+      ...captured,
+      dateAxis:
+        dateAxis &&
+        Object.freeze({
+          ...dateAxis,
+          temporalContext:
+            dateAxis.temporalContext &&
+            snapshotConstructionFields(dateAxis.temporalContext, [
+              'unit',
+              'epoch',
+              'encoding',
+              'timeZone',
+              'axis'
+            ])
+        }),
+      output:
+        captured.output &&
+        snapshotConstructionFields(captured.output, [
+          'segments',
+          'coefficients',
+          'segmentStatistics',
+          'cellSummary'
+        ])
+    });
+    this.props = props;
     validateGraphPorts(props.id ?? 'raster-cold-monitor', props, {
       values: {required: true, viewType: 'either', formats: ['float32']},
       mask: {required: false, viewType: 'either', formats: ['uint32']},

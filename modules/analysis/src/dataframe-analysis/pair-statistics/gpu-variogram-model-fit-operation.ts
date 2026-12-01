@@ -3,17 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUVariogramModelFit} from './gpu-variogram-model-fit';
+import {VARIOGRAM_MODEL_FIT_DEFAULT_MODELS} from './variogram-model-fit-operation-defaults';
+import {getVariogramModelFitOperationPorts} from './variogram-model-fit-operation-ports';
 import type {VariogramModelType, VariogramModelWeighting} from './variogram-model';
 import {validateVariogramModelFitChoices} from './variogram-model-fit-requirements';
 
-/** Model families fitted when `models` is omitted, in output row order. */
-export const VARIOGRAM_MODEL_FIT_DEFAULT_MODELS: readonly VariogramModelType[] = [
-  'spherical',
-  'exponential',
-  'gaussian'
-];
+export {VARIOGRAM_MODEL_FIT_DEFAULT_MODELS};
 
 /**
  * Properties shared by {@link GPUVariogramModelFitOperation} and `CPUVariogramModelFitOperation`:
@@ -47,61 +43,30 @@ export type VariogramModelFitOperationProps = {
   };
 };
 
-/** @internal Capture options, model order and port names before either operation declares them. */
-export function snapshotVariogramModelFitOperationProps(
-  props: VariogramModelFitOperationProps
-): VariogramModelFitOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
-    'id',
-    'distances',
-    'semivariances',
-    'pairCounts',
-    'models',
-    'weighting',
-    'rangeSteps',
-    'maximumIterations',
-    'output'
-  ]);
-  return Object.freeze({
-    ...snapshot,
-    models: Object.freeze([...(snapshot.models ?? VARIOGRAM_MODEL_FIT_DEFAULT_MODELS)]),
-    output: snapshotConstructionFields(snapshot.output, ['parameters', 'diagnostics', 'status'])
-  });
-}
-
 /**
  * `GPUVariogramModelFit` as a `GPUGraph` operation. `CPUVariogramModelFitOperation` is its CPU twin.
  *
  * Compile-time: every property. Per-frame: none (the bins are graph values).
  */
 export class GPUVariogramModelFitOperation extends GPUContributorOperation {
-  constructor(props: VariogramModelFitOperationProps) {
-    props = snapshotVariogramModelFitOperationProps(props);
+  constructor(inputProps: VariogramModelFitOperationProps) {
+    const {props, inputs, outputs} = getVariogramModelFitOperationPorts(inputProps);
     const id = props.id ?? 'variogram-model-fit';
     validateVariogramModelFitChoices(
       id,
       props.models ?? VARIOGRAM_MODEL_FIT_DEFAULT_MODELS,
       props.weighting ?? 'cressie'
     );
-    const length = (props.models ?? VARIOGRAM_MODEL_FIT_DEFAULT_MODELS).length;
     super({
       id,
-      inputs: {
-        distances: props.distances,
-        semivariances: props.semivariances,
-        pairCounts: props.pairCounts
-      },
-      outputs: {
-        parameters: {value: props.output.parameters, format: 'float32x4', length},
-        diagnostics: {value: props.output.diagnostics, format: 'float32x4', length},
-        status: {value: props.output.status, format: 'uint32', length}
-      },
+      inputs,
+      outputs,
       createContributor: getView =>
         new GPUVariogramModelFit({
           id,
-          distances: getView<'float32'>('distances'),
-          semivariances: getView<'float32'>('semivariances'),
-          pairCounts: getView<'uint32'>('pairCounts'),
+          distances: getView('distances', 'float32'),
+          semivariances: getView('semivariances', 'float32'),
+          pairCounts: getView('pairCounts', 'uint32'),
           models: props.models,
           weighting: props.weighting,
           rangeSteps: props.rangeSteps,

@@ -72,6 +72,7 @@ import type {
   GPUSpatialContextSupport
 } from '../../analysis-core/contracts/spatial-context';
 import {getNetworkMetricWGSL} from '../network-spatial-context';
+import type {GPUNetworkCostTableResult} from '../network-cost-table/gpu-network-cost-table';
 import {
   getWorkgroupCounterKernelSource,
   WORKGROUP_COUNTER_WORKGROUP_SIZE,
@@ -303,25 +304,17 @@ export type GPUMapMatchingTraversedEdges = {
 
 /**
  * A precomputed bounded cost table for {@link GPUMapMatchingProps.routeTable}: the output views of
- * a `GPUNetworkCostTable` built over the same network.
+ * a `GPUNetworkCostTable` built over the same network with costs in the context's length unit.
+ * Use the captured build horizon for imported tables.
  */
-export type GPUMapMatchingRouteTable = {
-  /** `nodeCount + 1` row offsets of the table. */
-  offsets: GraphDataView<'uint32'>;
-  /** Target node per entry, ascending within each row. */
-  targets: GraphDataView<'uint32'>;
-  /** Network distance per entry in the context's length unit, aligned with `targets`. */
-  costs: GraphDataView<'float32'>;
-  /** Retained table's builtCostLimit, in the context's length unit. Rebuild when topology, edge lengths or the certified cutoff increase; never bind a mutable build-input cutoff. */
-  costLimit: GraphDataView<'float32'>;
-  /** Optional status words of the table. */
+export type GPUMapMatchingRouteTable = Omit<GPUNetworkCostTableResult, 'status'> & {
   status?: {
     /**
      * One-row completeness flag (`GPUNetworkCostTable` `output.status.complete`): nonzero means
      * converged without capacity overflow. Zero or omitted uses A* for every transition, so an
      * unfinished table never proves that a route is missing. A* reports its own budget limits.
      */
-    complete?: GraphDataView<'uint32'>;
+    complete?: GPUNetworkCostTableResult['status']['complete'];
   };
 };
 
@@ -404,7 +397,7 @@ export type GPUMapMatchingProps = {
   /**
    * Optional precomputed cost table of a static network (UBODT, Yang and Gidofalvi 2018). A route
    * search whose bound `routeFactor * straight + routeSlack - tail` is within the table's
-   * `costLimit` reads its network costs from the table row of the source edge's target node by
+   * `builtCostLimit` reads its network costs from the table row of the source edge's target node by
    * binary search, with no search and no node budget, so it is exact and never counts in
    * `status.routeOverflow`. Searches with a larger bound, or without a nonzero table `complete`,
    * run the bounded A* search as without a table, so there is no cliff and no extra result flag.
@@ -488,7 +481,7 @@ export class GPUMapMatching implements GPUCommandNodeProducer {
   readonly spatialContext: GPUSpatialContext;
 
   constructor(props: GPUMapMatchingProps) {
-    props = snapshotMapMatchingConstructionProps(props);
+    props = snapshotMapMatchingConstructionProps(props, 'builtCostLimit');
     this.id = props.id ?? 'map-matching';
     this.props = props;
     const {id, props: p} = {id: this.id, props};
@@ -664,7 +657,16 @@ export class GPUMapMatching implements GPUCommandNodeProducer {
         }
       }
       validateSinglePackedView(routeTable.costs, ['float32'], `${id} routeTable.costs`);
-      validateSinglePackedView(routeTable.costLimit, ['float32'], `${id} routeTable.costLimit`);
+      validateRequirement(
+        id,
+        routeTable.builtCostLimit != null,
+        'routeTable.builtCostLimit is required'
+      );
+      validateSinglePackedView(
+        routeTable.builtCostLimit,
+        ['float32'],
+        `${id} routeTable.builtCostLimit`
+      );
       if (routeTable.offsets.length !== this.nodeCount + 1) {
         throw new Error(`${id} routeTable.offsets must contain nodeCount + 1 rows`);
       }
@@ -672,7 +674,7 @@ export class GPUMapMatching implements GPUCommandNodeProducer {
         throw new Error(`${id} routeTable.costs length must equal routeTable.targets length`);
       }
       for (const [name, view] of [
-        ['costLimit', routeTable.costLimit],
+        ['builtCostLimit', routeTable.builtCostLimit],
         ['status.complete', routeTable.status?.complete]
       ] as const) {
         if (view && view.length !== 1) {
@@ -878,7 +880,7 @@ ${declarations}`,
             read('candidates', candidates),
             read('edgeTable', edgeTable),
             write('routes', routes, 'f32'),
-            read('tableCostLimit', routeTable.costLimit, 'f32'),
+            read('tableCostLimit', routeTable.builtCostLimit, 'f32'),
             read('tableComplete', tableComplete)
           ],
           pointCount * candidateCount,
@@ -1578,7 +1580,7 @@ function getInputs(props: GPUMapMatchingProps): (GraphDataView | undefined)[] {
     props.routeTable?.offsets,
     props.routeTable?.targets,
     props.routeTable?.costs,
-    props.routeTable?.costLimit,
+    props.routeTable?.builtCostLimit,
     props.routeTable?.status?.complete
   ];
 }

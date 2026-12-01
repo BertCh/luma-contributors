@@ -15,7 +15,7 @@ import {
   validateCapacity,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import type {FeatureJoinGeometryValues} from './feature-join-operation';
+import type {FeatureJoinGeometryValues, FeatureJoinValue} from './feature-join-operation';
 import type {CPUSpatialJoinGeometry} from './cpu-feature-join';
 import type {GPUSpatialJoinGeometry} from './spatial-join-types';
 import {validateCPUHostOffsets} from '../../analysis-core/operations/compact-host-offsets';
@@ -28,57 +28,90 @@ const FIELDS = [
   'ringOffsets',
   'sourceIds'
 ] as const;
+
+type FlatPointJoinGeometryValues = FeatureJoinGeometryValues & {
+  kind: 'points';
+  featureOffsets?: undefined;
+};
+type MultipartPointJoinGeometryValues = FeatureJoinGeometryValues & {
+  kind: 'points';
+  featureOffsets: FeatureJoinValue;
+};
+type LineJoinGeometryValues = FeatureJoinGeometryValues & {
+  kind: 'lines';
+  lineOffsets: FeatureJoinValue;
+};
+type PolygonJoinGeometryValues = FeatureJoinGeometryValues & {
+  kind: 'polygons';
+  featureOffsets: FeatureJoinValue;
+  polygonOffsets: FeatureJoinValue;
+  ringOffsets: FeatureJoinValue;
+};
+type PointJoinGeometryValues =
+  | FlatPointJoinGeometryValues
+  | MultipartPointJoinGeometryValues
+  | LineJoinGeometryValues
+  | PolygonJoinGeometryValues;
+type PointJoinPort<Kind extends GPUSpatialJoinGeometry['kind']> = Extract<
+  GPUSpatialJoinGeometry,
+  {kind: Kind}
+>;
+
 /** Packed planar geometry declaration shared only by this stream's adapters. @internal */
 export function snapshotPointJoinGeometry(
   id: string,
   geometry: FeatureJoinGeometryValues
-): FeatureJoinGeometryValues {
-  const fields = Object.fromEntries(
-    FIELDS.flatMap(field => {
-      const descriptor = geometry[field];
-      if (!descriptor) return [];
-      const {value, length} = descriptor;
-      validateCapacity(
-        id,
-        `${field}.length`,
-        length,
-        field === 'positions' || field === 'sourceIds' ? 0 : 1
-      );
-      return [[field, Object.freeze({value, length})]];
-    })
-  );
-  const result = Object.freeze({kind: geometry.kind, ...fields}) as FeatureJoinGeometryValues;
-  validateRequirement(id, Boolean(result.positions), 'positions is required');
-  validateRequirement(
-    id,
-    ['points', 'lines', 'polygons'].includes(result.kind),
-    'kind must be points, lines or polygons'
-  );
-  validateRequirement(
-    id,
-    result.kind !== 'lines' || Boolean(result.lineOffsets),
-    'lines require lineOffsets'
-  );
-  validateRequirement(
-    id,
-    result.kind !== 'polygons' ||
-      Boolean(result.featureOffsets && result.polygonOffsets && result.ringOffsets),
-    'polygons require featureOffsets, polygonOffsets and ringOffsets'
-  );
+): PointJoinGeometryValues {
+  const fields: Partial<Record<(typeof FIELDS)[number], FeatureJoinValue>> = {};
+  for (const field of FIELDS) {
+    const descriptor = geometry[field];
+    if (!descriptor) continue;
+    const {value, length} = descriptor;
+    validateCapacity(
+      id,
+      `${field}.length`,
+      length,
+      field === 'positions' || field === 'sourceIds' ? 0 : 1
+    );
+    fields[field] = Object.freeze({value, length});
+  }
+  const {positions, featureOffsets, lineOffsets, polygonOffsets, ringOffsets} = fields;
+  const kind = geometry.kind;
+  validateRequirement(id, positions !== undefined, 'positions is required');
+  let result: PointJoinGeometryValues;
+  switch (kind) {
+    case 'points':
+      result = featureOffsets
+        ? {kind, ...fields, positions, featureOffsets}
+        : {kind, ...fields, positions, featureOffsets: undefined};
+      break;
+    case 'lines':
+      validateRequirement(id, lineOffsets !== undefined, 'lines.lineOffsets is required');
+      result = {kind, ...fields, positions, lineOffsets};
+      break;
+    case 'polygons':
+      validateRequirement(id, featureOffsets !== undefined, 'polygons.featureOffsets is required');
+      validateRequirement(id, polygonOffsets !== undefined, 'polygons.polygonOffsets is required');
+      validateRequirement(id, ringOffsets !== undefined, 'polygons.ringOffsets is required');
+      result = {kind, ...fields, positions, featureOffsets, polygonOffsets, ringOffsets};
+      break;
+    default:
+      validateRequirement(id, false, 'kind must be points, lines or polygons');
+  }
   validateRequirement(
     id,
     !result.sourceIds || result.sourceIds.length === getPointJoinFeatureCount(result),
     'sourceIds needs one row per feature'
   );
-  return result;
+  return Object.freeze(result);
 }
 /** Number of logical features, independent of part rows. @internal */
-export function getPointJoinFeatureCount(geometry: FeatureJoinGeometryValues): number {
+export function getPointJoinFeatureCount(geometry: PointJoinGeometryValues): number {
   return geometry.featureOffsets
     ? geometry.featureOffsets.length - 1
     : geometry.kind === 'points'
       ? geometry.positions.length
-      : geometry.lineOffsets!.length - 1;
+      : geometry.lineOffsets.length - 1;
 }
 /** Declares geometry values under a role prefix. @internal */
 export function getPointJoinGeometryInputs(
@@ -96,23 +129,93 @@ export function getPointJoinGeometryInputs(
 export function resolvePointJoinGeometry(
   id: string,
   prefix: string,
-  geometry: FeatureJoinGeometryValues,
+  geometry: FlatPointJoinGeometryValues,
+  getView: GPUContributorOperationViewGetter
+): Extract<PointJoinPort<'points'>, {featureOffsets?: never}>;
+export function resolvePointJoinGeometry(
+  id: string,
+  prefix: string,
+  geometry: FlatPointJoinGeometryValues | MultipartPointJoinGeometryValues,
+  getView: GPUContributorOperationViewGetter
+): PointJoinPort<'points'>;
+export function resolvePointJoinGeometry(
+  id: string,
+  prefix: string,
+  geometry: LineJoinGeometryValues,
+  getView: GPUContributorOperationViewGetter
+): PointJoinPort<'lines'>;
+export function resolvePointJoinGeometry(
+  id: string,
+  prefix: string,
+  geometry: PolygonJoinGeometryValues,
+  getView: GPUContributorOperationViewGetter
+): PointJoinPort<'polygons'>;
+export function resolvePointJoinGeometry(
+  id: string,
+  prefix: string,
+  geometry: PointJoinGeometryValues,
   getView: GPUContributorOperationViewGetter
 ): GPUSpatialJoinGeometry {
-  return {
-    kind: geometry.kind,
-    ...Object.fromEntries(
-      FIELDS.filter(field => geometry[field]).map(field => {
-        const view = getView(`${prefix}${field}`);
-        validateRequirement(
-          id,
-          view.length === geometry[field]!.length,
-          `${prefix}${field} must match its declared length`
-        );
-        return [field, view];
-      })
-    )
-  } as GPUSpatialJoinGeometry;
+  type IndexField = Exclude<(typeof FIELDS)[number], 'positions'>;
+  const resolveView = <Format extends 'float32x2' | 'uint32'>(
+    field: (typeof FIELDS)[number],
+    descriptor: FeatureJoinValue,
+    format: Format
+  ) => {
+    const port = `${prefix}${field}`;
+    const view = getView(port, format);
+    validateRequirement(
+      id,
+      view.length === descriptor.length,
+      `${port} must match its declared length`
+    );
+    return view;
+  };
+  const resolveIndex = <Field extends IndexField>(
+    field: Field,
+    descriptors: Readonly<Record<Field, FeatureJoinValue>>
+  ) => resolveView(field, descriptors[field], 'uint32');
+  const resolveOptionalIndex = (field: IndexField) => {
+    const descriptor = geometry[field];
+    return descriptor && resolveView(field, descriptor, 'uint32');
+  };
+  const {kind} = geometry;
+  const positions = resolveView('positions', geometry.positions, 'float32x2');
+  if (kind === 'polygons') {
+    const polygonGeometry = {
+      kind,
+      positions,
+      featureOffsets: resolveIndex('featureOffsets', geometry),
+      lineOffsets: resolveOptionalIndex('lineOffsets'),
+      polygonOffsets: resolveIndex('polygonOffsets', geometry),
+      ringOffsets: resolveIndex('ringOffsets', geometry),
+      sourceIds: resolveOptionalIndex('sourceIds')
+    };
+    return polygonGeometry;
+  }
+  const featureOffsets = resolveOptionalIndex('featureOffsets');
+  // Continue checking any extra offset descriptors that the operation declared.
+  const resolveRemainingIndices = () => ({
+    polygonOffsets: resolveOptionalIndex('polygonOffsets'),
+    ringOffsets: resolveOptionalIndex('ringOffsets'),
+    sourceIds: resolveOptionalIndex('sourceIds')
+  });
+  if (kind === 'lines') {
+    const lineGeometry = {
+      kind,
+      positions,
+      lineOffsets: resolveIndex('lineOffsets', geometry),
+      ...resolveRemainingIndices()
+    };
+    return featureOffsets ? {...lineGeometry, featureOffsets} : lineGeometry;
+  }
+  const pointGeometry = {
+    kind,
+    positions,
+    lineOffsets: resolveOptionalIndex('lineOffsets'),
+    ...resolveRemainingIndices()
+  };
+  return featureOffsets ? {...pointGeometry, featureOffsets} : pointGeometry;
 }
 /** Reads the same values in a CPU operation. @internal */
 export function readPointJoinGeometry(

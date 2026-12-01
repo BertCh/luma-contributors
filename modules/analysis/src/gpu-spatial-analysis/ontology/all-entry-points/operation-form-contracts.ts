@@ -506,6 +506,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature: 'new CPULocalFrameProjectionOperation(props: LocalFrameProjectionOperationProps)',
     supportedInputs: ['props: LocalFrameProjectionOperationProps'],
     defaults: [
+      'positionsFormat defaults to float32x2.',
       'props.tolerance ?? 0.01',
       "/** Prefix of generated graph nodes. Defaults to `'gpu-local-frame-projection'`. */",
       'relative to the center of `bounds`. Defaults to `0.01`. It does not bound the float32 rounding',
@@ -515,10 +516,11 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     limits: [
       "validateCapacity(id, 'rowCount', props.rowCount, 1)",
       "validateRequirement(id, (props.tolerance ?? 0.01) > 0, 'tolerance must be greater than 0')",
-      "validateRequirement( id, props.positionsFormat === undefined || props.positionsFormat === 'float32x2' || props.positionsFormat === 'uint32x4', 'positionsFormat must be float32x2 or uint32x4' )",
       "validateRequirement( id, positions.length === props.rowCount * (props.positionsFormat === 'uint32x4' ? 4 : 2), 'positions length must match rowCount' )"
     ],
-    optionHandling: 'unknown',
+    optionHandling: [
+      'The operation checks that the positions vector uses the declared positionsFormat and captures its frame reference, bounds, row count, tolerance and graph value names at construction.'
+    ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/geometry-measures/cpu-local-frame-projection-operation.ts'
   },
@@ -526,14 +528,19 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature: 'new GPULocalFrameProjectionOperation(props: LocalFrameProjectionOperationProps)',
     supportedInputs: ['props: LocalFrameProjectionOperationProps'],
     defaults: [
+      'positionsFormat defaults to float32x2.',
       "props.id ?? 'gpu-local-frame-projection'",
       "/** Prefix of generated graph nodes. Defaults to `'gpu-local-frame-projection'`. */",
       'relative to the center of `bounds`. Defaults to `0.01`. It does not bound the float32 rounding',
       'Projects rows of `[longitude, latitude, ...]` with `stride` numbers per row (default 2) to',
       'Absent means undeclared, never defaulted. The library checks declarations where two contexts'
     ],
-    limits: 'unknown',
-    optionHandling: 'unknown',
+    limits: [
+      "validateRequirement(id, positionsFormat === undefined || positionsFormat === 'float32x2' || positionsFormat === 'uint32x4', 'positionsFormat must be float32x2 or uint32x4')"
+    ],
+    optionHandling: [
+      'The operation checks that the positions vector uses the declared positionsFormat and captures its frame reference, bounds, row count, tolerance and graph value names at construction.'
+    ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/geometry-measures/gpu-local-frame-projection-operation.ts'
   },
@@ -1074,11 +1081,12 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       "validateRequirement( id, numeric === (props.values !== undefined) && numeric === (props.output.table !== undefined), 'statistics requires values and output.table' )",
       "validateRequirement( id, !categorical || props.categories !== undefined, 'categories is required for modes or entropy' )",
       "validateRequirement( id, !statistics.includes('median') || props.output.status !== undefined, 'median requires output.status.overflow' )",
-      "validateRequirement( id, props.valuesFormat === undefined || ['float32', 'uint32'].includes(props.valuesFormat), 'valuesFormat must be float32 or uint32' )",
       "validateRequirement( id, props.weights.information.rowCount === props.rowCount, 'weights.information.rowCount must equal rowCount' )",
       'offsets.length !== props.rowCount + 1'
     ],
-    optionHandling: 'unknown',
+    optionHandling: [
+      'Omitted valuesFormat uses the bound float32 or uint32 vector format. An explicit valuesFormat must match the bound vector.'
+    ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/neighborhood-summary/cpu-neighborhood-summary-operation.ts'
   },
@@ -1086,8 +1094,12 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature: 'new GPUNeighborhoodSummaryOperation(props: NeighborhoodSummaryOperationProps)',
     supportedInputs: ['props: NeighborhoodSummaryOperationProps'],
     defaults: ['props.statistics ?? []', "props.id ?? 'neighborhood-summary'"],
-    limits: 'unknown',
-    optionHandling: 'unknown',
+    limits: [
+      "validateRequirement(id, props.valuesFormat === undefined || VALUES_FORMATS.includes(props.valuesFormat), 'valuesFormat must be float32 or uint32')"
+    ],
+    optionHandling: [
+      'Omitted valuesFormat uses the bound float32 or uint32 vector format. An explicit valuesFormat must match the bound vector.'
+    ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/neighborhood-summary/gpu-neighborhood-summary-operation.ts'
   },
@@ -1267,6 +1279,40 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     optionHandling: 'unknown',
     source:
       'modules/analysis/src/analysis-core/polygon-triangulation/gpu-polygon-triangulation-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:createPointsInPolygonsChoroplethOperation': {
+    signature:
+      'function createPointsInPolygonsChoroplethOperation(input: PointsInPolygonsChoroplethOperationProps): GPUContributorOperation',
+    supportedInputs: ['input: PointsInPolygonsChoroplethOperationProps'],
+    defaults: [
+      "input.id ?? 'points-in-polygons-choropleth-operation'",
+      "input.statistic ?? 'count'",
+      "input.backend ?? 'zonal'",
+      "input.boundaryRule ?? 'half-open'"
+    ],
+    limits: [
+      "validateCapacity(id, 'candidateCapacity', candidateCapacity)",
+      "validatePowerOfTwo(id, 'leafCapacity', leafCapacity) when supplied"
+    ],
+    optionHandling: [
+      'Accepts named planar points and polygons, validates output keys, and requires values and output.featureValues for non-count statistics.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/recipes/points-in-polygons-choropleth-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:createCPUPointsInPolygonsChoroplethOperation': {
+    signature:
+      'function createCPUPointsInPolygonsChoroplethOperation(input: PointsInPolygonsChoroplethOperationProps): GPUCPUOperation',
+    supportedInputs: ['input: PointsInPolygonsChoroplethOperationProps'],
+    defaults: ['Shares the defaults of createPointsInPolygonsChoroplethOperation.'],
+    limits: [
+      'Shares the candidate and leaf capacity limits of createPointsInPolygonsChoroplethOperation.'
+    ],
+    optionHandling: [
+      'Snapshots input geometry and values, then uses the GPU factory to validate and declare the same graph ports.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/recipes/cpu-points-in-polygons-choropleth-operation.ts'
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:computePointsInPolygonsChoroplethOnCPU': {
     signature:
@@ -4862,12 +4908,14 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature:
       'new CPUPopulationSupportAlignmentOperation(props: PopulationSupportAlignmentOperationProps)',
     supportedInputs: ['props: PopulationSupportAlignmentOperationProps'],
-    defaults: ["props.id ?? 'population-support-alignment'"],
+    defaults: ["captured.id ?? 'population-support-alignment'"],
     limits: [
-      "validateCapacity(id, 'targetCount', props.targetCount, 1)",
-      "validateRequirement( id, targetIds.length === props.targetCount, 'targetIds must have targetCount rows' )"
+      "validateCapacity(id, 'targetCount', targetCount, 1)",
+      "validateRequirement( id, targetIds.length === targetCount, 'targetIds must have targetCount rows' )"
     ],
-    optionHandling: 'unknown',
+    optionHandling: [
+      'targetCount is captured at construction and determines the output shape and required length of targetIds.'
+    ],
     source:
       'modules/analysis/src/gpu-spatial-analysis/landscape-ecology/cpu-population-support-alignment-operation.ts'
   },
@@ -5634,7 +5682,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     limits: [
       'maximumIterations (defaults 8 and 16) remain because they define the trace length and the',
-      "validateRequirement( 'computeNetworkLouvainOnCPU', Boolean(input.weights) !== Boolean(input.topology), 'exactly one of weights or topology must be supplied' )",
+      'Supply exactly one of weights or topology.',
       'weights.length !== nodeCount ** 2',
       'parameters.length !== 2'
     ],
@@ -5645,11 +5693,14 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature: 'new CPUNetworkLouvainOperation(props: NetworkLouvainOperationProps)',
     supportedInputs: ['props: NetworkLouvainOperationProps'],
     defaults: [
-      "props.id ?? 'network-louvain'",
+      'Default operation ID is network-louvain.',
+      'maximumLevels defaults to 8 and maximumIterations defaults to 16.',
       '/** Directed adjacency uses each arc once, including self loops. Default: undirected. */'
     ],
     limits: 'unknown',
-    optionHandling: 'unknown',
+    optionHandling: [
+      'The construction-time budgets determine the trace length and are reused during execution.'
+    ],
     source: 'modules/analysis/src/gpu-network/network-optimization/cpu-network-louvain-operation.ts'
   },
   '@luma-contributors/analysis/gpu-network:computeNetworkRationalAccessOnCPU': {
@@ -5736,14 +5787,14 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature: 'new GPUNetworkLouvainOperation(props: NetworkLouvainOperationProps)',
     supportedInputs: ['props: NetworkLouvainOperationProps'],
     defaults: [
-      'props.output.status ?? {}',
-      "props.id ?? 'network-louvain'",
-      'props.maximumLevels ?? 8',
-      'props.maximumIterations ?? 16',
+      'Default operation ID is network-louvain.',
+      'maximumLevels defaults to 8 and maximumIterations defaults to 16.',
       '/** Directed adjacency uses each arc once, including self loops. Default: undirected. */'
     ],
     limits: 'unknown',
-    optionHandling: 'unknown',
+    optionHandling: [
+      'The construction-time budgets determine the trace length and are reused during execution.'
+    ],
     source: 'modules/analysis/src/gpu-network/network-optimization/gpu-network-louvain-operation.ts'
   },
   '@luma-contributors/analysis/gpu-network:GPUNetworkRationalAccessOperation': {
@@ -6810,12 +6861,14 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       "- `'whitebox'`: the WhiteboxTools default pointer, powers of two clockwise from north-east: 1"
     ],
     limits: [
-      "validateCapacity( id, 'maximumIterations', props.maximumIterations, 1, Number.MAX_SAFE_INTEGER )",
+      "validateCapacity( id, 'maximumIterations', captured.maximumIterations, 1, Number.MAX_SAFE_INTEGER )",
       'round-limit word) is unknown stream status. In particular, imported 0xfffffffe is ordinary',
       'Maximum gated rounds in `[1, 1024]`. Defaults to 64. Compile-time. It bounds the pull fallback',
       'Cells that remain unresolved when the iteration limit is hit read `0xffffffff`, and so do'
     ],
-    optionHandling: 'unknown',
+    optionHandling: [
+      'output accepts streamOrder and status. output.status accepts converged, iterationLimitReached and iterationCount. Both maps reject unknown enumerable keys at construction.'
+    ],
     source: 'modules/analysis/src/gpu-terrain/hydrology/cpu-terrain-stream-order-operation.ts'
   },
   '@luma-contributors/analysis/gpu-terrain:computeTerrainWatershedsOnCPU': {
@@ -6880,8 +6933,8 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     signature: 'new GPUTerrainStreamOrderOperation(props: TerrainStreamOrderOperationProps)',
     supportedInputs: ['props: TerrainStreamOrderOperationProps'],
     defaults: [
-      "props.id ?? 'terrain-stream-order'",
-      'props.output.status ?? {}',
+      "captured.id ?? 'terrain-stream-order'",
+      'captured.output.status ?? {}',
       "/** Prefix for node and transient IDs. Defaults to `'terrain-stream-order'`. Compile-time. */",
       "Numbering of `flowDirections`: `'esri'` (default), `'whitebox'` (the WhiteboxTools default",
       'Maximum gated rounds in `[1, 1024]`. Defaults to 64. Compile-time. It bounds the pull fallback',
@@ -6893,7 +6946,9 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       'Maximum gated rounds in `[1, 1024]`. Defaults to 64. Compile-time. It bounds the pull fallback',
       'Cells that remain unresolved when the iteration limit is hit read `0xffffffff`, and so do'
     ],
-    optionHandling: 'unknown',
+    optionHandling: [
+      'output accepts streamOrder and status. output.status accepts converged, iterationLimitReached and iterationCount. Both maps reject unknown enumerable keys at construction.'
+    ],
     source: 'modules/analysis/src/gpu-terrain/hydrology/gpu-terrain-stream-order-operation.ts'
   },
   '@luma-contributors/analysis/gpu-terrain:GPUTerrainWatershedsOperation': {

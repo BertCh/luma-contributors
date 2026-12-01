@@ -13,7 +13,7 @@ export const BUILDING_TESSELLATION_OPERATORS: readonly OperatorDescriptor[] = [
   {
     exportName: 'addBuildingTessellationReferenceRecipe',
     package: '@luma-contributors/analysis/gpu-spatial-analysis',
-    primaryCapability: 'coverage-urban-morphology',
+    primaryCapability: 'building-and-street-analysis',
     tags: [],
     inputs: ['lines', 'polygons', 'attributes'],
     outputs: ['polygons', 'attributes', 'summary'],
@@ -75,7 +75,7 @@ export const BUILDING_TESSELLATION_OPERATORS: readonly OperatorDescriptor[] = [
   {
     exportName: 'addLocalBuildingTessellationRecipe',
     package: '@luma-contributors/analysis/gpu-spatial-analysis',
-    primaryCapability: 'coverage-urban-morphology',
+    primaryCapability: 'building-and-street-analysis',
     tags: [],
     inputs: ['lines', 'polygons', 'attributes', 'parameters'],
     outputs: ['polygons', 'attributes', 'summary'],

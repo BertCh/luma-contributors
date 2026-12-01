@@ -51,7 +51,7 @@ export default defineOperationRun({
     const status = allocateSplatStatus(builder, 'normals', ['candidateOverflow']);
     const output = {normals: normals.view, validity: validity.view, status: status.views};
     const outputs = {normals, ...status.buffers};
-    if (values.method === 1) {
+    if (values['method'] === 1) {
       const depth = builder.allocate('expected-depth', 'float32', pixelCount);
       const depthValidity = builder.allocate('depth-validity', 'uint32', pixelCount);
       const depthStatus = allocateSplatStatus(builder, 'depth', ['candidateOverflow']);
@@ -73,14 +73,16 @@ export default defineOperationRun({
         new GPUSplatNormals({
           method: 'depth',
           space: 'scene',
-          depthRaster: producer.port.expected!,
+          depthRaster: producer.port.expected,
           output
         })
       );
       return {
         outputs,
         update: current =>
-          settings.write(getGPUSplatDepthParameterValues({minimumOpacity: current.minimumOpacity}))
+          settings.write(
+            getGPUSplatDepthParameterValues({minimumOpacity: current['minimumOpacity']})
+          )
       };
     }
 
@@ -102,7 +104,9 @@ export default defineOperationRun({
     return {
       outputs,
       update: current =>
-        settings.write(getGPUSplatNormalsParameterValues({minimumOpacity: current.minimumOpacity}))
+        settings.write(
+          getGPUSplatNormalsParameterValues({minimumOpacity: current['minimumOpacity']})
+        )
     };
   },
   rebuildOn: ['method'],

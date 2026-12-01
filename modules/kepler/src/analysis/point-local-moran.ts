@@ -18,11 +18,17 @@ import {
   type GPUCommandGraph,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUParameterBuffer,
+  validateGraphOutputsDisjointFromInputs,
+  validateViewLength
+} from '@luma-contributors/analysis/analysis-core';
 import {
   GPULocalMoran,
   GPULocalPermutationTest,
   getGPUPermutationParameterValues,
+  getGPUSpatialWeightsChunks,
+  getGPUSpatialWeightsOrChunksViews,
   GPU_PERMUTATION_PARAMETER_LENGTH,
   getGPUSpatialAutocorrelationParameterValues,
   GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH,
@@ -45,14 +51,13 @@ import {
 } from './point-weights';
 import {
   getKeplerPointWeightsRowCount,
-  getKeplerPointWeightsViews,
   type KeplerPointWeightsStorage
 } from './point-weights-chunked';
 import {
   validateKeplerPolygonWeightsBinding,
   type KeplerPolygonWeightsBinding
 } from './polygon-weights';
-import {KEPLER_ANALYSIS_ROW_TILE_SIZE} from './analysis-scaling';
+import {addKeplerLinearKernel, KEPLER_ANALYSIS_ROW_TILE_SIZE} from './analysis-scaling';
 import {copyPointStatus} from './point-hotspots';
 
 export type KeplerPointLocalMoranSettings = Readonly<{
@@ -73,7 +78,7 @@ export type KeplerPointLocalMoranOutputs = Partial<GPULocalMoranOutput> & {
     weightsInvalidCount?: GraphDataView<'uint32'>;
     /** Included finite rows with undefined inference (analytic z-score or permutation p-value). */
     invalidCount?: GraphDataView<'uint32'>;
-    /** Incomplete permutation inference; explicitly zero in analytic mode. */
+    /** Permutation neighbor-capacity loss or incomplete weights; zero in analytic mode. */
     inferenceOverflow?: GraphDataView<'uint32'>;
   };
 };
@@ -250,10 +255,35 @@ function addWeightedLocalMoran<Parameters>(
       neighborCounts,
       globalStatistics
     };
+    // The analytic companion requires root capacity flags and cannot take child certificates.
+    // The permutation stage receives the original evidence and qualifies the published inference.
+    const analyticWeights =
+      permutation && isGPUChunkedSpatialWeights(weights)
+        ? {
+            ...weights,
+            chunks: weights.chunks.map(chunk => {
+              const status = chunk.weights.status;
+              if (!status?.complete && !status?.overflow && !status?.candidateOverflow)
+                return chunk;
+              return {
+                ...chunk,
+                weights: {
+                  ...chunk.weights,
+                  status: {
+                    ...status,
+                    complete: undefined,
+                    overflow: undefined,
+                    candidateOverflow: undefined
+                  }
+                }
+              };
+            })
+          }
+        : weights;
     const contributor = new GPULocalMoran({
       id,
       values,
-      weights,
+      weights: analyticWeights,
       mask: effectiveMask,
       parameters: parameters.importToGraph(graph),
       minimumNeighbors: settings.minimumNeighbors,
@@ -274,6 +304,7 @@ function addWeightedLocalMoran<Parameters>(
     graph.add(contributor);
     let inference = contributor.getInferenceMetadata(parameterSettings);
     if (permutationSettings && permutationParameters) {
+      const permutationStatus = createPermutationOverflowViews(graph, `${id}-permutation`);
       const significant = createTransientView(
         graph,
         `${id}-permutation-significant`,
@@ -283,7 +314,7 @@ function addWeightedLocalMoran<Parameters>(
       const permutationContributor = new GPULocalPermutationTest({
         id: `${id}-permutation`,
         values,
-        weights,
+        weights: {...weights, status: {...topology.weights.status, ...weights.status}},
         mask: effectiveMask,
         statistic: 'localMoran',
         alternative: 'two-sided',
@@ -304,10 +335,17 @@ function addWeightedLocalMoran<Parameters>(
           pseudoPValues: pValues,
           adjustedPValues,
           significant,
-          status: {overflow: inferenceOverflow}
+          status: permutationStatus
         }
       });
       graph.add(permutationContributor);
+      addInferenceOverflow(
+        graph,
+        `${id}-publish-inference-overflow`,
+        permutationStatus,
+        inferenceOverflow,
+        permutationContributor
+      );
       addQuadrantGate(graph, `${id}-permutation-gate`, ungatedQuadrants, significant, quadrants);
       const plan = permutationContributor.getInferenceMetadata(permutationSettings);
       inference = {...plan, permutationCount: plan.requestedPermutationCount};
@@ -453,6 +491,10 @@ function validateInputs<Parameters>(
     if (view.length !== 1) throw new Error('Point weights status must be scalar');
   }
   const provided = props.outputs ?? {};
+  const weightsViews = getGPUSpatialWeightsOrChunksViews(
+    topology.weights,
+    settings.quadrantGating === 'permutation'
+  );
   const outputViews = [
     provided.localI,
     provided.zScores,
@@ -482,7 +524,7 @@ function validateInputs<Parameters>(
       values,
       mask,
       topology.mask,
-      ...getKeplerPointWeightsViews(topology.weights),
+      ...weightsViews,
       ...Object.values(topology.status)
     ]) {
       if (view && view !== provided.quadrants && doGraphDataViewsOverlap(provided.quadrants, view))
@@ -493,7 +535,7 @@ function validateInputs<Parameters>(
     values,
     mask,
     topology.mask,
-    ...getKeplerPointWeightsViews(topology.weights),
+    ...weightsViews,
     ...Object.values(topology.status),
     ...outputViews
   ])
@@ -601,6 +643,72 @@ fn finite(value: f32) -> bool { return (bitcast<u32>(value) & 0x7f800000u) != 0x
       operation: 'sum'
     })
   );
+}
+
+/** The Kepler adapters combine the local test's capacity flags and weights certificates. */
+export function createPermutationOverflowViews<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string
+) {
+  return {
+    overflow: createTransientView(graph, `${id}-overflow`, 'uint32', 1),
+    weightsOverflow: createTransientView(graph, `${id}-weights-overflow`, 'uint32', 1),
+    candidateOverflow: createTransientView(graph, `${id}-candidate-overflow`, 'uint32', 1)
+  };
+}
+
+export function addInferenceOverflow<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  status: ReturnType<typeof createPermutationOverflowViews>,
+  output: GraphDataView<'uint32'>,
+  permutation: GPULocalPermutationTest
+): void {
+  validatePackedView(output, ['uint32'], `${id} output.status.inferenceOverflow`);
+  validateViewLength(id, 'output.status.inferenceOverflow', output, 1);
+  const {values, secondValues, mask, parameters, weights} = permutation.props;
+  validateGraphOutputsDisjointFromInputs(id, {inferenceOverflow: output}, [
+    values,
+    secondValues,
+    mask,
+    parameters,
+    ...getGPUSpatialWeightsOrChunksViews(weights, true)
+  ]);
+  addKeplerLinearKernel(
+    graph,
+    id,
+    1,
+    [
+      {name: 'overflow', view: status.overflow},
+      {name: 'weightsOverflow', view: status.weightsOverflow},
+      {name: 'candidateOverflow', view: status.candidateOverflow},
+      {name: 'output', view: output, write: true}
+    ],
+    `output[outputOffset] = u32((overflow[overflowOffset] |
+      weightsOverflow[weightsOverflowOffset] | candidateOverflow[candidateOverflowOffset]) != 0u);`
+  );
+  const certificates = [
+    ...new Set(
+      [weights.status, ...getGPUSpatialWeightsChunks(weights).map(chunk => chunk.weights.status)]
+        .map(weightsStatus => weightsStatus?.complete)
+        .filter(view => view !== undefined)
+    )
+  ];
+  // Leave one of the eight storage bindings for the accumulated output flag.
+  for (let first = 0; first < certificates.length; first += 7) {
+    const bindings = certificates.slice(first, first + 7).map((view, index) => ({
+      name: `certificate${index}`,
+      view
+    }));
+    const failed = bindings.map(({name}) => `${name}[${name}Offset] == 0u`).join(' || ');
+    addKeplerLinearKernel(
+      graph,
+      `${id}-weights-certificates-${first / 7}`,
+      1,
+      [...bindings, {name: 'output', view: output, write: true}],
+      `output[outputOffset] = output[outputOffset] | u32(${failed});`
+    );
+  }
 }
 
 function addInferenceOverflowReset<Parameters>(

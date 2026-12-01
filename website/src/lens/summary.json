@@ -7,17 +7,17 @@
     "gpu-spatial-analysis": 259,
     "gpu-terrain": 46
   },
-  "kernels": 40206,
+  "kernels": 40209,
   "copies": 593,
   "gatedKernels": 11475,
   "dependencies": {
-    "raw": 133551,
+    "raw": 133550,
     "war": 35779,
     "waw": 3284
   },
-  "resourceCount": 26750,
+  "resourceCount": 26755,
   "inventoryKnown": true,
-  "resourceBytes": 520854864,
+  "resourceBytes": 520854884,
   "resourceBytesKind": "lower-bound",
   "snapshots": 3527,
   "formulas": 986,
@@ -35,6 +35,6 @@
     "id": "gpu-spatial-analysis.max-p-regions",
     "kernels": 1029
   },
-  "recordBytes": 55570570,
-  "viewModelBytes": 8146547
+  "recordBytes": 55572501,
+  "viewModelBytes": 8146440
 }

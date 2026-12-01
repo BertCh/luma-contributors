@@ -119,7 +119,7 @@ function declareTrackQualityRecipe<Parameters>(
       'parameters'
     ]),
     ...(snapshot.mapMatching
-      ? {mapMatching: snapshotMapMatchingConstructionProps(snapshot.mapMatching)}
+      ? {mapMatching: snapshotMapMatchingConstructionProps(snapshot.mapMatching, 'builtCostLimit')}
       : {})
   });
   const id = props.id ?? 'track-quality-recipe';

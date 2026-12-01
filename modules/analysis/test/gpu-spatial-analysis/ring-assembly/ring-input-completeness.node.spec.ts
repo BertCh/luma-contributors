@@ -103,7 +103,7 @@ for (const target of ['mappings', 'scalar-padding'] as const) {
         ringOffsets: words(2),
         polygonOffsets: words(2),
         featureOffsets: words(2),
-        sourceIds: words(1)
+        shellGroups: words(1)
       },
       status: {count: words(2), overflow: words(), openSegmentCount: words()}
     };
@@ -113,7 +113,7 @@ for (const target of ['mappings', 'scalar-padding'] as const) {
     memory.write(output.status.openSegmentCount, Uint32Array.of(0));
     memory.write(output.segmentRings, Uint32Array.of(0, 0, 0));
     memory.write(output.segmentVertices, Uint32Array.of(0, 1, 2));
-    memory.write(output.polygons.sourceIds, Uint32Array.of(42));
+    memory.write(output.polygons.shellGroups, Uint32Array.of(42));
     executeCommandNodesOnCPU(
       getRingInputCompletenessNodes(graph, {
         id: 'suppress',
@@ -131,7 +131,7 @@ for (const target of ['mappings', 'scalar-padding'] as const) {
       expect(Array.from(memory.readUint32(output.segmentVertices))).toEqual([
         0xffffffff, 0xffffffff, 0xffffffff
       ]);
-      expect(Array.from(memory.readUint32(output.polygons.sourceIds))).toEqual([0xffffffff]);
+      expect(Array.from(memory.readUint32(output.polygons.shellGroups))).toEqual([0xffffffff]);
     } else expect(Array.from(memory.readUint32(output.status.count))).toEqual([0, 55]);
     expect(memory.readUint32(output.status.openSegmentCount)[0]).toBe(0);
     device.destroy();

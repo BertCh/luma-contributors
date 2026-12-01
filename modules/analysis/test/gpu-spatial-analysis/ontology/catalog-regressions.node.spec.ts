@@ -697,7 +697,7 @@ it('checks CPU execution and GPU lowering admission for two input chunks (B3)', 
       GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(gpu, {
         resolveVector: () => ({data: views})
       } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1])
-    ).toThrow(/one packed chunk, not 2/);
+    ).toThrow(/exactly one chunk, not 2/);
   } finally {
     device.destroy();
   }

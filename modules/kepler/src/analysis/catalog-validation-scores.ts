@@ -34,7 +34,7 @@ const SCORE_BINDINGS = [false, true].map(ensemble => {
     summary: ensemble
       ? 'Scores member forecasts with per-site CRPS, whole-field energy and variogram scores.'
       : 'Scores predictive means and variances with Gaussian CRPS per site.',
-    capabilityIds: ['coverage-local-prediction'],
+    capabilityIds: ['local-prediction-and-simulation'],
     contributorNames: [contributor],
     inputs: [
       {

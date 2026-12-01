@@ -4,52 +4,35 @@
 
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
+  GPU_NEIGHBORHOOD_MAXIMUM_CAPACITY as GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY,
+  type GPUFixedStrideNeighbors,
+  type GPUNeighborhoodResult
+} from '../../analysis-core/contracts/neighborhoods';
+import {
   validateCapacity,
   validateRequirement,
   validateSinglePackedView,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 
-/**
- * Largest neighbour list per splat. Matches the point-cloud neighbourhood capacity, whose output
- * this port accepts unchanged; a consumer walks one list inside one invocation.
- */
-export const GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY = 64;
+export {GPU_NEIGHBORHOOD_MAXIMUM_CAPACITY as GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY} from '../../analysis-core/contracts/neighborhoods';
 
 /**
  * Fixed-stride neighbour lists of splat centres. The layout is the output layout of
  * `GPUPointCloudNeighborhoods` (`@luma-contributors/analysis/pointcloud-analysis`) run on
- * `scene.positions` with one query per scene row in scene order. Pass the producer's output views
- * (including `status` when supplied) and the same `capacity`. Omit the producer's `queryRows`
- * or ensure it is the identity sequence. For other query orders, reorder the lists, counts,
- * distances and status into scene order before passing them. The output views alone carry no
- * query map, and construction cannot verify the contents of a GPU view. An explicit query map
- * on this port is rejected.
+ * `scene.positions` with one query per scene row in scene order. Pass `outputNeighbors`
+ * directly when the producer's `queryRows` is omitted and the positions views have the same
+ * graph buffer handle, byte offset, length and format. Explicit query maps are rejected,
+ * since construction cannot verify the contents of a GPU view. For externally prepared
+ * lists, supply the fixed-stride views and capacity in scene order, including status if available.
  *
  * A neighbour search on a compact scene from `GPUSplatSimplify` or `GPUSplatVoxelMerge` relies
  * on NaN positions after the live prefix on every replay. `GPUPointCloudNeighborhoods` skips
  * nonfinite source positions before ranking neighbours. It has no scene mask input, so a stale
  * finite centre can take a slot even if the compact scene marks that row as masked.
  */
-export type GPUSplatNeighborsPort = {
-  /**
-   * `rowCount * capacity` scene rows, query-major: row `i` lists its neighbours at
-   * `indices[i * capacity .. i * capacity + min(counts[i], capacity))`, nearest first; unused
-   * slots hold `0xffffffff`. A row never lists itself.
-   */
-  indices: GraphDataView<'uint32'>;
-  /** Neighbours found per row; it can exceed `capacity`, in which case the nearest are listed. */
-  counts: GraphDataView<'uint32'>;
-  /** Optional squared centre distances, same layout as `indices`. */
-  squaredDistances?: GraphDataView<'float32'>;
-  /**
-   * Optional packed uint32 producer status in scene row order. Bits are 1 for an invalid or
-   * outside-grid query, 2 for truncation, and 4 when the search extends beyond certified support.
-   */
-  status?: GraphDataView<'uint32'>;
-  /** List slots per row, in `[1, GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY]`. Compile-time. */
-  capacity: number;
-};
+export type GPUSplatNeighborsPort = GPUFixedStrideNeighbors &
+  Partial<Pick<GPUNeighborhoodResult, 'positions' | 'radius' | 'queryOrder'>>;
 
 /**
  * Checks formats, packing and lengths of a neighbour port at a consumer's construction.
@@ -57,20 +40,27 @@ export type GPUSplatNeighborsPort = {
  * @param id Contributor ID, for the message.
  * @param neighbors Port to check.
  * @param rowCount Scene rows the lists belong to.
- * @param requirements Whether the consumer reads `squaredDistances`.
+ * @param requirements Scene positions and whether the consumer reads `squaredDistances`.
  */
 export function validateSplatNeighborsPort(
   id: string,
   neighbors: GPUSplatNeighborsPort,
   rowCount: number,
-  requirements: {squaredDistances?: boolean} = {}
+  requirements: {scenePositions?: GraphDataView<'float32x3'>; squaredDistances?: boolean} = {}
 ): void {
   validateRequirement(id, neighbors !== undefined && neighbors !== null, 'neighbors must be given');
-  validateRequirement(
-    id,
-    !('queryRows' in neighbors) || neighbors.queryRows === undefined,
-    'neighbors.queryRows is unsupported; supply one query per scene row in scene order'
-  );
+  const {positions} = neighbors;
+  const {scenePositions} = requirements;
+  if (positions && scenePositions) {
+    validateRequirement(
+      id,
+      positions.buffer === scenePositions.buffer &&
+        positions.byteOffset === scenePositions.byteOffset &&
+        positions.length === scenePositions.length &&
+        positions.format === scenePositions.format,
+      'neighbors.positions must match the graph buffer handle, byte offset, length and format of scene.positions'
+    );
+  }
   validateCapacity(
     id,
     'neighbors.capacity',

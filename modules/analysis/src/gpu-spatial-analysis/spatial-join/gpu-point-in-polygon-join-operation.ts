@@ -151,8 +151,8 @@ export function createPointInPolygonJoinOperation(
     createContributor: getView =>
       new GPUPointInPolygonJoin({
         id,
-        points: resolvePointJoinGeometry(id, 'points', points, getView) as never,
-        polygons: resolvePointJoinGeometry(id, 'polygons', polygons, getView) as never,
+        points: resolvePointJoinGeometry(id, 'points', points, getView),
+        polygons: resolvePointJoinGeometry(id, 'polygons', polygons, getView),
         candidateCapacity,
         candidateTileCapacity,
         leafCapacity,

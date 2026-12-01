@@ -48,7 +48,7 @@ import type {
   GPURecipeStatusPort,
   GPUUncertaintyStatusPort
 } from '../../analysis-core/contracts/index';
-import {GPUPointInPolygonJoin} from '../../gpu-spatial-analysis/spatial-join/index';
+import {GPUPointInPolygonJoin} from '../../gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';
 import type {GPUSegmentRingAssemblyOutput} from '../../analysis-core/ring-assembly/index';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {

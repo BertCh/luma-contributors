@@ -60,7 +60,7 @@ export type MapMatchingOperationProps = Pick<
 /** GPU map matching as a vector graph operation. */
 export class GPUMapMatchingOperation extends GPUContributorOperation {
   constructor(props: MapMatchingOperationProps) {
-    props = snapshotMapMatchingConstructionProps(props);
+    props = snapshotMapMatchingConstructionProps(props, 'costLimit');
     const {output, routeTable} = props;
     const inputs: Record<string, string> = {
       positions: props.positions,
@@ -164,7 +164,7 @@ export class GPUMapMatchingOperation extends GPUContributorOperation {
                 offsets: getView<'uint32'>('tableOffsets'),
                 targets: getView<'uint32'>('tableTargets'),
                 costs: getView<'float32'>('tableCosts'),
-                costLimit: getView<'float32'>('tableCostLimit'),
+                builtCostLimit: getView<'float32'>('tableCostLimit'),
                 status: {
                   complete:
                     routeTable.status?.complete === undefined

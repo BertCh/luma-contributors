@@ -261,7 +261,7 @@ export const STATISTICS_CLUSTERING_OPERATORS: SpatialFamilyOperators = {
         {id: 'coreDistance', role: 'intermediate', binding: 'wgsl:coreDistances'},
         {id: 'minimumSamples', role: 'parameter', binding: 'wgsl:MINIMUM_SAMPLES'},
         {id: 'mutual', role: 'intermediate', binding: 'wgsl:weight'},
-        {id: 'stability', role: 'intermediate', binding: 'wgsl:contributions'},
+        {id: 'stability', role: 'intermediate', binding: 'wgsl:stability'},
         {id: 'birth', role: 'intermediate', binding: 'wgsl:birth'}
       ]
     },

@@ -216,13 +216,11 @@ for (var slot = min(offsets[offsetsOffset + index - ROW_START], CAPACITY); slot 
     name: 'islands' | 'joins',
     chunkIndex: number,
     bindings: WGSLKernelBinding[],
-    body: string
+    getBody: (getCounterDestination: (word: number) => string) => string
   ) => {
     const dispatch = dispatches[chunkIndex];
     const words = name === 'islands' ? [0, 1, 9, 10, 24, 25, 26, 27] : [2, 3, 4];
-    const localBody = body
-      .replaceAll('&counters[countersOffset]', '&groupCounts[0u]')
-      .replace(/&counters\[countersOffset \+ (\d+)u\]/g, '&groupCounts[$1u]');
+    const localBody = getBody(word => `&groupCounts[${word}u]`);
     node(
       `${name}-${chunkIndex}`,
       dispatch.rowCount,
@@ -335,21 +333,21 @@ totals[destination] = pair.x; totals[destination + 1u] = pair.y;`,
         bind('analysisStates', analysisStates, 'read_write'),
         bind('counters', control, 'read_write', 'atomic<u32>')
       ],
-      `
+      getCounterDestination => `
 let includedBase = baseStates[baseStatesOffset + index] != 0u; var hasNeighbor = false;
 if (includedBase) { ${neighborLoop('hasNeighbor = true;', 'baseStates[baseStatesOffset + neighbor] != 0u')} }
 let island = includedBase && !hasNeighbor;
 let included = includedBase && ${props.islands === 'keep' ? 'true' : '!island'};
 analysisStates[analysisStatesOffset + index] = u32(included);
-if (island) { atomicAdd(&counters[countersOffset + 9u], 1u); }
+if (island) { atomicAdd(${getCounterDestination(9)}, 1u); }
 if (included) {
- atomicAdd(&counters[countersOffset], 1u);
+ atomicAdd(${getCounterDestination(0)}, 1u);
  let value = values[valuesOffset + index];
  let valueBits = bitcast<u32>(value); let ordered = select(valueBits ^ 0x80000000u, ~valueBits, (valueBits & 0x80000000u) != 0u);
- atomicMin(&counters[countersOffset + 24u], ordered); atomicMax(&counters[countersOffset + 25u], ordered);
- ${secondValues ? 'let secondBits = bitcast<u32>(secondValues[secondValuesOffset + index]); let secondOrdered = select(secondBits ^ 0x80000000u, ~secondBits, (secondBits & 0x80000000u) != 0u); atomicMin(&counters[countersOffset + 26u], secondOrdered); atomicMax(&counters[countersOffset + 27u], secondOrdered);' : ''}
- if (value < 0.0) { atomicAdd(&counters[countersOffset + 1u], 1u); }
- if (value != 0.0) { atomicAdd(&counters[countersOffset + 10u], 1u); }
+ atomicMin(${getCounterDestination(24)}, ordered); atomicMax(${getCounterDestination(25)}, ordered);
+ ${secondValues ? `let secondBits = bitcast<u32>(secondValues[secondValuesOffset + index]); let secondOrdered = select(secondBits ^ 0x80000000u, ~secondBits, (secondBits & 0x80000000u) != 0u); atomicMin(${getCounterDestination(26)}, secondOrdered); atomicMax(${getCounterDestination(27)}, secondOrdered);` : ''}
+ if (value < 0.0) { atomicAdd(${getCounterDestination(1)}, 1u); }
+ if (value != 0.0) { atomicAdd(${getCounterDestination(10)}, 1u); }
 }`
     );
   for (const [variable, view] of [values, secondValues ?? values].entries()) {
@@ -525,10 +523,10 @@ if (rowScale[rowScaleOffset + index] != 0.0) {
         bind('rowScale', rowScale),
         bind('counters', control, 'read_write', 'atomic<u32>')
       ],
-      `var blackBlack = 0u; var blackWhite = 0u; var whiteWhite = 0u;
+      getCounterDestination => `var blackBlack = 0u; var blackWhite = 0u; var whiteWhite = 0u;
 if (rowScale[rowScaleOffset + index] != 0.0) { let black = values[valuesOffset + index] != 0.0;
  ${neighborLoop('let neighborBlack = values[valuesOffset + neighbor] != 0.0; if (black && neighborBlack) { blackBlack++; } else if (black != neighborBlack) { blackWhite++; } else { whiteWhite++; }')}
-} atomicAdd(&counters[countersOffset + 2u], blackBlack); atomicAdd(&counters[countersOffset + 3u], blackWhite); atomicAdd(&counters[countersOffset + 4u], whiteWhite);`
+} atomicAdd(${getCounterDestination(2)}, blackBlack); atomicAdd(${getCounterDestination(3)}, blackWhite); atomicAdd(${getCounterDestination(4)}, whiteWhite);`
     );
     for (const [targetIndex, target] of symmetryTargets.entries()) {
       reduce(

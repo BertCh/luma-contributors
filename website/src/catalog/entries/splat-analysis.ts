@@ -300,7 +300,7 @@ export function addCoverage<Parameters>(
       },
       {
         name: 'status',
-        type: 'GPUSplatDepthStatus',
+        type: "GPUSplatDepthOutput['status']",
         description: 'candidateOverflow is 1 when the frame or a tile walk lost candidates.'
       }
     ],
@@ -432,7 +432,7 @@ graph.add(depth);
 graph.add(new GPUSplatNormals({
   id: 'depth-normals', method: 'depth',
   space: 'scene',
-  depthRaster: depth.port.expected!,
+  depthRaster: depth.port.expected,
   output: depthNormalOutput // distinct normals, validity and status buffers
 }));`,
     preview: {
@@ -1178,7 +1178,8 @@ export function addOccupancyGrid(
       'Use it to reconstruct a surface from aligned camera-z rasters by meshing the zero ' +
       'crossing. Each view updates projective distances with optional pixel weights, and zero ' +
       'weight marks unobserved voxels. If the depth or weight producer reports loss, fusion ' +
-      'skips that view and sets `status.candidateOverflow`.',
+      'skips that view, sets `status.complete` to 0 for this submission and reports upstream ' +
+      'capacity flags in `status.candidateOverflow`.',
     dataTypes: {input: ['raster', 'cells'], output: ['cells']},
     useCases: ['summarize', 'transform'],
     domains: ['three-d', 'remote-sensing'],
@@ -1210,7 +1211,7 @@ export function addOccupancyGrid(
         name: 'reset',
         type: 'boolean',
         default: 'false',
-        description: 'Clear distances to 1 and weights to 0 before integrating.'
+        description: 'Set distances to 1 and weights to 0 before fusion if live settings are valid.'
       },
       {
         name: 'parameters',
@@ -1242,7 +1243,8 @@ export function addOccupancyGrid(
       {
         name: 'status',
         type: 'GPUSplatTSDFFusionStatus',
-        description: 'Counts voxel updates and nonfinite lookups, and flags rejected views.'
+        description:
+          'Voxel updates, nonfinite depth, raster loss, invalid settings, run completeness.'
       }
     ],
     example: `import {
@@ -1285,10 +1287,10 @@ function addFusionViews(
     title: 'Splat Isosurface Mesh',
     summary: 'Extracts triangles where a voxel field crosses a chosen isovalue.',
     explanation:
-      'Use it to turn a voxel occupancy, density or signed-distance field into surface geometry. ' +
-      'Marching cubes interpolates crossings between neighbouring voxel centres. ' +
-      'Ambiguous faces, grid boundaries and missing samples can leave the surface open.',
-    dataTypes: {input: ['cells'], output: ['polygons']},
+      'Marching cubes interpolates crossings between neighbouring voxel centres in an occupancy, density or signed-distance field. ' +
+      'Ambiguous faces, grid boundaries and missing samples can leave the surface open. ' +
+      'The catalog has no data-type filters for voxel grids or triangle meshes.',
+    dataTypes: {input: [], output: []},
     useCases: ['transform'],
     domains: ['three-d'],
     params: [
@@ -1324,7 +1326,7 @@ function addFusionViews(
       {
         name: 'fieldStatus',
         type: 'GPUSplatToMeshFieldStatus',
-        description: 'Upstream loss evidence. Requires an output candidateOverflow scalar.'
+        description: 'Allocate one output scalar per upstream field diagnostic or certificate.'
       },
       {
         name: 'parameters',
@@ -1357,7 +1359,13 @@ function addFusionViews(
       {
         name: 'status',
         type: 'GPUSplatToMeshStatus',
-        description: 'Written and required triangle counts, capacity loss and optional field loss.'
+        description: 'Written and required triangle counts and triangle capacity loss.'
+      },
+      {
+        name: 'status.candidateOverflow, status.approximation, status.unresolvedCount, status.complete',
+        type: "GraphDataView<'uint32'>",
+        description:
+          'Optional field capacity loss, approximation, unresolved work and completeness.'
       }
     ],
     example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -1370,7 +1378,8 @@ export function addOccupancyMesh(
   graph: GPUCommandGraph, scene: GPUSplatScene, grid: GPUSplatVoxelGrid,
   occupancy: GraphDataView<'float32'>, voxelStatus: GPUSplatToVoxelGridStatus,
   positions: GraphDataView<'float32x3'>,
-  meshStatus: GPUSplatToMeshStatus & {candidateOverflow: GraphDataView<'uint32'>}
+  meshStatus: GPUSplatToMeshStatus &
+    Required<Pick<GPUSplatToMeshStatus, 'candidateOverflow' | 'approximation' | 'unresolvedCount' | 'complete'>>
 ): void {
   // Allocate one occupancy row per voxel and three vertex rows per triangle.
   // Each status field needs its own one-row uint32 buffer on graph.
@@ -2936,7 +2945,8 @@ function addOverlap(graph: GPUCommandGraph, scene: GPUSplatScene) {
     explanation:
       'Use the field to spot weakly supported splats or count per volume to measure crowding. ' +
       'Each neighbor contributes its opacity weighted by its shape at the query centre. ' +
-      'Truncated or incomplete lists make the field a lower bound.',
+      'Truncated or incomplete lists make the field a lower bound, and the producer radius ' +
+      'takes precedence over density settings on replay.',
     dataTypes: {input: ['splats'], output: ['table']},
     useCases: ['measure', 'find-patterns'],
     domains: ['three-d'],
@@ -2956,7 +2966,8 @@ function addOverlap(graph: GPUCommandGraph, scene: GPUSplatScene) {
       {
         name: 'radius',
         type: 'number',
-        description: 'Radius in scene units, matching the lists. Required without parameters.'
+        description:
+          'Required for external lists without parameters. Match their scene-unit radius.'
       },
       {
         name: 'k',
@@ -3040,19 +3051,19 @@ function addDensity(graph: GPUCommandGraph, scene: GPUSplatScene) {
     createTransientView(graph, 'density-' + name, 'float32', length);
   const uint = (name: string, length = rows) =>
     createTransientView(graph, 'density-' + name, 'uint32', length);
-  const neighbors = {
-    capacity, indices: uint('indices', rows * capacity), counts: uint('counts'),
-    squaredDistances: float('distances', rows * capacity), status: uint('search-status')
-  };
-  graph.add(new GPUPointCloudNeighborhoods({id: 'density-neighbors',
-    positions: scene.positions, radius, capacity, output: neighbors
-  }));
+  const neighborhood = new GPUPointCloudNeighborhoods({id: 'density-neighbors',
+    positions: scene.positions, radius, capacity, output: {
+      indices: uint('indices', rows * capacity), counts: uint('counts'),
+      squaredDistances: float('distances', rows * capacity), status: uint('search-status')
+    }
+  });
+  graph.add(neighborhood);
   const output = {
     fieldDensities: float('field'), neighborDensities: float('geometric'),
     supportCounts: uint('support'), rowStatus: uint('row-status'),
     status: {candidateOverflow: uint('loss', 1), invalidCount: uint('invalid', 1)}
   };
-  graph.add(new GPUSplatDensity({scene, neighbors, radius, output}));
+  graph.add(new GPUSplatDensity({scene, neighbors: neighborhood.outputNeighbors, output}));
   return output; // Transient views for a downstream contributor.
 }`,
     preview: {
@@ -3259,9 +3270,10 @@ export function addOutlierMask(
         description: 'Count of rows sharing each published label. Zero for noise.'
       },
       {
-        name: 'compactLabels',
+        name: 'denseLabels',
         type: "GraphDataView<'uint32'>",
-        description: 'Optional dense ranks in canonical label order. Noise stays 0xffffffff.'
+        description:
+          'Optional dense rank per scene row. Canonical label order. Noise is 0xffffffff.'
       },
       {
         name: 'rowStatus',

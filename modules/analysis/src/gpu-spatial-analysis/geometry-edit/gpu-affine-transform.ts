@@ -17,6 +17,7 @@ import {
   getGraphViewChunks,
   validateCapacity,
   validateCommandNodeBudget,
+  validateFiniteNumber,
   validateGPUStorageBindingByteLength,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -79,7 +80,7 @@ export type GPUAffineTransformSettings = {
  *
  * @param settings Settings to encode.
  * @param target Optional destination of at least 12 elements.
- * @throws If a number is not finite, or `target` is too short.
+ * @throws For a nonfinite input or encoded float32 word, or a target shorter than 12 elements.
  */
 export function getGPUAffineTransformParameterValues(
   settings: GPUAffineTransformSettings = {},
@@ -115,7 +116,7 @@ export function getGPUAffineTransformParameterValues(
   const ksb = tanX * scaleY;
   const ksd = tanY * scaleX;
   const kse = scaleY;
-  target.set([
+  const values = [
     cosine * ksa - sine * ksd,
     cosine * ksb - sine * kse,
     sine * ksa + cosine * ksd,
@@ -128,7 +129,20 @@ export function getGPUAffineTransformParameterValues(
     0,
     0,
     0
-  ]);
+  ];
+  for (const [index, name] of [
+    'matrix[0]',
+    'matrix[1]',
+    'matrix[2]',
+    'matrix[3]',
+    'translate[0]',
+    'translate[1]',
+    'origin[0]',
+    'origin[1]'
+  ].entries()) {
+    validateFiniteNumber(OPERATION, name, values[index]);
+  }
+  target.set(values);
   return target;
 }
 

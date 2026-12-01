@@ -42,6 +42,20 @@ type LossAwareAlgebraGraphInput = SpatialWeightsAlgebraGraphInput & {
   status?: {overflow?: string; candidateOverflow?: string};
 };
 
+const ALGEBRA_OPERAND_STATUS_FIELDS = ['overflow', 'candidateOverflow'] as const;
+
+/** Selects the binary algebra family by its declared operation. @internal */
+export function isBinaryWeightsAlgebraOperation<Props extends {operation: string}>(
+  props: Props
+): props is Extract<Props, {operation: GPUSpatialWeightsBinaryProps['operation']}> {
+  return (
+    props.operation === 'union' ||
+    props.operation === 'intersection' ||
+    props.operation === 'difference' ||
+    props.operation === 'symmetric-difference'
+  );
+}
+
 /** Validates declared weights metadata before CPU graph execution. @internal */
 export function validateSpatialWeightsOperationInformation(
   id: string,
@@ -113,6 +127,7 @@ export type SpatialWeightsAlgebraOperationProps = {
  * Every prop is compile-time except graph values. Optional operand loss ports are read and
  * propagated to candidateOverflow, which must have a named destination whenever input loss
  * ports or higher-order intermediate work are present. Overflow is destination truncation only.
+ * Operand status accepts only overflow and candidateOverflow.
  * As on the contributor,
  * offsets[rowCount] is the clamped slot count (there is no count port).
  */
@@ -120,20 +135,38 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
   constructor(props: SpatialWeightsAlgebraOperationProps) {
     props = validateAndSnapshotWeightsAlgebraProps(props);
     validateWeightsOperationStatus(props);
-    const operands =
-      'left' in props ? [props.left, props.right] : 'weights' in props ? [props.weights] : [];
+    const operands = isBinaryWeightsAlgebraOperation(props)
+      ? [
+          {name: 'left', prefix: 'left', weights: props.left},
+          {name: 'right', prefix: 'right', weights: props.right}
+        ]
+      : props.operation === 'block'
+        ? []
+        : [{name: 'weights', prefix: 'source', weights: props.weights}];
+    const id = props.id ?? 'spatial-weights-algebra';
+    for (const {name, weights} of operands) {
+      for (const [field, value] of Object.entries(weights.status ?? {})) {
+        validateRequirement(
+          id,
+          value === undefined || ALGEBRA_OPERAND_STATUS_FIELDS.some(accepted => accepted === field),
+          `${name}.status.${field} is unsupported; accepted fields are overflow and candidateOverflow`
+        );
+      }
+    }
     validateRequirement(
-      props.id ?? 'spatial-weights-algebra',
+      id,
       Boolean(props.output.status.candidateOverflow) ||
         !(
           (props.operation === 'higherOrder' && props.order > 1) ||
-          operands.some(operand => operand.status?.overflow || operand.status?.candidateOverflow)
+          operands.some(
+            ({weights}) => weights.status?.overflow || weights.status?.candidateOverflow
+          )
         ),
       'output.status.candidateOverflow is required for operand loss or bounded intermediate work'
     );
     const inputs: Record<string, string> = {};
     const addWeights = (prefix: string, weights: LossAwareAlgebraGraphInput) => {
-      for (const name of ['overflow', 'candidateOverflow'] as const)
+      for (const name of ALGEBRA_OPERAND_STATUS_FIELDS)
         if (weights.status?.[name]) {
           inputs[`${prefix}${name[0].toUpperCase()}${name.slice(1)}`] = weights.status[name]!;
         }
@@ -143,10 +176,7 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
           inputs[`${prefix}${field[0].toUpperCase()}${field.slice(1)}`] = value;
       }
     };
-    if ('left' in props) {
-      addWeights('left', props.left);
-      addWeights('right', props.right);
-    } else if ('weights' in props) addWeights('source', props.weights);
+    for (const {prefix, weights} of operands) addWeights(prefix, weights);
     if (props.operation === 'selfWeight' && typeof props.selfWeight === 'string')
       inputs['selfWeight'] = props.selfWeight;
     if (props.operation === 'subgraph') inputs['mask'] = props.mask;
@@ -176,7 +206,7 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
         length: 1
       };
     super({
-      id: props.id ?? 'spatial-weights-algebra',
+      id,
       inputs,
       outputs,
       createContributor: getView => {
@@ -198,7 +228,7 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
           }
         });
         let operation: AlgebraInputs;
-        if ('left' in props)
+        if (isBinaryWeightsAlgebraOperation(props))
           operation = {
             ...props,
             left: getWeights('left', props.left),

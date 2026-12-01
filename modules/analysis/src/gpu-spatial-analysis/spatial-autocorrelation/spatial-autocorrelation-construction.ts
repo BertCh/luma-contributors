@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validatePermutationStatusKeys} from '../permutation-inference/permutation-cause-status';
 import {
   snapshotWeightsFields,
   snapshotWeightsPort
 } from '../spatial-weights/weights-construction-snapshot';
 
 /** @internal Capture the declared analytic/adapter metadata, preserving resident GPU contents. */
-export function snapshotSpatialAutocorrelationProps<T extends object>(value: T): T {
+export function snapshotSpatialAutocorrelationProps<T extends object>(
+  value: T,
+  permutationInferenceDefaultId?: string
+): T {
   const props = snapshotWeightsFields(value, [
     'id',
     'weights',
@@ -34,6 +38,7 @@ export function snapshotSpatialAutocorrelationProps<T extends object>(value: T):
     'statistics',
     'symmetryStrategy'
   ]) as T & {
+    id?: string;
     weights?: object;
     output: object;
     additionalVariables?: readonly object[];
@@ -42,7 +47,12 @@ export function snapshotSpatialAutocorrelationProps<T extends object>(value: T):
   return Object.freeze({
     ...props,
     ...(props.weights ? {weights: snapshotWeightsPort(props.weights)} : {}),
-    output: snapshotOutput(props.output),
+    output: snapshotOutput(
+      props.output,
+      permutationInferenceDefaultId === undefined
+        ? undefined
+        : (props.id ?? permutationInferenceDefaultId)
+    ),
     ...(props.additionalVariables
       ? {
           additionalVariables: Object.freeze(
@@ -56,7 +66,11 @@ export function snapshotSpatialAutocorrelationProps<T extends object>(value: T):
   }) as T;
 }
 
-function snapshotOutput(value: object): object {
+function snapshotOutput(
+  value: object,
+  permutationInferenceId?: string,
+  isInference = false
+): object {
   const output = snapshotWeightsFields(value, [
     'status',
     'zScores',
@@ -90,6 +104,13 @@ function snapshotOutput(value: object): object {
     'joinCounts',
     'counts'
   ]) as {status?: object; inference?: object};
+  if (isInference && permutationInferenceId !== undefined && output.status)
+    validatePermutationStatusKeys(
+      permutationInferenceId,
+      output.status,
+      true,
+      'output.inference.status'
+    );
   return Object.freeze({
     ...output,
     // Descriptive LOSH's status is a row view; other contributors use a map of scalar views.
@@ -98,6 +119,7 @@ function snapshotOutput(value: object): object {
           status: snapshotWeightsFields(output.status, [
             'overflow',
             'candidateOverflow',
+            'complete',
             'invalidCount',
             'weightsOverflow',
             'neighborOverflow',
@@ -105,6 +127,8 @@ function snapshotOutput(value: object): object {
           ])
         }
       : {}),
-    ...(output.inference ? {inference: snapshotOutput(output.inference)} : {})
+    ...(output.inference
+      ? {inference: snapshotOutput(output.inference, permutationInferenceId, true)}
+      : {})
   });
 }

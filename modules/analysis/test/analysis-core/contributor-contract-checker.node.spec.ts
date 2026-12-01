@@ -3,7 +3,18 @@
 
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -16,6 +27,9 @@ const CHECKER_PATH = resolve(
 const SOURCE_ROOT = 'modules/analysis/src';
 const CONTRIBUTOR_PATH = `${SOURCE_ROOT}/analysis-core/fixture/gpu-fixture.ts`;
 const BASELINE_PATH = 'scripts/contributor-contract-baseline.json';
+const CACHE_DIRECTORY = '.typecheck/contributor-contract';
+const CACHE_PATH = join(CACHE_DIRECTORY, 'v1-all.json');
+const FIXED_MODIFICATION_TIME = new Date('2000-01-01T00:00:00Z');
 const fixtureDirectories: string[] = [];
 
 type Baseline = Record<string, Record<string, number | string[]>>;
@@ -57,7 +71,11 @@ function createFixture(files: Record<string, string>, baseline: Baseline = {}): 
 }
 
 function runChecker(directory: string, ...arguments_: string[]) {
-  const result = spawnSync(process.execPath, [CHECKER_PATH, ...arguments_], {
+  return runCheckerScript(directory, CHECKER_PATH, ...arguments_);
+}
+
+function runCheckerScript(directory: string, checkerPath: string, ...arguments_: string[]) {
+  const result = spawnSync(process.execPath, [checkerPath, ...arguments_], {
     cwd: directory,
     encoding: 'utf8',
     timeout: 30_000
@@ -73,6 +91,196 @@ afterEach(() => {
   for (const directory of fixtureDirectories.splice(0)) {
     rmSync(directory, {recursive: true, force: true});
   }
+});
+
+describe('contributor contract result cache', () => {
+  const readCache = (directory: string) =>
+    JSON.parse(readFileSync(join(directory, CACHE_PATH), 'utf8')) as {
+      context: string;
+      entries: Record<string, {fingerprint: string}>;
+    };
+
+  it('invalidates a file after a same-size edit with its original modification time', () => {
+    const directory = createFixture({[CONTRIBUTOR_PATH]: kernel('let row = 0u;')});
+    const file = join(directory, CONTRIBUTOR_PATH);
+    utimesSync(file, FIXED_MODIFICATION_TIME, FIXED_MODIFICATION_TIME);
+    const original = statSync(file);
+    expect(original.mtimeMs).toBe(FIXED_MODIFICATION_TIME.getTime());
+    expect(runChecker(directory).exitCode).toBe(0);
+    const before = readCache(directory).entries[CONTRIBUTOR_PATH].fingerprint;
+    writeFileSync(file, kernel('loop {break;}'));
+    utimesSync(file, FIXED_MODIFICATION_TIME, FIXED_MODIFICATION_TIME);
+    const edited = statSync(file);
+    expect(edited.size).toBe(original.size);
+    expect(edited.mtimeMs).toBe(original.mtimeMs);
+    const result = runChecker(directory);
+    expect(result.exitCode, result.output).toBe(1);
+    expect(result.output).toContain(`NEW single-invocation-data-loop ${CONTRIBUTOR_PATH}:1`);
+    expect(readCache(directory).entries[CONTRIBUTOR_PATH].fingerprint).not.toBe(before);
+  });
+
+  it('invalidates an unchanged scoped file when a shader imported through a barrel changes', () => {
+    const shader = `${SOURCE_ROOT}/analysis-core/fixture/shader.ts`;
+    const directory = createFixture({
+      [shader]: "export const BODY = 'let row = 0u;';",
+      [`${SOURCE_ROOT}/analysis-core/fixture/shader-barrel.ts`]:
+        "export {BODY} from './shader.js';",
+      [CONTRIBUTOR_PATH]: `
+        import {BODY} from './shader-barrel.js';
+        createWGSLKernelNode(graph, {invocationCount: 1, body: BODY});
+      `
+    });
+    expect(runChecker(directory, '--paths', CONTRIBUTOR_PATH).exitCode).toBe(0);
+    const before = readCache(directory).entries[CONTRIBUTOR_PATH].fingerprint;
+    writeFileSync(join(directory, shader), "export const BODY = 'loop {break;}';");
+    const result = runChecker(directory, '--paths', CONTRIBUTOR_PATH);
+    expect(result.exitCode, result.output).toBe(1);
+    expect(result.output).toContain(`NEW single-invocation-data-loop ${CONTRIBUTOR_PATH}:3`);
+    expect(readCache(directory).entries[CONTRIBUTOR_PATH].fingerprint).not.toBe(before);
+  });
+
+  it('invalidates the earlier resolution when a higher-priority source appears', () => {
+    const shaderStem = `${SOURCE_ROOT}/analysis-core/fixture/shader`;
+    const directory = createFixture({
+      [`${shaderStem}.js`]: "export const BODY = 'let row = 0u;';",
+      [CONTRIBUTOR_PATH]: `
+        import {BODY} from './shader.js';
+        createWGSLKernelNode(graph, {invocationCount: 1, body: BODY});
+      `
+    });
+    expect(runChecker(directory, '--paths', CONTRIBUTOR_PATH).exitCode).toBe(0);
+    const before = readCache(directory).context;
+    writeFileSync(join(directory, `${shaderStem}.ts`), "export const BODY = 'loop {break;}';");
+    const result = runChecker(directory, '--paths', CONTRIBUTOR_PATH);
+    expect(result.exitCode, result.output).toBe(1);
+    expect(result.output).toContain(`NEW single-invocation-data-loop ${CONTRIBUTOR_PATH}:3`);
+    expect(readCache(directory).context).not.toBe(before);
+  });
+
+  it('invalidates the cache context when baseline bytes change', () => {
+    const directory = createFixture({[CONTRIBUTOR_PATH]: kernel('loop {break;}')});
+    const update = runChecker(directory, '--update-baseline', '--reason', 'Reviewed serial loop');
+    expect(update.exitCode, update.output).toBe(0);
+    expect(runChecker(directory).exitCode).toBe(0);
+    const before = readCache(directory).context;
+    writeFileSync(join(directory, BASELINE_PATH), '{"_version":2}');
+    const result = runChecker(directory);
+    expect(result.exitCode, result.output).toBe(1);
+    expect(result.output).toContain(`NEW single-invocation-data-loop ${CONTRIBUTOR_PATH}:1`);
+    expect(readCache(directory).context).not.toBe(before);
+  });
+
+  it('skips cache publication when a rule changes after it loads', () => {
+    const directory = createFixture({
+      [CONTRIBUTOR_PATH]: "import {assert} from '@luma.gl/core';\nassert(true);"
+    });
+    const scriptDirectory = dirname(CHECKER_PATH);
+    const fixtureScripts = join(directory, 'scripts');
+    const rulesName = 'contributor-contract-rules.mjs';
+    for (const file of [
+      'check-contributor-contract.mjs',
+      rulesName,
+      'contributor-contract-catalog.mjs',
+      'contributor-contract-public-surface.mjs',
+      'contributor-contract-result-cache.mjs',
+      'contributor-contract-source-inventory.mjs',
+      'luma-binding-origins.mjs',
+      'public-declaration-inventory.mjs'
+    ]) {
+      copyFileSync(join(scriptDirectory, file), join(fixtureScripts, file));
+    }
+    symlinkSync(
+      resolve(scriptDirectory, '../node_modules'),
+      join(directory, 'node_modules'),
+      'dir'
+    );
+    const rulesPath = join(fixtureScripts, rulesName);
+    const rules = readFileSync(rulesPath, 'utf8');
+    const replacement = rules.replace(
+      'if (assertLines.length)',
+      'if (false && assertLines.length)'
+    );
+    expect(replacement).not.toBe(rules);
+    writeFileSync(
+      rulesPath,
+      `${rules}\nfs.writeFileSync(new URL(import.meta.url), ${JSON.stringify(replacement)});\n`
+    );
+
+    const linkedScripts = join(directory, 'linked-scripts');
+    symlinkSync(fixtureScripts, linkedScripts, 'dir');
+    const checker = join(linkedScripts, 'check-contributor-contract.mjs');
+    const first = runCheckerScript(directory, checker);
+    expect(first.exitCode, first.output).toBe(1);
+    expect(first.output).toContain(`NEW bare-assert ${CONTRIBUTOR_PATH}:2`);
+    expect(readFileSync(rulesPath, 'utf8')).toBe(replacement);
+    expect(existsSync(join(directory, CACHE_PATH))).toBe(false);
+
+    const second = runCheckerScript(directory, checker);
+    expect(second.exitCode, second.output).toBe(0);
+    expect(readCache(directory).entries[CONTRIBUTOR_PATH]).toBeDefined();
+  });
+
+  it('reuses the all-rules cache after running a single rule', () => {
+    const directory = createFixture({[CONTRIBUTOR_PATH]: kernel('loop {break;}')});
+    const first = runChecker(directory);
+    expect(first.exitCode, first.output).toBe(1);
+    expect(first.output).toContain(`NEW single-invocation-data-loop ${CONTRIBUTOR_PATH}:1`);
+    const cache = join(directory, CACHE_PATH);
+    utimesSync(cache, FIXED_MODIFICATION_TIME, FIXED_MODIFICATION_TIME);
+
+    const selected = runChecker(directory, '--rule', 'bare-assert');
+    expect(selected.exitCode, selected.output).toBe(0);
+    expect(existsSync(join(directory, CACHE_DIRECTORY, 'v1-rule-bare-assert.json'))).toBe(true);
+    expect(runChecker(directory)).toEqual(first);
+    expect(statSync(cache).mtimeMs).toBe(FIXED_MODIFICATION_TIME.getTime());
+  });
+
+  it('preserves uncached findings and leaves the cache alone when bypassed', () => {
+    const directory = createFixture({
+      [CONTRIBUTOR_PATH]: kernel('loop {break;}'),
+      [`${SOURCE_ROOT}/analysis-core/fixture.ts`]: ''
+    });
+    const cache = join(directory, CACHE_PATH);
+    const uncached = runChecker(directory, '--all', '--no-cache');
+    expect(uncached.exitCode, uncached.output).toBe(1);
+    expect(uncached.output).toContain('NEW root-file');
+    expect(uncached.output).toContain('NEW single-invocation-data-loop');
+    expect(existsSync(cache)).toBe(false);
+    expect(runChecker(directory, '--all')).toEqual(uncached);
+    const recorded = readFileSync(cache, 'utf8');
+    utimesSync(cache, FIXED_MODIFICATION_TIME, FIXED_MODIFICATION_TIME);
+    expect(runChecker(directory, '--all')).toEqual(uncached);
+    expect(statSync(cache).mtimeMs).toBe(FIXED_MODIFICATION_TIME.getTime());
+    expect(readFileSync(cache, 'utf8')).toBe(recorded);
+
+    // A valid JSON envelope with modified findings must be treated as corrupt.
+    const modified = JSON.parse(recorded);
+    modified.entries[CONTRIBUTOR_PATH].findings = [];
+    const corrupt = JSON.stringify(modified);
+    writeFileSync(cache, corrupt);
+    expect(runChecker(directory, '--all', '--no-cache')).toEqual(uncached);
+    expect(readFileSync(cache, 'utf8')).toBe(corrupt);
+    expect(runChecker(directory, '--all')).toEqual(uncached);
+    expect(readFileSync(cache, 'utf8')).toBe(recorded);
+  });
+
+  it('reevaluates catalog membership with a warm contributor file', () => {
+    const catalog = `${SOURCE_ROOT}/gpu-spatial-analysis/ontology/index.ts`;
+    const directory = createFixture({
+      [CONTRIBUTOR_PATH]: 'export function addFixtureRecipe() {}',
+      [catalog]: `export const ALL_OPERATORS = [
+        {package: '@luma-contributors/analysis/analysis-core', exportName: 'addFixtureRecipe'}
+      ];`
+    });
+    expect(runChecker(directory, '--paths', CONTRIBUTOR_PATH).exitCode).toBe(0);
+    const cache = join(directory, CACHE_PATH);
+    const recorded = readFileSync(cache, 'utf8');
+    writeFileSync(join(directory, catalog), 'export const ALL_OPERATORS = [];');
+    const result = runChecker(directory, '--paths', CONTRIBUTOR_PATH);
+    expect(result.exitCode, result.output).toBe(1);
+    expect(result.output).toContain(`NEW unregistered-contributor ${CONTRIBUTOR_PATH}:1`);
+    expect(readFileSync(cache, 'utf8')).toBe(recorded);
+  });
 });
 
 describe('contributor contract checker', () => {

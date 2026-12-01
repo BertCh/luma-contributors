@@ -7,7 +7,7 @@
  * templates (`snippet:` in `*.scene.ts`) that no compiler sees, so they drift from the packages.
  * Every `import ... from '...'` found inside a string literal of the showcase and explorer
  * sources, or inside a markdown file of either example, is resolved with the TypeScript compiler:
- * `@luma-contributors/analysis/<entry>` against the barrel in `modules/analysis/src/<directory>`,
+ * analysis imports against their manifest export keys and the corresponding source barrels,
  * every other package against its published declaration files. A missing module or a name the
  * module does not export is reported with file, line, name and module.
  *
@@ -25,7 +25,10 @@ const SCRIPT_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const SHOWCASE_DIRECTORY = join(SCRIPT_DIRECTORY, '..');
 const EXPLORER_DIRECTORY = join(SHOWCASE_DIRECTORY, '../spatial-analysis-explorer');
 const REPOSITORY_DIRECTORY = join(SHOWCASE_DIRECTORY, '../../..');
-const ANALYSIS_SOURCE_DIRECTORY = join(REPOSITORY_DIRECTORY, 'modules/analysis/src');
+const ANALYSIS_DIRECTORY = join(REPOSITORY_DIRECTORY, 'modules/analysis');
+const {name: ANALYSIS_PACKAGE_NAME, exports: ANALYSIS_EXPORTS} = JSON.parse(
+  readFileSync(join(ANALYSIS_DIRECTORY, 'package.json'), 'utf8')
+);
 const SKIPPED_DIRECTORIES = new Set(['node_modules', 'dist', 'scripts', '.git']);
 const IMPORT_PATTERN = /\bimport\s+(type\s+)?([^;'"`]*?)\s*from\s*['"]([^'"\n]+)['"]/g;
 
@@ -131,17 +134,12 @@ const compilerOptions = {
 };
 const containingFile = join(SHOWCASE_DIRECTORY, 'src/snippet-imports-check.ts');
 
-/** Maps `@luma-contributors/analysis/<entry>` to the barrel under `src`; the root maps to `src/index.ts`. */
+/** Resolves published analysis entries to source barrels without requiring a package build. */
 function resolveModule(moduleName) {
-  if (moduleName === '@luma-contributors/analysis') {
-    return join(ANALYSIS_SOURCE_DIRECTORY, 'index.ts');
-  }
-  if (moduleName.startsWith('@luma-contributors/analysis/')) {
-    const barrel = join(
-      ANALYSIS_SOURCE_DIRECTORY,
-      moduleName.slice('@luma-contributors/analysis/'.length),
-      'index.ts'
-    );
+  if (moduleName === ANALYSIS_PACKAGE_NAME || moduleName.startsWith(`${ANALYSIS_PACKAGE_NAME}/`)) {
+    const exportKey = `.${moduleName.slice(ANALYSIS_PACKAGE_NAME.length)}`;
+    if (!Object.hasOwn(ANALYSIS_EXPORTS, exportKey)) return null;
+    const barrel = join(ANALYSIS_DIRECTORY, 'src', exportKey, 'index.ts');
     return existsSync(barrel) ? barrel : null;
   }
   const resolved = typescript.resolveModuleName(

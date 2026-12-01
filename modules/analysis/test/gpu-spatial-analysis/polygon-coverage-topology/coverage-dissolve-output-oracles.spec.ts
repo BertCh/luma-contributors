@@ -53,7 +53,7 @@ it('publishes labeled shells and a hole with each optional assembly output alone
             featureOffsets: output('featureOffsets', 'uint32', 4),
             polygonOffsets: output('polygonOffsets', 'uint32', 4),
             ringOffsets: output('polygonRingOffsets', 'uint32', 4),
-            ...(optional === 'polygons' ? {sourceIds: output('sourceIds', 'uint32', 3)} : {})
+            ...(optional === 'polygons' ? {shellGroups: output('shellGroups', 'uint32', 3)} : {})
           }
         : undefined;
     const status = {
@@ -104,7 +104,7 @@ it('publishes labeled shells and a hole with each optional assembly output alone
         expect(result['polygonOffsets']).toEqual([0, 2, 3, 3]);
         expect(result['polygonRingOffsets']).toEqual([0, 4, 8, 12]);
         expect(result['polygonPositions'].slice(0, 24)).toEqual(coordinates);
-        if (optional === 'polygons') expect(result['sourceIds']).toEqual([37, 91, 0xffffffff]);
+        if (optional === 'polygons') expect(result['shellGroups']).toEqual([37, 91, 0xffffffff]);
       }
       if (optional === 'segmentRings')
         expect(result['segmentRings']).toEqual([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2]);

@@ -197,7 +197,7 @@ export class GPULineLoopRemoval implements GPUCommandNodeProducer {
         output: {
           pieces: {
             geometry: {kind: 'lines', positions, lineOffsets: offsets},
-            sourceIds: createTransientView(
+            sourceFeatureRows: createTransientView(
               graph,
               `${id}-split-identities`,
               'uint32',

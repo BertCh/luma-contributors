@@ -87,6 +87,44 @@ it('raster-algebra parameter helpers pack layouts', () => {
   );
 });
 
+it('rejects inherited raster comparison keys before writing conditional parameters', () => {
+  const target = new Float32Array(8).fill(7);
+  expect(() =>
+    getGPURasterConditionalParameterValues({comparison: 'toString' as never}, target)
+  ).toThrow(/getGPURasterConditionalParameterValues comparison toString/);
+  expect(target).toEqual(new Float32Array(8).fill(7));
+  expect(getGPURasterConditionalParameterValues({comparison: '<'}, target)).toBe(target);
+  expect(new Uint32Array(target.buffer)).toEqual(
+    new Uint32Array(Float32Array.of(0, 0, 0, 1, 0, 0, 0, 0).buffer)
+  );
+});
+
+it('rejects inherited raster operation keys before writing arithmetic parameters', () => {
+  const target = new Float32Array(8).fill(7);
+  expect(() =>
+    getGPURasterArithmeticParameterValues({operation: 'toString' as never}, target)
+  ).toThrow(/getGPURasterArithmeticParameterValues operation toString/);
+  expect(target).toEqual(new Float32Array(8).fill(7));
+  expect(getGPURasterArithmeticParameterValues({operation: 'add', offsetA: -0}, target)).toBe(
+    target
+  );
+  expect(new Uint32Array(target.buffer)).toEqual(
+    new Uint32Array(Float32Array.of(0, 1, -0, 1, 0, 0, -Infinity, Infinity).buffer)
+  );
+});
+
+it('identifies unsupported symbol keys in raster parameter errors before writing', () => {
+  const target = new Float32Array(8).fill(7);
+  const unsupported = Symbol('bad') as never;
+  expect(() => getGPURasterConditionalParameterValues({comparison: unsupported}, target)).toThrow(
+    'getGPURasterConditionalParameterValues comparison Symbol(bad)'
+  );
+  expect(() => getGPURasterArithmeticParameterValues({operation: unsupported}, target)).toThrow(
+    'getGPURasterArithmeticParameterValues operation Symbol(bad)'
+  );
+  expect(target).toEqual(new Float32Array(8).fill(7));
+});
+
 it('raster-algebra contributors validate props', () => {
   withGraph(graph => {
     const values = view(graph, 'float32', 12);

@@ -12,6 +12,7 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createTransientView, GPUReduction} from '@luma.gl/graph/gpu-core';
+import {GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT} from '../../analysis-core/contracts/neighborhoods';
 import {
   validateCapacity,
   validateGraphPorts,
@@ -281,7 +282,7 @@ writeMeanDistances(index, distanceReference + distanceSum / f32(support));`
         length: counts.length,
         inputs: {meanDistances, ...(neighborhoodStatus ? {neighborhoodStatus} : {})},
         outputs: {validity},
-        body: `let value = readMeanDistances(index); writeValidity(index, u32(value >= 0.0 && value <= bitcast<f32>(0x7f7fffffu) ${neighborhoodStatus ? '&& (readNeighborhoodStatus(index) & 5u) == 0u' : ''}));`
+        body: `let value = readMeanDistances(index); writeValidity(index, u32(value >= 0.0 && value <= bitcast<f32>(0x7f7fffffu) ${neighborhoodStatus ? `&& (readNeighborhoodStatus(index) & ${GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT}u) == 0u` : ''}));`
       }),
       ...new GPUReduction({
         id: `${this.id}-valid-count`,
@@ -329,7 +330,7 @@ writeVarianceTerms(index, select(0.0, scaledDifference * scaledDifference, readV
           length: counts.length,
           inputs: {neighborhoodStatus},
           outputs: {supportLossFlags},
-          body: 'writeSupportLossFlags(index, u32((readNeighborhoodStatus(index) & 5u) != 0u));'
+          body: `writeSupportLossFlags(index, u32((readNeighborhoodStatus(index) & ${GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT}u) != 0u));`
         }),
         ...new GPUReduction({
           id: `${this.id}-support-loss-total`,

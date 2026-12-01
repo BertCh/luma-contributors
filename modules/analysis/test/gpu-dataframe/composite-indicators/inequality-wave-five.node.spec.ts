@@ -58,12 +58,30 @@ for (const Operation of [CPUInequalityOperation, GPUInequalityOperation]) {
     ).toThrow(/zoneCount|lorenzKnotCount/);
   });
   it.each([
+    'zoneCount',
+    'lorenzKnotCount'
+  ] as const)(`${Operation.name} reports a non-number %s with Lorenz knots selected`, path => {
+    const invalidCount = 2n as unknown as number;
+    expect(
+      () => new Operation({...base, [path]: invalidCount, output: {lorenzKnots: 'knots'}})
+    ).toThrow(
+      expect.objectContaining({
+        code: 'INTEGER_RANGE',
+        id: base.id,
+        path,
+        message: expect.stringContaining(`${base.id} ${path} must be an integer`)
+      })
+    );
+  });
+  it.each([
     'weightedGini',
     'unrecognizedOutput'
   ])(`${Operation.name} rejects unsupported port %s`, name => {
     const output = {mean: 'm', [name]: 'extra'};
     expect(() => new Operation({...base, output})).toThrow(
-      name === 'weightedGini' ? /host.*output.gini/ : /supported/
+      name === 'weightedGini'
+        ? /host.*output.gini/
+        : /wave-five output\.unrecognizedOutput is not an output of this operation/
     );
   });
   it.each(['weights', 'mask'] as const)(`${Operation.name} rejects empty optional %s`, name => {
@@ -115,8 +133,13 @@ it('captures GPU selection, optional input presence, mode and dimensions before 
       mean: createTransientView(graph, 'm', 'float32', 1),
       lorenzKnots: createTransientView(graph, 'knots', 'float32', 3)
     };
+    const formats: Record<string, unknown> = {};
     const contributor = operation.createContributor(
-      <Format extends GPUGraphVectorFormat>(port: string): GraphDataView<Format> => {
+      <Format extends GPUGraphVectorFormat>(
+        port: string,
+        format?: Format | readonly Format[]
+      ): GraphDataView<Format> => {
+        formats[port] = format;
         const view = views[port as keyof typeof views];
         expect(view, port).toBeDefined();
         return view as GraphDataView<Format>;
@@ -130,6 +153,13 @@ it('captures GPU selection, optional input presence, mode and dimensions before 
     expect(contributor.props.weights).toBe(views.weights);
     expect(contributor.props.mask).toBe(views.mask);
     expect(contributor.props.output).toEqual({mean: views.mean, lorenzKnots: views.lorenzKnots});
+    expect(formats).toMatchObject({
+      values: 'float32',
+      zoneIds: 'uint32',
+      parameters: 'float32',
+      weights: 'float32',
+      mask: 'uint32'
+    });
     // The publication kernels must bind both originally declared destinations for writing.
     const nodes = contributor.getCommandNodes(graph);
     expect(nodes.some(node => node.id === 'wave-five-publish-moments')).toBe(true);
@@ -150,19 +180,43 @@ it('captures GPU selection, optional input presence, mode and dimensions before 
   }
 });
 
-it('captures CPU optional inputs and dimensions before executing', async () => {
+it('both inequality forms declare and use the same optional inputs and dimensions', async () => {
+  let zoneCount = 1;
+  let zoneCountReads = 0;
+  let meanDestination = 'm';
+  let meanDestinationReads = 0;
+  class Output {
+    lorenzKnots = 'knots';
+
+    get mean() {
+      meanDestinationReads++;
+      return meanDestination;
+    }
+  }
   const props: InequalityOperationProps = {
     ...base,
+    get zoneCount() {
+      zoneCountReads++;
+      return zoneCount;
+    },
     weights: 'population',
     mask: 'included',
     lorenzKnotCount: 3,
-    output: {mean: 'm', lorenzKnots: 'knots'}
+    output: new Output()
   };
+  const gpu = new GPUInequalityOperation(props);
   const operation = new CPUInequalityOperation(props);
+  expect(zoneCountReads).toBe(2);
+  expect(meanDestinationReads).toBe(2);
+  expect(operation.inputs).toEqual(gpu.inputs);
+  expect(operation.outputs).toEqual(gpu.contract.outputs);
+  expect(Object.keys(gpu.outputs)).toEqual(['lorenzKnots', 'mean']);
+  expect(gpu.outputs['mean'].value).toBe('m');
   props.weights = undefined;
   props.mask = undefined;
-  props.zoneCount = 2;
+  zoneCount = 2;
   props.lorenzKnotCount = 5;
+  meanDestination = 'replacement-mean';
   props.output = {gini: 'replacement'};
   const rows = (values: Float32Array | Uint32Array): GPUCPUVector => ({
     format: values instanceof Uint32Array ? 'uint32' : 'float32',
@@ -182,7 +236,9 @@ it('captures CPU optional inputs and dimensions before executing', async () => {
   // Included population: 3 people at income 1 and 1 at income 3, mean 6/4.
   expect(result['m']).toEqual(Float32Array.of(1.5));
   expect(result['knots']).toEqual(Float32Array.of(0, 1 / 3, 1));
-  expect(Object.keys(result)).toEqual(['m', 'knots']);
+  expect(Object.keys(result)).toEqual(['knots', 'm']);
+  expect(zoneCountReads).toBe(2);
+  expect(meanDestinationReads).toBe(2);
 });
 
 it.each([

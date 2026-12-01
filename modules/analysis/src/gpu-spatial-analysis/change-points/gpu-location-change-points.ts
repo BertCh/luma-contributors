@@ -180,8 +180,8 @@ export class GPULocationChangePoints implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPULocationChangePointsProps;
 
-  constructor(props: GPULocationChangePointsProps) {
-    props = snapshotChangePointProps(props);
+  constructor(inputProps: GPULocationChangePointsProps) {
+    const props = snapshotChangePointProps(inputProps);
     const id = props.id ?? 'location-change-points';
     validateLocationChangeShape(id, props);
     this.id = id;

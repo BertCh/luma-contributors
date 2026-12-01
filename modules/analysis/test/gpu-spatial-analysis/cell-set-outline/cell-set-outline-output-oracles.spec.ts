@@ -15,7 +15,7 @@ for (const optional of [
   'segmentFlags',
   'requiredCount',
   'polygons',
-  'sourceIds'
+  'shellGroups'
 ] as const) {
   it(`assembles the hand-enumerated isolated tile with only ${optional ?? 'required ring outputs'}`, async () => {
     const device = await getWebGPUTestDevice();
@@ -29,7 +29,7 @@ for (const optional of [
     const ringCount = output('ring-count', 'uint32', 1),
       ringOverflow = output('ring-overflow', 'uint32', 1);
     const selected =
-      optional && optional !== 'polygons' && optional !== 'sourceIds'
+      optional && optional !== 'polygons' && optional !== 'shellGroups'
         ? output(
             'selected',
             'uint32',
@@ -37,14 +37,14 @@ for (const optional of [
           )
         : undefined;
     const polygons =
-      optional === 'polygons' || optional === 'sourceIds'
+      optional === 'polygons' || optional === 'shellGroups'
         ? {
             kind: 'polygons' as const,
             featureOffsets: output('feature-offsets', 'uint32', 2),
             polygonOffsets: output('polygon-offsets', 'uint32', 2),
             ringOffsets: output('polygon-ring-offsets', 'uint32', 2),
             positions: output('polygon-positions', 'float32x2', 5),
-            sourceIds: optional === 'sourceIds' ? output('source-ids', 'uint32', 1) : undefined
+            shellGroups: optional === 'shellGroups' ? output('source-ids', 'uint32', 1) : undefined
           }
         : undefined;
     graph.add(
@@ -121,7 +121,8 @@ for (const optional of [
           expect(Number.isFinite(value)).toBe(true);
           expect(Math.abs(value - expected[index])).toBeLessThan(2e-5);
         });
-        if (polygons.sourceIds) expect(await fixture.readRows([polygons.sourceIds])).toEqual([37]);
+        if (polygons.shellGroups)
+          expect(await fixture.readRows([polygons.shellGroups])).toEqual([37]);
       }
     } finally {
       compiled.destroy();

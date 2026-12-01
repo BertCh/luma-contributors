@@ -3,7 +3,7 @@
 
 import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {Buffer} from '@luma.gl/core';
-import {expect, it, vi} from 'vitest';
+import {expect, expectTypeOf, it, vi} from 'vitest';
 import {GPULineClipByPolygon} from '../../../src/gpu-spatial-analysis/line-clip/index';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createLineOracleHarness} from './line-output-oracle-harness';
@@ -22,6 +22,46 @@ import {
 import type {OracleView} from '../line-merge/line-merge-output-oracle-fixture';
 
 useCPUExecutorTestHooks();
+
+it('clip accepts source feature rows packed beside output positions', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    let serial = 0;
+    const view: OracleView = (format, length) =>
+      createTransientView(graph, `clip-packed-${serial++}`, format, length);
+    const storage = view('uint32', 68).buffer;
+    const positions = graph.createDataView(storage, {format: 'float32x2', length: 16});
+    const sourceFeatureRows = graph.createDataView(storage, {
+      format: 'uint32',
+      length: 4,
+      byteOffset: 256
+    });
+    const contributor = new GPULineClipByPolygon({
+      lines: {kind: 'lines', positions: view('float32x2', 2), lineOffsets: view('uint32', 2)},
+      polygons: {
+        kind: 'polygons',
+        positions: view('float32x2', 5),
+        featureOffsets: view('uint32', 2),
+        polygonOffsets: view('uint32', 2),
+        ringOffsets: view('uint32', 2)
+      },
+      intersectionCapacity: 8,
+      candidateCapacity: 32,
+      output: {
+        pieces: {
+          geometry: {kind: 'lines', positions, lineOffsets: view('uint32', 5)},
+          sourceFeatureRows,
+          status: {count: view('uint32', 1), overflow: view('uint32', 1)}
+        }
+      }
+    });
+    expect(contributor.props.output.pieces.geometry.positions).toBe(positions);
+    expect(contributor.props.output.pieces.sourceFeatureRows).toBe(sourceFeatureRows);
+  } finally {
+    device.destroy();
+  }
+});
 
 it('shared paths refuses overlapping overflow and uncertainty words', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -99,17 +139,21 @@ for (const capacity of [4, 6]) {
       return result;
     };
     const fixture = createClipCapacityFixture(view, capacity, 'parts');
+    const pieces = fixture.contributor.props.output.pieces;
+    expectTypeOf<typeof pieces.sourceFeatureRows>().toExtend<GraphDataView<'uint32'>>();
+    expectTypeOf(pieces).not.toHaveProperty('sourceIds');
+    expect(pieces.sourceFeatureRows).toBe(fixture.sourceFeatureRows);
+    expect(pieces.sourceFeatureIds).toBe(fixture.sourceFeatureIds);
+    expect(pieces).not.toHaveProperty('sourceIds');
     const truncated = capacity === 4;
-    // Independently labeled inputs: part 0 has caller ID 71, part 1 has ID 159.
-    // Seed the geometry writer's part-row prefix; execute the real publication
-    // nodes that preserve rows separately and convert sourceIds to caller IDs.
     memory.write(fixture.count, Uint32Array.of(truncated ? 1 : 2));
-    memory.write(fixture.sourceIds, Uint32Array.of(0, truncated ? 93 : 1));
+    memory.write(fixture.sourceFeatureIds, Uint32Array.of(0, truncated ? 93 : 1));
     const nodes = fixture.contributor.getCommandNodes(graph);
     executeCommandNodesOnCPU(
       nodes.filter(
         node =>
           node.id === 'line-clip-by-polygon-part-rows' ||
+          node.id === 'line-clip-by-polygon-feature-rows' ||
           node.id === 'line-clip-by-polygon-source-identities'
       ),
       memory
@@ -117,7 +161,10 @@ for (const capacity of [4, 6]) {
     expect(Array.from(memory.readUint32(fixture.sourcePartRows!))).toEqual(
       truncated ? [0, 0xffffffff] : [0, 1]
     );
-    expect(Array.from(memory.readUint32(fixture.sourceIds))).toEqual(
+    expect(Array.from(memory.readUint32(fixture.sourceFeatureRows))).toEqual(
+      truncated ? [0, 0xffffffff] : [0, 1]
+    );
+    expect(Array.from(memory.readUint32(fixture.sourceFeatureIds))).toEqual(
       truncated ? [71, 0xffffffff] : [71, 159]
     );
   });
@@ -296,7 +343,7 @@ for (const port of ['geometry.sourceIds', ...UNSUPPORTED_STATUS]) {
                 lineOffsets: view('uint32', 2),
                 ...(port === 'geometry.sourceIds' ? {sourceIds: unsupported} : {})
               },
-              sourceIds: view('uint32', 1),
+              sourceFeatureRows: view('uint32', 1),
               status: {
                 count: view('uint32', 1),
                 overflow: view('uint32', 1),

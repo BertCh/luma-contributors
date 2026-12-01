@@ -21,8 +21,8 @@ export type PettittTestOperationProps = {
 
 /** Pettitt contributor operation. */
 export class GPUPettittTestOperation extends GPUContributorOperation {
-  constructor(props: PettittTestOperationProps) {
-    props = snapshotChangePointProps(props);
+  constructor(inputProps: PettittTestOperationProps) {
+    const props = snapshotChangePointProps(inputProps);
     const id = props.id ?? 'pettitt-test';
     validatePettittShape(id, props);
     validatePettittOperationPorts(id, props);

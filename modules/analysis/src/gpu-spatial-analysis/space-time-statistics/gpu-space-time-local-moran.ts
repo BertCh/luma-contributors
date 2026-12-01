@@ -102,28 +102,32 @@ export class GPUSpaceTimeLocalMoran implements GPUCommandNodeProducer {
   readonly props: GPUSpaceTimeLocalMoranProps;
 
   constructor(props: GPUSpaceTimeLocalMoranProps) {
-    props = snapshotLocalPermutationProps(props, [
-      'id',
-      'weights',
-      'mask',
-      'alternative',
-      'islands',
-      'parameters',
-      'maximumPermutations',
-      'stopAfterExceedances',
-      'maximumNeighbors',
-      'extendedNeighborScratch',
-      'rowTileSize',
-      'multipleTesting',
-      'output',
-      'cube',
-      'layout',
-      'periodCount',
-      'period',
-      'lag',
-      'variant',
-      'direction'
-    ]);
+    props = snapshotLocalPermutationProps(
+      props,
+      [
+        'id',
+        'weights',
+        'mask',
+        'alternative',
+        'islands',
+        'parameters',
+        'maximumPermutations',
+        'stopAfterExceedances',
+        'maximumNeighbors',
+        'extendedNeighborScratch',
+        'rowTileSize',
+        'multipleTesting',
+        'output',
+        'cube',
+        'layout',
+        'periodCount',
+        'period',
+        'lag',
+        'variant',
+        'direction'
+      ],
+      'space-time-local-moran'
+    );
     this.id = props.id ?? 'space-time-local-moran';
     this.props = props;
     const id = this.id;

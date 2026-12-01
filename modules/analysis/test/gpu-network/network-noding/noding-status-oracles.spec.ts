@@ -41,7 +41,7 @@ for (const pieceCapacity of [3, 4])
               positions: harness.output('float32x2', 2 * pieceCapacity),
               lineOffsets: harness.output('uint32', pieceCapacity + 1)
             },
-            sourceIds: harness.output('uint32', pieceCapacity),
+            sourceFeatureRows: harness.output('uint32', pieceCapacity),
             status: {
               count,
               requiredCount: required,
@@ -120,7 +120,7 @@ it('R6 one uncertifiable pair raises noding uncertainty and exact replay clears 
             positions: harness.output('float32x2', 8),
             lineOffsets: harness.output('uint32', 5)
           },
-          sourceIds: harness.output('uint32', 4),
+          sourceFeatureRows: harness.output('uint32', 4),
           status: {count: harness.output('uint32', 1), overflow: harness.output('uint32', 1)}
         },
         nodes: {

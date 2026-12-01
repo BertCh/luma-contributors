@@ -286,12 +286,16 @@ describe('workflow intermediate picture provenance', () => {
     const graph = new GPUCommandGraph(device);
     const {GPUComputationRecorder} = await import('@luma-contributors/analysis/computation-record');
     const recorder = new GPUComputationRecorder();
-    const recordedNode = vi.spyOn(recorder, 'recordNode');
+    const addNode = vi.spyOn(graph, 'add');
     const source = createTransientView(graph, 'chain-positions', 'float32x2', 20);
     const snapshot = createTransientView(graph, 'picture-positions', 'float32x2', 20);
     const copyNodeId = await addWorkflowSnapshotCopy(graph, source, snapshot, recorder);
     expect(copyNodeId).toBe('picture-positions-copy');
-    const node = recordedNode.mock.calls[0][0];
+    expect(addNode).toHaveBeenCalledTimes(1);
+    const [[node]] = addNode.mock.calls;
+    if (!('type' in node) || node.type !== 'compute') {
+      throw new Error('Expected one compute node for the storage-only snapshot copy');
+    }
     expect(node.workload?.readByteLength).toBe(160);
     expect(node.workload?.writeByteLength).toBe(160);
     expect(node.resources?.map(use => ('buffer' in use ? use.buffer : undefined))).toMatchObject([

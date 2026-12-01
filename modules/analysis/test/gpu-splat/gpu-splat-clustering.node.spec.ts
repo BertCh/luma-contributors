@@ -13,9 +13,13 @@ import {
 } from '@luma-contributors/analysis/splat-analysis';
 import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import {expect, it, vi} from 'vitest';
+import {expect, expectTypeOf, it, vi} from 'vitest';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
-import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
+import {
+  createInputBuffer,
+  createNullWebGPUDevice,
+  getParsedKernelSources
+} from '../utils/gpu-contributor-test-utils';
 import {makeClusteringProps} from './gpu-splat-clustering-test-utils';
 
 function makeFixture() {
@@ -129,6 +133,52 @@ it('rejects each named cap, missing rule columns, wrong layouts, and aliased buf
       {spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}},
       /^gpu-splat-clustering.*longitude-latitude/
     );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects reversed query order on a neighbor list without squared distances', () => {
+  const {device, graph, view} = makeFixture();
+  const queryBuffer = createInputBuffer(device, Uint32Array.of(1, 0));
+  try {
+    const props = makeClusteringProps(view, 2, 1);
+    const queryHandle = graph.importBuffer(
+      {id: 'reversed-query-rows', byteLength: queryBuffer.byteLength, usage: queryBuffer.usage},
+      queryBuffer
+    );
+    const queryRows = graph.createDataView(queryHandle, {format: 'uint32', length: 2});
+    const {indices, counts, capacity} = props.neighbors;
+    const neighbors = {
+      indices,
+      counts,
+      capacity,
+      queryOrder: {kind: 'explicit', queryRows} as const
+    };
+    expect(() => new GPUSplatClustering({...props, neighbors})).toThrow(
+      /^gpu-splat-clustering neighbors\.queryRows is unsupported/
+    );
+  } finally {
+    queryBuffer.destroy();
+    device.destroy();
+  }
+});
+
+it('requires one dense label per scene row even when the neighbor capacity is one', () => {
+  expectTypeOf<GPUSplatClusteringProps['output']['denseLabels']>().toEqualTypeOf<
+    GraphDataView<'uint32'> | undefined
+  >();
+  const {device, view} = makeFixture();
+  try {
+    const props = makeClusteringProps(view, 3, 1);
+    expect(() => new GPUSplatClustering(props)).not.toThrow();
+    expect(
+      () =>
+        new GPUSplatClustering({
+          ...props,
+          output: {...props.output, denseLabels: view('uint32', 1)}
+        })
+    ).toThrow(/^gpu-splat-clustering output\.denseLabels must have 3 rows/);
   } finally {
     device.destroy();
   }

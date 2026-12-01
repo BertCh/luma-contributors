@@ -44,6 +44,7 @@ import {IsobandTriangleLayer, PolylineLayer} from './b9-network-layers';
 import {buildRoadNetwork, writeDriveCosts} from './b9-road-network';
 import {formatInteger, getRoadColors, sliceSections} from './b9-shared';
 import {buildTractDemand, rasterizeTractValues} from './b9-tracts';
+import {createCatchmentSummary, NO_BAND} from './isochrones-summary';
 
 /** Option state of the isochrones scene. */
 export type IsochronesOptions = {
@@ -117,7 +118,6 @@ const PALETTE_SIZE = 5;
 const BAND_ALPHA = 165;
 const BAND_TABLE_CAPACITY = 8;
 const WALK_SECONDS_PER_METER = 1 / 1.34;
-const NO_BAND = 0xffffffff;
 const EXTENT_THROTTLE_MILLISECONDS = 350;
 const STRAIGHT_LINE_WIDTH = 384;
 const REFERENCE_CIRCLE_VERTEX_COUNT = 97;
@@ -261,6 +261,7 @@ export async function createIsochrones(
   const bandOverflow = resources.createBuffer('band-overflow', 4);
   const bandSums = resources.createBuffer('band-sums', BAND_TABLE_CAPACITY * 4);
   const bandMeans = resources.createBuffer('band-means', BAND_TABLE_CAPACITY * 4);
+  const serviceAreaConverged = resources.createBuffer('service-area-converged', 4);
   const triangles = resources.createBuffer('triangles', TRIANGLE_CAPACITY * 3 * 8);
   const triangleBands = resources.createBuffer('triangle-bands', TRIANGLE_CAPACITY * 4);
   const triangleCount = resources.createBuffer('triangle-count', 4);
@@ -446,104 +447,52 @@ export async function createIsochrones(
 
   // ---- Summaries --------------------------------------------------------------------------
   let statisticsReader: SummaryReader | null = null;
-  const summarySizes = [
-    BAND_TABLE_CAPACITY * 4,
-    BAND_TABLE_CAPACITY * 4,
-    4,
-    4,
-    BAND_TABLE_CAPACITY * 4,
-    4,
-    4,
-    4,
-    4,
-    4,
-    4,
-    4
-  ];
+  const catchmentSummary = createCatchmentSummary(
+    {
+      bandKeys,
+      bandCounts,
+      bandCount,
+      bandOverflow,
+      bandSums,
+      triangleCount,
+      triangleOverflow,
+      tableCount,
+      outlineCount,
+      outlineOverflow,
+      ringCount,
+      ringOverflow,
+      serviceAreaConverged
+    },
+    BAND_TABLE_CAPACITY,
+    FIXED_BREAK_MINUTES,
+    totalPopulation,
+    demand.count
+  );
   const catchmentReader = new SummaryReader(
     resources,
     'isochrones-catchment',
-    [
-      {buffer: bandKeys, size: summarySizes[0]},
-      {buffer: bandCounts, size: summarySizes[1]},
-      {buffer: bandCount, size: 4},
-      {buffer: bandOverflow, size: 4},
-      {buffer: bandSums, size: summarySizes[4]},
-      {buffer: triangleCount, size: 4},
-      {buffer: triangleOverflow, size: 4},
-      {buffer: tableCount, size: 4},
-      {buffer: outlineCount, size: 4},
-      {buffer: outlineOverflow, size: 4},
-      {buffer: ringCount, size: 4},
-      {buffer: ringOverflow, size: 4}
-    ],
+    catchmentSummary.sources,
     bytes => {
       if (destroyed) return;
-      const [
-        keyBytes,
-        countBytes,
-        tableRows,
-        tableOverflowBytes,
-        sumBytes,
-        triangleWords,
-        triangleOver,
-        cells,
-        outline,
-        outlineOver,
-        rings,
-        ringOver
-      ] = sliceSections(bytes, summarySizes);
-      const keys = new Uint32Array(keyBytes);
-      const counts = new Uint32Array(countBytes);
-      const sums = new Float32Array(sumBytes);
-      const rowCount = new Uint32Array(tableRows)[0];
-      const perBand = new Float32Array(MAXIMUM_BREAKS);
-      for (let row = 0; row < Math.min(rowCount, BAND_TABLE_CAPACITY); row++) {
-        if (keys[row] < MAXIMUM_BREAKS) perBand[keys[row]] = sums[row];
-      }
-      let cumulative = 0;
-      const parts: string[] = [];
-      for (let band = 0; band < FIXED_BAND_COUNT; band++) {
-        cumulative += perBand[band];
-        const minutes = FIXED_BREAK_MINUTES[band];
-        parts.push(
-          `${minutes % 1 === 0 ? minutes : minutes.toFixed(1)} min ${((100 * cumulative) / Math.max(totalPopulation, 1)).toFixed(0)}%`
-        );
-      }
-      ctx.setReadout('servedBands', parts.join(' / '));
-      ctx.setChart('bandPopulation', {
-        kind: 'bars',
-        values: Array.from(perBand.slice(0, FIXED_BAND_COUNT)),
-        labels: FIXED_BREAK_MINUTES.map(minutes => `${minutes} min`),
-        highlight: [FIXED_BAND_COUNT - 1]
-      });
-      ctx.setReadout(
-        'servedWithin',
-        `${formatInteger(cumulative)} of ${formatInteger(totalPopulation)}`
-      );
-      let unreachedTracts = 0;
-      for (let row = 0; row < Math.min(rowCount, BAND_TABLE_CAPACITY); row++) {
-        if (keys[row] === NO_BAND) unreachedTracts = counts[row];
-      }
-      ctx.setReadout(
-        'unreachedTracts',
-        `${formatInteger(unreachedTracts)} of ${formatInteger(demand.count)}`
-      );
+      const summary = catchmentSummary.decode(bytes);
+      ctx.setReadout('servedBands', summary.servedBands);
+      ctx.setChart('bandPopulation', summary.bandPopulation);
+      ctx.setReadout('servedWithin', summary.servedWithin);
+      ctx.setReadout('unreachedTracts', summary.unreachedTracts);
       ctx.setReadout(
         'triangles',
-        `${formatInteger(new Uint32Array(triangleWords)[0])} of ${formatInteger(TRIANGLE_CAPACITY)}` +
-          (new Uint32Array(triangleOver)[0] ? ' OVERFLOW' : '')
+        `${formatInteger(summary.triangleCount)} of ${formatInteger(TRIANGLE_CAPACITY)}` +
+          (summary.triangleOverflow ? ' OVERFLOW' : '')
       );
       ctx.setReadout(
         'cells',
-        `${formatInteger(new Uint32Array(cells)[0])} reached, ${formatInteger(new Uint32Array(outline)[0])} outline segments` +
-          (new Uint32Array(outlineOver)[0] ? ' OVERFLOW' : '')
+        `${formatInteger(summary.tableCount)} reached, ${formatInteger(summary.outlineCount)} outline segments` +
+          (summary.outlineOverflow ? ' OVERFLOW' : '')
       );
       ctx.setReadout(
         'rings',
-        `${formatInteger(new Uint32Array(rings)[0])}${new Uint32Array(ringOver)[0] ? ' OVERFLOW' : ''}`
+        `${formatInteger(summary.ringCount)}${summary.ringOverflow ? ' OVERFLOW' : ''}`
       );
-      void tableOverflowBytes;
     }
   );
   let ringsComplete = false;
@@ -670,7 +619,7 @@ export async function createIsochrones(
       const parameters = isochroneParameters.importToGraph(catchmentGraph);
       const nodeCostsView = view(nodeCostsBuffer, 'float32', nodeCount);
       const assignments = view(assignmentsBuffer, 'uint32', nodeCount);
-      const recipe = addDriveTimeCatchmentRecipe(catchmentGraph, {
+      addDriveTimeCatchmentRecipe(catchmentGraph, {
         spatialContext: network.projection.spatialContext,
         id: 'catchment',
         topology: {
@@ -689,6 +638,7 @@ export async function createIsochrones(
         output: {
           assignments,
           nodeCosts: nodeCostsView,
+          status: {serviceAreaConverged: view(serviceAreaConverged, 'uint32', 1)},
           demandTimes: view(demandTimesBuffer, 'float32', demand.count),
           demandBands: view(demandBandsBuffer, 'uint32', demand.count),
           bands: {
@@ -723,7 +673,6 @@ export async function createIsochrones(
           }
         }
       });
-      void recipe;
       addKernelPass(catchmentGraph, {
         id: 'four-minute-network-boundary',
         bindings: [

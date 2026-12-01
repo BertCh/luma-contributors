@@ -8,6 +8,8 @@ import {
   type GPUTerrainFlowDistanceProps
 } from './gpu-terrain-flow-distance';
 
+import {getTerrainFlowDistanceOperationPorts} from './terrain-flow-distance-operation-ports';
+
 /** Graph-value props shared by the distance operation and its CPU twin. */
 export type TerrainFlowDistanceOperationProps = Omit<
   GPUTerrainFlowDistanceProps,
@@ -21,33 +23,25 @@ export type TerrainFlowDistanceOperationProps = Omit<
 
 /** Vector operation form. Input contents are per-frame; grid and other props are compile-time. */
 export class GPUTerrainFlowDistanceOperation extends GPUContributorOperation {
-  constructor(props: TerrainFlowDistanceOperationProps) {
+  constructor(inputProps: TerrainFlowDistanceOperationProps) {
+    const {props, inputs, outputs} = getTerrainFlowDistanceOperationPorts(inputProps);
     const id = props.id ?? 'terrain-flow-distance';
-    const length = props.grid.width * props.grid.height;
     super({
       id,
-      inputs: {
-        flowDirections: props.flowDirections,
-        ...(props.streams !== undefined ? {streams: props.streams} : {}),
-        ...(props.transitionCosts !== undefined ? {transitionCosts: props.transitionCosts} : {})
-      },
-      outputs: {
-        distance: {value: props.output.distance, format: 'float32', length},
-        validity: {value: props.output.validity, format: 'uint32', length},
-        terminalCells: {value: props.output.terminalCells, format: 'uint32', length}
-      },
+      inputs,
+      outputs,
       createContributor: getView =>
         new GPUTerrainFlowDistance({
           ...props,
           id,
-          flowDirections: getView<'uint32'>('flowDirections'),
-          streams: props.streams !== undefined ? getView<'uint32'>('streams') : undefined,
+          flowDirections: getView('flowDirections', 'uint32'),
+          streams: props.streams !== undefined ? getView('streams', 'uint32') : undefined,
           transitionCosts:
-            props.transitionCosts !== undefined ? getView<'float32'>('transitionCosts') : undefined,
+            props.transitionCosts !== undefined ? getView('transitionCosts', 'float32') : undefined,
           output: {
-            distance: getView<'float32'>('distance'),
-            validity: getView<'uint32'>('validity'),
-            terminalCells: getView<'uint32'>('terminalCells')
+            distance: getView('distance', 'float32'),
+            validity: getView('validity', 'uint32'),
+            terminalCells: getView('terminalCells', 'uint32')
           }
         })
     });

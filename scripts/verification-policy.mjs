@@ -531,6 +531,10 @@ export function buildTypecheckTestsArguments(summaryFile) {
   return ['typecheck-tests', '--summary-file', summaryFile, '--no-skip'];
 }
 
+export function buildVerificationStepArguments(step) {
+  return step === 'check-contributor-contract' ? [step, '--no-cache'] : [step];
+}
+
 function testKindLabel(kind) {
   return kind === 'node' ? 'Node' : 'Headless';
 }
@@ -1397,7 +1401,9 @@ export function isFullQualificationReceipt(receipt, identity) {
           )
         )
           return false;
-      } else if (command.arguments.length !== 1 || command.arguments[0] !== expected.label)
+      } else if (
+        !isDeepStrictEqual(command.arguments, buildVerificationStepArguments(expected.label))
+      )
         return false;
     }
     return (

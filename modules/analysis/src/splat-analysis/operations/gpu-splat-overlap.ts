@@ -209,7 +209,9 @@ export class GPUSplatOverlap implements GPUCommandNodeProducer {
       GPU_SPLAT_OVERLAP_MAXIMUM_ROWS,
       'GPU_SPLAT_OVERLAP_MAXIMUM_ROWS'
     );
-    const neighbors = snapshotSplatNeighborsPort(id, fields.neighbors, rowCount);
+    const neighbors = snapshotSplatNeighborsPort(id, fields.neighbors, rowCount, {
+      scenePositions: scene.positions
+    });
 
     const {parameters} = fields;
     if (parameters !== undefined) {

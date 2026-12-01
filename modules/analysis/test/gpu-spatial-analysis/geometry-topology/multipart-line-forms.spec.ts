@@ -272,7 +272,14 @@ it.each([
   }
 });
 
-it.each([5, 3])('multipart split matches Shapely with capacity=%s', async capacity => {
+it.each([
+  {capacity: 5, publishIdentities: true},
+  {capacity: 3, publishIdentities: true},
+  {capacity: 5, publishIdentities: false}
+])('multipart split matches Shapely with capacity=$capacity and identities=$publishIdentities', async ({
+  capacity,
+  publishIdentities
+}) => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const graph = new GPUCommandGraph(device);
@@ -292,7 +299,8 @@ it.each([5, 3])('multipart split matches Shapely with capacity=%s', async capaci
       buffers.set(view, buffer);
       return view;
     },
-    capacity
+    capacity,
+    publishIdentities
   );
   for (const node of fixture.nodes) graph.add(node);
   const compiled = graph.compile();

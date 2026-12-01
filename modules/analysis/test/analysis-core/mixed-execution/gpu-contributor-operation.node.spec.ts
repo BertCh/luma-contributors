@@ -4,6 +4,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {
+  GPUCommandOperation,
   GPUConditionalOperation,
   GPUGraph,
   GPUGraphCompiler,
@@ -325,7 +326,7 @@ function makeRows(
   };
 }
 
-it('a contributor operation declares its ports as a contract over graph values', () => {
+it('a contributor operation inherits command operation lowering and exposes fresh contracts', () => {
   const operation = new GPUContributorOperation({
     id: 'fit',
     // Two ports may read the same graph value; the contract lists it once.
@@ -336,6 +337,8 @@ it('a contributor operation declares its ports as a contract over graph values',
     },
     createContributor: NO_CONTRIBUTOR
   });
+  expect(operation).toBeInstanceOf(GPUCommandOperation);
+  expect(Object.hasOwn(GPUContributorOperation.prototype, 'lower')).toBe(false);
   expect(operation.type).toBe('command-operation');
   expect(GPU_CONTRIBUTOR_OPERATION_LOWERING.type).toBe(GPU_CONTRIBUTOR_OPERATION_TYPE);
   const {contract} = operation;
@@ -349,6 +352,13 @@ it('a contributor operation declares its ports as a contract over graph values',
     fitted: {type: 'vector', format: 'float32x4', length: 3},
     flags: {type: 'vector', format: 'uint32', length: 3}
   });
+  const expectedContract = structuredClone(contract);
+  contract.values[2].value = 'wrong-destination';
+  Object.assign(contract.values[2].shape!, {length: 20});
+  Object.assign(contract.outputs!, {fitted: gpuGraph.vector('uint32', {length: 1})});
+  contract.requiredFeatures = [];
+  expect(operation.contract).toEqual(expectedContract);
+  expect(operation.contract).not.toBe(contract);
 });
 
 it.each([
@@ -364,6 +374,7 @@ it.each([
     outputs: {result: {value: 'graph-output', format: 'uint32', length: 3}},
     createContributor: getView => {
       const serial = built++;
+      expect(destroyed).toEqual(serial === 0 ? [] : [0]);
       const source = getView('source', 'uint32');
       const result = getView('result');
       expect(source.length).toBe(3);
@@ -524,6 +535,25 @@ it('passes a strided single chunk to the contributor with its existing layout', 
     buffer.destroy();
     device.destroy();
   }
+});
+
+it.each([0, 2])('requires exactly one chunk when a port resolves to %s chunks', chunkCount => {
+  const operation = new GPUContributorOperation({
+    id: 'chunk-count',
+    inputs: {source: 'values'},
+    outputs: {},
+    createContributor: getView => {
+      getView('source', 'uint32');
+      return NO_CONTRIBUTOR();
+    }
+  });
+  const context = {
+    resolveVector: () => ({data: Array.from({length: chunkCount}, () => ({format: 'uint32'}))}),
+    lower: () => {}
+  } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
+  expect(() => GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context)).toThrow(
+    `chunk-count port "source" (graph value "values") must be exactly one chunk, not ${chunkCount}`
+  );
 });
 
 it('a contributor operation rejects ports that cannot be planned, naming the port', () => {
@@ -813,6 +843,8 @@ it('lowers import-to-require and require-to-import operation identities', () => 
       return NO_CONTRIBUTOR();
     }
   });
+  expect(imported).toBeInstanceOf(GPUCommandOperation);
+  expect(required).toBeInstanceOf(require('@luma.gl/graph/gpu-core').GPUCommandOperation);
   let lowered = 0;
   const resolved: string[] = [];
   const context = {

@@ -8,6 +8,7 @@ import {
   GPUSplatTSDFFusion,
   getGPUSplatToMeshParameterValues,
   getGPUSplatToVoxelGridParameterValues,
+  getGPUSplatTSDFFusionParameterValues,
   type GPUSplatVoxelGrid
 } from '@luma-contributors/analysis/splat-analysis';
 import {expect, it} from 'vitest';
@@ -70,6 +71,9 @@ it.each([
 
       const mesh = makeMeshOutput(fixture, 2, false, true);
       const candidateOverflow = statusWord();
+      const approximation = statusWord();
+      const unresolvedCount = statusWord();
+      const meshComplete = statusWord();
       fixture.graph.add(
         new GPUSplatToMesh({
           grid,
@@ -78,7 +82,13 @@ it.each([
           isovalue: 0.5,
           output: {
             ...mesh.output,
-            status: {...mesh.output.status, candidateOverflow: candidateOverflow.view}
+            status: {
+              ...mesh.output.status,
+              candidateOverflow: candidateOverflow.view,
+              approximation: approximation.view,
+              unresolvedCount: unresolvedCount.view,
+              complete: meshComplete.view
+            }
           }
         })
       );
@@ -106,7 +116,16 @@ it.each([
         requiredCount: clipped ? 2 : 0,
         overflow: 0
       });
-      expect(await readIntegers(candidateOverflow.buffer), diagnostic).toEqual([Number(clipped)]);
+      expect(await readIntegers(candidateOverflow.buffer), diagnostic).toEqual([
+        Number(clipped && !certificateOnly)
+      ]);
+      expect(await readIntegers(approximation.buffer), diagnostic).toEqual([
+        Number(clipped && !certificateOnly)
+      ]);
+      expect(await readIntegers(unresolvedCount.buffer), diagnostic).toEqual([
+        Number(clipped && !certificateOnly)
+      ]);
+      expect(await readIntegers(meshComplete.buffer), diagnostic).toEqual([Number(!clipped)]);
       if (clipped) {
         expect(await readIntegers(mesh.sourceCells!.buffer)).toEqual([1, 1]);
         // At the smaller scale, three sigma fits inside reach one. Replay must clear both stages.
@@ -116,6 +135,9 @@ it.each([
           0
         ]);
         expect(await readIntegers(candidateOverflow.buffer), 'replayed mesh loss').toEqual([0]);
+        expect(await readIntegers(approximation.buffer), 'replayed approximation').toEqual([0]);
+        expect(await readIntegers(unresolvedCount.buffer), 'replayed unresolved rows').toEqual([0]);
+        expect(await readIntegers(meshComplete.buffer), 'replayed mesh certificate').toEqual([1]);
       }
     } finally {
       fixture.destroy();
@@ -125,8 +147,10 @@ it.each([
 
 it.each([
   'overflow',
+  'candidateOverflow',
   'approximation',
-  'unresolvedCount'
+  'unresolvedCount',
+  'complete'
 ] as const)('rewrites field loss from %s for a grid with no extraction cells', async fieldStatusName => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
@@ -134,8 +158,11 @@ it.each([
   try {
     const grid = {origin: [0, 0, 0], cellSize: 1, dimensions: [1, 2, 2]} as const;
     const field = fixture.view('float32', new Float32Array([-1, 1, 1, 1]));
-    const fieldStatus = fixture.view('uint32', new Uint32Array([7]), 4);
+    const fieldStatus = fixture.view('uint32', new Uint32Array([0xffffffff]), 4);
     const candidateOverflow = fixture.view('uint32', new Uint32Array([0xffffffff]), 4);
+    const approximation = fixture.view('uint32', new Uint32Array([0xffffffff]), 4);
+    const unresolvedCount = fixture.view('uint32', new Uint32Array([0xffffffff]), 4);
+    const complete = fixture.view('uint32', new Uint32Array([0xffffffff]), 4);
     const mesh = makeMeshOutput(fixture, 0);
     fixture.graph.add(
       new GPUSplatToMesh({
@@ -144,15 +171,35 @@ it.each([
         fieldStatus: {[fieldStatusName]: fieldStatus.view},
         output: {
           ...mesh.output,
-          status: {...mesh.output.status, candidateOverflow: candidateOverflow.view}
+          status: {
+            ...mesh.output.status,
+            candidateOverflow: candidateOverflow.view,
+            approximation: approximation.view,
+            unresolvedCount: unresolvedCount.view,
+            complete: complete.view
+          }
         }
       })
     );
-    for (const loss of [1, 0]) {
-      if (loss === 0) fieldStatus.buffer.write(new Uint32Array([0]), 4);
+    for (const loss of [1, 0, 1]) {
+      fieldStatus.buffer.write(
+        Uint32Array.of(fieldStatusName === 'complete' ? 1 - loss : loss * 7),
+        4
+      );
       await fixture.run();
       expect(await mesh.readStatus()).toEqual({count: 0, requiredCount: 0, overflow: 0});
-      expect(await readIntegers(candidateOverflow.buffer, 4)).toEqual([loss]);
+      expect(await readIntegers(candidateOverflow.buffer, 4)).toEqual([
+        fieldStatusName === 'overflow' || fieldStatusName === 'candidateOverflow' ? loss : 0
+      ]);
+      expect(await readIntegers(approximation.buffer, 4)).toEqual([
+        fieldStatusName === 'approximation' ? loss : 0
+      ]);
+      expect(await readIntegers(unresolvedCount.buffer, 4)).toEqual([
+        fieldStatusName === 'unresolvedCount' ? loss * 7 : 0
+      ]);
+      expect(await readIntegers(complete.buffer, 4)).toEqual([
+        fieldStatusName === 'approximation' ? 1 : 1 - loss
+      ]);
     }
   } finally {
     fixture.destroy();
@@ -240,13 +287,18 @@ it('meshes the real TSDF plane and drops it when reset replay leaves two corners
     const weights = fixture.view('float32', new Float32Array(8).fill(NaN));
     const validity = fixture.view('uint32', new Uint32Array([1, 1, 1, 1]));
     const statusWord = () => fixture.view('uint32', new Uint32Array([0xffffffff]));
+    const settings = {truncation: 1, maximumWeight: 4};
+    const packedSettings = getGPUSplatTSDFFusionParameterValues(settings, grid);
+    const parameters = fixture.view('float32', packedSettings);
     const volume = {
       distances: distances.view,
       weights: weights.view,
       status: {
         count: statusWord().view,
         nonfiniteDepthCount: statusWord().view,
-        candidateOverflow: statusWord().view
+        candidateOverflow: statusWord().view,
+        invalidParameters: statusWord().view,
+        complete: statusWord().view
       }
     };
     fixture.graph.add(
@@ -265,25 +317,33 @@ it('meshes the real TSDF plane and drops it when reset replay leaves two corners
           near: 0,
           far: 4
         },
-        truncation: 1,
-        maximumWeight: 4,
+        ...settings,
+        parameters: parameters.view,
         reset: true,
         output: volume
       })
     );
     const mesh = makeMeshOutput(fixture, 2, true);
     const meshLoss = statusWord();
+    const meshComplete = statusWord();
     fixture.graph.add(
       new GPUSplatToMesh({
         grid,
         field: volume.distances,
         weights: volume.weights,
-        fieldStatus: volume.status,
+        fieldStatus: {
+          candidateOverflow: volume.status.candidateOverflow,
+          complete: volume.status.complete
+        },
         isovalue: 0,
         orientation: 'increasing',
         output: {
           ...mesh.output,
-          status: {...mesh.output.status, candidateOverflow: meshLoss.view}
+          status: {
+            ...mesh.output.status,
+            candidateOverflow: meshLoss.view,
+            complete: meshComplete.view
+          }
         }
       })
     );
@@ -296,6 +356,7 @@ it('meshes the real TSDF plane and drops it when reset replay leaves two corners
     expect(await readFloats(weights.buffer)).toEqual(Array(8).fill(1));
     expect(await mesh.readStatus()).toEqual({count: 2, requiredCount: 2, overflow: 0});
     expect(await readIntegers(meshLoss.buffer)).toEqual([0]);
+    expect(await readIntegers(meshComplete.buffer)).toEqual([1]);
     const positions = await readFloats(mesh.positions.buffer);
     const normals = await readFloats(mesh.normalRows!.buffer);
     const corners = new Set<string>();
@@ -320,17 +381,26 @@ it('meshes the real TSDF plane and drops it when reset replay leaves two corners
     }
     expect(corners).toEqual(new Set(['0.5,0.5', '1.5,0.5', '0.5,1.5', '1.5,1.5']));
 
+    parameters.buffer.write(Float32Array.of(0));
+    await fixture.run();
+    expect(await readFloats(mesh.positions.buffer)).toEqual(positions);
+    expect(await mesh.readStatus()).toEqual({count: 2, requiredCount: 2, overflow: 0});
+    expect(await readIntegers(meshLoss.buffer)).toEqual([0]);
+    expect(await readIntegers(meshComplete.buffer)).toEqual([0]);
+
+    parameters.buffer.write(packedSettings);
     validity.buffer.write(new Uint32Array([0, 1, 1, 1]));
     await fixture.run();
     expect(await readFloats(weights.buffer)).toEqual([0, 1, 1, 1, 0, 1, 1, 1]);
     expect(await mesh.readStatus()).toEqual({count: 0, requiredCount: 0, overflow: 0});
     expect(await readIntegers(meshLoss.buffer)).toEqual([0]);
+    expect(await readIntegers(meshComplete.buffer)).toEqual([1]);
   } finally {
     fixture.destroy();
   }
 });
 
-it('reports voxel settings loss in Mesh with the full producer status and no certificate', async () => {
+it('forwards incomplete voxel settings through the mesh certificate', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
@@ -344,13 +414,15 @@ it('reports voxel settings loss in Mesh with the full producer status and no cer
     const voxelLoss = statusWord();
     const approximation = statusWord();
     const unresolvedCount = statusWord();
+    const voxelComplete = statusWord();
     const voxelOutput = {
       density: density.view,
       status: {
         invalidCount: statusWord().view,
         candidateOverflow: voxelLoss.view,
         approximation: approximation.view,
-        unresolvedCount: unresolvedCount.view
+        unresolvedCount: unresolvedCount.view,
+        complete: voxelComplete.view
       }
     };
     fixture.graph.add(
@@ -371,15 +443,20 @@ it('reports voxel settings loss in Mesh with the full producer status and no cer
     );
     const mesh = makeMeshOutput(fixture, 2);
     const meshLoss = statusWord();
+    const meshComplete = statusWord();
     fixture.graph.add(
       new GPUSplatToMesh({
         grid,
         field: voxelOutput.density,
-        fieldStatus: voxelOutput.status,
+        fieldStatus: {complete: voxelComplete.view},
         isovalue: 0.5,
         output: {
           ...mesh.output,
-          status: {...mesh.output.status, candidateOverflow: meshLoss.view}
+          status: {
+            ...mesh.output.status,
+            candidateOverflow: meshLoss.view,
+            complete: meshComplete.view
+          }
         }
       })
     );
@@ -395,12 +472,14 @@ it('reports voxel settings loss in Mesh with the full producer status and no cer
       expect(await readIntegers(voxelLoss.buffer)).toEqual([loss]);
       expect(await readIntegers(approximation.buffer)).toEqual([0]);
       expect(await readIntegers(unresolvedCount.buffer)).toEqual([0]);
+      expect(await readIntegers(voxelComplete.buffer)).toEqual([1 - loss]);
       expect(await mesh.readStatus()).toEqual({
         count: 1 - loss,
         requiredCount: 1 - loss,
         overflow: 0
       });
-      expect(await readIntegers(meshLoss.buffer)).toEqual([loss]);
+      expect(await readIntegers(meshLoss.buffer)).toEqual([0]);
+      expect(await readIntegers(meshComplete.buffer)).toEqual([1 - loss]);
     }
   } finally {
     fixture.destroy();
@@ -495,7 +574,13 @@ it('writes exactly one whole triangle at capacity and clears overflow when a cor
     const parameters = fixture.view('float32', getGPUSplatToMeshParameterValues({}, grid));
     const mesh = makeMeshOutput(fixture, 1, true, true);
     const countOnly = makeMeshOutput(fixture, 0);
-    for (const {output} of [mesh, countOnly]) {
+    const certificates = [mesh, countOnly].map(() =>
+      fixture.view('uint32', Uint32Array.of(0xffffffff))
+    );
+    for (const [{output}, certificate] of [
+      [mesh, certificates[0]],
+      [countOnly, certificates[1]]
+    ] as const) {
       fixture.graph.add(
         new GPUSplatToMesh({
           id: `weighted-mesh-${output.positions.length}`,
@@ -504,7 +589,7 @@ it('writes exactly one whole triangle at capacity and clears overflow when a cor
           weights: weights.view,
           parameters: parameters.view,
           orientation: 'increasing',
-          output
+          output: {...output, status: {...output.status, complete: certificate.view}}
         })
       );
     }
@@ -519,6 +604,9 @@ it('writes exactly one whole triangle at capacity and clears overflow when a cor
       requiredCount: 2,
       overflow: 1
     });
+    for (const certificate of certificates) {
+      expect(await readIntegers(certificate.buffer)).toEqual([0]);
+    }
     const positions = await readFloats(mesh.positions.buffer);
     const normals = await readFloats(mesh.normalRows!.buffer);
     const first = readPoint(positions, 0);
@@ -544,6 +632,9 @@ it('writes exactly one whole triangle at capacity and clears overflow when a cor
         requiredCount: 0,
         overflow: 0
       });
+      for (const certificate of certificates) {
+        expect(await readIntegers(certificate.buffer)).toEqual([1]);
+      }
     }
 
     parameters.buffer.write(getGPUSplatToMeshParameterValues({}, grid));
@@ -555,6 +646,13 @@ it('writes exactly one whole triangle at capacity and clears overflow when a cor
       requiredCount: 0,
       overflow: 0
     });
+    parameters.buffer.write(Float32Array.of(NaN), 4 * Float32Array.BYTES_PER_ELEMENT);
+    await fixture.run();
+    expect(await mesh.readStatus()).toEqual({count: 0, requiredCount: 0, overflow: 0});
+    for (const certificate of certificates) {
+      expect(await readIntegers(certificate.buffer)).toEqual([0]);
+    }
+    parameters.buffer.write(getGPUSplatToMeshParameterValues({}, grid));
 
     // Opposite float32 extremes can overflow the subtraction or leave a finite denominator
     // whose reciprocal is subnormal. Heights here follow analytically from edge fractions 1/2 and 1/4.

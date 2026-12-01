@@ -8,6 +8,7 @@ import {
   MAXIMUM_GLOBAL_PERMUTATION_PAIR_BLOCK_COUNT
 } from './permutation-limits';
 import {
+  createPermutationOverflowResetNode,
   getPermutationCauseStatusNodes,
   validatePermutationCauseStatus,
   type GPUPermutationCauseStatus
@@ -231,13 +232,17 @@ export type GPUGlobalPermutationTestOutput = {
   histogram?: GraphDataView<'uint32'>;
   /** Optional status. */
   status?: GPUPermutationCauseStatus & {
+    /** Zero on every submission: this test has no truncating final-output capacity. */
+    overflow?: GPUPermutationCauseStatus['overflow'];
+    /** One if the test published a pseudo p-value for the full nonempty analysis population. */
+    complete?: GPUPermutationCauseStatus['complete'];
     /**
      * Optional caller-owned one-row uint32 output: the number of analysis rows with a negative
      * value, which `'getisOrdG'` rejects (G is defined for non-negative data). When it is
      * nonzero `observed`, every p-value, `zSimulated`, the simulated mean, deviation, minimum and
      * maximum and the reference distribution are NaN. Written as 0 for other statistics.
      */
-    invalidCount?: GraphDataView<'uint32'>;
+    invalidCount?: GPUPermutationCauseStatus['invalidCount'];
   };
 };
 
@@ -371,8 +376,9 @@ function getPairBlockCount(weights: GPUSpatialWeights | GPUChunkedSpatialWeights
  *   the `alternative` (default `'two-sided'`, see {@link GPUInferenceAlternative}) defines the
  *   exceedance count `M` and `p = min(m (M + 1), P + 1) / (P + 1)`.
  * - The permutation count is never clamped: a count outside `[1, maximumPermutations]` writes NaN
- *   for `permutations`, every p-value and every simulated summary (use `getParameterValues` to
- *   validate on the CPU). Incomplete weights (nonzero `overflow` / `candidateOverflow`, or zero
+ *   for `permutations`, every p-value and every simulated summary and sets `invalidInput` if
+ *   supplied. Use `getParameterValues` to validate on the CPU. Incomplete weights (nonzero
+ *   `overflow` / `candidateOverflow`, or zero
  *   `complete`, at root or chunk scope) analyze no row, so the
  *   results are NaN.
  * - Pair sums are reduced in a fixed shape (one workgroup per permutation and row block, a
@@ -474,7 +480,9 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
       (props.output.status?.candidateOverflow
         ? Math.max(1, Math.ceil(causeSources.candidateOverflow.length / 7))
         : 0) +
-      (props.output.status?.invalidInput ? 1 : 0);
+      (props.output.status?.invalidInput ? 1 : 0) +
+      (props.output.status?.overflow ? 1 : 0) +
+      (props.output.status?.complete ? 1 : 0);
     this.estimatedCommandNodeCount =
       FIXED_COMMAND_NODE_ALLOWANCE +
       (normalized ? NORMALIZATION_COMMAND_NODE_ALLOWANCE : 0) +
@@ -487,10 +495,6 @@ export class GPUGlobalPermutationTest implements GPUCommandNodeProducer {
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     const {output} = props;
     validatePermutationCauseStatus(id, output.status);
-    if (output.status?.invalidCount) {
-      validatePackedUint32View(output.status.invalidCount, `${id} output.status.invalidCount`);
-      validateCapacity(id, 'output.status.invalidCount length', output.status.invalidCount.length);
-    }
     validateSinglePackedView(output.summary, ['float32'], `${id} output.summary`);
     validateCapacity(
       id,
@@ -1266,6 +1270,31 @@ fn reduceCount(local: u32, value: u32) -> u32 {
         status: props.output.status
       })
     );
+    const status = props.output.status;
+    if (status?.overflow) {
+      nodes.push(
+        createPermutationOverflowResetNode(graph, {
+          id,
+          operation: OPERATION,
+          overflow: status.overflow
+        })
+      );
+    }
+    if (status?.complete) {
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-complete`,
+          operation: OPERATION,
+          bindings: [
+            {name: 'summary', view: props.output.summary, type: 'f32', access: 'read'},
+            {name: 'complete', view: status.complete, type: 'u32', access: 'read_write'}
+          ],
+          invocationCount: 1,
+          declarations: PERMUTATION_FLOAT_WGSL,
+          body: `complete[completeOffset] = u32(summary[summaryOffset + ${R.analysisCount}u] > 0.0 && isFiniteFloat(summary[summaryOffset + ${R.pseudoPValue}u]));`
+        })
+      );
+    }
     return nodes;
   }
 

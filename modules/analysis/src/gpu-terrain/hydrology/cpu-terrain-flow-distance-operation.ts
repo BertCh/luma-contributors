@@ -26,10 +26,8 @@ import {
   TERRAIN_DRAINAGE_UNRESOLVED,
   validateTerrainDrainageOptions
 } from './cpu-terrain-drainage-utils';
-import {
-  GPUTerrainFlowDistanceOperation,
-  type TerrainFlowDistanceOperationProps
-} from './gpu-terrain-flow-distance-operation';
+import type {TerrainFlowDistanceOperationProps} from './gpu-terrain-flow-distance-operation';
+import {getTerrainFlowDistanceOperationPorts} from './terrain-flow-distance-operation-ports';
 
 export type CPUTerrainFlowDistanceOptions = {
   grid: GPURasterMetadata;
@@ -180,15 +178,16 @@ function validateDistanceOptions(id: string, options: CPUTerrainFlowDistanceOpti
 
 /** CPU flow-distance twin; preserves maximumSteps, formats, validity and missing terminal codes. */
 export class CPUTerrainFlowDistanceOperation extends GPUCPUOperation {
-  constructor(props: TerrainFlowDistanceOperationProps) {
-    const operation = new GPUTerrainFlowDistanceOperation(props);
-    const {id} = operation;
+  constructor(inputProps: TerrainFlowDistanceOperationProps) {
+    const plan = getTerrainFlowDistanceOperationPorts(inputProps);
+    const {props} = plan;
+    const id = props.id ?? 'terrain-flow-distance';
     validateDistanceOptions(id, props);
     super({
       id,
-      inputs: operation.inputs,
+      inputs: plan.inputs,
       outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
+        Object.values(plan.outputs).map(output => [
           output.value,
           gpuGraph.vector(output.format, {length: output.length})
         ])
@@ -204,11 +203,12 @@ export class CPUTerrainFlowDistanceOperation extends GPUCPUOperation {
             ? getCPUOperationFloat32Rows(id, inputs, 'transitionCosts')
             : undefined
         );
-        return {
-          [props.output.distance]: result.distance,
-          [props.output.validity]: result.validity,
-          [props.output.terminalCells]: result.terminalCells
-        };
+        return Object.fromEntries(
+          Object.entries(plan.outputs).map(([port, output]) => [
+            output.value,
+            result[port as keyof CPUTerrainFlowDistanceResult]
+          ])
+        );
       }
     });
   }

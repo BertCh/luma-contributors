@@ -627,7 +627,15 @@ describe('hot spot analysis recipe status', () => {
       overflow: recipe.status.weightsOverflow,
       requiredCount: recipe.status.weightsRequiredCount
     });
-    expect(stages['permutation']).toEqual({overflow: recipe.permutation!.status.overflow});
+    const {overflow, weightsOverflow, candidateOverflow, invalidInput, invalidCount} =
+      recipe.permutation!.status;
+    expect(stages['permutation']).toEqual({
+      overflow,
+      weightsOverflow,
+      candidateOverflow,
+      invalidInput,
+      invalidCount
+    });
   });
 
   it('the permutation confirms the statistic the Gi stage maps, or construction throws', () => {

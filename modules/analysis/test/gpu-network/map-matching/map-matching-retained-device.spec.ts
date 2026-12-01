@@ -107,7 +107,7 @@ it('S1 replays matching graphs against the original retained device table alloca
           offsets: importGraphBuffer(graph, 'table-offsets', tableOffsets, 'uint32', 5),
           targets: importGraphBuffer(graph, 'table-targets', tableTargets, 'uint32', 16),
           costs: importGraphBuffer(graph, 'table-costs', tableCosts, 'float32', 16),
-          costLimit: importGraphBuffer(graph, 'built', built, 'float32', 1),
+          builtCostLimit: importGraphBuffer(graph, 'built', built, 'float32', 1),
           status: {complete: importGraphBuffer(graph, 'complete', complete, 'uint32', 1)}
         },
         output: {

@@ -493,6 +493,94 @@ type SpatialPredicateJoinViews = Omit<GPUSpatialPredicateJoinProps<never>, 'outp
   Omit<GPUSpatialPredicateJoinOutput, 'status'> &
   NonNullable<GPUSpatialPredicateJoinOutput['status']>;
 
+type StatusPublicationSuffix<Key extends string> = Key extends 'requiredCount'
+  ? 'Total'
+  : Capitalize<Key>;
+type NestedStatusPublicationName<Prefix extends 'pairs' | 'weights' | 'unmatched'> =
+  `${Prefix}${StatusPublicationSuffix<keyof NonNullable<NonNullable<GPUSpatialPredicateJoinOutput[Prefix]>['status']> & string>}`;
+
+type ScalarPublicationName =
+  | Exclude<
+      keyof NonNullable<GPUSpatialPredicateJoinOutput['status']>,
+      keyof GPULonLatPolygonStatusPort | 'candidateOverflow'
+    >
+  | NestedStatusPublicationName<'weights'>
+  | NestedStatusPublicationName<'pairs'>
+  | NestedStatusPublicationName<'unmatched'>;
+
+type ScalarPublication = {
+  expression: string;
+  getView: (views: SpatialPredicateJoinViews) => GraphDataView<'uint32'> | undefined;
+  reserveFor?: 'pairs' | 'weights';
+};
+
+type ScalarPublicationBinding = {
+  name: ScalarPublicationName;
+  view: GraphDataView<'uint32'>;
+  expression: string;
+};
+
+// Insertion order is binding order. State and BVH overflow occupy two of the eight bindings.
+const SCALAR_PUBLICATION_GROUP_SIZE = 6;
+const SCALAR_PUBLICATIONS: Readonly<Record<ScalarPublicationName, ScalarPublication>> = {
+  overflow: {expression: 'overflowValue', getView: views => views.overflow},
+  weightsCount: {
+    expression: 'min(matchTotal, PAIR_CAPACITY)',
+    getView: views => views.weights?.status?.count
+  },
+  weightsTotal: {expression: 'matchTotal', getView: views => views.weights?.status?.requiredCount},
+  weightsOverflow: {
+    expression: 'select(0u, 1u, pairIncomplete)',
+    getView: views => views.weights?.status?.overflow,
+    reserveFor: 'weights'
+  },
+  weightsCandidateOverflow: {
+    expression: 'select(0u, 1u, candidateIncomplete)',
+    getView: views => views.weights?.status?.candidateOverflow,
+    reserveFor: 'weights'
+  },
+  weightsUncertainCount: {
+    expression: 'state[stateOffset + 1u]',
+    getView: views => views.weights?.status?.uncertainCount
+  },
+  pairsOverflow: {
+    expression: 'select(0u, 1u, pairIncomplete)',
+    getView: views => views.pairs?.status.overflow
+  },
+  pairsCandidateOverflow: {
+    expression: 'select(0u, 1u, candidateIncomplete)',
+    getView: views => views.pairs?.status.candidateOverflow,
+    reserveFor: 'pairs'
+  },
+  pairsCount: {
+    expression: 'min(matchTotal, PAIR_CAPACITY)',
+    getView: views => views.pairs?.status.count
+  },
+  pairsTotal: {expression: 'matchTotal', getView: views => views.pairs?.status.requiredCount},
+  unmatchedOverflow: {
+    expression: 'select(0u, 1u, unmatchedIncomplete)',
+    getView: views => views.unmatched?.status.overflow
+  },
+  unmatchedCandidateOverflow: {
+    expression: 'select(0u, 1u, candidateIncomplete)',
+    getView: views => views.unmatched?.status.candidateOverflow
+  },
+  unmatchedCount: {
+    expression: 'min(unmatchedTotalValue, UNMATCHED_CAPACITY)',
+    getView: views => views.unmatched?.status.count
+  },
+  unmatchedTotal: {
+    expression: 'unmatchedTotalValue',
+    getView: views => views.unmatched?.status.requiredCount
+  },
+  candidateCount: {expression: 'candidateTotal', getView: views => views.candidateCount},
+  uncertainCount: {expression: 'state[stateOffset + 1u]', getView: views => views.uncertainCount},
+  candidateTruncatedCount: {
+    expression: 'state[stateOffset + 4u]',
+    getView: views => views.candidateTruncatedCount
+  }
+};
+
 /**
  * Joins two sets of features by a spatial predicate: the GPU equivalent of a GeoPandas
  * `sjoin` or a PostGIS `JOIN ... ON ST_Intersects(l, r)`. Coordinates are planar by default; a
@@ -609,8 +697,8 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
   };
   /** Flat view of `props` read by the node builders. */
   private readonly views: SpatialPredicateJoinViews;
-  /** Scalar publication order, including graph-owned weights diagnostics. */
-  private readonly scalarOutputs: readonly [string, GraphDataView<'uint32'>][];
+  /** Finalize dispatches in order, including reservations for graph-owned diagnostics. */
+  private readonly scalarGroups: readonly (readonly ScalarPublicationBinding[])[];
   /** Number of left features. */
   readonly leftCount: number;
   /** Number of right features. */
@@ -1032,17 +1120,23 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
       cooperativeLaneCount
     );
     this.estimatedCommandNodeCount = this.candidatePages.estimatedCommandNodeCount;
-    const scalarOutputs = this.getScalarOutputs().filter(
-      ([name, view]) =>
-        view !== undefined ||
-        Boolean(
-          (views.weights && (name === 'weightsOverflow' || name === 'weightsCandidateOverflow')) ||
-            (views.pairs && name === 'pairsCandidateOverflow')
-        )
-    );
-    const scalarGroups = [];
-    for (let first = 0; first < scalarOutputs.length; first += 6)
-      scalarGroups.push(Object.fromEntries(scalarOutputs.slice(first, first + 6)));
+    const scalarOutputs = (
+      Object.entries(SCALAR_PUBLICATIONS) as [ScalarPublicationName, ScalarPublication][]
+    )
+      .map(([name, publication]) => ({name, publication, view: publication.getView(views)}))
+      .filter(
+        ({publication, view}) =>
+          view !== undefined || (publication.reserveFor && views[publication.reserveFor])
+      );
+    const scalarGroups: (typeof scalarOutputs)[] = [];
+    // Keep the initial finalize dispatch even when there are no scalar destinations.
+    for (
+      let first = 0;
+      first === 0 || first < scalarOutputs.length;
+      first += SCALAR_PUBLICATION_GROUP_SIZE
+    ) {
+      scalarGroups.push(scalarOutputs.slice(first, first + SCALAR_PUBLICATION_GROUP_SIZE));
+    }
     validateDisjointOutputs(id, this.getInputViews(), this.getOutputViews(), [
       {leftRows: views.pairs?.leftRows, rightRows: views.pairs?.rightRows, relate: views.relate},
       {
@@ -1050,7 +1144,7 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
         neighbors: views.weights?.neighbors,
         weights: views.weights?.weights
       },
-      ...scalarGroups,
+      ...scalarGroups.map(group => Object.fromEntries(group.map(({name, view}) => [name, view]))),
       ...(this.spatialContext.coordinateSpace === 'longitude-latitude'
         ? [{antimeridian: views.antimeridianUncertainCount, pole: views.poleUncertainCount}]
         : [])
@@ -1070,12 +1164,11 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
             : views.prepared.props.storage
           )?.overflow
         ],
-        scalarOutputs.map(([, view]) => view)
+        scalarOutputs.map(({view}) => view)
       );
-    this.graphOwnedStatusCount =
-      Number(Boolean(views.pairs && !views.pairs.status.candidateOverflow)) +
-      Number(Boolean(views.weights && !views.weights.status?.overflow)) +
-      Number(Boolean(views.weights && !views.weights.status?.candidateOverflow));
+    this.graphOwnedStatusCount = scalarOutputs.filter(
+      ({publication, view}) => publication.reserveFor && view == null
+    ).length;
     if (views.pairs) {
       const graph = views.left.positions.buffer.graph as GPUCommandGraph;
       this.outputPairs = Object.freeze({
@@ -1119,32 +1212,14 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
       this.outputWeights = Object.freeze({...weights, status: Object.freeze(status)});
       views.weights = this.outputWeights;
     }
-    const resolvedScalarOutputs = new Map(this.getScalarOutputs());
-    this.scalarOutputs = scalarOutputs.map(([name]) => [name, resolvedScalarOutputs.get(name)!]);
-  }
-
-  /** Six scalar outputs share each final publication dispatch. */
-  private getScalarOutputs(): [string, GraphDataView<'uint32'> | undefined][] {
-    const {pairs, weights, unmatched} = this.views;
-    return [
-      ['overflow', this.views.overflow],
-      ['weightsCount', weights?.status?.count],
-      ['weightsTotal', weights?.status?.requiredCount],
-      ['weightsOverflow', weights?.status?.overflow],
-      ['weightsCandidateOverflow', weights?.status?.candidateOverflow],
-      ['weightsUncertainCount', weights?.status?.uncertainCount],
-      ['pairsOverflow', pairs?.status.overflow],
-      ['pairsCandidateOverflow', pairs?.status.candidateOverflow],
-      ['pairsCount', pairs?.status.count],
-      ['pairsTotal', pairs?.status.requiredCount],
-      ['unmatchedOverflow', unmatched?.status.overflow],
-      ['unmatchedCandidateOverflow', unmatched?.status.candidateOverflow],
-      ['unmatchedCount', unmatched?.status.count],
-      ['unmatchedTotal', unmatched?.status.requiredCount],
-      ['candidateCount', this.views.candidateCount],
-      ['uncertainCount', this.views.uncertainCount],
-      ['candidateTruncatedCount', this.views.candidateTruncatedCount]
-    ];
+    this.scalarGroups = scalarGroups.map(group =>
+      group.map(({name, publication, view}) => ({
+        name,
+        expression: publication.expression,
+        // A reserved slot now has the fallback view attached to outputPairs or outputWeights.
+        view: view ?? publication.getView(views)!
+      }))
+    );
   }
 
   private getInputViews(): GraphDataView[] {
@@ -2127,17 +2202,14 @@ const CANDIDATE_CAPACITY: u32 = ${candidateCapacity}u;`,
         candidateTruncated,
         candidateCondition: undefined
       });
-    // Scalars. Two inputs plus at most 6 scalar outputs per kernel (core limit of 8 storage
-    // buffers); with more outputs wired, further kernels repeat the same totals for the rest.
+    // Further finalize dispatches repeat the same totals when the outputs span several groups.
     {
-      const wired = this.scalarOutputs;
-      for (let start = 0; start === 0 || start < wired.length; start += 6) {
-        const group = wired.slice(start, start + 6);
+      for (const [groupIndex, group] of this.scalarGroups.entries()) {
         const bindings: WGSLKernelBinding[] = [
           {name: 'state', view: state, type: 'u32', access: 'read'},
           {name: 'bvhOverflow', view: bvhOverflow, type: 'u32', access: 'read'},
           ...group.map(
-            ([name, view]): WGSLKernelBinding => ({
+            ({name, view}): WGSLKernelBinding => ({
               name,
               view,
               type: 'u32',
@@ -2145,33 +2217,12 @@ const CANDIDATE_CAPACITY: u32 = ${candidateCapacity}u;`,
             })
           )
         ];
-        // Generate only wired assignments. A table keeps the audit from expanding sixteen
-        // independent optional branches into 2^16 whole-shader variants.
-        const scalarExpressions: Record<string, string> = {
-          overflow: 'overflowValue',
-          weightsCount: 'min(matchTotal, PAIR_CAPACITY)',
-          weightsTotal: 'matchTotal',
-          weightsOverflow: 'select(0u, 1u, pairIncomplete)',
-          weightsCandidateOverflow: 'select(0u, 1u, candidateIncomplete)',
-          weightsUncertainCount: 'state[stateOffset + 1u]',
-          pairsOverflow: 'select(0u, 1u, pairIncomplete)',
-          pairsCandidateOverflow: 'select(0u, 1u, candidateIncomplete)',
-          pairsCount: 'min(matchTotal, PAIR_CAPACITY)',
-          pairsTotal: 'matchTotal',
-          unmatchedOverflow: 'select(0u, 1u, unmatchedIncomplete)',
-          unmatchedCandidateOverflow: 'select(0u, 1u, candidateIncomplete)',
-          unmatchedCount: 'min(unmatchedTotalValue, UNMATCHED_CAPACITY)',
-          unmatchedTotal: 'unmatchedTotalValue',
-          candidateCount: 'candidateTotal',
-          uncertainCount: 'state[stateOffset + 1u]',
-          candidateTruncatedCount: 'state[stateOffset + 4u]'
-        };
         const assignments = group
-          .map(([name]) => `${name}[${name}Offset] = ${scalarExpressions[name]};`)
+          .map(({name, expression}) => `${name}[${name}Offset] = ${expression};`)
           .join('\n  ');
         nodes.push(
           createWGSLKernelNode<Parameters>(graph, {
-            id: start === 0 ? `${id}-finalize` : `${id}-finalize-${start / 6}`,
+            id: groupIndex === 0 ? `${id}-finalize` : `${id}-finalize-${groupIndex}`,
             operation: OPERATION,
             variant: 'finalize',
             bindings,

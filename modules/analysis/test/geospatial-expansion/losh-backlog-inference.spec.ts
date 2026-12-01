@@ -136,6 +136,8 @@ for (const failure of ['constant', 'nonfinite', 'upstream', 'count', 'capacity']
     const pseudoPValues = output(5, 'float32');
     const exceedances = output(5, 'uint32');
     const overflow = output(1, 'uint32');
+    const weightsOverflow = output(1, 'uint32');
+    const invalidInput = output(1, 'uint32');
     const parameters = Array.from(getGPUPermutationParameterValues({seed: 1, permutationCount: 9}));
     if (failure === 'count') parameters[2] = 0;
     graph.add(
@@ -164,7 +166,11 @@ for (const failure of ['constant', 'nonfinite', 'upstream', 'count', 'capacity']
           inference: {
             pseudoPValues: pseudoPValues.view,
             exceedances: exceedances.view,
-            status: {overflow: overflow.view}
+            status: {
+              overflow: overflow.view,
+              weightsOverflow: weightsOverflow.view,
+              invalidInput: invalidInput.view
+            }
           }
         }
       })
@@ -173,9 +179,9 @@ for (const failure of ['constant', 'nonfinite', 'upstream', 'count', 'capacity']
     try {
       for (const value of await readFloat32(pseudoPValues.buffer, 5)) expect(value).toBeNaN();
       for (const value of await readUint32(exceedances.buffer, 5)) expect(value).toBe(0xffffffff);
-      expect((await readUint32(overflow.buffer, 1))[0]).toBe(
-        ['upstream', 'count', 'capacity'].includes(failure) ? 1 : 0
-      );
+      expect((await readUint32(overflow.buffer, 1))[0]).toBe(Number(failure === 'capacity'));
+      expect((await readUint32(weightsOverflow.buffer, 1))[0]).toBe(Number(failure === 'upstream'));
+      expect((await readUint32(invalidInput.buffer, 1))[0]).toBe(Number(failure === 'count'));
     } finally {
       cleanup();
     }

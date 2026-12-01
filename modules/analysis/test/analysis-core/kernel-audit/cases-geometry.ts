@@ -313,7 +313,7 @@ const PRECISION = {
   storage: 'float32'
 } as const;
 
-/** Line pieces output (`GPULineSplitPieces`) with every optional column wired. */
+/** Line-piece destinations for the split and clip audit cases. */
 function linePieces(
   context: KernelAuditContext,
   pieceCapacity: number,
@@ -327,7 +327,7 @@ function linePieces(
       positions: view('float32x2', vertexCapacity, 'piece-positions'),
       lineOffsets: view('uint32', pieceCapacity + 1, 'piece-offsets')
     },
-    sourceIds: view('uint32', pieceCapacity, 'piece-source-ids'),
+    sourceFeatureRows: view('uint32', pieceCapacity, 'piece-source-ids'),
     status: {
       ...countStatus(context),
       candidateOverflow: scalar(context, 'candidate-overflow'),
@@ -452,7 +452,7 @@ export const GEOMETRY_CASES: KernelAuditCase[] = [
                 ringOffsets: view('uint32', 101),
                 polygonOffsets: view('uint32', 101),
                 featureOffsets: view('uint32', 101),
-                sourceIds: view('uint32', 100)
+                shellGroups: view('uint32', 100)
               },
               status: {
                 ...countStatus(context),
@@ -3744,7 +3744,7 @@ export const GEOMETRY_CASES: KernelAuditCase[] = [
                 ringOffsets: view('uint32', 101),
                 polygonOffsets: view('uint32', 101),
                 featureOffsets: view('uint32', 101),
-                sourceIds: view('uint32', 100)
+                shellGroups: view('uint32', 100)
               },
               status: {
                 ...countStatus(context),

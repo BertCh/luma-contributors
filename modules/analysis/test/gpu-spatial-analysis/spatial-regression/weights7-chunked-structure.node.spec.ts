@@ -4,6 +4,12 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
+import {
+  getGPUSpatialWeightsTilePlan,
+  getWeightsProbeTileBodyWGSL,
+  getWeightsRowBodyWGSL,
+  getWeightsTileBodyWGSL
+} from '../../../src/gpu-spatial-analysis/spatial-regression/chunked-weights-kernels';
 import {GPULocalCollinearity} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-local-collinearity';
 import {GPUSpatialErrorGM} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-error-gm';
 import {GPUSpatialErrorMaximumLikelihood} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-error-maximum-likelihood';
@@ -87,6 +93,20 @@ it('lays traces tiles out per chunk and dispatches the weights kernels once per 
     expect(kernel.source).toContain(`const TILE_COUNT: u32 = ${CHUNKED_TILE_COUNT}u;`);
     expect(kernel.source).toContain(`const WEIGHTS_ROW_START: u32 = ${[0, 40, 65][index]}u;`);
   });
+  const unevenTile = normTiles[2].source;
+  expect(unevenTile).toContain('let index = index + TILE_BASE;');
+  expect(unevenTile).toContain(
+    'let firstRow = WEIGHTS_ROW_START + (index - TILE_BASE) * TILE_ROWS;'
+  );
+  expect(unevenTile).toContain('min(firstRow + TILE_ROWS, WEIGHTS_ROW_START + WEIGHTS_ROW_COUNT)');
+  expect(unevenTile).toContain('offsets[offsetsOffset + row - WEIGHTS_ROW_START + 1u]');
+  expect(unevenTile).toContain('normPartial[normPartialOffset + index * 1u] = largest;');
+
+  const probeTile = kernels.find(kernel => kernel.id.includes('step-first-dot-0-1-chunk2'));
+  expect(probeTile?.source).toContain('let probe = index / CHUNK_TILE_COUNT;');
+  expect(probeTile?.source).toContain('let tile = index % CHUNK_TILE_COUNT;');
+  expect(probeTile?.source).toContain('let firstRow = WEIGHTS_ROW_START + tile * TILE_ROWS;');
+  expect(probeTile?.source).toContain('probe * TILE_COUNT + TILE_BASE + tile] = powerDot;');
   expect(
     kernels.find(kernel => kernel.id.includes('norm-merge'))?.source,
     'merge loops over every chunk tile'
@@ -215,7 +235,36 @@ it('dispatches local collinearity once per chunk', () => {
       status: view('status', 'uint32', ROW_COUNT)
     }
   }).getCommandNodes(graph);
-  const {ids} = getIds(nodes);
+  const {ids, kernels} = getIds(nodes);
   expect(ids.filter(id => id.includes('-fit-chunk'))).toHaveLength(3);
   expect(ids.filter(id => id.includes('-variance-decomposition-chunk'))).toHaveLength(3);
+  const fit = kernels.find(kernel => kernel.id.endsWith('-fit-chunk2'));
+  expect(fit?.source).toContain('let index = index + WEIGHTS_ROW_START;');
+  expect(fit?.source).toContain(
+    'let slotBegin = offsets[offsetsOffset + index - WEIGHTS_ROW_START];'
+  );
+  expect(fit?.source).toContain(
+    'let slotEnd = offsets[offsetsOffset + index - WEIGHTS_ROW_START + 1u];'
+  );
+});
+
+it('rejects a chunk dispatch without a row-base expression before building its shader', () => {
+  const {graph, weights} = createContext(CHUNK_ROWS);
+  try {
+    const [, middleChunk] = getGPUSpatialWeightsTilePlan(weights, TILE_ROW_COUNT).dispatches;
+    const dispatch = {...middleChunk, rowStartWGSL: undefined};
+    const buildBody = () => {
+      throw new Error('shader body was reached');
+    };
+    const expectedError = /^weights7-structure rowStartWGSL must be a non-empty expression/;
+    for (const build of [
+      getWeightsRowBodyWGSL,
+      getWeightsTileBodyWGSL,
+      getWeightsProbeTileBodyWGSL
+    ]) {
+      expect(() => build('weights7-structure', dispatch, buildBody)).toThrow(expectedError);
+    }
+  } finally {
+    graph.device.destroy();
+  }
 });

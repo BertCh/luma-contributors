@@ -8,7 +8,7 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 
 type RasterView = GraphDataView | GraphVectorView;
 
@@ -17,10 +17,6 @@ export type RasterWritableDispatch = {
   inputs: readonly RasterView[];
   outputs: readonly RasterView[];
 };
-
-function getPhysicalBuffer(view: GraphDataView) {
-  return view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
-}
 
 /** Logical separation globally; storage binding separation only where bindings coexist. @internal */
 export function validateRasterWritableDispatches(
@@ -44,7 +40,7 @@ export function validateRasterWritableDispatches(
     for (const [fieldIndex, view] of views.entries()) {
       for (const [chunkIndex, chunk] of getGraphViewChunks(view).entries()) {
         if (chunk.length === 0) continue;
-        const buffer = getPhysicalBuffer(chunk);
+        const buffer = getGraphViewBufferIdentity(chunk);
         const imports = importedHandles.get(buffer) ?? {
           handles: new Set<object>(),
           writable: false,
@@ -95,7 +91,7 @@ export function validateRasterWritableDispatches(
     for (const [fieldIndex, view] of outputs.entries()) {
       for (const chunk of getGraphViewChunks(view)) {
         if (chunk.length === 0) continue;
-        const buffer = getPhysicalBuffer(chunk);
+        const buffer = getGraphViewBufferIdentity(chunk);
         const previous = outputOwners.get(buffer);
         validateRequirement(
           id,
@@ -125,7 +121,7 @@ export function validateRasterWritableDispatches(
           for (const inputChunk of boundInputs) {
             validateRequirement(
               id,
-              getPhysicalBuffer(outputChunk) !== getPhysicalBuffer(inputChunk),
+              getGraphViewBufferIdentity(outputChunk) !== getGraphViewBufferIdentity(inputChunk),
               `input[${inputIndex}] and output[${outputIndex}] must not share buffers in one dispatch: read-only and writable storage must not use the same physical buffer`
             );
           }

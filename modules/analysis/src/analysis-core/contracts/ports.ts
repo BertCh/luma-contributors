@@ -169,9 +169,9 @@ export type GPUFeatureGeometryPort =
  * geometry output feeds the next contributor directly. Most geometry contributors ignore an input
  * `sourceIds`; the exceptions read it for one stated purpose: `GPUPolygonOverlay` accepts and
  * validates an operand `sourceIds` (the boundary provenance is `sourceFeatureIds`), and
- * `GPUNearestFeatureJoin` reports `features.sourceIds[row]` as the feature ID. The `sourceIds` of
- * generated geometry hold input feature rows (contributor contract rule 8), and a caller with its
- * own feature IDs looks them up by that row.
+ * `GPUNearestFeatureJoin` reports `features.sourceIds[row]` as the feature ID. A generated result's
+ * `sourceFeatureRows` holds input feature row indices. The optional `sourceIds` column on the
+ * nested `geometry` holds application identities.
  */
 export type GPUPackedGeometryPort<Port extends GPUFeatureGeometryPort = GPUFeatureGeometryPort> =
   Port extends GPUTrajectoryGeometryPort<infer TimestampFormat>
@@ -265,15 +265,22 @@ export type GPUClassifiedValuesPort = {
 };
 
 /**
- * Generated geometry plus source provenance and bounded-result status (contributor contract rule
- * 8). `sourceIds` holds, per output feature, the input feature row it came from (`0xffffffff` past
- * `status.count`); `status.count` and `status.requiredCount` count features.
+ * Generated geometry plus source provenance and bounded-result status. Rectangle clip indexes
+ * provenance by output feature slot. Line split and line clip index provenance by emitted piece,
+ * with optional `geometry.featureOffsets` grouping pieces into logical features. `status.count`
+ * and `status.requiredCount` count feature slots for rectangle clip and pieces for the line operators.
+ * Unused provenance slots hold `0xffffffff`.
  */
 export type GPUGeneratedGeometryPort<
   Geometry extends GPUFeatureGeometryPort = GPUFeatureGeometryPort
 > = {
   geometry: Geometry;
-  sourceIds: GPUUint32Rows;
+  /** Input feature row index per output feature slot or emitted piece. */
+  sourceFeatureRows: GPUUint32Rows;
+  /** Application identity per output feature slot or emitted piece, when published. */
+  sourceFeatureIds?: GPUUint32Rows;
+  /** Input part row index per output feature slot or emitted piece, when published. */
+  sourcePartRows?: GPUUint32Rows;
   status: GPUGeneratedGeometryStatusPort;
 };
 

@@ -99,8 +99,7 @@ export type GPUSplatDepthRaster = {
   validity: GraphDataView<'uint32'>;
 };
 
-/** Caller-owned, row-major rasters with row 0 at the top. Request at least one product. */
-export type GPUSplatDepthOutput = {
+type DepthProducts = {
   /** Weight-normalized mean depth, requiring a usable positive weight sum. */
   expected?: GPUSplatDepthRaster;
   /** Depth at the first crossing of cumulative opacity 0.5. */
@@ -109,14 +108,20 @@ export type GPUSplatDepthOutput = {
   firstSurface?: GPUSplatDepthRaster;
   /** Depth of the largest blending weight, ties resolved by frame order. */
   maximumWeight?: GPUSplatDepthRaster;
+};
+
+type DepthStatistic = (typeof SPLAT_DEPTH_PRODUCTS)[number];
+
+/** Caller-owned, row-major rasters with row 0 at the top. Request at least one product. */
+export type GPUSplatDepthOutput = Pick<DepthProducts, DepthStatistic> & {
   /** Scalar diagnostics, overwritten on every submission. */
   status: Required<Pick<GPUBoundedResultStatusPort, 'candidateOverflow'>> & {
     /** Optional copy of the frame's invalid-row count. Requires frame.status.invalidCount. */
     invalidCount?: GPUBoundedResultStatusPort['invalidCount'];
   };
-};
-
-type DepthStatistic = Exclude<keyof GPUSplatDepthOutput, 'status'>;
+} & {
+    [Product in DepthStatistic]-?: Required<Pick<DepthProducts, Product>>;
+  }[DepthStatistic];
 
 /** One depth product with the metadata required to interpret its values and validity. */
 export type GPUSplatDepthRasterPort<Statistic extends DepthStatistic = DepthStatistic> =
@@ -139,43 +144,58 @@ export type GPUSplatDepthRasterPort<Statistic extends DepthStatistic = DepthStat
     readonly status: Readonly<GPUSplatDepthOutput['status']>;
   };
 
-/** Readable descriptors for the products requested from one Depth contributor. */
-export type GPUSplatDepthPort = {
+/** Readable descriptors with required keys for products guaranteed by the output selection. */
+export type GPUSplatDepthPort<Output extends GPUSplatDepthOutput = GPUSplatDepthOutput> = {
   readonly [Product in DepthStatistic]?: GPUSplatDepthRasterPort<Product>;
+} & {
+  readonly [Product in keyof Output as Product extends DepthStatistic
+    ? Product
+    : never]: Product extends DepthStatistic
+    ? GPUSplatDepthRasterPort<Product> | Extract<Output[Product], undefined>
+    : never;
 } & {
   /** Same scalar views shared by all requested products. */
   readonly status: GPUSplatDepthRasterPort['status'];
 };
 
+type DepthOutputKeys<Selection> = Selection extends unknown ? keyof Selection : never;
+
 /** Frame, depth semantics, settings, and caller-owned raster destinations. */
-export type GPUSplatDepthProps = GPUSplatDepthSettings & {
-  /** Graph node ID prefix. */
-  id?: string;
-  /** Perspective or orthographic frame of the same scene and camera. */
-  frame: GPUSplatFramePort;
-  /** Packed runtime settings, which override literal thresholds when supplied. */
-  parameters?: GraphDataView<'float32'>;
-  /** Bounds the listed rows inspected per pixel. Defaults to 4096. */
-  maximumTileSplats?: number;
-  /** Local Cartesian coordinates with linear units. Defaults to native planar. */
-  spatialContext?: GPUSpatialContext;
-  /** Camera z (default) or signed distance along a perspective pixel ray. */
-  depthKind?: 'z' | 'range';
-  /** Caller-owned destinations, each on a separate buffer from all inputs and other outputs. */
-  output: GPUSplatDepthOutput;
-} & (
-    | {
-        /** Use the record's camera z of the splat centre. The default. */
-        splatDepth?: 'center';
-        scene?: never;
-      }
-    | {
-        /** Compute the depth of the maximum of a Gaussian along the pixel's ray. */
-        splatDepth: 'ray-maximum';
-        /** Original packed scene columns in the same row order as the frame. */
-        scene: GPUSplatScene;
-      }
-  );
+export type GPUSplatDepthProps<Output extends GPUSplatDepthOutput = GPUSplatDepthOutput> =
+  GPUSplatDepthSettings & {
+    /** Graph node ID prefix. */
+    id?: string;
+    /** Perspective or orthographic frame of the same scene and camera. */
+    frame: GPUSplatFramePort;
+    /** Packed runtime settings, which override literal thresholds when supplied. */
+    parameters?: GraphDataView<'float32'>;
+    /** Bounds the listed rows inspected per pixel. Defaults to 4096. */
+    maximumTileSplats?: number;
+    /** Local Cartesian coordinates with linear units. Defaults to native planar. */
+    spatialContext?: GPUSpatialContext;
+    /** Camera z (default) or signed distance along a perspective pixel ray. */
+    depthKind?: 'z' | 'range';
+    /** Caller-owned destinations, each on a separate buffer from all inputs and other outputs. */
+    output: Output &
+      Record<Exclude<DepthOutputKeys<Output>, keyof GPUSplatDepthOutput>, never> & {
+        status: Record<
+          Exclude<DepthOutputKeys<Output['status']>, keyof GPUSplatDepthOutput['status']>,
+          never
+        >;
+      };
+  } & (
+      | {
+          /** Use the record's camera z of the splat centre. The default. */
+          splatDepth?: 'center';
+          scene?: never;
+        }
+      | {
+          /** Compute the depth of the maximum of a Gaussian along the pixel's ray. */
+          splatDepth: 'ray-maximum';
+          /** Original packed scene columns in the same row order as the frame. */
+          scene: GPUSplatScene;
+        }
+    );
 
 /**
  * Computes four float32 depth products from a perspective or orthographic Gaussian splat frame.
@@ -232,7 +252,9 @@ export type GPUSplatDepthProps = GPUSplatDepthSettings & {
  * with GPUSplatTransform. Depth consumes existing projected support and does not reproject or
  * reorder the scene, fill gaps, infer terrain, or render colour.
  */
-export class GPUSplatDepth implements GPUCommandNodeProducer {
+export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOutput>
+  implements GPUCommandNodeProducer
+{
   /** Contributor ID and graph node prefix. */
   readonly id: string;
   /** Exact command count for this frame and output shape. */
@@ -240,7 +262,7 @@ export class GPUSplatDepth implements GPUCommandNodeProducer {
   /** Resolved local Cartesian spatial context. */
   readonly spatialContext: GPUSpatialContext;
   /** Requested depth products with camera, units, sampling, validity, and scalar status. */
-  readonly port: GPUSplatDepthPort;
+  readonly port: GPUSplatDepthPort<Output>;
 
   private readonly frame: GPUSplatFramePort;
   private readonly parameters?: GraphDataView<'float32'>;
@@ -258,7 +280,7 @@ export class GPUSplatDepth implements GPUCommandNodeProducer {
   private readonly suppliedViews: readonly (GraphDataView | undefined)[];
 
   /** Captures and validates the frame, scene and writable port maps. */
-  constructor(props: GPUSplatDepthProps) {
+  constructor(props: GPUSplatDepthProps<Output>) {
     props = snapshotConstructionFields(props, [
       'id',
       'frame',
@@ -405,6 +427,7 @@ export class GPUSplatDepth implements GPUCommandNodeProducer {
       height: frame.height,
       status: this.status
     };
+    // Every supplied raster produces one descriptor under the same key.
     this.port = Object.freeze({
       ...Object.fromEntries(
         this.products.map(({name, raster}) => [
@@ -413,7 +436,7 @@ export class GPUSplatDepth implements GPUCommandNodeProducer {
         ])
       ),
       status: this.status
-    });
+    }) as GPUSplatDepthPort<Output>;
 
     const inputs: Record<string, GraphDataView<'float32' | 'float32x3' | 'float32x4'>> = {};
     if (hasCandidates && (rayMaximum || range) && !this.packCameraWithSettings) {

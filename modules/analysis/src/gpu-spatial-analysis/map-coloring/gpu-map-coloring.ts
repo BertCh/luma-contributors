@@ -36,7 +36,7 @@ import {
   validateGPUSpatialWeightsOrChunks,
   type GPUChunkedSpatialWeights
 } from '../spatial-weights/gpu-chunked-spatial-weights';
-import {wrapWeightsChunkRowBodyWGSL} from '../spatial-regression/chunked-weights-kernels';
+import {getWeightsRowBodyWGSL} from '../spatial-regression/chunked-weights-kernels';
 import type {GPUIterationStatusPort} from '../../analysis-core/contracts/status';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
@@ -420,13 +420,14 @@ fn outranks(other: u32, otherDegree: u32, index: u32, rowDegree: u32, seed: u32)
             ],
             invocationCount: dispatch.rowCount,
             declarations: `${priorityWGSL}${dispatch.constantsWGSL ? `\n${dispatch.constantsWGSL}` : ''}`,
-            body: wrapWeightsChunkRowBodyWGSL(
+            body: getWeightsRowBodyWGSL(
+              id,
               dispatch,
-              `if (atomicLoad(&colors[colorsOffset + index]) != UNCOLORED) {
+              getRowOffset => `if (atomicLoad(&colors[colorsOffset + index]) != UNCOLORED) {
     return;
   }
-  let begin = offsets[offsetsOffset + index];
-  let end = offsets[offsetsOffset + index + 1u];
+  let begin = ${getRowOffset('index')};
+  let end = ${getRowOffset('index', 1)};
   let seed = parameters[parametersOffset];
   let rowDegree = ${degreeFirst ? 'end - begin' : '0u'};
   // One neighbor pass finds both a blocking (uncolored, higher-priority) neighbor and the used
@@ -531,12 +532,13 @@ fn outranks(other: u32, otherDegree: u32, index: u32, rowDegree: u32, seed: u32)
             ],
             invocationCount: dispatch.rowCount,
             ...(dispatch.constantsWGSL ? {declarations: dispatch.constantsWGSL} : {}),
-            body: wrapWeightsChunkRowBodyWGSL(
+            body: getWeightsRowBodyWGSL(
+              id,
               dispatch,
-              `let color = colors[colorsOffset + index];
+              getRowOffset => `let color = colors[colorsOffset + index];
   var conflicts = 0u;
   if (color != ${GPU_MAP_COLORING_UNCOLORED}u) {
-    for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
+    for (var slot = ${getRowOffset('index')}; slot < ${getRowOffset('index', 1)}; slot++) {
       let other = neighbors[neighborsOffset + slot];
       if (other > index && colors[colorsOffset + other] == color) {
         conflicts++;

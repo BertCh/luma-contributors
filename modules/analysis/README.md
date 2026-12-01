@@ -4,6 +4,13 @@ GPU geospatial and analysis operations built on published [luma.gl](https://luma
 The GPU infrastructure, including command graphs, GPU Core operations, GPU tables, dataframes
 and graph algorithms, comes from luma.gl.
 
+Every operator in this alpha is experimental. An experimental API may change or be removed
+without a deprecation period. To check an operator, look up its `stability` field in the
+[analysis catalog](https://github.com/visgl/luma-contributors/blob/master/docs/api/analysis-catalog.md#stability-tiers).
+Admission to `stable` requires an independent oracle, a CPU twin or a documented reason for its
+absence, a reference heading, a catalog audit, translated-scene and completeness fixtures, and
+device results on GPUs from two vendors. See [roadmap R19-22](https://github.com/visgl/luma-contributors/blob/master/dev-docs/roadmap.md#after-the-alpha).
+
 ## Run your first computation
 
 Start with the [CPU variogram fit](https://github.com/visgl/luma-contributors/blob/master/docs/api/operation-forms-and-cpu-twins.md#variogram-fitting-without-a-graph):

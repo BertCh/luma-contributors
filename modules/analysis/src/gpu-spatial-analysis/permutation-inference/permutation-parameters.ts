@@ -32,9 +32,9 @@ export type GPUPermutationSettings = {
   seed: number;
   /**
    * Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is
-   * never clamped: a value outside that range makes the kernels write NaN p-values (local: rows are
-   * not tested and `output.status.overflow` is set; global: the `permutationCount` field of
-   * `output.summary` is NaN). Validate on the CPU with the contributor's `getParameterValues` or
+   * never clamped: a value outside that range makes the kernels write NaN p-values and sets
+   * `output.status.invalidInput` if supplied. The global summary's `permutationCount` is NaN.
+   * Validate on the CPU with the contributor's `getParameterValues` or
    * the `maximumPermutations` option of {@link getGPUPermutationParameterValues}.
    */
   permutationCount: number;

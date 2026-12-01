@@ -358,13 +358,56 @@ export function getGPUSpatialWeightsStatusViews(
   ];
 }
 
+const SPATIAL_WEIGHTS_STOPPING_STATUS_FIELDS = ['iterationLimitReached', 'converged'] as const;
+const SPATIAL_WEIGHTS_LOSS_STATUS_FIELDS = [
+  'overflow',
+  'candidateOverflow',
+  ...SPATIAL_WEIGHTS_STOPPING_STATUS_FIELDS
+] as const;
+const SPATIAL_WEIGHTS_EVIDENCE_FIELDS = [
+  'complete',
+  ...SPATIAL_WEIGHTS_LOSS_STATUS_FIELDS
+] as const;
+
+function captureSpatialWeightsStatus(source: GPUSpatialWeights['status']) {
+  const status = {...source};
+  if (source) {
+    for (const field of SPATIAL_WEIGHTS_EVIDENCE_FIELDS) {
+      if (!Object.prototype.hasOwnProperty.call(status, field)) {
+        const view = source[field];
+        if (view !== undefined) status[field] = view;
+      }
+    }
+  }
+  return status;
+}
+
+/** Refuses stopping evidence on routes that only combine overflow and completeness. @internal */
+export function validateGPUSpatialWeightsStoppingStatus(
+  id: string,
+  status: GPUSpatialWeights['status'],
+  name = 'weights.status'
+): void {
+  for (const field of SPATIAL_WEIGHTS_STOPPING_STATUS_FIELDS) {
+    validateRequirement(
+      id,
+      status?.[field] === undefined,
+      `${name}.${field} is unsupported; verify the input result before omitting the stopping evidence`
+    );
+  }
+}
+
 /**
  * Returns `weights` with `information` attached and the given status views merged over its own.
- * The views are shared with `weights`; only the wrapper object is new. Producers use it to build
- * their `outputWeights`.
+ * Inherited completeness and loss views survive omitted or undefined entries. A description
+ * may repeat the same evidence view but cannot replace it with a different view. If the merged
+ * status contains `complete`, the map supplying that certificate must also list any accompanying
+ * overflow, candidate-overflow or stopping views. The certificate's producer must account for them.
+ * A description cannot add loss evidence to weights carrying an inherited certificate, even when
+ * it repeats the certificate view.
  *
  * @param weights Caller-owned views.
- * @param description Metadata, spatial context and status to attach. `status` entries replace those of `weights`.
+ * @param description Metadata, spatial context and status to attach. Other status entries override those of `weights`.
  */
 export function describeGPUSpatialWeights(
   weights: GPUSpatialWeights,
@@ -375,9 +418,44 @@ export function describeGPUSpatialWeights(
     spatialContext?: GPUSpatialContext;
   }
 ): GPUSpatialWeights {
-  const status = {...weights.status, ...description.status};
+  const {status: sourceStatus, ...weightViews} = weights;
+  const inheritedStatus = captureSpatialWeightsStatus(sourceStatus);
+  const descriptionStatus = description.status;
+  const describedStatus =
+    descriptionStatus === sourceStatus
+      ? inheritedStatus
+      : captureSpatialWeightsStatus(descriptionStatus);
+  const status = {...inheritedStatus, ...describedStatus};
+  for (const name of SPATIAL_WEIGHTS_EVIDENCE_FIELDS) {
+    const inheritedView = inheritedStatus[name];
+    const describedView = describedStatus[name];
+    validateRequirement(
+      'describeGPUSpatialWeights',
+      !inheritedView || !describedView || describedView === inheritedView,
+      `description.status.${name} must use the inherited view when supplied; combine independent evidence before describing the result`
+    );
+    const view = describedView ?? inheritedView;
+    if (view) status[name] = view;
+  }
+  if (inheritedStatus.complete) {
+    for (const name of SPATIAL_WEIGHTS_LOSS_STATUS_FIELDS) {
+      validateRequirement(
+        'describeGPUSpatialWeights',
+        !describedStatus[name] || Boolean(inheritedStatus[name]),
+        `description.status.${name} is not covered by inherited status.complete; combine the evidence before describing the result`
+      );
+    }
+  } else if (describedStatus.complete) {
+    validateRequirement(
+      'describeGPUSpatialWeights',
+      SPATIAL_WEIGHTS_LOSS_STATUS_FIELDS.every(
+        name => !status[name] || describedStatus[name] === status[name]
+      ),
+      'status.complete must be supplied together with all overflow, candidateOverflow, iterationLimitReached and converged evidence'
+    );
+  }
   return {
-    ...weights,
+    ...weightViews,
     information: description.information,
     spatialContext: description.spatialContext ?? weights.spatialContext,
     status: Object.keys(status).length > 0 ? status : undefined

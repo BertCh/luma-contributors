@@ -309,7 +309,6 @@ export function createMultipartClipCase(
         lineOffsets: allocate('clip-output-parts', 'uint32', 3),
         featureOffsets: allocate('clip-output-features', 'uint32', 3)
       },
-      sourceIds: allocate('clip-output-part-rows', 'uint32', 2),
       sourcePartRows: allocate('clip-output-explicit-part-rows', 'uint32', 2),
       sourceFeatureRows: allocate('clip-output-feature-rows', 'uint32', 2),
       sourceFeatureIds: allocate('clip-output-identities', 'uint32', 2),
@@ -330,7 +329,6 @@ export function createMultipartClipCase(
       mode === 'inside' ? [1, 0, 2, 0, 5, 0, 6, 0] : [0, 0, 1, 0, 6, 0, 7, 0],
     'pieces.geometry.lineOffsets': [0, 2, 4],
     'pieces.geometry.featureOffsets': [0, 0, 2],
-    'pieces.sourceIds': [17, 17],
     'pieces.sourcePartRows': [0, 1],
     'pieces.sourceFeatureRows': [1, 1],
     'pieces.sourceFeatureIds': [17, 17],
@@ -573,7 +571,8 @@ export function createMultipartLoopCase(graph: GPUCommandGraph, allocate: Multip
 export function createMultipartSplitCase(
   graph: GPUCommandGraph,
   allocate: MultipartTestAllocate,
-  capacity = 5
+  capacity = 5,
+  publishIdentities = true
 ) {
   const lines = {
     kind: 'lines' as const,
@@ -590,10 +589,11 @@ export function createMultipartSplitCase(
         lineOffsets: allocate('split-offsets', 'uint32', capacity + 1),
         featureOffsets: allocate('split-output-features', 'uint32', 4)
       },
-      sourceIds: allocate('split-part-rows', 'uint32', capacity),
       sourcePartRows: allocate('split-explicit-part-rows', 'uint32', capacity),
       sourceFeatureRows: allocate('split-feature-rows', 'uint32', capacity),
-      sourceFeatureIds: allocate('split-feature-identities', 'uint32', capacity),
+      sourceFeatureIds: publishIdentities
+        ? allocate('split-feature-identities', 'uint32', capacity)
+        : undefined,
       vertexSourceEdges: allocate('split-edges', 'uint32', capacity * 2),
       status: {
         count: allocate('split-count', 'uint32', 1),
@@ -610,7 +610,6 @@ export function createMultipartSplitCase(
     'pieces.geometry.positions': MULTIPART_NODED_EXPECTED.endpoints,
     'pieces.geometry.lineOffsets': [0, 2, 4, 6, 8, 10],
     'pieces.geometry.featureOffsets': [0, 0, 4, 5],
-    'pieces.sourceIds': [17, 17, 17, 17, 42],
     'pieces.sourcePartRows': [0, 0, 1, 1, 2],
     'pieces.sourceFeatureRows': [1, 1, 1, 1, 2],
     'pieces.sourceFeatureIds': [17, 17, 17, 17, 42],
@@ -627,7 +626,6 @@ export function createMultipartSplitCase(
       'pieces.geometry.positions': MULTIPART_NODED_EXPECTED.endpoints.slice(0, 12),
       'pieces.geometry.lineOffsets': [0, 2, 4, 6],
       'pieces.geometry.featureOffsets': [0, 0, 3, 3],
-      'pieces.sourceIds': [17, 17, 17],
       'pieces.sourcePartRows': [0, 0, 1],
       'pieces.sourceFeatureRows': [1, 1, 1],
       'pieces.sourceFeatureIds': [17, 17, 17],
@@ -635,6 +633,7 @@ export function createMultipartSplitCase(
       'pieces.status.vertexCount': [6],
       'pieces.status.overflow': [1]
     });
+  if (!publishIdentities) delete expected['pieces.sourceFeatureIds'];
   return {
     output,
     expected,

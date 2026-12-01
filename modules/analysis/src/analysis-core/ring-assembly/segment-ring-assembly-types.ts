@@ -23,7 +23,10 @@ export type GPUSegmentRingAssemblyInteriorSide = 'left' | 'right';
  * with no enclosing shell are left out. The ordering is deterministic: polygons by shell ring
  * index, holes by ring index.
  */
-export type GPUSegmentRingPolygonOutput = GPUPackedGeometryPort<GPUPolygonGeometryPort> & {
+export type GPUSegmentRingPolygonOutput = Omit<
+  GPUPackedGeometryPort<GPUPolygonGeometryPort>,
+  'sourceIds'
+> & {
   /** Ring vertices in polygon order, without closing duplicates. Length at most `positions.length`. */
   positions: GraphDataView<'float32x2'>;
   /** Ring-to-vertex offsets, length `ringCapacity + 1`. */
@@ -33,10 +36,10 @@ export type GPUSegmentRingPolygonOutput = GPUPackedGeometryPort<GPUPolygonGeomet
   /** Identity feature-to-polygon offsets, padded with `polygonCount`; one feature per polygon. */
   featureOffsets: GraphDataView<'uint32'>;
   /**
-   * Optional stable source ID of each polygon feature (its shell's group). Unused rows hold
+   * Optional group of each polygon feature's shell. Unused rows hold
    * `0xffffffff` ({@link GPU_SEGMENT_RING_ASSEMBLY_NONE}). Needs the `groups` input.
    */
-  sourceIds?: GraphDataView<'uint32'>;
+  shellGroups?: GraphDataView<'uint32'>;
 };
 
 /**

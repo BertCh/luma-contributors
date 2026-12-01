@@ -273,7 +273,7 @@ export class GPUCellSetOutline implements GPUCommandNodeProducer {
                   'ringOffsets',
                   'polygonOffsets',
                   'featureOffsets',
-                  'sourceIds'
+                  'shellGroups'
                 ]
               ],
               [

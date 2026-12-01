@@ -32,8 +32,8 @@ export type PointToCellOperationProps = Omit<
 
 /** Vector operation form. */
 export class GPUPointToCellOperation extends GPUContributorOperation {
-  constructor(props: PointToCellOperationProps) {
-    props = snapshotCellConstruction(props, [
+  constructor(inputProps: PointToCellOperationProps) {
+    const props = snapshotCellConstruction(inputProps, [
       'id',
       'family',
       'resolution',

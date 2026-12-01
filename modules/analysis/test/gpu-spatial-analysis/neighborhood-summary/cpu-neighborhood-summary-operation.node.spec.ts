@@ -3,9 +3,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  GPUGraph,
+  GPUGraphCompiler,
+  GPUUploadOperation
+} from '@luma.gl/graph/gpu-core';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createOperationTestViewGetter} from '../../utils/statistics-dynamics-operation-test-utils';
+import {runOperationGraph, type OperationGraphInput} from '../../utils/mixed-execution-test-utils';
 import {
   computeNeighborhoodSummaryOnCPU,
   CPUNeighborhoodSummaryOperation
@@ -42,6 +48,58 @@ const PROPS: NeighborhoodSummaryOperationProps = {
   statistics: STATISTICS,
   output: {table: 'table', modes: 'modes', entropy: 'entropy', status: {overflow: 'overflow'}}
 };
+
+it.each([
+  ['float32', undefined],
+  ['float32', 'float32'],
+  ['uint32', undefined],
+  ['uint32', 'uint32'],
+  ['float32', 'uint32'],
+  ['uint32', 'float32']
+] as const)('summary binds %s values with declared format %s', async (format, valuesFormat) => {
+  const props: NeighborhoodSummaryOperationProps = {
+    ...PROPS,
+    valuesFormat,
+    categories: undefined,
+    includeFocal: true,
+    statistics: ['sum'],
+    output: {table: 'table'}
+  };
+  const inputs: Record<string, OperationGraphInput> = {
+    offsets: {format: 'uint32', values: INPUT.offsets},
+    neighbors: {format: 'uint32', values: INPUT.neighbors},
+    weights: {format: 'float32', values: INPUT.weights},
+    values: {format, values: format === 'uint32' ? Uint32Array.from(INPUT.values) : INPUT.values}
+  };
+  const gpu = new GPUNeighborhoodSummaryOperation(props);
+  const program = new GPUGraph();
+  for (const [output, input] of Object.entries(inputs)) {
+    program.add(new GPUUploadOperation({output, format: input.format, data: input.values}));
+  }
+  program.add(gpu);
+  const device = createNullWebGPUDevice();
+  try {
+    const lowerGPU = () => new GPUGraphCompiler(device).compile(program);
+    const runCPU = () =>
+      runOperationGraph(device, {
+        inputs,
+        outputs: ['table'],
+        operations: [new CPUNeighborhoodSummaryOperation(props)]
+      });
+    if (valuesFormat !== undefined && valuesFormat !== format) {
+      expect(lowerGPU).toThrow(/summary-check.*values.*must have format/);
+      await expect(runCPU()).rejects.toThrow(/summary-check.*values.*must be/);
+    } else {
+      expect(lowerGPU().lowering.nodes.some(node => node.operationPath.includes(gpu.id))).toBe(
+        true
+      );
+      await expect(runCPU()).resolves.toEqual({table: Float32Array.of(20, 2, 6)});
+    }
+  } finally {
+    gpu.destroy();
+    device.destroy();
+  }
+});
 
 it('matches a hand-computed weighted neighborhood, including an actual mode tie', () => {
   const result = computeNeighborhoodSummaryOnCPU(INPUT, {

@@ -160,7 +160,7 @@ for (const integerSamples of [false, true]) {
       polygonRingOffsets: createOutputBuffer(device, RING_CAPACITY + 1),
       polygonOffsets: createOutputBuffer(device, RING_CAPACITY + 1),
       featureOffsets: createOutputBuffer(device, RING_CAPACITY + 1),
-      sourceIds: createOutputBuffer(device, RING_CAPACITY)
+      shellGroups: createOutputBuffer(device, RING_CAPACITY)
     };
     const graph = new GPUCommandGraph(device, {id: 'isoband-rings-graph'});
     graph.add(
@@ -222,7 +222,13 @@ for (const integerSamples of [false, true]) {
               'uint32',
               RING_CAPACITY + 1
             ),
-            sourceIds: importGraphBuffer(graph, 'pg', outputs.sourceIds, 'uint32', RING_CAPACITY)
+            shellGroups: importGraphBuffer(
+              graph,
+              'pg',
+              outputs.shellGroups,
+              'uint32',
+              RING_CAPACITY
+            )
           }
         }
       })
@@ -338,11 +344,11 @@ for (const integerSamples of [false, true]) {
           Array.from({length: polygonCount + 1}, (_, index) => index)
         );
         expect(polygonCount).toBe(isHole.filter(value => value === 0).length);
-        const sourceIds = await readUint32(outputs.sourceIds, RING_CAPACITY);
-        expect(sourceIds.slice(0, polygonCount).sort()).toEqual(
+        const shellGroups = await readUint32(outputs.shellGroups, RING_CAPACITY);
+        expect(shellGroups.slice(0, polygonCount).sort()).toEqual(
           bands.filter((_, ring) => isHole[ring] === 0).sort()
         );
-        expect(sourceIds.slice(polygonCount).every(value => value === NONE)).toBe(true);
+        expect(shellGroups.slice(polygonCount).every(value => value === NONE)).toBe(true);
       }
     }
     compiled.destroy();

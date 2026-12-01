@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it, vi} from 'vitest';
+import type {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {
   GPUPointCloudChange,
@@ -18,7 +19,8 @@ import {
   getGPUPointCloudICPParameterValues,
   getGPUPointCloudSMRFParameterLength,
   getGPUPointCloudSMRFParameterValues,
-  getGPUPointCloudStatisticalFilterParameterValues
+  getGPUPointCloudStatisticalFilterParameterValues,
+  type GPUPointCloudGroundProps
 } from '@luma-contributors/analysis/pointcloud-analysis';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
@@ -255,6 +257,105 @@ it('rounds derived morphology thresholds once, retaining the constructor convent
     /^gpu-pointcloud-smrf slope/
   );
   expect(() => getGPUPointCloudSMRFParameterValues({}, GRID, 65)).toThrow(/maximumRadius/);
+});
+
+it.each([
+  {radii: [2, 1], message: 'radii must be strictly increasing'},
+  {radii: [1, 1], message: 'radii must be strictly increasing'},
+  {radii: [], message: 'radii.length'},
+  {radii: [0], message: 'radii[0]'},
+  {radii: [1.5], message: 'radii[0]'},
+  {radii: [33], message: 'radii[0]'},
+  {radii: Array.from({length: 33}, (_, index) => index + 1), message: 'radii.length'}
+])('rejects ground packer radii violating $message', ({radii, message}) => {
+  const settings = {initialThreshold: 0, slope: 1, maximumThreshold: 10};
+  const grid = {...GRID, cellSize: 1};
+  expect(() => getGPUPointCloudGroundParameterValues(settings, grid, radii)).toThrow(
+    `gpu-pointcloud-ground ${message}`
+  );
+  const packed = getGPUPointCloudGroundParameterValues(settings, grid, [2, 3, 32]);
+  expect(new Uint32Array(packed.buffer)).toEqual(new Uint32Array(Float32Array.of(2, 1, 10).buffer));
+});
+
+it.each([
+  {mode: 'resident-only', literals: {}},
+  {mode: 'mixed', literals: {initialThreshold: 0.2, slope: 0.1, maximumThreshold: 1}}
+])('uses $mode resident ground thresholds with a runtime grid', ({literals}) => {
+  const {graph, view, ground} = makeDeclaration();
+  const {initialThreshold, slope, maximumThreshold, ...shared} = ground;
+  try {
+    const parameters = view('float32', 2);
+    const gridParameters = view('float32', 4);
+    const resident = {...shared, ...literals, parameters, gridParameters};
+    const gridOnly = {...shared, gridParameters};
+    expectTypeOf(resident).toExtend<GPUPointCloudGroundProps>();
+    expectTypeOf(gridOnly).not.toExtend<GPUPointCloudGroundProps>();
+    expectTypeOf<
+      typeof ground & {parameters?: typeof parameters}
+    >().toExtend<GPUPointCloudGroundProps>();
+    const contributor = new GPUPointCloudGround(resident);
+    expect(contributor.props.parameters).toBe(parameters);
+    const classificationNodes = contributor
+      .getCommandNodes(graph)
+      .filter(node => node.id === 'gpu-pointcloud-ground-classify-0-chunk-0');
+    expect(classificationNodes).toHaveLength(1);
+    const sources = getParsedKernelSources(classificationNodes);
+    expect(sources.get('pointcloud-chunk')).toContain(
+      '<= readParameters(readDispatchParameter(0u))'
+    );
+    expect(
+      () =>
+        new GPUPointCloudGround({...gridOnly, initialThreshold, slope: -slope, maximumThreshold})
+    ).toThrow(/^gpu-pointcloud-ground slope/);
+  } finally {
+    graph.device.destroy();
+  }
+});
+
+it('keeps the literal dispatch words when a resident ground view takes precedence', async () => {
+  const {graph, view, ground} = makeDeclaration();
+  try {
+    const props = {
+      ...ground,
+      grid: {...ground.grid, cellSize: 1},
+      initialThreshold: 0.2,
+      slope: 0.1,
+      maximumThreshold: 1,
+      parameters: view('float32', 2)
+    };
+    expect(() => new GPUPointCloudGround({...props, slope: -1})).toThrow(
+      /^gpu-pointcloud-ground slope/
+    );
+    const upload = new GPUPointCloudGround(props)
+      .getCommandNodes(graph)
+      .find(node => node.id === 'gpu-pointcloud-ground-classify-0-chunks-upload');
+    expect(upload).toBeDefined();
+    const created: Buffer[] = [];
+    const createBuffer = graph.device.createBuffer.bind(graph.device);
+    const spy = vi.spyOn(graph.device, 'createBuffer').mockImplementation(bufferProps => {
+      const buffer = createBuffer(bufferProps);
+      created.push(buffer);
+      return buffer;
+    });
+    try {
+      const compiled = upload!.compile({device: graph.device});
+      try {
+        expect(created).toHaveLength(1);
+        const bytes = await created[0].readAsync();
+        // The first three words describe the chunk; the next six describe this dispatch.
+        const words = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+        expect([...words.subarray(3, 9)]).toEqual([
+          0, 1050253722, 1045220557, 1036831949, 1065353216, 1
+        ]);
+      } finally {
+        compiled.destroy?.();
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  } finally {
+    graph.device.destroy();
+  }
 });
 
 it('validates every parameter view length at construction', () => {

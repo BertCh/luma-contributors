@@ -8,8 +8,10 @@ import {
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
 import {
   createWeightsLossNodes,
   getWeightsLossSources
@@ -25,27 +27,54 @@ import {
 import {createSpatialStatisticsRowNode} from '../spatial-weights/spatial-statistics-row-dispatch';
 import {getPermutationParameterWGSL} from './permutation-inference-kernels';
 
-/** Independent causes; every supplied scalar is overwritten on each submission. */
-export type GPUPermutationCauseStatus = {
-  /** Inherited final weights-capacity loss. */
+/** Scalar status shared by local and global permutation inference. */
+export type GPUPermutationCauseStatus = Partial<
+  Pick<GPUBoundedResultStatusPort, 'overflow' | 'candidateOverflow' | 'complete' | 'invalidCount'>
+> & {
+  /** Final weights capacity failed upstream, separately from the test's own `overflow`. */
   weightsOverflow?: GraphDataView<'uint32'>;
-  /** Inherited intermediate weights-capacity loss. */
-  candidateOverflow?: GraphDataView<'uint32'>;
-  /** Invalid runtime draw count, or a local significance cutoff outside float32 (0,1). */
+  /** Requested draws outside [1, maximumPermutations], or a local cutoff outside float32 (0,1). */
   invalidInput?: GraphDataView<'uint32'>;
 };
+
+/** Supported scalar output keys, shared with construction snapshots. @internal */
+export const PERMUTATION_STATUS_FIELDS = [
+  'overflow',
+  'candidateOverflow',
+  'complete',
+  'invalidCount',
+  'weightsOverflow',
+  'invalidInput'
+] as const satisfies readonly (keyof GPUPermutationCauseStatus)[];
+
+/** Reject unsupported output requests before snapshotting. @internal */
+export function validatePermutationStatusKeys(
+  id: string,
+  status: object,
+  local: boolean,
+  path = 'output.status'
+) {
+  const fields: readonly PropertyKey[] = local
+    ? [...PERMUTATION_STATUS_FIELDS, 'neighborOverflow']
+    : PERMUTATION_STATUS_FIELDS;
+  for (
+    let port: object | null = status;
+    port && port !== Object.prototype;
+    port = Object.getPrototypeOf(port)
+  ) {
+    for (const name of Reflect.ownKeys(port)) {
+      if (name === 'constructor' && port !== status) continue;
+      validateRequirement(id, fields.includes(name), `${path}.${String(name)} has no writer`);
+    }
+  }
+}
 
 /** @internal */
 export function validatePermutationCauseStatus(
   id: string,
   status: GPUPermutationCauseStatus & {neighborOverflow?: GraphDataView<'uint32'>} = {}
 ) {
-  for (const name of [
-    'weightsOverflow',
-    'candidateOverflow',
-    'invalidInput',
-    'neighborOverflow'
-  ] as const) {
+  for (const name of [...PERMUTATION_STATUS_FIELDS, 'neighborOverflow'] as const) {
     const view = status[name];
     if (view) {
       validateSinglePackedView(view, ['uint32'], `${id} output.status.${name}`);
@@ -54,7 +83,26 @@ export function validatePermutationCauseStatus(
   }
 }
 
-/** Separate kernels avoid changing the legacy aggregate flag or exceeding its binding budget. @internal */
+/** Clears the test's own capacity flag before any local neighbor loss is recorded. @internal */
+export function createPermutationOverflowResetNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: {
+    id: string;
+    operation: string;
+    overflow: GraphDataView<'uint32'>;
+  }
+): GPUCommandNode<Parameters> {
+  return createWGSLKernelNode(graph, {
+    id: `${props.id}-count-validity`,
+    operation: props.operation,
+    variant: 'count-validity',
+    bindings: [{name: 'overflow', view: props.overflow, type: 'u32', access: 'read_write'}],
+    invocationCount: 1,
+    body: 'overflow[overflowOffset] = 0u;'
+  });
+}
+
+/** Separate kernels publish input causes within the baseline binding budget. @internal */
 export function getPermutationCauseStatusNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: {

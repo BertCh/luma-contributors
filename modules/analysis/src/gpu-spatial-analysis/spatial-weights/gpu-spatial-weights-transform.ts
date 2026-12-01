@@ -273,6 +273,8 @@ function getTransformOutputInformation(
  * reciprocal averaging of symmetric weights keeps `true`; everything else is
  * `'unknown'`, notably `row`, which makes a symmetric pattern asymmetric unless all rows have
  * equal sums), and the input `status` is carried over.
+ * Downstream weights algebra combines those views into its own status.
+ * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
  * Row sums run in slot order and results are deterministic. `row`, `binary` and `kernel` work in
  * place or to `output`; chain two transforms (for example `kernel` then `row`) by adding two
  * instances in order.

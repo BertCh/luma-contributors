@@ -112,50 +112,48 @@ export class GPUNetworkCostMatrixOperation extends GPUContributorOperation {
       id: props.id ?? 'network-cost-matrix',
       inputs,
       outputs,
-      createContributor: getView =>
-        new GPUNetworkCostMatrix({
-          id: props.id,
-          topology: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
-            nodePositions:
-              props.topology.nodePositions === undefined
-                ? undefined
-                : getView<'float32x2'>('nodePositions')
-          },
-          startNodes: getView<'uint32'>('startNodes'),
-          direction: props.direction,
-          nodedTopology: props.nodedTopology
-            ? {
-                topology: {
-                  offsets: getView<'uint32'>('offsets'),
-                  neighbors: getView<'uint32'>('neighbors'),
-                  weights: getView<'float32'>('weights')
-                },
+      createContributor: getView => {
+        const topology = {
+          offsets: getView<'uint32'>('offsets'),
+          neighbors: getView<'uint32'>('neighbors'),
+          weights: getView<'float32'>('weights'),
+          nodePositions:
+            props.topology.nodePositions === undefined
+              ? undefined
+              : getView<'float32x2'>('nodePositions')
+        };
+        const noded = props.nodedTopology;
+        const network = noded
+          ? {
+              nodedTopology: {
+                topology,
                 nodes: {status: {count: getView<'uint32'>('noded-nodeCount')}},
                 pieces: {
                   status: {
                     count: getView<'uint32'>('noded-pieceCount'),
                     overflow: getView<'uint32'>('noded-piecesOverflow'),
                     candidateOverflow:
-                      props.nodedTopology.candidateOverflow === undefined
+                      noded.candidateOverflow === undefined
                         ? undefined
                         : getView<'uint32'>('noded-candidateOverflow')
                   }
                 },
                 status: {
                   overflow:
-                    props.nodedTopology.overflow === undefined
-                      ? undefined
-                      : getView<'uint32'>('noded-overflow'),
+                    noded.overflow === undefined ? undefined : getView<'uint32'>('noded-overflow'),
                   uncertainCount:
-                    props.nodedTopology.uncertainCount === undefined
+                    noded.uncertainCount === undefined
                       ? undefined
                       : getView<'uint32'>('noded-uncertainCount')
                 }
               }
-            : undefined,
+            }
+          : {topology};
+        return new GPUNetworkCostMatrix({
+          ...network,
+          id: props.id,
+          startNodes: getView<'uint32'>('startNodes'),
+          direction: props.direction,
           startCosts: props.startCosts === undefined ? undefined : getView<'float32'>('startCosts'),
           startRows: props.startRows === undefined ? undefined : getView<'uint32'>('startRows'),
           startsPerRow: props.startsPerRow,
@@ -173,7 +171,8 @@ export class GPUNetworkCostMatrixOperation extends GPUContributorOperation {
                 .map(([port]) => [port, getView<'uint32'>(port)])
             )
           }
-        })
+        });
+      }
     });
   }
 }

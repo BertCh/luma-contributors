@@ -21,8 +21,7 @@ import {
   GPU_SPLAT_CLUSTERING_STATUS_MASKED,
   GPU_SPLAT_DENSITY_FLAGS,
   GPU_SPLAT_OUTLIER_REASON_OVERSIZED,
-  GPU_SPLAT_OVERLAP_STATUS_INCOMPLETE_NEIGHBORHOOD,
-  type GPUSplatNeighborsPort
+  GPU_SPLAT_OVERLAP_STATUS_INCOMPLETE_NEIGHBORHOOD
 } from '@luma-contributors/analysis/splat-analysis';
 import {expect, it} from 'vitest';
 import {requireTestDevice} from '../../src/testing/require-test-device';
@@ -83,21 +82,18 @@ it('links the same compact prefix after near and far centres leave the scene', a
     const counts = bridgeUint(fixture, capacity);
     const distances = bridgeFloat(fixture, capacity);
     const queryStatus = bridgeUint(fixture, capacity);
-    const neighbors = {
+    const neighborhood = new GPUPointCloudNeighborhoods({
+      positions: compactScene.positions,
+      radius,
       capacity: neighborCapacity,
-      indices: indices.view,
-      counts: counts.view,
-      squaredDistances: distances.view,
-      status: queryStatus.view
-    } satisfies GPUSplatNeighborsPort;
-    fixture.graph.add(
-      new GPUPointCloudNeighborhoods({
-        positions: compactScene.positions,
-        radius,
-        capacity: neighborCapacity,
-        output: neighbors
-      })
-    );
+      output: {
+        indices: indices.view,
+        counts: counts.view,
+        squaredDistances: distances.view,
+        status: queryStatus.view
+      }
+    });
+    fixture.graph.add(neighborhood);
     const labels = bridgeUint(fixture, capacity);
     const clusterSizes = bridgeUint(fixture, capacity);
     const rowStatus = bridgeUint(fixture, capacity);
@@ -107,7 +103,7 @@ it('links the same compact prefix after near and far centres leave the scene', a
     fixture.graph.add(
       new GPUSplatClustering({
         scene: compactScene,
-        neighbors,
+        neighbors: neighborhood.outputNeighbors,
         linkDistance: radius,
         maximumIterations: 4,
         output: {
@@ -199,8 +195,7 @@ it('uses point-cloud neighbour lists directly for lattice density and Gaussian o
     const indices = bridgeUint(fixture, rows * capacity);
     const squaredDistances = bridgeFloat(fixture, rows * capacity);
     const producerFlags = bridgeUint(fixture, rows);
-    const neighbors = {
-      capacity,
+    const output = {
       indices: indices.view,
       counts: counts.view,
       squaredDistances: squaredDistances.view,
@@ -210,18 +205,19 @@ it('uses point-cloud neighbour lists directly for lattice density and Gaussian o
       'float32',
       getGPUPointCloudNeighborhoodsParameterValues({radius})
     );
-    fixture.graph.add(
-      new GPUPointCloudNeighborhoods({
-        positions: scene.positions,
-        radius,
-        capacity,
-        parameters: neighborhoodParameters.view,
-        output: neighbors
-      })
-    );
+    const neighborhood = new GPUPointCloudNeighborhoods({
+      positions: scene.positions,
+      radius,
+      capacity,
+      parameters: neighborhoodParameters.view,
+      output
+    });
+    fixture.graph.add(neighborhood);
+    const neighbors = neighborhood.outputNeighbors;
+    expect(neighbors.radius).toBe(neighborhoodParameters.view);
     const densityParameters = fixture.view(
       'float32',
-      getGPUSplatDensityParameterValues({radius}, capacity)
+      getGPUSplatDensityParameterValues({radius: 2}, capacity)
     );
     const field = bridgeFloat(fixture, rows);
     const geometric = bridgeFloat(fixture, rows);
@@ -280,7 +276,8 @@ it('uses point-cloud neighbour lists directly for lattice density and Gaussian o
     async function check(
       expectedNeighbors: number[][],
       searchRadius: number,
-      incompleteEdges = false
+      incompleteEdges = false,
+      includeSelf = false
     ) {
       const expectedCounts = expectedNeighbors.map(list => list.length);
       const [
@@ -363,7 +360,8 @@ it('uses point-cloud neighbour lists directly for lattice density and Gaussian o
         ).toEqual([...Array(count).fill(1), ...Array(tail).fill(largestFloat)]);
         expectBridgeNear(kth[row], Number(count > 0), 0, `row ${row} first-neighbour distance`);
         const opacitySum = list.reduce((sum, neighbor) => sum + opacities[neighbor], 0);
-        expectBridgeNear(fields[row], opacitySum * Math.exp(-0.5), 3e-6, `row ${row} field`);
+        const expectedField = opacitySum * Math.exp(-0.5) + (includeSelf ? opacities[row] : 0);
+        expectBridgeNear(fields[row], expectedField, 3e-6, `row ${row} field`);
         expectBridgeNear(
           geometricDensities[row],
           count / ((4 * Math.PI * searchRadius ** 3) / 3),
@@ -372,6 +370,7 @@ it('uses point-cloud neighbour lists directly for lattice density and Gaussian o
         );
         expectBridgeNear(sums[row], count * Math.exp(-0.125), 4e-6, `row ${row} overlap sum`);
       }
+      return fields;
     }
     await fixture.run();
     await check(axialNeighbors, radius);
@@ -383,12 +382,29 @@ it('uses point-cloud neighbour lists directly for lattice density and Gaussian o
     );
     await fixture.run();
     await check(axialNeighbors, radius, true);
+    const widerRadius = 1.25;
+    neighborhoodParameters.buffer.write(
+      getGPUPointCloudNeighborhoodsParameterValues({radius: widerRadius})
+    );
+    await fixture.run();
+    const fieldsWithoutSelf = await check(axialNeighbors, widerRadius);
+    densityParameters.buffer.write(
+      getGPUSplatDensityParameterValues({radius: 2, includeSelf: true}, capacity)
+    );
+    await fixture.run();
+    const fieldsWithSelf = await check(axialNeighbors, widerRadius, false, true);
+    for (const [row, opacity] of opacities.entries()) {
+      expectBridgeNear(
+        fieldsWithSelf[row] - fieldsWithoutSelf[row],
+        opacity,
+        3e-6,
+        `row ${row} self opacity on replay`
+      );
+    }
+    densityParameters.buffer.write(getGPUSplatDensityParameterValues({radius: 2}, capacity));
     const replayRadius = 0.75;
     neighborhoodParameters.buffer.write(
       getGPUPointCloudNeighborhoodsParameterValues({radius: replayRadius})
-    );
-    densityParameters.buffer.write(
-      getGPUSplatDensityParameterValues({radius: replayRadius}, capacity)
     );
     await fixture.run();
     await check(
@@ -425,34 +441,36 @@ it('rejects explicit reversed query order and preserves outside-grid query statu
       const indices = bridgeUint(fixture, rows);
       const counts = bridgeUint(fixture, rows);
       const status = bridgeUint(fixture, rows);
-      const port = {
-        capacity,
+      const output = {
         indices: indices.view,
         counts: counts.view,
         squaredDistances: bridgeFloat(fixture, rows).view,
         status: status.view
-      } satisfies GPUSplatNeighborsPort;
-      fixture.graph.add(
-        new GPUPointCloudNeighborhoods({
-          id,
-          positions: scene.positions,
-          capacity,
-          radius,
-          output: port,
-          ...options
-        })
-      );
-      return {port, indices, counts, status};
+      };
+      const neighborhood = new GPUPointCloudNeighborhoods({
+        id,
+        positions: scene.positions,
+        capacity,
+        radius,
+        output,
+        ...options
+      });
+      fixture.graph.add(neighborhood);
+      return {port: neighborhood.outputNeighbors, output, indices, counts, status};
     }
     const reversed = addNeighborhood('bridge-reversed-queries', {queryRows});
     const identity = addNeighborhood('bridge-identity-queries');
+    const explicitIdentity = addNeighborhood('bridge-explicit-identity-queries', {
+      queryRows: fixture.view('uint32', Uint32Array.of(0, 1)).view
+    });
     const outside = addNeighborhood('bridge-outside-queries', {
       grid: {origin: [1, 0, 0], cellSize: 1, dimensions: [1, 1, 1]}
     });
     const field = bridgeFloat(fixture, rows);
+    const geometric = bridgeFloat(fixture, rows);
     const densityOutput = {
       fieldDensities: field.view,
-      neighborDensities: bridgeFloat(fixture, rows).view,
+      neighborDensities: geometric.view,
       supportCounts: bridgeUint(fixture, rows).view,
       rowStatus: bridgeUint(fixture, rows).view,
       status: {
@@ -474,7 +492,8 @@ it('rejects explicit reversed query order and preserves outside-grid query statu
         invalidCount: bridgeUint(fixture).view
       }
     };
-    const reversedPort = {...reversed.port, queryRows};
+    const reversedPort = {...reversed.output, capacity, queryRows};
+    expect(reversed.port.queryOrder).toEqual({kind: 'explicit', queryRows});
     const queryOrderError =
       /neighbors\.queryRows is unsupported; supply one query per scene row in scene order/;
     expect(
@@ -483,8 +502,16 @@ it('rejects explicit reversed query order and preserves outside-grid query statu
     expect(
       () => new GPUSplatClustering({scene, neighbors: reversedPort, output: clusterOutput})
     ).toThrow(queryOrderError);
+    for (const {port} of [reversed, explicitIdentity]) {
+      expect(() => new GPUSplatDensity({scene, neighbors: port, output: densityOutput})).toThrow(
+        queryOrderError
+      );
+      expect(() => new GPUSplatClustering({scene, neighbors: port, output: clusterOutput})).toThrow(
+        queryOrderError
+      );
+    }
     fixture.graph.add(
-      new GPUSplatDensity({scene, radius, neighbors: identity.port, output: densityOutput})
+      new GPUSplatDensity({scene, neighbors: identity.port, output: densityOutput})
     );
     fixture.graph.add(
       new GPUSplatClustering({
@@ -521,6 +548,9 @@ it('rejects explicit reversed query order and preserves outside-grid query statu
     expect(await readFloats(field.buffer), 'coincident neighbours each contribute one').toEqual([
       1, 1
     ]);
+    for (const density of await readFloats(geometric.buffer)) {
+      expectBridgeNear(density, 3 / (4 * Math.PI), 2e-6, 'literal producer radius sets volume');
+    }
     expect(await readIntegers(labels.buffer), 'both rows have the same canonical label').toEqual([
       0, 0
     ]);
@@ -534,6 +564,73 @@ it('rejects explicit reversed query order and preserves outside-grid query statu
       Array(rows).fill(GPU_SPLAT_OVERLAP_STATUS_INCOMPLETE_NEIGHBORHOOD)
     );
     expect(await readIntegers(outsideLoss.buffer)).toEqual([1]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('requires status in a grid handoff and distinguishes excluded queries from valid empty lists', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const rows = 2;
+    const {scene} = makeBridgeScene(fixture, {
+      positions: [0.25, 0.25, 0.25, 1.125, 0.25, 0.25],
+      scales: [1, 1, 1, 1, 1, 1],
+      rotations: [1, 0, 0, 0, 1, 0, 0, 0],
+      opacities: [1, 1]
+    });
+    const counts = bridgeUint(fixture, rows);
+    const props = {
+      positions: scene.positions,
+      capacity: 1,
+      radius: 1,
+      grid: {origin: [0, 0, 0], cellSize: 1, dimensions: [1, 1, 1]} as const,
+      output: {
+        indices: bridgeUint(fixture, rows).view,
+        squaredDistances: bridgeFloat(fixture, rows).view,
+        counts: counts.view
+      }
+    };
+    const standalone = new GPUPointCloudNeighborhoods(props);
+    expect(() => standalone.outputNeighbors).toThrow(/outputNeighbors requires output\.status/);
+
+    const queryStatus = bridgeUint(fixture, rows);
+    const neighborhood = new GPUPointCloudNeighborhoods({
+      ...props,
+      output: {...props.output, status: queryStatus.view}
+    });
+    fixture.graph.add(neighborhood);
+    const rowStatus = bridgeUint(fixture, rows);
+    const candidateOverflow = bridgeUint(fixture);
+    fixture.graph.add(
+      new GPUSplatDensity({
+        scene,
+        neighbors: neighborhood.outputNeighbors,
+        output: {
+          fieldDensities: bridgeFloat(fixture, rows).view,
+          neighborDensities: bridgeFloat(fixture, rows).view,
+          supportCounts: bridgeUint(fixture, rows).view,
+          rowStatus: rowStatus.view,
+          status: {
+            candidateOverflow: candidateOverflow.view,
+            invalidCount: bridgeUint(fixture).view
+          }
+        }
+      })
+    );
+    await fixture.run();
+    expect(await readIntegers(counts.buffer)).toEqual([0, 0]);
+    expect(await readIntegers(queryStatus.buffer)).toEqual([
+      0,
+      GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY
+    ]);
+    expect(await readIntegers(rowStatus.buffer)).toEqual([
+      0,
+      GPU_SPLAT_DENSITY_FLAGS.NEIGHBORHOOD_INCOMPLETE
+    ]);
+    expect(await readIntegers(candidateOverflow.buffer)).toEqual([1]);
   } finally {
     fixture.destroy();
   }
@@ -556,21 +653,19 @@ it('recovers a nonzero distance from a real neighbourhood whose squared distance
     });
     const indices = bridgeUint(fixture, rows);
     const squaredDistances = bridgeFloat(fixture, rows);
-    const neighbors = {
+    const neighborhood = new GPUPointCloudNeighborhoods({
+      positions: scene.positions,
+      radius,
       capacity,
-      indices: indices.view,
-      squaredDistances: squaredDistances.view,
-      counts: bridgeUint(fixture, rows).view,
-      status: bridgeUint(fixture, rows).view
-    } satisfies GPUSplatNeighborsPort;
-    fixture.graph.add(
-      new GPUPointCloudNeighborhoods({
-        positions: scene.positions,
-        radius,
-        capacity,
-        output: neighbors
-      })
-    );
+      output: {
+        indices: indices.view,
+        squaredDistances: squaredDistances.view,
+        counts: bridgeUint(fixture, rows).view,
+        status: bridgeUint(fixture, rows).view
+      }
+    });
+    fixture.graph.add(neighborhood);
+    const neighbors = neighborhood.outputNeighbors;
     const kthDistances = bridgeFloat(fixture, rows);
     const kthDensities = bridgeFloat(fixture, rows);
     const densityFlags = bridgeUint(fixture, rows);
@@ -578,7 +673,6 @@ it('recovers a nonzero distance from a real neighbourhood whose squared distance
       new GPUSplatDensity({
         scene,
         neighbors,
-        radius,
         k: 1,
         output: {
           fieldDensities: bridgeFloat(fixture, rows).view,

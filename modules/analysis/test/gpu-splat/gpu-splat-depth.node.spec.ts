@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
 import {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {
@@ -14,7 +14,8 @@ import {
   GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS,
   GPU_SPLAT_MAXIMUM_TILE_SIZE,
   GPU_SPLAT_MAXIMUM_TILE_SPLATS,
-  type GPUSplatDepthProps
+  type GPUSplatDepthProps,
+  type GPUSplatDepthRasterPort
 } from '@luma-contributors/analysis/splat-analysis';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
@@ -131,9 +132,10 @@ it('checks depth and scene semantics for slice, orthographic, and ray-maximum mo
 it('validates packed views, lengths, output selection, and every status writer', () => {
   const {props, view} = makeDepth();
   const {expected, status} = props.output;
-  expect(() => new GPUSplatDepth({...props, output: {status}})).toThrow(
-    /^gpu-splat-depth output must request at least one depth raster/
-  );
+  expect(() => {
+    // @ts-expect-error A status view does not satisfy the raster requirement.
+    new GPUSplatDepth({...props, output: {status}});
+  }).toThrow(/^gpu-splat-depth output must request at least one depth raster/);
   expect(
     () =>
       new GPUSplatDepth({
@@ -161,13 +163,19 @@ it('validates packed views, lengths, output selection, and every status writer',
         output: {expected, status: {candidateOverflow: view('long-status', 'uint32', 2)}}
       })
   ).toThrow(/^gpu-splat-depth output\.status\.candidateOverflow must have 1 rows/);
-  expect(
-    () =>
-      new GPUSplatDepth({
-        ...props,
-        output: {expected, status: Object.assign({complete: status.invalidCount}, status)}
-      })
-  ).toThrow(/^gpu-splat-depth output\.status\.complete is unsupported/);
+  expect(() => {
+    new GPUSplatDepth({
+      ...props,
+      output: {
+        expected,
+        status: {
+          // @ts-expect-error Depth does not write a completeness certificate.
+          complete: status.invalidCount,
+          ...status
+        }
+      }
+    });
+  }).toThrow(/^gpu-splat-depth output\.status\.complete is unsupported/);
   expect(
     () =>
       new GPUSplatDepth({
@@ -175,6 +183,42 @@ it('validates packed views, lengths, output selection, and every status writer',
         frame: {...props.frame, status: {...props.frame.status, invalidCount: undefined}}
       })
   ).toThrow(/^gpu-splat-depth output\.status\.invalidCount requires frame\.status\.invalidCount/);
+});
+
+it('preserves known depth products and leaves dynamically selected products optional', () => {
+  const {props} = makeDepth();
+  const {expected, median, firstSurface, status} = props.output;
+  const producer = new GPUSplatDepth({...props, output: {expected, status}});
+  expectTypeOf(producer.port.expected).toEqualTypeOf<GPUSplatDepthRasterPort<'expected'>>();
+  expect(producer.port.expected.depth).toBe(expected.depth);
+  expect(producer.port.median).toBeUndefined();
+
+  const omitted = new GPUSplatDepth({...props, output: {expected, median: undefined, status}});
+  expectTypeOf(omitted.port.median).toEqualTypeOf<GPUSplatDepthRasterPort<'median'> | undefined>();
+  expect(omitted.port.median).toBeUndefined();
+
+  function getFirstSurface(depth: GPUSplatDepth) {
+    return depth.port.firstSurface;
+  }
+  const surfaceProducer = new GPUSplatDepth({...props, output: {firstSurface, status}});
+  const widened: GPUSplatDepth = surfaceProducer;
+  expect(widened.port.firstSurface?.depth).toBe(firstSurface.depth);
+  expect(getFirstSurface(surfaceProducer)?.depth).toBe(firstSurface.depth);
+
+  expectTypeOf(() => {
+    // @ts-expect-error The raster product is spelled median.
+    new GPUSplatDepth({...props, output: {expected, medain: median, status}});
+  }).toBeFunction();
+
+  for (const selectExpected of [true, false]) {
+    const output = selectExpected ? {expected, status} : {median, status};
+    const selected = new GPUSplatDepth({...props, output});
+    expectTypeOf(selected.port.expected).toEqualTypeOf<
+      GPUSplatDepthRasterPort<'expected'> | undefined
+    >();
+    expect(selected.port.expected?.depth).toBe(selectExpected ? expected.depth : undefined);
+    expect(selected.port.median?.depth).toBe(selectExpected ? undefined : median.depth);
+  }
 });
 
 it.each([
@@ -332,14 +376,14 @@ it('snapshots nested views, options and the walk cap and audits every generated 
     depthKind: 'range',
     splatDepth: 'ray-maximum'
   });
-  expect(producer.port.expected?.statistic).toBe('expected');
-  expect(producer.port.median?.statistic).toBe('median');
-  expect(producer.port.firstSurface?.statistic).toBe('firstSurface');
-  expect(producer.port.maximumWeight?.statistic).toBe('maximumWeight');
-  expect(producer.port.expected?.cameraParameters).toBe(cameraParameters);
-  expect(producer.port.expected?.depth.buffer).toBe(outputDepth);
-  expect(producer.port.expected?.validity).toBe(validity);
-  expect(producer.port.expected?.status).toBe(producer.port.status);
+  expect(producer.port.expected.statistic).toBe('expected');
+  expect(producer.port.median.statistic).toBe('median');
+  expect(producer.port.firstSurface.statistic).toBe('firstSurface');
+  expect(producer.port.maximumWeight.statistic).toBe('maximumWeight');
+  expect(producer.port.expected.cameraParameters).toBe(cameraParameters);
+  expect(producer.port.expected.depth.buffer).toBe(outputDepth);
+  expect(producer.port.expected.validity).toBe(validity);
+  expect(producer.port.expected.status).toBe(producer.port.status);
   expect(producer.port.status.candidateOverflow).toBe(candidateOverflow);
   const nodes = producer.getCommandNodes(graph);
   expect(nodes).toHaveLength(producer.estimatedCommandNodeCount);

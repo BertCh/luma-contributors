@@ -145,7 +145,6 @@ it.each([
   const count = view('uint32', 1);
   const result = addNetworkDisruptionRecipe(graph, {
     search: {
-      topology,
       nodedTopology: {
         topology,
         nodes: {status: {count}},
@@ -171,7 +170,10 @@ it.each([
   expect(matrices).toHaveLength(retained ? 1 : 2);
   for (const [index, matrix] of matrices.entries()) {
     expect(matrix.props.nodedTopology?.nodes.status.count).toBe(count);
-    expect(matrix.props.nodedTopology?.topology.weights).toBe(matrix.props.topology.weights);
+    expect(matrix.props.topology).toBeUndefined();
+    expect(matrix.props.nodedTopology?.topology.weights).toBe(
+      matrix === matrices.at(-1) ? result.intermediates['weights'] : topology.weights
+    );
     expect(matrix.props.output.status?.sourceComplete).toBeDefined();
     expect(result.status.stages[index].status.complete).toBeDefined();
   }

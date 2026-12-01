@@ -20,6 +20,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {validateSpatialStatisticsWritableDispatches} from './spatial-statistics-writable-dispatches';
 import {
+  createWeightsCompleteNodes,
   createWeightsLossNodes,
   getWeightsLossSources,
   validateWeightsLossSources
@@ -52,6 +53,7 @@ import {
   getGPUSpatialWeightsStatusViews,
   getGPUSpatialWeightsViews,
   validateGPUSpatialWeightsOutput,
+  validateGPUSpatialWeightsStoppingStatus,
   type GPUSpatialWeightsInformation,
   type GPUSpatialWeightsProducerOutput as GPUSpatialWeightsOutput
 } from './spatial-weights';
@@ -105,6 +107,11 @@ export type GPUChunkedSpatialWeightsAlgebraProps =
  * through the frontier, and `block`, which has no weights input.
  *
  * Binary operands must be chunked identically (same row ranges); the output must match too.
+ * Operand roots and chunks may supply overflow and candidateOverflow as capacity evidence.
+ * If any operand supplies complete at either level, the result publishes a matrix certificate
+ * accounting for all supplied certificates and both aggregate loss flags.
+ * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
+ * Supplied iterationLimitReached and converged views are refused.
  * Optional output.chunks[c].weights.status.count is the retained slot count of chunk c, not the matrix total.
  */
 export class GPUChunkedSpatialWeightsAlgebra implements GPUCommandNodeProducer {
@@ -120,15 +127,22 @@ export class GPUChunkedSpatialWeightsAlgebra implements GPUCommandNodeProducer {
         props.id ?? 'chunked-spatial-weights-algebra',
         chunk.weights.status
       );
-    getWeightsLossSources(
-      'left' in props ? [props.left, props.right] : [props.weights],
-      props.id ?? 'chunked-spatial-weights-algebra',
-      true
-    );
     const id = props.id ?? 'chunked-spatial-weights-algebra';
     this.id = id;
     this.props = props;
     const operands = this.getOperands();
+    const operandNames = operands.length === 2 ? ['left', 'right'] : ['weights'];
+    operands.forEach((operand, index) => {
+      const name = operandNames[index];
+      validateGPUSpatialWeightsStoppingStatus(id, operand.status, `${name}.status`);
+      operand.chunks.forEach((chunk, chunkIndex) =>
+        validateGPUSpatialWeightsStoppingStatus(
+          id,
+          chunk.weights.status,
+          `${name}.chunks[${chunkIndex}].weights.status`
+        )
+      );
+    });
     let spatialContext: GPUSpatialContext | undefined;
     for (const operand of operands) {
       for (const context of [
@@ -259,23 +273,25 @@ export class GPUChunkedSpatialWeightsAlgebra implements GPUCommandNodeProducer {
           ? false
           : undefined
     };
+    const {offsets} = props.output.chunks[0].weights;
+    const graph = offsets.buffer.graph as GPUCommandGraph;
+    const statusId = `${id}-${offsets.buffer.id}-${offsets.byteOffset}`;
+    const hasCompleteness = getWeightsLossSources(operands, id, true).complete.length > 0;
     this.outputWeights = {
       rowCount: rows,
       spatialContext,
       information,
       status: {
-        overflow: createTransientView(
-          props.output.chunks[0].weights.offsets.buffer.graph as GPUCommandGraph,
-          `${id}-${props.output.chunks[0].weights.offsets.buffer.id}-${props.output.chunks[0].weights.offsets.byteOffset}-overflow`,
+        overflow: createTransientView(graph, `${statusId}-overflow`, 'uint32', 1),
+        candidateOverflow: createTransientView(
+          graph,
+          `${statusId}-candidate-overflow`,
           'uint32',
           1
         ),
-        candidateOverflow: createTransientView(
-          props.output.chunks[0].weights.offsets.buffer.graph as GPUCommandGraph,
-          `${id}-${props.output.chunks[0].weights.offsets.buffer.id}-${props.output.chunks[0].weights.offsets.byteOffset}-candidate-overflow`,
-          'uint32',
-          1
-        )
+        ...(hasCompleteness
+          ? {complete: createTransientView(graph, `${statusId}-complete`, 'uint32', 1)}
+          : {})
       },
       chunks: props.output.chunks.map((chunk, index) => ({
         rowStart: chunk.rowStart,
@@ -451,6 +467,12 @@ export class GPUChunkedSpatialWeightsAlgebra implements GPUCommandNodeProducer {
         this.outputWeights.status!.candidateOverflow!,
         false,
         inherited.complete
+      ),
+      ...createWeightsCompleteNodes(
+        graph,
+        `${id}-complete`,
+        inherited.complete,
+        this.outputWeights.status!
       )
     ];
   }

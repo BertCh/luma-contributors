@@ -8,6 +8,7 @@ import {
   validateFiniteNumber,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {SPLAT_CAMERA_LAYOUT} from './splat-camera-layout';
 import {
   GPU_SPLAT_CAMERA_PARAMETER_LENGTH,
   GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS
@@ -298,21 +299,21 @@ export function getGPUSplatCameraParameterValues(
     }
   }
   if (camera.kind === 'perspective') {
-    values[16] = camera.focalLength[0];
-    values[17] = camera.focalLength[1];
+    values[SPLAT_CAMERA_LAYOUT.scaleX] = camera.focalLength[0];
+    values[SPLAT_CAMERA_LAYOUT.scaleY] = camera.focalLength[1];
   } else {
-    values[16] = 1 / camera.pixelSize[0];
-    values[17] = 1 / camera.pixelSize[1];
+    values[SPLAT_CAMERA_LAYOUT.scaleX] = 1 / camera.pixelSize[0];
+    values[SPLAT_CAMERA_LAYOUT.scaleY] = 1 / camera.pixelSize[1];
   }
-  values[18] = camera.principalPoint[0];
-  values[19] = camera.principalPoint[1];
+  values[SPLAT_CAMERA_LAYOUT.principalPointX] = camera.principalPoint[0];
+  values[SPLAT_CAMERA_LAYOUT.principalPointY] = camera.principalPoint[1];
   if (camera.kind !== 'slice') {
-    values[20] = camera.near;
-    values[21] = camera.far;
+    values[SPLAT_CAMERA_LAYOUT.near] = camera.near;
+    values[SPLAT_CAMERA_LAYOUT.far] = camera.far;
   }
   if (camera.kind === 'orthographic' && camera.nadirBottomElevation !== undefined) {
-    values[22] = 1;
-    values[23] = camera.nadirBottomElevation;
+    values[SPLAT_CAMERA_LAYOUT.hasNadirBottomElevation] = 1;
+    values[SPLAT_CAMERA_LAYOUT.nadirBottomElevation] = camera.nadirBottomElevation;
   }
   return values;
 }

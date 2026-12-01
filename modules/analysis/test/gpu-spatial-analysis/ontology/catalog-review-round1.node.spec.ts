@@ -52,13 +52,32 @@ function assertStatusQueries(
 }
 
 it('persists chunked-transpose destination versus matrix status scopes', () => {
-  assertStatusQueries('GPUChunkedSpatialWeightsTranspose', FORWARDED_STATUS_KINDS);
+  const identity = {
+    package: '@luma-contributors/analysis/gpu-spatial-analysis',
+    exportName: 'GPUChunkedSpatialWeightsTranspose'
+  } as const;
+  assertStatusQueries(identity.exportName, [...FORWARDED_STATUS_KINDS, 'complete']);
+  expect(queryGPUAnalysisOperators({package: identity.package, status: 'complete'})).toContain(
+    getGPUAnalysisOperator(identity)
+  );
+  expect(
+    queryGPUSpatialAnalysisOperators({status: 'complete'}).map(record => record.exportName)
+  ).toContain(identity.exportName);
   for (const get of [getGPUAnalysisOperator, getGPUSpatialAnalysisOperator]) {
-    const limitation = get('GPUChunkedSpatialWeightsTranspose')?.limitation;
+    const limitation = get(identity.exportName)?.limitation;
     expect(limitation).toMatch(/outputWeights\.chunks\[i\]\.weights\.status/);
     expect(limitation).toMatch(/count and requiredCount/);
     expect(limitation).toMatch(/outputWeights\.status/);
-    expect(limitation).toMatch(/forwards/);
+    expect(limitation).toContain(
+      'without child overflow, candidateOverflow or complete views forwards the supplied root complete view by identity'
+    );
+    expect(limitation).toContain('aggregate inherited capacity loss in candidateOverflow');
+    expect(limitation).toContain(
+      'a supplied root or child certificate enables a derived complete word'
+    );
+    expect(limitation).toContain(
+      'zero if any supplied certificate is zero or capacity loss occurred'
+    );
   }
 });
 

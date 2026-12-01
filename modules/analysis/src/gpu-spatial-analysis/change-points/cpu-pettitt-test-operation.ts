@@ -102,8 +102,8 @@ export function computePettittTestOnCPU(
 
 /** CPU twin; the GPU's 512-slice private-array limit is replaced by the uint32 output limit. */
 export class CPUPettittTestOperation extends GPUCPUOperation {
-  constructor(props: PettittTestOperationProps) {
-    props = snapshotChangePointProps(props);
+  constructor(inputProps: PettittTestOperationProps) {
+    const props = snapshotChangePointProps(inputProps);
     const id = props.id ?? 'pettitt-test';
     validateChangePointLayout(id, props.layout);
     validateCapacity(id, 'cellCount', props.cellCount);

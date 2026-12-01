@@ -36,7 +36,7 @@ export function validateRingOutputDispatches(
   });
   validateDispatch([output.positions, output.ringOffsets], {ringShells: output.ringShells});
   if (output.polygons) {
-    validateDispatch([output.ringGroups], {sourceIds: output.polygons.sourceIds});
+    validateDispatch([output.ringGroups], {shellGroups: output.polygons.shellGroups});
     validateDispatch([], {
       'polygons.ringOffsets': output.polygons.ringOffsets,
       'polygons.polygonOffsets': output.polygons.polygonOffsets,

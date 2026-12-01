@@ -175,8 +175,8 @@ export class GPUPointToCell<Positions extends PointPositionRows = GraphDataView<
 
   private readonly precision: 'float32' | 'double-single';
 
-  constructor(props: GPUPointToCellProps<Positions>) {
-    props = snapshotCellConstruction(props, [
+  constructor(inputProps: GPUPointToCellProps<Positions>) {
+    const props = snapshotCellConstruction(inputProps, [
       'id',
       'family',
       'resolution',

@@ -107,25 +107,23 @@ export function addFieldSplatNeighbors(
     'float32',
     getGPUPointCloudNeighborhoodsParameterValues({radius})
   );
-  const neighbors = {
-    capacity,
+  const output = {
     indices: builder.allocate('neighbor-indices', 'uint32', data.count * capacity).view,
     squaredDistances: builder.allocate('neighbor-distances', 'float32', data.count * capacity).view,
     counts: builder.allocate('neighbor-counts', 'uint32', data.count).view,
     status: builder.allocate('neighbor-status', 'uint32', data.count).view
   };
-  builder.graph.add(
-    new GPUPointCloudNeighborhoods({
-      positions: positions.view,
-      radius,
-      capacity,
-      parameters: settings.view,
-      grid: {origin, cellSize, dimensions},
-      output: neighbors
-    })
-  );
+  const neighborhood = new GPUPointCloudNeighborhoods({
+    positions: positions.view,
+    radius,
+    capacity,
+    parameters: settings.view,
+    grid: {origin, cellSize, dimensions},
+    output
+  });
+  builder.graph.add(neighborhood);
   return {
-    neighbors,
+    neighbors: neighborhood.outputNeighbors,
     writeRadius: (nextRadius: number) =>
       settings.write(getGPUPointCloudNeighborhoodsParameterValues({radius: nextRadius}))
   };

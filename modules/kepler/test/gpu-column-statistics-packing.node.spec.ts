@@ -20,6 +20,8 @@ test.each([
   Object.defineProperty(device.limits, 'maxComputeWorkgroupsPerDimension', {
     value: 65535
   });
+  Object.defineProperty(device.limits, 'maxComputeWorkgroupSizeX', {value: 256});
+  Object.defineProperty(device.limits, 'maxComputeInvocationsPerWorkgroup', {value: 256});
   Object.defineProperty(device.limits, 'maxBufferSize', {value: 2 ** 30});
   Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {
     value: 2 ** 28
@@ -104,6 +106,7 @@ test.each([
         isCurrent: () => true
       })
     ).rejects.toBe(failure);
+    expect(compile).toHaveBeenCalledTimes(1);
     expect(packedRows).toEqual(
       hasUnalignedStride ? [99, 1, 3] : layout === 'data' ? [1, 2, 3] : [1, 2]
     );

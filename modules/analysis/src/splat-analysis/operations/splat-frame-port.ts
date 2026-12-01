@@ -291,6 +291,25 @@ export function getSplatTileLayout(
   return {tileColumns, tileRows, tileCount: tileColumns * tileRows};
 }
 
+/** Validates the image and tile dimensions before deriving the tile grid. @internal */
+export function validateSplatFrameTileLayout(
+  id: string,
+  width: number,
+  height: number,
+  tileSize: number
+): SplatTileLayout {
+  validateSplatImageSize(id, width, height);
+  validateCapacity(
+    id,
+    'frame.tileSize',
+    tileSize,
+    1,
+    GPU_SPLAT_MAXIMUM_TILE_SIZE,
+    'GPU_SPLAT_MAXIMUM_TILE_SIZE'
+  );
+  return getSplatTileLayout(width, height, tileSize);
+}
+
 /**
  * Checks the shape of a frame port at a consumer's construction: formats, packing and the lengths
  * implied by the image size, tile size and row count. Pass the original port before narrowing
@@ -301,6 +320,18 @@ export function getSplatTileLayout(
  */
 export function validateSplatFramePort(id: string, frame: GPUSplatFramePort): SplatTileLayout {
   validateRequirement(id, frame !== undefined && frame !== null, 'frame must be given');
+  const layout = validateSplatFrameTileLayout(id, frame.width, frame.height, frame.tileSize);
+  validateCapacity(id, 'frame.rowCount', frame.rowCount, 0);
+  validateSplatFramePortViews(id, frame, layout);
+  return layout;
+}
+
+/** Checks camera kind and packed views given an already validated frame shape. @internal */
+export function validateSplatFramePortViews(
+  id: string,
+  frame: GPUSplatFramePort,
+  layout: SplatTileLayout
+): void {
   validateRequirement(
     id,
     frame.cameraKind === 'perspective' ||
@@ -308,17 +339,6 @@ export function validateSplatFramePort(id: string, frame: GPUSplatFramePort): Sp
       frame.cameraKind === 'slice',
     "frame.cameraKind must be 'perspective', 'orthographic' or 'slice'"
   );
-  validateSplatImageSize(id, frame.width, frame.height);
-  validateCapacity(
-    id,
-    'frame.tileSize',
-    frame.tileSize,
-    1,
-    GPU_SPLAT_MAXIMUM_TILE_SIZE,
-    'GPU_SPLAT_MAXIMUM_TILE_SIZE'
-  );
-  validateCapacity(id, 'frame.rowCount', frame.rowCount, 0);
-  const layout = getSplatTileLayout(frame.width, frame.height, frame.tileSize);
   validateSinglePackedView(frame.records, ['float32'], `${id} frame.records`);
   validateViewLength(
     id,
@@ -342,5 +362,4 @@ export function validateSplatFramePort(id: string, frame: GPUSplatFramePort): Sp
     validateRequirement(id, view !== undefined, `frame.status.${name} must be given`);
     validateSinglePackedView(view, ['uint32'], `${id} frame.status.${name}`);
   }
-  return layout;
 }

@@ -42,7 +42,8 @@ const probes = vi.hoisted(() => ({
   gather: [] as Record<string, unknown>[],
   histograms: [] as Record<string, unknown>[]
 }));
-vi.mock('@luma.gl/graph/gpu-core', () => ({
+vi.mock('@luma.gl/graph/gpu-core', async importOriginal => ({
+  ...(await importOriginal<typeof import('@luma.gl/graph/gpu-core')>()),
   createTransientView: (_graph: unknown, id: string, format: string, length: number) => ({
     id,
     format,

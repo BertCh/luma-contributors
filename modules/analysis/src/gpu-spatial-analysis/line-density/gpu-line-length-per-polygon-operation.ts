@@ -12,7 +12,6 @@ import type {
   FeatureJoinGeometryValues,
   FeatureJoinValue
 } from '../spatial-join/feature-join-operation';
-import type {GPUSpatialJoinGeometry} from '../spatial-join/spatial-join-types';
 import {
   snapshotPointJoinGeometry,
   getPointJoinFeatureCount,
@@ -110,14 +109,11 @@ export function createLineLengthPerPolygonOperation(
         ])
     ),
     createContributor: getView => {
-      const geometry = resolvePointJoinGeometry(id, 'lines', lines, getView) as Extract<
-        GPUSpatialJoinGeometry,
-        {kind: 'lines'}
-      >;
+      const geometry = resolvePointJoinGeometry(id, 'lines', lines, getView);
       return new GPULineLengthPerPolygon({
         ...geometry,
         id,
-        polygons: resolvePointJoinGeometry(id, 'polygons', polygons, getView) as never,
+        polygons: resolvePointJoinGeometry(id, 'polygons', polygons, getView),
         lineWeights: lineWeights ? getView('lineWeights') : undefined,
         pairCapacity,
         maximumCrossingCount,

@@ -55,7 +55,13 @@ import {validateSplatWritableStatus} from './splat-scene';
 import {validateSplatVoxelGrid, type GPUSplatVoxelGrid} from './splat-voxel-grid';
 
 const IDENTIFIER = 'gpu-splat-tsdf-fusion';
-const STATUS_FIELDS = ['count', 'nonfiniteDepthCount', 'candidateOverflow'] as const;
+const STATUS_FIELDS = [
+  'count',
+  'nonfiniteDepthCount',
+  'candidateOverflow',
+  'invalidParameters',
+  'complete'
+] as const;
 const OBSERVATION_STATUS_FIELDS = ['overflow', 'candidateOverflow', 'complete'] as const;
 
 /** Float32 words in a TSDF settings view. The shared camera uses a separate view. */
@@ -91,19 +97,26 @@ function packParameters(
   return new Float32Array([truncation, maximumWeight, ...grid.origin, grid.cellSize]);
 }
 
-/** Optional upstream raster loss evidence. Nonzero overflow or zero complete rejects the view. */
+/** Optional upstream raster loss evidence. Nonzero capacity flags or zero complete reject the view. */
 export type GPUSplatTSDFFusionObservationStatus = Partial<
   Pick<GPUBoundedResultStatusPort, (typeof OBSERVATION_STATUS_FIELDS)[number]>
 >;
 
-/** Per-run TSDF diagnostics. Each view is one packed uint32 word. */
-export type GPUSplatTSDFFusionStatus = {
+/**
+ * TSDF diagnostics, one packed uint32 word per view. A nonzero `overflow` or
+ * `candidateOverflow` from the depth or weight producer sets `candidateOverflow`.
+ * The frame currently also raises the upstream raster's `candidateOverflow` for
+ * projection-precision culls. `complete` certifies this submission's integration only.
+ */
+export type GPUSplatTSDFFusionStatus = Required<
+  Pick<GPUBoundedResultStatusPort, 'candidateOverflow' | 'complete'>
+> & {
   /** Number of voxels integrated in this submission. */
   count: GPUStatusScalar;
   /** Number of voxel lookups that found a nonfinite depth under nonzero validity. */
   nonfiniteDepthCount: GPUStatusScalar;
-  /** One when upstream raster loss or an invalid runtime cell size rejects this run. */
-  candidateOverflow: GPUStatusScalar;
+  /** One when invalid live fusion settings suppress both reset and integration. */
+  invalidParameters: GPUStatusScalar;
 };
 
 /** In-place voxel fields and diagnostics owned by the caller. */
@@ -130,7 +143,7 @@ export type GPUSplatTSDFFusionProps = GPUSplatTSDFFusionSettings & {
   parameters?: GraphDataView<'float32'>;
   /** Local Cartesian coordinates in native scene units. */
   spatialContext?: GPUSpatialContext;
-  /** With a valid cell size, clear distances to 1 and weights to 0 on the GPU before fusion. */
+  /** With valid fusion settings, clear distances to 1 and weights to 0 before fusion. */
   reset?: boolean;
   /** The caller-owned grid and status to write. */
   output: GPUSplatTSDFFusionOutput;
@@ -192,7 +205,7 @@ export type GPUSplatTSDFFusionProps = GPUSplatTSDFFusionSettings & {
  * parameter views use graph-owned uploads of the respective literals. Keep the grid affine
  * fixed while accumulating a volume. Compile-time: id, camera kind, depth convention, width,
  * height, grid.dimensions, spatialContext, reset and which views are bound. Reset clears the
- * grid with a valid cell size, including runs where an incomplete raster skips fusion.
+ * grid with valid fusion settings, including runs where an incomplete raster skips fusion.
  * Initialize a persistent volume once and disable reset during accumulation.
  *
  * GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS (8192) bounds image coordinates and addressing.
@@ -209,10 +222,14 @@ export type GPUSplatTSDFFusionProps = GPUSplatTSDFFusionSettings & {
  * weights and occupied voxels with distances outside [-1, 1] or nonfinite distances are skipped.
  * Count records the number of integrated voxels. Depth descriptors carry producer loss by
  * identity. Supply depthStatus for raw views and weightStatus for upstream pixelWeights.
- * Either incomplete input skips pixel reads and writes candidateOverflow = 1 and zero counts.
- * Runtime cell sizes outside the positive normal float32 range set the same status and
- * leave both voxel fields untouched, including when reset is enabled.
- * All status words are rewritten every run and describe that submission.
+ * Either incomplete input skips pixel reads and writes zero counts. candidateOverflow is one
+ * for a reported upstream capacity loss. A zero upstream complete rejects the input even
+ * when no capacity cause is reported. invalidParameters is one when a live truncation,
+ * maximumWeight or cell size is outside the positive normal float32 range, or when a live
+ * grid origin is nonfinite. Invalid settings leave both voxel fields untouched.
+ * complete is one when this submission processes its observation under the documented skip
+ * rules without upstream loss, invalid settings or nonfinite depths under nonzero validity.
+ * All status words are rewritten every run. complete certifies only this submission.
  *
  * Use a local origin and GPUSplatTransform to keep large scene offsets out of float32 arithmetic.
  * This is projective distance, with no Euclidean distance correction, interpolation, colour
@@ -335,7 +352,7 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
         const view = snapshot[field];
         return view === undefined
           ? []
-          : [{path: `${name}.${field}`, view, lossWhenZero: field === 'complete'}];
+          : [{path: `${name}.${field}`, view, capacityLoss: field !== 'complete'}];
       })
     );
     const statusViews = Object.fromEntries(
@@ -373,12 +390,13 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
     const status = snapshotConstructionFields(suppliedStatus, STATUS_FIELDS);
     const inputs = {depth, validity, pixelWeights, parameters, cameraParameters};
     const lossViews = Object.fromEntries(observationStatus.map(({path, view}) => [path, view]));
+    const statusOutputs = Object.fromEntries(
+      STATUS_FIELDS.map(field => [`output.status.${field}`, status[field]])
+    );
     const outputs = {
       'output.distances': distances,
       'output.weights': weights,
-      'output.status.count': status.count,
-      'output.status.nonfiniteDepthCount': status.nonfiniteDepthCount,
-      'output.status.candidateOverflow': status.candidateOverflow
+      ...statusOutputs
     };
     const pixelCount = width * height;
     for (const [name, view, format, length] of [
@@ -386,9 +404,6 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
       ['validity', validity, 'uint32', pixelCount],
       ['output.distances', distances, 'float32', cellCount],
       ['output.weights', weights, 'float32', cellCount],
-      ['output.status.count', status.count, 'uint32', 1],
-      ['output.status.nonfiniteDepthCount', status.nonfiniteDepthCount, 'uint32', 1],
-      ['output.status.candidateOverflow', status.candidateOverflow, 'uint32', 1],
       ...(pixelWeights === undefined
         ? []
         : ([['pixelWeights', pixelWeights, 'float32', pixelCount]] as const)),
@@ -401,11 +416,20 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
       validateSinglePackedView(view, [format], `${id} ${name}`);
       validateViewLength(id, name, view, length);
     }
+    for (const [name, view] of Object.entries(statusOutputs)) {
+      validateRequirement(id, view != null, `${name} must be given`);
+      validateSinglePackedView(view, ['uint32'], `${id} ${name}`);
+      validateViewLength(id, name, view, 1);
+    }
     validateGraphOutputsDisjointFromInputs(id, outputs, {...inputs, ...statusViews});
     validateDisjointWritableViews(id, outputs, {separateDispatches: true});
     validateDisjointWritableViews(id, {
       'output.distances': distances,
       'output.weights': weights
+    });
+    validateDisjointWritableViews(id, {
+      'output.status.nonfiniteDepthCount': status.nonfiniteDepthCount,
+      'output.status.complete': status.complete
     });
     this.bindingViews = {...inputs, ...lossViews, ...outputs};
     this.statusViews = Object.values(statusViews);
@@ -427,7 +451,7 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
     // GPUReduction emits at least one 256-row level and a final publish node for each flag.
     const reductionNodes = Math.max(1, Math.ceil(Math.log2(cellCount) / 8)) + 1;
     this.estimatedCommandNodeCount =
-      3 + 2 * reductionNodes + (reset ? 2 : 0) + (parameters ? 0 : 1) + (initialCamera ? 1 : 0);
+      4 + 2 * reductionNodes + (reset ? 2 : 0) + (parameters ? 0 : 1) + (initialCamera ? 1 : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 

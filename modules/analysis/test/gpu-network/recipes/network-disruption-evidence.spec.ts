@@ -27,7 +27,6 @@ it('noded disruption propagates source build loss and recovers without losing li
     const scoreDifference = output('score-difference', 'float32');
     const result = addNetworkDisruptionRecipe(graph, {
       search: {
-        topology,
         nodedTopology: {
           topology,
           nodes: {status: {count: input('live-count', 'uint32', [2])}},

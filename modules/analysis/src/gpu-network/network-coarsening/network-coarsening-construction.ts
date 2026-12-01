@@ -1,26 +1,25 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUNetworkCoarseningProps} from './gpu-network-coarsening';
 
 /** Capture topology descriptors and nested writer selections, retaining graph views. @internal */
-export function snapshotCoarseningConstructionProps(
-  props: GPUNetworkCoarseningProps
-): GPUNetworkCoarseningProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotCoarseningConstructionProps(props: GPUNetworkCoarseningProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'topology',
     'directed',
     'nodeMask',
     'edgeMask',
     'labels',
+    'labelsComplete',
     'nodeValues',
     'groupCapacity',
     'fixedPointScale',
     'output'
   ]);
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'groupNodeCount',
     'groupIntraEdgeCount',
     'groupIntraWeight',
@@ -31,12 +30,13 @@ export function snapshotCoarseningConstructionProps(
     'edgeTargetGroups',
     'edgeCounts',
     'edgeWeights',
-    'summary'
+    'summary',
+    'labelsComplete'
   ]);
-  const edges = snapshotConstructionFields(output.edges, ['ids', 'status']);
+  const edges = captureConstructionFields(output.edges, ['ids', 'status']);
   return Object.freeze({
     ...snapshot,
-    topology: snapshotConstructionFields(snapshot.topology, [
+    topology: captureConstructionFields(snapshot.topology, [
       'offsets',
       'neighbors',
       'weights',
@@ -46,7 +46,7 @@ export function snapshotCoarseningConstructionProps(
       ...output,
       edges: Object.freeze({
         ...edges,
-        status: snapshotConstructionFields(edges.status, [
+        status: captureConstructionFields(edges.status, [
           'count',
           'requiredCount',
           'overflow',

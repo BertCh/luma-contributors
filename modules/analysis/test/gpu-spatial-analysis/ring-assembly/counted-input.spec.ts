@@ -61,7 +61,7 @@ it('CPL-12 marks a closed four-edge prefix incomplete and preserves local assemb
       count.buffer.write(Uint32Array.of(99, 55));
       const segmentRings = rig.output('uint32', 8),
         segmentVertices = rig.output('uint32', 8),
-        sourceIds = rig.output('uint32', 4);
+        shellGroups = rig.output('uint32', 4);
       const producer = new GPUSegmentRingAssembly({
         endpoints,
         groups: rig.input(new Uint32Array(8).fill(42), 'uint32', 8),
@@ -73,7 +73,7 @@ it('CPL-12 marks a closed four-edge prefix incomplete and preserves local assemb
           ringOffsets: rig.output('uint32', 5).view,
           polygons: {
             kind: 'polygons',
-            sourceIds: sourceIds.view,
+            shellGroups: shellGroups.view,
             positions: rig.output('float32x2', 20).view,
             ringOffsets: rig.output('uint32', 5).view,
             polygonOffsets: rig.output('uint32', 5).view,
@@ -93,7 +93,7 @@ it('CPL-12 marks a closed four-edge prefix incomplete and preserves local assemb
       if (!publishCandidate) {
         expect(await readUint32(segmentRings.buffer, 8)).toEqual(new Array(8).fill(0xffffffff));
         expect(await readUint32(segmentVertices.buffer, 8)).toEqual(new Array(8).fill(0xffffffff));
-        expect(await readUint32(sourceIds.buffer, 4)).toEqual(new Array(4).fill(0xffffffff));
+        expect(await readUint32(shellGroups.buffer, 4)).toEqual(new Array(4).fill(0xffffffff));
       }
       expect(await readUint32(polygonCount.buffer, 1)).toEqual([publishCandidate ? 1 : 0]);
       expect(await readUint32(overflow.buffer, 1)).toEqual([0]);

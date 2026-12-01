@@ -161,14 +161,6 @@ export type GPUSplatRaycastProps = GPUSplatRaycastSettings & {
   rayGrid: GPUSplatRayGridPort;
   /** Packed origins in scene units. */
   origins: GraphDataView<'float32x3'>;
-  /** Compile-time input form. Defaults to origin-direction. */
-  rayForm?: 'origin-direction' | 'segment-endpoints';
-  /** Packed finite directions for origin-direction form. Normalized in the kernel. */
-  directions?: GraphDataView<'float32x3'>;
-  /** Packed inclusive distance pairs for origin-direction form. Overrides scalar tMin and tMax. */
-  segments?: GraphDataView<'float32x2'>;
-  /** Packed targets for segment-endpoints form. */
-  targets?: GraphDataView<'float32x3'>;
   /** Compile-time hit definition. Defaults to expected. */
   hitMode?: GPUSplatRaycastHitMode;
   /** Per-frame settings view. Overrides literal settings when supplied. */
@@ -181,7 +173,25 @@ export type GPUSplatRaycastProps = GPUSplatRaycastSettings & {
   maximumCellResponses?: number;
   /** Each requested destination must have its own buffer, disjoint from all inputs. */
   output: GPUSplatRaycastOutput;
-};
+} & (
+    | {
+        /** Supply origins and directions. This is the default form. */
+        rayForm?: 'origin-direction';
+        /** Packed finite directions, normalized in the kernel. */
+        directions: GraphDataView<'float32x3'>;
+        /** Packed inclusive distance pairs. Overrides scalar tMin and tMax. */
+        segments?: GraphDataView<'float32x2'>;
+        targets?: never;
+      }
+    | {
+        /** Supply origins and segment endpoints. */
+        rayForm: 'segment-endpoints';
+        /** Packed targets in scene units. */
+        targets: GraphDataView<'float32x3'>;
+        directions?: never;
+        segments?: never;
+      }
+  );
 
 /**
  * Queries a batch of finite ray segments in a local Cartesian Gaussian scene, in float32.
@@ -370,16 +380,17 @@ export class GPUSplatRaycast implements GPUCommandNodeProducer {
           tMax: segments || targets ? undefined : captured.tMax
         });
     const setting = (word: number) => ({parameterIndex: word});
-    const dispatch: SplatRayWalkDispatch = targets
-      ? {kind: 'views', origins, targets}
-      : {
-          kind: 'views',
-          origins,
-          directions: directions!,
-          segments,
-          tMin: setting(3),
-          tMax: setting(4)
-        };
+    const dispatch: SplatRayWalkDispatch =
+      captured.rayForm === 'segment-endpoints'
+        ? {kind: 'views', origins, targets: captured.targets}
+        : {
+            kind: 'views',
+            origins,
+            directions: captured.directions,
+            segments,
+            tMin: setting(3),
+            tMax: setting(4)
+          };
     const ordered = Boolean(
       output.hitDistances || output.hitRows || output.hitPositions || output.hitNormals
     );

@@ -52,6 +52,41 @@ for (const maximumSteps of [3, 2]) {
   });
 }
 
+it('executes flow distance against the original graph names, grid and path bound after mutation', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const affine: [number, number, number, number, number, number] = [1, 0, 0, 0, -1, 0];
+  const props: TerrainFlowDistanceOperationProps = {
+    grid: {width: 3, height: 1, pixelInterpretation: 'area', affine},
+    flowDirections: 'directions',
+    streams: 'streams',
+    maximumSteps: 3,
+    output: {distance: 'distance', validity: 'validity', terminalCells: 'terminalCells'}
+  };
+  const operations = [
+    new GPUTerrainFlowDistanceOperation(props),
+    new CPUTerrainFlowDistanceOperation(props)
+  ];
+  affine[0] = 10;
+  props.maximumSteps = 1;
+  props.streams = undefined;
+  props.output.distance = 'new-distance';
+  const inputs = {
+    directions: {format: 'uint32' as const, values: Uint32Array.of(1, 1, 0)},
+    streams: {format: 'uint32' as const, values: Uint32Array.of(0, 1, 0)}
+  };
+  for (const operation of operations) {
+    const result = await runOperationGraph(device, {
+      inputs,
+      operations: [operation],
+      outputs: ['distance', 'validity', 'terminalCells']
+    });
+    expect(result['distance']).toEqual(Float32Array.of(1, 0, 0));
+    expect(result['validity']).toEqual(Uint32Array.of(1, 1, 1));
+    expect(result['terminalCells']).toEqual(Uint32Array.of(1, 1, 2));
+  }
+});
+
 for (const testCase of [
   'uniform',
   'geographic',

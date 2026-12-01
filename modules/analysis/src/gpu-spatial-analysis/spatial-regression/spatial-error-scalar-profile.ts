@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {getWeightsRowOffset, type GetWeightsRowOffsetWGSL} from './chunked-weights-kernels';
 import type {SpatialWeightsCSR} from './spatial-weights-traces-parameters';
 
 /** Exact structural certificate W=cI; rounded equal eigenvalues alone are insufficient. @internal */
@@ -23,12 +24,15 @@ export function hasSpatialErrorScalarWeights(
   return true;
 }
 
-/** One invocation per row; wrap with the existing chunk row adapter when necessary. @internal */
-export function getSpatialErrorScalarCertificateWGSL(): string {
+/** One invocation per row, with CSR offset reads and the eigenvalue index supplied by the route. @internal */
+export function getSpatialErrorScalarCertificateWGSL(
+  getRowOffset: GetWeightsRowOffsetWGSL = getWeightsRowOffset(),
+  eigenvalueIndex = 'index'
+): string {
   return `let scalarWeight = eigenvalues[eigenvaluesOffset];
-  var scalarRow = isFiniteValue(scalarWeight) && eigenvalues[eigenvaluesOffset + index] == scalarWeight;
+  var scalarRow = isFiniteValue(scalarWeight) && eigenvalues[eigenvaluesOffset + ${eigenvalueIndex}] == scalarWeight;
   var diagonalWeight = 0.0;
-  for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
+  for (var slot = ${getRowOffset('index')}; slot < ${getRowOffset('index', 1)}; slot++) {
     let neighbor = neighbors[neighborsOffset + slot];
     if (neighbor >= ROWS) { continue; }
     let weight = weights[weightsOffset + slot];

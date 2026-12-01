@@ -4,7 +4,7 @@
 
 import {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
-import {afterAll, expect, it, vi} from 'vitest';
+import {afterAll, expect, expectTypeOf, it, vi} from 'vitest';
 import {
   GPURectangleClip,
   getGPURectangleClipParameterValues
@@ -86,6 +86,12 @@ it.each(
       : {sourceRows, status, ...(spelling === 'both' ? {count, requiredCount} : {})};
   const contributor = new GPURectangleClip({...props, output: {...props.output, polygonFeatures}});
   const result = contributor.getPolygonOutput();
+  expectTypeOf(result)
+    .toHaveProperty('sourceFeatureRows')
+    .toEqualTypeOf<import('../../../src/analysis-core/contracts/ports').GPUUint32Rows>();
+  expectTypeOf(result).not.toHaveProperty('sourceIds');
+  expect(result.sourceFeatureRows).toBe(sourceRows);
+  expect(result).not.toHaveProperty('sourceIds');
   expect(result.status.count).toBe(spelling === 'legacy' ? count : status.count);
   expect(result.status.requiredCount).toBe(
     spelling === 'legacy' ? requiredCount : status.requiredCount

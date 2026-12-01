@@ -12,9 +12,6 @@ import {
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {getSortedSegmentSumNodes} from '../../../src/analysis-core/kernels/sorted-segment-sums';
 import {
-  createHierarchicalDensityPointerInitNode,
-  createHierarchicalDensityClusterInfoNode,
-  createHierarchicalDensityContributionsNode,
   createHierarchicalDensityLabelsNode,
   type HierarchicalDensityShape
 } from '../../../src/gpu-spatial-analysis/spatial-clustering/hierarchical-density-clustering-kernels';
@@ -24,6 +21,9 @@ import {
   getHierarchicalDensitySelectionNodes
 } from '../../../src/gpu-spatial-analysis/spatial-clustering/hierarchical-density-tree';
 import {
+  createHierarchicalDensityClusterInfoNode,
+  createHierarchicalDensityContributionsNode,
+  createHierarchicalDensityPointerInitNode,
   createHierarchicalDensityDendrogramInitNode,
   createHierarchicalDensityDendrogramNode,
   createHierarchicalDensitySelectionNode

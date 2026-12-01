@@ -66,6 +66,7 @@ import {
   describeGPUSpatialWeights,
   validateGPUSpatialWeights,
   validateGPUSpatialWeightsOutput,
+  validateGPUSpatialWeightsStoppingStatus,
   getGPUSpatialWeightsViews,
   getGPUSpatialWeightsStatusViews
 } from './spatial-weights';
@@ -176,6 +177,8 @@ export type GPUIslandAttachmentProps = {
  * The output rows then merge the original row, its attachment and the islands attached to it
  * (grouped by a stable sort), so rows that are not islands cost their own degree rather than a
  * scan of all rows.
+ * Input overflow and candidateOverflow become output candidateOverflow. Inputs carrying complete,
+ * iterationLimitReached or converged are unsupported.
  */
 export class GPUIslandAttachment implements GPUCommandNodeProducer {
   /** Numeric route metadata; hard limits and automatic crossovers are distinct. */
@@ -222,6 +225,7 @@ export class GPUIslandAttachment implements GPUCommandNodeProducer {
       "nearestSearch must be 'auto', 'scan' or 'grid'"
     );
     const rows = validateGPUSpatialWeights(this.id, props.weights);
+    validateGPUSpatialWeightsStoppingStatus(this.id, props.weights.status);
     for (const [name, view] of Object.entries(props.output.status)) {
       validateRequirement(
         this.id,

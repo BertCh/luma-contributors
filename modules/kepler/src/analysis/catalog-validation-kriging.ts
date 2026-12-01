@@ -34,7 +34,7 @@ export const VALIDATION_KRIGING_BINDING = makeValidationBinding({
   domain: 'interpolation',
   summary:
     'Predicts at explicitly supplied query points and times, with latent variance and solve diagnostics.',
-  capabilityIds: ['coverage-local-prediction'],
+  capabilityIds: ['local-prediction-and-simulation'],
   contributorNames: ['GPUSpaceTimeKriging'],
   inputs: ['points', 'queries'].map(name =>
     makeInputSpec(

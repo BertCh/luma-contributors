@@ -35,6 +35,7 @@ import {
 } from './spatial-weights';
 import {getChunkedSpatialWeightsSymmetryNodes} from './chunked-spatial-weights-symmetry';
 import {
+  createWeightsCompleteNodes,
   createWeightsLossNodes,
   getWeightsLossSources,
   validateWeightsLossSources,
@@ -84,6 +85,7 @@ type TransposeOutput = GPUSpatialWeightsTransposeOutput | GPUChunkedSpatialWeigh
 type TransposeAggregateStatus = {
   overflow: GraphDataView<'uint32'>;
   candidateOverflow: GraphDataView<'uint32'>;
+  complete?: GraphDataView<'uint32'>;
 };
 type DescribedOutput<Output extends TransposeOutput> =
   Output extends GPUChunkedSpatialWeightsTransposeOutput
@@ -128,9 +130,13 @@ export type GPUChunkedSpatialWeightsTransposeProps<
  * Per-frame: input CSR contents and symmetryTolerance, packed with
  * getGPUSpatialWeightsTransposeParameterValues (numeric defaults use the same GPUParameterBuffer layout). Packed output preserves spatial context and
  * input status except count and requiredCount at matrix level; read offsets[columnCount] for
- * the retained slot count. Chunked `outputWeights` aggregates loss at matrix level, as
- * chunked algebra does: `status.overflow` is one when any output chunk dropped slots and
- * `status.candidateOverflow` is one when the input reported `overflow` or `candidateOverflow`.
+ * the retained slot count. Packed output without child status evidence forwards the root complete
+ * view by identity. Packed output with child evidence and chunked output instead publish a
+ * derived complete word when a root or child supplies a certificate. It accounts for all
+ * supplied certificates and capacity loss. On these routes, `status.candidateOverflow` reports
+ * inherited `overflow` or `candidateOverflow`.
+ * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
+ * Chunked `status.overflow` reports destination loss.
  * Its chunk descriptions keep `count` and `requiredCount` but carry no loss flags, so local
  * Moran, hot spot and the global statistics accept it. The caller's output chunk ports still
  * receive their own `overflow`; a supplied chunk `candidateOverflow` is reset to zero each
@@ -151,6 +157,7 @@ export class GPUChunkedSpatialWeightsTranspose<
   /** Stable description whose CSR views follow the caller's output, including corrected views on retry. */
   readonly outputWeights: DescribedOutput<Output>;
   private readonly portLayout: string;
+  private readonly hasInheritedCompleteness: boolean;
   private aggregateStatus?: TransposeAggregateStatus;
 
   constructor(props: GPUChunkedSpatialWeightsTransposeProps<Output>) {
@@ -223,17 +230,24 @@ export class GPUChunkedSpatialWeightsTranspose<
     }
     const inputChunkCount = weights.chunks.length;
     const outputChunkCount = 'chunks' in output ? output.chunks.length : 1;
+    const sources = getWeightsLossSources([weights], id, true);
+    this.hasInheritedCompleteness = sources.complete.length > 0;
     const inheritedLossBatchCount = Math.max(
       1,
-      Math.ceil(Object.values(getWeightsLossSources([weights], id, true)).flat().length / 7)
+      Math.ceil(
+        (sources.overflow.length + sources.candidateOverflow.length + sources.complete.length) / 7
+      )
     );
-    const hasChildLoss = Object.values(
+    const hasChildEvidence = Object.values(
       getWeightsLossSources(
         weights.chunks.map(chunk => chunk.weights),
         id,
         true
       )
     ).some(views => views.length > 0);
+    const completeBatchCount = this.hasInheritedCompleteness
+      ? Math.ceil((sources.complete.length + ('chunks' in output ? 2 : 1)) / 7)
+      : 0;
     // Per output: clear, scan, offsets, status; per input: keys, sort, count, destinations,
     // scatter, fill. Symmetry includes chunk-pair checks, clears and hierarchical reductions.
     this.estimatedCommandNodeCount =
@@ -251,9 +265,10 @@ export class GPUChunkedSpatialWeightsTranspose<
       ('chunks' in output
         ? Math.max(1, Math.ceil(outputChunkCount / 7)) +
           inheritedLossBatchCount +
+          completeBatchCount +
           output.chunks.filter(chunk => chunk.weights.status?.candidateOverflow).length
-        : hasChildLoss
-          ? inheritedLossBatchCount
+        : hasChildEvidence
+          ? inheritedLossBatchCount + completeBatchCount
           : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     if (!('chunks' in output)) {
@@ -283,11 +298,14 @@ export class GPUChunkedSpatialWeightsTranspose<
           const inherited = getSpatialWeightsTransposeInputStatus(props.weights.status);
           if (![...sources.overflow, ...sources.candidateOverflow, ...sources.complete].length)
             return inherited;
+          delete inherited?.complete;
           const graph = (props.output as GPUSpatialWeightsTransposeOutput).offsets.buffer
             .graph as GPUCommandGraph;
+          const {candidateOverflow, complete} = this.getAggregateStatus(graph);
           return {
             ...inherited,
-            candidateOverflow: this.getAggregateStatus(graph).candidateOverflow
+            candidateOverflow,
+            ...(complete ? {complete} : {})
           };
         }
       ) as DescribedOutput<Output>;
@@ -362,9 +380,7 @@ export class GPUChunkedSpatialWeightsTranspose<
       hasSelfWeights: weights.information?.hasSelfWeights,
       provenance: {...weights.information?.provenance, source: OPERATION, criterion: 'transpose'}
     };
-    // Loss is aggregated on the outer port, as for chunked algebra, so the statistics that refuse
-    // chunk-local loss flags accept this output: overflow when an output chunk dropped slots,
-    // candidateOverflow when the input was already incomplete.
+    // Publish aggregate destination overflow, inherited capacity loss and derived completeness.
     const contributor = this;
     const getChunkOutput = (chunkIndex: number) =>
       (props.output as GPUChunkedSpatialWeightsTransposeOutput).chunks[chunkIndex].weights;
@@ -383,8 +399,10 @@ export class GPUChunkedSpatialWeightsTranspose<
           graph,
           contributor.getWiringViews(currentWeights, currentOutput)
         );
+        const inherited = getSpatialWeightsTransposeInputStatus(currentWeights.status);
+        delete inherited?.complete;
         return {
-          ...getSpatialWeightsTransposeInputStatus(currentWeights.status),
+          ...inherited,
           ...contributor.getAggregateStatus(graph)
         };
       },
@@ -482,7 +500,15 @@ export class GPUChunkedSpatialWeightsTranspose<
       const statusId = `${this.id}-${offsets.buffer.id}-${offsets.byteOffset}`;
       this.aggregateStatus = {
         overflow: createTransientView(graph, `${statusId}-overflow`, 'uint32', 1),
-        candidateOverflow: createTransientView(graph, `${statusId}-candidate-overflow`, 'uint32', 1)
+        candidateOverflow: createTransientView(
+          graph,
+          `${statusId}-candidate-overflow`,
+          'uint32',
+          1
+        ),
+        ...(this.hasInheritedCompleteness
+          ? {complete: createTransientView(graph, `${statusId}-complete`, 'uint32', 1)}
+          : {})
       };
     }
     validateGraphViewsBelongToGraph(this.id, graph, Object.values(this.aggregateStatus));
@@ -504,6 +530,7 @@ export class GPUChunkedSpatialWeightsTranspose<
             'requiredCount',
             'overflow',
             'candidateOverflow',
+            'complete',
             'invalidCount',
             'uncertainCount',
             'unresolvedCount',
@@ -567,16 +594,21 @@ export class GPUChunkedSpatialWeightsTranspose<
       )
         return nodes;
       const sources = getWeightsLossSources([weights], id, true);
+      const {candidateOverflow, complete} = this.getAggregateStatus(graph);
       return [
         ...nodes,
         ...createWeightsLossNodes(
           graph,
           `${id}-packed-inherited-loss`,
           [...sources.overflow, ...sources.candidateOverflow],
-          this.getAggregateStatus(graph).candidateOverflow,
+          candidateOverflow,
           false,
           sources.complete
-        )
+        ),
+        ...createWeightsCompleteNodes(graph, `${id}-packed-complete`, sources.complete, {
+          candidateOverflow,
+          complete
+        })
       ];
     }
     const views = this.getWiringViews(weights, output);
@@ -659,10 +691,11 @@ export class GPUChunkedSpatialWeightsTranspose<
         graph,
         `${id}-aggregate-candidate-overflow`,
         [...inputLoss.overflow, ...inputLoss.candidateOverflow],
-        status.candidateOverflow!,
+        status.candidateOverflow,
         false,
         inputLoss.complete
-      )
+      ),
+      ...createWeightsCompleteNodes(graph, `${id}-aggregate-complete`, inputLoss.complete, status)
     );
     return nodes;
   }

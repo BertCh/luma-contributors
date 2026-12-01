@@ -8,6 +8,7 @@ import type {
   GPUCommandNodeProducer,
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import type {GPUCapacityPlan} from '../../analysis-core/contracts/capacity-planning';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {
   resolveGPUSpatialContext,
@@ -29,7 +30,8 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUSplatCameraKind} from './splat-camera';
 import {
-  validateSplatFramePort,
+  validateSplatFramePortViews,
+  validateSplatFrameTileLayout,
   type GPUSplatFrameOutput,
   type GPUSplatFramePort,
   type SplatTileLayout
@@ -44,7 +46,8 @@ import {
 import {
   GPU_SPLAT_DEFAULT_LOW_PASS_VARIANCE,
   GPU_SPLAT_DEFAULT_SUPPORT_SIGMA,
-  GPU_SPLAT_DEFAULT_TILE_SIZE
+  GPU_SPLAT_DEFAULT_TILE_SIZE,
+  GPU_SPLAT_FRAME_RECORD_STRIDE
 } from './splat-limits';
 import {
   snapshotSplatScene,
@@ -55,6 +58,8 @@ import {
 
 const FRAME_IDENTIFIER = 'gpu-splat-frame';
 const STATUS_FIELDS = ['count', 'requiredCount', 'overflow', 'invalidCount'] as const;
+/** Starting budget matching the default in the splat showcase. */
+const FRAME_STARTING_PAIRS_PER_ROW = 16;
 
 /** Upper bound for the saturated count scan, including its two published uint32 scans. */
 const FRAME_SCAN_NODE_ALLOWANCE = 32;
@@ -89,6 +94,140 @@ export function getGPUSplatFrameParameterValues(
     'supportSigma must be positive in float32'
   );
   return new Float32Array([lowPassVariance, supportSigma]);
+}
+
+/** Compile-time frame shape and optional budget for sizing caller-owned storage. */
+export type GPUSplatFrameCapacityPlanOptions = {
+  /** Packed scene rows, including masked rows. */
+  rowCount: number;
+  /** Image width in pixels. */
+  width: number;
+  /** Image height in pixels. */
+  height: number;
+  /** Square tile edge in pixels. Defaults to 16. */
+  tileSize?: number;
+  /** Pair slots to size explicitly. Omit to use the recommended starting capacity. */
+  pairCapacity?: number;
+  /** Include the optional invalid-row status word in the output sizes. Defaults to false. */
+  invalidCount?: boolean;
+  /** Set to true when passing a parameters view to the frame. Defaults to literal settings. */
+  callerParameters?: boolean;
+};
+
+/** Logical output and transient sizes, including the per-binding sizes checked by the frame. */
+export type GPUSplatFrameCapacityPlan = GPUCapacityPlan & {
+  /** Tile grid including partial edge tiles. */
+  layout: SplatTileLayout;
+  /** Slots sufficient for every scene row to touch every tile, or null if above the frame limit. */
+  worstCasePairCapacity: number | null;
+  /** Pair slots processed after bounding the supplied capacity by the worst-case pair count. */
+  workingPairCount: number;
+  recordsByteLength: number;
+  tileOffsetsByteLength: number;
+  pairRowsByteLength: number;
+  /** Sum of the three required status words and the optional invalid-row word. */
+  statusByteLength: number;
+  /** Bytes per uint32 pair scratch column at `workingPairCount`. */
+  pairScratchColumnByteLength: number;
+  /** Bytes of the three-word rectangle scratch per scene row, summed over all rows. */
+  rowRectangleScratchByteLength: number;
+};
+
+/**
+ * Plans `GPUSplatFrame` allocation without a graph or scene contents. The recommended starting
+ * capacity budgets up to 16 tiles per row, capped by the tile count and frame pair limit.
+ * `estimatedRequiredCount` is the exact worst-case count, even when no legal capacity covers it.
+ * `limited` reports whether the selected capacity falls below that bound. Read the frame status
+ * after a run to see the requirement for its actual projections.
+ *
+ * `estimatedPeakTransientBytes` sums the graph-owned transient buffers declared by the frame.
+ * Device alignment, the literal settings upload source, and primitive scratch for scan,
+ * reduction and sort are outside this estimate.
+ */
+export function getGPUSplatFrameCapacityPlan(
+  options: GPUSplatFrameCapacityPlanOptions,
+  id: string = FRAME_IDENTIFIER
+): GPUSplatFrameCapacityPlan {
+  const {rowCount, width, height} = options;
+  validateCapacity(
+    id,
+    'scene rowCount',
+    rowCount,
+    0,
+    GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT,
+    'GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT'
+  );
+  const layout = validateSplatFrameTileLayout(
+    id,
+    width,
+    height,
+    options.tileSize ?? GPU_SPLAT_DEFAULT_TILE_SIZE
+  );
+  validateMaximumCount(
+    id,
+    'tile count',
+    layout.tileCount,
+    GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT,
+    'GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT'
+  );
+  const estimatedRequiredCount = rowCount * layout.tileCount;
+  const {
+    pairCapacity: capacity = Math.min(
+      rowCount * Math.min(FRAME_STARTING_PAIRS_PER_ROW, layout.tileCount),
+      GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT
+    )
+  } = options;
+  validateCapacity(
+    id,
+    'output.pairRows.length',
+    capacity,
+    0,
+    GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT,
+    'GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT'
+  );
+
+  const workingPairCount = Math.min(capacity, estimatedRequiredCount);
+  const wordByteLength = Uint32Array.BYTES_PER_ELEMENT;
+  const recordsByteLength =
+    rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE * Float32Array.BYTES_PER_ELEMENT;
+  const tileOffsetsByteLength = (layout.tileCount + 1) * wordByteLength;
+  const pairRowsByteLength = capacity * wordByteLength;
+  const statusByteLength = (STATUS_FIELDS.length - Number(!options.invalidCount)) * wordByteLength;
+  const pairScratchColumnByteLength = workingPairCount * wordByteLength;
+  const rowRectangleScratchByteLength = rowCount * SPLAT_FRAME_RECTANGLE_BYTE_LENGTH;
+  // Row counts, row offsets and projection-loss flags, plus optional invalid-row flags.
+  const rowScratchByteLength =
+    rowCount * (3 + Number(Boolean(options.invalidCount))) * wordByteLength;
+  const settingsByteLength = options.callerParameters
+    ? 0
+    : GPU_SPLAT_FRAME_PARAMETER_LENGTH * Float32Array.BYTES_PER_ELEMENT;
+  // Pair scratch has two key columns, an index column and a source-row column.
+  const estimatedPeakTransientBytes =
+    rowCount === 0
+      ? 0
+      : 4 * pairScratchColumnByteLength +
+        rowRectangleScratchByteLength +
+        rowScratchByteLength +
+        wordByteLength + // Projection-loss scalar.
+        settingsByteLength;
+  return {
+    layout,
+    capacity,
+    estimatedRequiredCount,
+    limited: capacity < estimatedRequiredCount,
+    worstCasePairCapacity:
+      estimatedRequiredCount <= GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT ? estimatedRequiredCount : null,
+    workingPairCount,
+    recordsByteLength,
+    tileOffsetsByteLength,
+    pairRowsByteLength,
+    statusByteLength,
+    estimatedOutputBytes:
+      recordsByteLength + tileOffsetsByteLength + pairRowsByteLength + statusByteLength,
+    estimatedPeakTransientBytes,
+    pairScratchColumnByteLength,
+    rowRectangleScratchByteLength
+  };
 }
 
 /** Inputs, settings and caller-owned outputs of {@link GPUSplatFrame}. */
@@ -175,10 +314,9 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
   readonly spatialContext: GPUSpatialContext;
   private readonly scene: Readonly<GPUSplatScene>;
   private readonly frame: Readonly<GPUSplatFramePort>;
-  private readonly layout: SplatTileLayout;
+  private readonly capacityPlan: GPUSplatFrameCapacityPlan;
   private readonly parameters?: GraphDataView<'float32'>;
   private readonly literalSettings?: Float32Array;
-  private readonly workingPairCount: number;
 
   /** Validates the packed scene and all caller-owned views without reading their contents. */
   constructor(props: GPUSplatFrameProps) {
@@ -201,14 +339,6 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
     validateRequirement(id, Boolean(props.scene), 'scene must be given');
     this.scene = snapshotSplatScene(props.scene);
     const rowCount = validateSplatScene(id, this.scene);
-    validateCapacity(
-      id,
-      'scene rowCount',
-      rowCount,
-      0,
-      GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT,
-      'GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT'
-    );
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native'],
@@ -235,23 +365,19 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
       tileSize,
       rowCount
     });
-    this.layout = validateSplatFramePort(id, this.frame);
-    validateMaximumCount(
-      id,
-      'tile count',
-      this.layout.tileCount,
-      GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT,
-      'GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT'
+    this.capacityPlan = getGPUSplatFrameCapacityPlan(
+      {
+        rowCount,
+        width: this.frame.width,
+        height: this.frame.height,
+        tileSize,
+        pairCapacity: output.pairRows?.length,
+        invalidCount: status.invalidCount !== undefined,
+        callerParameters: props.parameters !== undefined
+      },
+      id
     );
-    const pairCapacity = output.pairRows.length;
-    validateCapacity(
-      id,
-      'output.pairRows.length',
-      pairCapacity,
-      0,
-      GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT,
-      'GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT'
-    );
+    validateSplatFramePortViews(id, this.frame, this.capacityPlan.layout);
     this.parameters = props.parameters;
     if (this.parameters !== undefined) {
       validateSinglePackedView(this.parameters, ['float32'], `${id} parameters`);
@@ -287,7 +413,6 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
       outputBuffers.set(buffer, name);
     }
 
-    this.workingPairCount = Math.min(pairCapacity, rowCount * this.layout.tileCount);
     this.estimatedCommandNodeCount =
       rowCount === 0
         ? 2
@@ -295,7 +420,7 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
           FRAME_SCAN_NODE_ALLOWANCE +
           Number(this.literalSettings !== undefined) +
           FRAME_REDUCTION_NODE_ALLOWANCE * (status.invalidCount ? 2 : 1) +
-          (this.workingPairCount > 0 ? 2 + 2 * FRAME_SORT_NODE_ALLOWANCE : 0);
+          (this.capacityPlan.workingPairCount > 0 ? 2 + 2 * FRAME_SORT_NODE_ALLOWANCE : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 
@@ -309,18 +434,20 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, frame, scene} = this;
+    const {layout, workingPairCount, pairScratchColumnByteLength, rowRectangleScratchByteLength} =
+      this.capacityPlan;
     validateGPUStorageBindingByteLength(
       graph.device,
       id,
       'pair scratch',
-      this.workingPairCount * Uint32Array.BYTES_PER_ELEMENT,
+      pairScratchColumnByteLength,
       'reduce output.pairRows.length'
     );
     validateGPUStorageBindingByteLength(
       graph.device,
       id,
       'row rectangle scratch',
-      frame.rowCount * SPLAT_FRAME_RECTANGLE_BYTE_LENGTH,
+      rowRectangleScratchByteLength,
       'reduce scene rowCount'
     );
     const inputs = {
@@ -342,21 +469,21 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
       scene.colors,
       scene.semanticIds,
       ...(projectsRows ? [] : [...Object.values(inputs), records]),
-      this.workingPairCount > 0 ? undefined : pairRows
+      workingPairCount > 0 ? undefined : pairRows
     ]);
     validateGraphChunkBindingRanges(graph, id, {
       ...(projectsRows ? {...inputs, 'output.records': records} : {}),
-      'output.pairRows': this.workingPairCount > 0 ? pairRows : undefined,
+      'output.pairRows': workingPairCount > 0 ? pairRows : undefined,
       ...alwaysBound
     });
     return getSplatFrameNodes(graph, {
       id,
       frame,
       scene,
-      layout: this.layout,
+      layout,
       parameters: this.parameters,
       literalSettings: this.literalSettings,
-      workingPairCount: this.workingPairCount
+      workingPairCount
     });
   }
 

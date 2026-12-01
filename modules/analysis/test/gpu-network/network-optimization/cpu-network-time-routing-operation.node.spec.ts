@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {type GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  gpuGraph,
+  type GPUCPUVector
+} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
   computeNetworkTimeRoutingOnCPU,
@@ -15,6 +20,7 @@ import {
 } from '../../../src/gpu-network/network-optimization/gpu-network-time-routing-operation';
 import {GPUNetworkTimeRouting} from '../../../src/gpu-network/network-optimization/gpu-network-time-routing';
 import {constructNetworkOperationContributor} from '../../utils/network-operation-test-utils';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 const PROPS: NetworkTimeRoutingOperationProps = {
   id: 'routing-test',
@@ -387,16 +393,27 @@ it.each([
     maximumRelaxations: 0,
     output: {...PROPS.output, status: {converged: 'converged'}}
   };
-  const operation = useCPUOperation
-    ? new CPUNetworkTimeRoutingOperation(props)
-    : new GPUNetworkTimeRoutingOperation(props);
+  const cpu = new CPUNetworkTimeRoutingOperation(props);
+  const gpu = new GPUNetworkTimeRoutingOperation(props);
+  const operation = useCPUOperation ? cpu : gpu;
   props.stateCount = 3;
   props.transitionCount = 3;
   props.costModel = 'piecewise-arrival';
   props.samplesPerTransition = 2;
   props.maximumRelaxations = 3;
+  props.departure = 'mutated-departure';
   props.output.arrivals = 'mutated';
   props.output.status!.converged = 'mutated-converged';
+  expect(cpu.inputs).toEqual(gpu.inputs);
+  expect(cpu.inputs['departure']).toBe('departure');
+  expect(cpu.outputs).toEqual(
+    Object.fromEntries(
+      Object.values(gpu.outputs).map(({value, format, length}) => [
+        value,
+        gpuGraph.vector(format, {length})
+      ])
+    )
+  );
   if (operation instanceof GPUNetworkTimeRoutingOperation) {
     const contributor = constructNetworkOperationContributor(operation, {
       stateVertices: {format: 'uint32', length: 2},
@@ -428,7 +445,118 @@ it.each([
     expect(result['arrivals']).toEqual(Float32Array.of(0, Infinity));
     expect(result['converged']).toEqual(Uint32Array.of(0));
     expect(result['mutated']).toBeUndefined();
+    expect(Object.keys(result)).toEqual(Object.keys(cpu.outputs));
   }
+});
+
+it('refuses an unknown routing output on both backends', () => {
+  const props = {...PROPS, output: {...PROPS.output, elapsedTime: 'typo'}};
+  for (const Operation of [CPUNetworkTimeRoutingOperation, GPUNetworkTimeRoutingOperation])
+    expect(() => new Operation(props)).toThrow(
+      /routing-test.*output\.elapsedTime is not an output of this operation/
+    );
+});
+
+it('captures getter-backed routing status ports once after the enumerable ports', () => {
+  const reads: string[] = [];
+  class RoutingStatus {
+    get converged() {
+      reads.push('converged');
+      return 'finished';
+    }
+  }
+  const status = Object.defineProperties(new RoutingStatus(), {
+    iterationLimitReached: {
+      enumerable: true,
+      get: () => {
+        reads.push('iterationLimitReached');
+        return 'limit';
+      }
+    },
+    iterationCount: {
+      enumerable: true,
+      get: () => {
+        reads.push('iterationCount');
+        return 'iterations';
+      }
+    }
+  });
+  const output = {
+    get status() {
+      reads.push('status');
+      return status;
+    },
+    get arrivals() {
+      reads.push('arrivals');
+      return PROPS.output.arrivals;
+    },
+    predecessorTransitions: PROPS.output.predecessorTransitions,
+    summary: PROPS.output.summary
+  };
+  const props = {...PROPS, output};
+  const statusPorts = ['iterationLimitReached', 'iterationCount', 'converged'];
+  const expectedReads = ['status', 'arrivals', ...statusPorts];
+  const cpu = new CPUNetworkTimeRoutingOperation(props);
+  expect(reads).toEqual(expectedReads);
+  expect(cpu.outputs['finished']).toEqual(gpuGraph.vector('uint32', {length: 1}));
+  expect(Object.keys(cpu.outputs).slice(-3)).toEqual(['limit', 'iterations', 'finished']);
+  const gpu = new GPUNetworkTimeRoutingOperation(props);
+  expect(reads).toEqual([...expectedReads, ...expectedReads]);
+  expect(gpu.outputs['converged'].value).toBe('finished');
+  expect(Object.keys(gpu.outputs).slice(-3)).toEqual(statusPorts);
+});
+
+it('rejects raw routing status keys before reading status values on either backend', () => {
+  const status = Object.defineProperty(
+    {
+      get converged(): string {
+        throw new Error('read before validation');
+      }
+    },
+    'convergence',
+    {value: 'typo'}
+  );
+  const props = {...PROPS, output: {...PROPS.output, status}};
+  for (const Operation of [CPUNetworkTimeRoutingOperation, GPUNetworkTimeRoutingOperation])
+    expect(() => new Operation(props)).toThrow(
+      /routing-test.*output\.status\.convergence must be a supported field/
+    );
+});
+
+it('reports a routing input format mismatch with the logical port and graph value', () => {
+  const operation = new GPUNetworkTimeRoutingOperation(PROPS);
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const wrongFormat = createTransientView(graph, 'vertices', 'float32', PROPS.stateCount);
+    const unexpectedPort = (port: string): never => {
+      throw new Error(`Unexpected port "${port}"`);
+    };
+    expect(() =>
+      operation.createNodes({
+        graph,
+        resolveVector: port =>
+          port === 'stateVertices' ? ({data: [wrongFormat]} as never) : unexpectedPort(port),
+        resolveScalar: unexpectedPort,
+        resolveTexture: unexpectedPort,
+        resolveTextureView: unexpectedPort
+      })
+    ).toThrow(
+      'routing-test port "stateVertices" (graph value "vertices") must have format uint32, not float32'
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('retains the CPU-only routing representability output and refuses it on the GPU', () => {
+  const props = {...PROPS, output: {...PROPS.output, unrepresentable: 'overflow'}};
+  expect(new CPUNetworkTimeRoutingOperation(props).outputs['overflow']).toEqual(
+    gpuGraph.vector('uint32', {length: props.stateCount})
+  );
+  expect(() => new GPUNetworkTimeRoutingOperation(props)).toThrow(
+    /routing-test.*output\.unrepresentable requires CPUNetworkTimeRoutingOperation/
+  );
 });
 
 it('STA-14 keeps reached arrival overflow separate from convergence', () => {

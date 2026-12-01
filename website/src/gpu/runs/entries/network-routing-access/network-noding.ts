@@ -71,7 +71,7 @@ export default defineOperationRun({
               positions: piecePositions.view,
               lineOffsets: pieceOffsets.view
             },
-            sourceIds: pieceSources.view,
+            sourceFeatureRows: pieceSources.view,
             status: {count: pieceCount.view, overflow: pieceOverflow.view}
           },
           nodes: {positions: nodePositions.view, status: {count: nodeCount.view}},

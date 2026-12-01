@@ -35,7 +35,7 @@ export default defineOperationRun({
     return {data: createMeshScene(aspect), image: getSplatImageSize(aspect), world, orbit};
   },
   build(builder, inputs, values) {
-    const grid = getMeshGrid(values.cellSize);
+    const grid = getMeshGrid(values['cellSize']);
     const [columns, rows, layers] = grid.dimensions;
     // Classic marching cubes emits at most five triangles per extraction cell.
     const triangleCapacity = 5 * (columns - 1) * (rows - 1) * (layers - 1);
@@ -66,13 +66,16 @@ export default defineOperationRun({
     const meshParameters = builder.upload(
       'mesh-settings',
       'float32',
-      getGPUSplatToMeshParameterValues({isovalue: values.isovalue}, grid)
+      getGPUSplatToMeshParameterValues({isovalue: values['isovalue']}, grid)
     );
     const meshStatus = allocateSplatStatus(builder, 'mesh', [
       'count',
       'requiredCount',
       'overflow',
-      'candidateOverflow'
+      'candidateOverflow',
+      'approximation',
+      'unresolvedCount',
+      'complete'
     ]);
     builder.graph.add(
       new GPUSplatToMesh({
@@ -107,12 +110,12 @@ export default defineOperationRun({
         invalidCount: voxelStatus.buffers.invalidCount
       },
       update(current) {
-        const currentGrid = getMeshGrid(current.cellSize);
+        const currentGrid = getMeshGrid(current['cellSize']);
         voxelParameters.write(getGPUSplatToVoxelGridParameterValues({}, currentGrid));
         meshParameters.write(
-          getGPUSplatToMeshParameterValues({isovalue: current.isovalue}, currentGrid)
+          getGPUSplatToMeshParameterValues({isovalue: current['isovalue']}, currentGrid)
         );
-        inputs.orbit.distance = current.cellSize * ORBIT_DISTANCE_IN_CELLS;
+        inputs.orbit.distance = current['cellSize'] * ORBIT_DISTANCE_IN_CELLS;
         writeCamera();
       }
     };
@@ -142,7 +145,10 @@ export default defineOperationRun({
       }
       const count = peek(outputs.status.count)?.[0];
       const overflow = peek(outputs.status.overflow)?.[0];
-      const loss = peek(outputs.status.candidateOverflow)?.[0];
+      const candidateOverflow = peek(outputs.status.candidateOverflow)?.[0];
+      const approximation = peek(outputs.status.approximation)?.[0];
+      const unresolvedCount = peek(outputs.status.unresolvedCount)?.[0];
+      const complete = peek(outputs.status.complete)?.[0];
       const invalid = peek(outputs.invalidCount)?.[0];
       const triangles = count === undefined ? '…' : count.toLocaleString('en-US');
       const cameraReadout = `${bearing.toFixed(0)}° bearing · ${elevation.toFixed(0)}° up`;
@@ -150,8 +156,13 @@ export default defineOperationRun({
         glyphs: [{shape: 'crosshair', at: [pointer.x, pointer.y]}],
         readout:
           cameraReadout +
-          (overflow ? ' (overflow)' : '') +
-          (loss ? ' (field loss)' : '') +
+          (overflow ? ' · triangle capacity exceeded' : '') +
+          (candidateOverflow ? ' · field capacity loss' : '') +
+          (approximation ? ' · approximate field' : '') +
+          (unresolvedCount ? ` · ${unresolvedCount} unresolved field rows` : '') +
+          (complete === 0 && !overflow && !candidateOverflow && !unresolvedCount
+            ? ' · incomplete extraction'
+            : '') +
           (invalid ? ` · ${invalid} invalid` : '') +
           ` · ${triangles} triangles`
       };

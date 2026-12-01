@@ -25,7 +25,7 @@ const TEST_ROOT = 'modules/analysis/test/gpu-spatial-analysis';
 const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   {
     capability: {
-      id: 'coverage-movement',
+      id: 'trajectory-estimation-and-search',
       title: 'Trajectory estimation and similarity search',
       status: 'available',
       domain: 'movement',
@@ -50,7 +50,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   },
   {
     capability: {
-      id: 'coverage-geometry-refinement',
+      id: 'geometry-normalization-and-refinement',
       title: 'Geometry normalization and refinement',
       status: 'available',
       domain: 'geometry',
@@ -91,7 +91,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   },
   {
     capability: {
-      id: 'coverage-global-coordinates',
+      id: 'spherical-geometry-and-s2-cells',
       title: 'Spherical convex geometry and S2 cells',
       status: 'available',
       domain: 'discrete-global-grids',
@@ -127,7 +127,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   },
   {
     capability: {
-      id: 'coverage-local-prediction',
+      id: 'local-prediction-and-simulation',
       title: 'Local prediction and conditional simulation',
       status: 'available',
       domain: 'density-and-interpolation',
@@ -158,7 +158,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   },
   {
     capability: {
-      id: 'coverage-statistical-contracts',
+      id: 'spatial-inference-and-validation',
       title: 'Robust inference and spatial validation',
       status: 'available',
       domain: 'spatial-models',
@@ -199,7 +199,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   },
   {
     capability: {
-      id: 'coverage-point-processes',
+      id: 'point-process-inference-and-sampling',
       title: 'Point-process inference and sampling',
       status: 'available',
       domain: 'spatial-statistics',
@@ -231,7 +231,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   },
   {
     capability: {
-      id: 'coverage-urban-morphology',
+      id: 'building-and-street-analysis',
       title: 'Building and street analysis',
       status: 'available',
       domain: 'regional-analysis',
@@ -263,7 +263,7 @@ const COVERAGE_FAMILIES: readonly CoverageFamily[] = [
   },
   {
     capability: {
-      id: 'coverage-landscape-ecology',
+      id: 'landscape-ecology-and-connectivity',
       title: 'Landscape and resistance connectivity',
       status: 'available',
       domain: 'regional-analysis',

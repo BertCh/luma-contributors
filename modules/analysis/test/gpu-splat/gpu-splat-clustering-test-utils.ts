@@ -53,7 +53,7 @@ export function makeClusteringProps(
     output: {
       labels: view('uint32', rowCount),
       clusterSizes: view('uint32', rowCount),
-      compactLabels: view('uint32', rowCount),
+      denseLabels: view('uint32', rowCount),
       rowStatus: view('uint32', rowCount),
       status: makeClusteringStatus(() => view('uint32', 1))
     }

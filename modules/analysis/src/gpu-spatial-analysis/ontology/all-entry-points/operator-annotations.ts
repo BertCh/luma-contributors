@@ -121,7 +121,16 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUChunkedSpatialWeightsTranspose: {
     limitation:
-      "For chunked output, outputWeights.chunks[i].weights.status publishes destination count and requiredCount when supplied. outputWeights.status publishes aggregate overflow and candidateOverflow and forwards the other supplied input diagnostics; input cardinalities are omitted. Packed output follows the packed transpose contract and has no destination cardinality status. A supplied requiredCount needs the producer's final overflow flag. Stopping and unresolved-work ports require a verified complete CSR without those views."
+      'For chunked output, outputWeights.chunks[i].weights.status publishes destination count and requiredCount. ' +
+      'Matrix-level outputWeights.status.overflow aggregates destination overflow. ' +
+      'Packed output without child overflow, candidateOverflow or complete views forwards the supplied root complete view by identity. ' +
+      'Packed output with any of those child views and all chunked output aggregate inherited capacity loss in candidateOverflow. ' +
+      'On those aggregating routes, a supplied root or child certificate enables a derived complete word. ' +
+      'The derived word is zero if any supplied certificate is zero or capacity loss occurred. ' +
+      'Both layouts forward other supplied matrix-level diagnostics and omit input cardinalities. ' +
+      'Read offsets[columnCount] for the packed retained count. ' +
+      "A supplied input requiredCount needs the producer's final overflow flag. " +
+      'Stopping and unresolved-work ports require a verified complete CSR without those views.'
   },
   GPUSpatialWeightsValidation: {
     limitation:
@@ -1109,13 +1118,14 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       {
         name: 'nodeCount',
         maximum: 256,
-        reason: 'One invocation per query searches all simple paths with private state.',
+        reason:
+          'One invocation per query explores simple path prefixes in a storage-buffer min heap and stops after routeCount destinations or when the heap or a budget is exhausted.',
         source: 'modules/analysis/src/gpu-network/alternative-routes/gpu-alternative-routes.ts'
       },
       {
         name: 'routeCount',
         maximum: 32,
-        reason: 'Routes per query are held in per-invocation arrays.',
+        reason: 'Bounds the retained routes written per query.',
         source: 'modules/analysis/src/gpu-network/alternative-routes/gpu-alternative-routes.ts'
       }
     ]
@@ -2069,7 +2079,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUSplatTSDFFusion: {
     tier: 'scale',
     limitation:
-      'Updates require camera-z depth and a positive normal float32 cell size. An invalid live cell size sets candidateOverflow and skips voxel writes.',
+      'Accepts camera-z depth. Invalid live fusion settings set invalidParameters and preserve the voxel fields. The complete flag certifies only the current integration submission.',
     limits: [splatImageAxisLimit, splatVoxelAxisLimit, splatVoxelCellLimit, splatCommandNodeLimit]
   },
   GPUSplatToDSM: {
@@ -3913,7 +3923,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUSegmentRingAssembly: {
     limitation:
-      'vertexTolerance must round to positive finite float32 (at least 2^-149); caller and scratch bindings are checked before graph declarations.'
+      "Optional polygons.shellGroups holds each polygon's shell input group. vertexTolerance must round to positive finite float32 (at least 2^-149); caller and scratch bindings are checked before graph declarations."
   },
   GPUOutlineGeometry: {
     limitation:

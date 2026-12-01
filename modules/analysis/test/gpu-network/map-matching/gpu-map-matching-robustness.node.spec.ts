@@ -418,7 +418,7 @@ it('GPUMapMatching fix filter and traversed route kernels parse and stay within 
               offsets: view('uint32', 5),
               targets: view('uint32', 16),
               costs: view('float32', 16),
-              costLimit: view('float32', 1),
+              builtCostLimit: view('float32', 1),
               status: {complete: view('uint32', 1)}
             }
           }

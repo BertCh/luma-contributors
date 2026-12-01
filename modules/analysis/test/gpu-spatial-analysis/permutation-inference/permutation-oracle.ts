@@ -386,13 +386,12 @@ export function computeLocalPermutationOracle(input: {
     significant: [],
     classes: [],
     quadrants: [],
-    overflow: countIsValid ? 0 : 1,
+    overflow: 0,
     islandCount: compacted.islandCount
   };
   const rejectedNegative =
     (statistic === 'localG' || statistic === 'localGStar') &&
     compacted.rows.some(row => values[row] < 0);
-  if (rejectedNegative) result.overflow = 1;
   const multiplier = alternative === 'two-sided' ? 2 : 1;
   const stopAfter = resolveStopAfterExceedances(
     'computeLocalPermutationOracle',
@@ -405,7 +404,7 @@ export function computeLocalPermutationOracle(input: {
   for (let row = 0; row < rowCount; row++) {
     const position = positions[row];
     const slots = position >= 0 ? getNeighborSlots(weights, positions, row) : [];
-    if (position >= 0 && countIsValid && slots.length > input.maximumNeighbors) {
+    if (position >= 0 && slots.length > input.maximumNeighbors) {
       result.overflow = 1;
     }
     if (rejectedNegative || position < 0 || slots.length > input.maximumNeighbors) {

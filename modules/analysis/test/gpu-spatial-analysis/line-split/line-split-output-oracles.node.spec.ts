@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {expect, expectTypeOf, it} from 'vitest';
 import {GPULineSplit} from '../../../src/gpu-spatial-analysis/line-split/index';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {useCPUExecutorTestHooks} from '../segment-intersection/cpu-executor-test-hooks';
@@ -14,6 +14,57 @@ import type {OracleView} from '../line-merge/line-merge-output-oracle-fixture';
 import {createSplitOracleFixture} from './line-split-output-oracle-fixture';
 
 useCPUExecutorTestHooks();
+
+it('split publishes the required source feature row destination', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    let serial = 0;
+    const view: OracleView = (format, length) =>
+      createTransientView(graph, `split-provenance-${serial++}`, format, length);
+    const fixture = createSplitOracleFixture(view, true, 'absent');
+    const pieces = fixture.contributor.props.output.pieces;
+    expectTypeOf<typeof pieces.sourceFeatureRows>().toExtend<GraphDataView<'uint32'>>();
+    expectTypeOf(pieces).not.toHaveProperty('sourceIds');
+    expect(pieces.sourceFeatureRows).toBe(fixture.sourceFeatureRows);
+    expect(pieces.sourceFeatureIds).toBeUndefined();
+    expect(pieces).not.toHaveProperty('sourceIds');
+  } finally {
+    device.destroy();
+  }
+});
+
+it('split accepts source feature rows packed beside output positions', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    let serial = 0;
+    const view: OracleView = (format, length) =>
+      createTransientView(graph, `split-packed-${serial++}`, format, length);
+    const storage = view('uint32', 68).buffer;
+    const positions = graph.createDataView(storage, {format: 'float32x2', length: 16});
+    const sourceFeatureRows = graph.createDataView(storage, {
+      format: 'uint32',
+      length: 4,
+      byteOffset: 256
+    });
+    const contributor = new GPULineSplit({
+      lines: {kind: 'lines', positions: view('float32x2', 2), lineOffsets: view('uint32', 2)},
+      intersectionCapacity: 8,
+      output: {
+        pieces: {
+          geometry: {kind: 'lines', positions, lineOffsets: view('uint32', 5)},
+          sourceFeatureRows,
+          status: {count: view('uint32', 1), overflow: view('uint32', 1)}
+        }
+      }
+    });
+    expect(contributor.props.output.pieces.geometry.positions).toBe(positions);
+    expect(contributor.props.output.pieces.sourceFeatureRows).toBe(sourceFeatureRows);
+  } finally {
+    device.destroy();
+  }
+});
 
 it('split refuses top-level uncertainCount aliased to input line offsets', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -34,7 +85,7 @@ it('split refuses top-level uncertainCount aliased to input line offsets', () =>
               positions: view('float32x2', 8),
               lineOffsets: view('uint32', 5)
             },
-            sourceIds: view('uint32', 4),
+            sourceFeatureRows: view('uint32', 4),
             status: {count: view('uint32', 1), overflow: view('uint32', 1)}
           },
           status: {uncertainCount}
@@ -73,7 +124,7 @@ for (const port of [
                 lineOffsets: view('uint32', 2),
                 ...(port === 'geometry.sourceIds' ? {sourceIds: unsupported} : {})
               },
-              sourceIds: view('uint32', 1),
+              sourceFeatureRows: view('uint32', 1),
               status: {
                 count: view('uint32', 1),
                 overflow: view('uint32', 1),

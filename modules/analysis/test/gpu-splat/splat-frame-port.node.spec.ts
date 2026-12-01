@@ -279,7 +279,9 @@ it('refuses Fusion output aliasing the nonfinite count of an upstream Fusion', (
         status: {
           count: view('uint32', 1),
           nonfiniteDepthCount: view('uint32', 1),
-          candidateOverflow: view('uint32', 1)
+          candidateOverflow: view('uint32', 1),
+          invalidParameters: view('uint32', 1),
+          complete: view('uint32', 1)
         }
       }
     });

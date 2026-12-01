@@ -40,6 +40,7 @@ import {
   getWGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPU_SPLAT_ELEVATION_PROFILE_GRID_BOUNDS_LENGTH} from './gpu-splat-elevation-profile';
+import {SPLAT_CAMERA_LAYOUT} from './splat-camera-layout';
 import {
   getSplatCompositeNodes,
   prepareSplatComposite,
@@ -612,15 +613,15 @@ queryData[dataAddress + 1u] = ${GPU_SPLAT_VIEWSHED_STATUS_OUTSIDE}.0;
 ${
   orthographic
     ? `
-if (readCamera(22u) == 1.0) {
-  let bottomElevation = readCamera(23u);
+if (readCamera(${SPLAT_CAMERA_LAYOUT.hasNadirBottomElevation}u) == 1.0) {
+  let bottomElevation = readCamera(${SPLAT_CAMERA_LAYOUT.nadirBottomElevation}u);
   if (!isSplatFinite(bottomElevation) || scenePosition.z < bottomElevation) { return; }
-} else if (centre.z > readCamera(21u)) { return; }
+} else if (centre.z > readCamera(${SPLAT_CAMERA_LAYOUT.far}u)) { return; }
 `
-    : 'if (centre.z > readCamera(21u)) { return; }'
+    : `if (centre.z > readCamera(${SPLAT_CAMERA_LAYOUT.far}u)) { return; }`
 }
-let scale = vec2f(readCamera(16u), readCamera(17u));
-let principal = vec2f(readCamera(18u), readCamera(19u));
+let scale = vec2f(readCamera(${SPLAT_CAMERA_LAYOUT.scaleX}u), readCamera(${SPLAT_CAMERA_LAYOUT.scaleY}u));
+let principal = vec2f(readCamera(${SPLAT_CAMERA_LAYOUT.principalPointX}u), readCamera(${SPLAT_CAMERA_LAYOUT.principalPointY}u));
 if (!isSplatFinite(scale.x) || !isSplatFinite(scale.y) || any(scale <= vec2f(0.0))) { return; }
 ${
   orthographic

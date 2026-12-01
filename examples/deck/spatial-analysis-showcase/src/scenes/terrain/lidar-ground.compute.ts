@@ -13,16 +13,13 @@ import {
   type CompiledGPUCommandGraph
 } from '@luma.gl/graph/gpu-core';
 import {
-  getRasterMetadataFromPointCloudGrid,
   GPUPointCloudFeatures,
-  GPUPointCloudCoverageValidity,
   GPUPointCloudGround,
   GPUPointCloudHeight,
   GPUPointCloudNeighborhoods,
   GPUPointCloudStatisticalFilter,
   GPUPointCloudSurfaces
 } from '@luma-contributors/analysis/pointcloud-analysis';
-import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
 import {GPUPointCloudVoxelDownsample} from '@luma.gl/graph/gpu-pointcloud';
 import {importGraphBuffer} from '../../engine/graph-buffers';
 import {SpatialAnalysisPointLayer} from '../../engine/layers';
@@ -427,32 +424,27 @@ export async function createLidarGround(
       importGraphBuffer(graph, 'ground-display', groundDisplayBuffer, 'uint32', count)
     )
   );
-  graph.add(
-    new GPUPointCloudSurfaces({
-      id: 'lidar-ground-classified-surfaces',
-      positions: positionsView,
-      classifications: supportedClassifications,
-      grid: RASTER_GRID,
-      output: {terrain, surface, canopy, coverage}
-    })
-  );
-  const terrainValidity = createTransientView(graph, 'terrain-validity', 'uint32', surfaceCount);
-  graph.add(
-    new GPUPointCloudCoverageValidity({
-      id: 'lidar-ground-raster-validity',
-      coverage,
-      output: {
-        surfaceValidity: createTransientView(graph, 'surface-validity', 'uint32', surfaceCount),
-        terrainValidity,
-        canopyValidity: createTransientView(graph, 'canopy-validity', 'uint32', surfaceCount)
+  const terrainProducer = new GPUPointCloudSurfaces({
+    id: 'lidar-ground-classified-surfaces',
+    positions: positionsView,
+    classifications: supportedClassifications,
+    grid: RASTER_GRID,
+    elevationRaster: {
+      bandId: 'lidar-ground-terrain',
+      coverageValidity: {
+        id: 'lidar-ground-raster-validity',
+        output: {
+          terrainValidity: createTransientView(graph, 'terrain-validity', 'uint32', surfaceCount),
+          surfaceValidity: createTransientView(graph, 'surface-validity', 'uint32', surfaceCount),
+          canopyValidity: createTransientView(graph, 'canopy-validity', 'uint32', surfaceCount)
+        }
       }
-    })
-  );
-  const terrainBand = makeGPURasterBand(terrain, getRasterMetadataFromPointCloudGrid(RASTER_GRID), {
-    id: 'lidar-ground-terrain',
-    validity: terrainValidity
+    },
+    output: {terrain, surface, canopy, coverage}
   });
-  if (!terrainBand.validity) {
+  graph.add(terrainProducer);
+  const terrainBand = terrainProducer.outputElevation?.band;
+  if (!terrainBand?.validity) {
     throw new Error('lidar-ground terrain band must carry ground validity');
   }
   graph.add(

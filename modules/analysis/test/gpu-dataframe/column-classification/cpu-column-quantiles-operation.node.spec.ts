@@ -4,7 +4,7 @@
 
 import {expect, it} from 'vitest';
 import {createQuantilesSnapshotFixture} from './quantiles-snapshot.test-utils';
-import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, type GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {createOperationTestViewGetter} from '../../utils/statistics-dynamics-operation-test-utils';
 import {
@@ -413,4 +413,90 @@ it.each([false, true])('B1 captures operation names and rowCount once, inherited
     }
     expect(fixture.reads).toEqual(expectedReads);
   }
+});
+
+it('both quantile forms retain the same selected ports and shapes after mutation', async () => {
+  const props: ColumnQuantilesOperationProps = {
+    ...PROPS,
+    rowCount: 3,
+    quantileCount: 1,
+    mask: 'included',
+    rationalProbabilities: 'ratios',
+    output: {...PROPS.output, outputMask: 'selected', filterBounds: 'bounds'}
+  };
+  const gpu = new GPUColumnQuantilesOperation(props);
+  const cpu = new CPUColumnQuantilesOperation(props);
+  expect(cpu.inputs).toEqual(gpu.inputs);
+  expect(cpu.outputs).toEqual(gpu.contract.outputs);
+  props.rowCount = 4;
+  props.quantileCount = 3;
+  props.mask = undefined;
+  props.rationalProbabilities = undefined;
+  props.output.quantiles = 'replacement';
+  delete props.output.outputMask;
+  delete props.output.filterBounds;
+
+  const rows = (values: Float32Array | Uint32Array) => ({
+    format: values instanceof Uint32Array ? ('uint32' as const) : ('float32' as const),
+    length: values.length,
+    chunks: [{values, length: values.length}],
+    pack: () => values
+  });
+  const parameters = getGPUColumnQuantilesParameterValues({
+    quantiles: [1],
+    filterRange: [0, 1]
+  });
+  const ratios = getGPUColumnQuantilesRationalProbabilityValues([[1, 2]], 1);
+  const result = await cpu.execute({
+    inputs: {
+      values: rows(Float32Array.of(1, 3, 9)),
+      parameters: rows(parameters),
+      mask: rows(Uint32Array.of(1, 1, 0)),
+      rationalProbabilities: rows(ratios)
+    }
+  });
+  expect(result).toEqual({
+    quantiles: Float32Array.of(2),
+    validCount: Uint32Array.of(2),
+    selected: Uint32Array.of(1, 1, 0),
+    bounds: Float32Array.of(1, 3)
+  });
+  const device = createNullWebGPUDevice();
+  try {
+    const getView = createOperationTestViewGetter(new GPUCommandGraph(device), {
+      values: {format: 'float32', length: 3},
+      parameters: {format: 'float32', length: parameters.length},
+      mask: {format: 'uint32', length: 3},
+      rationalProbabilities: {format: 'uint32', length: ratios.length},
+      ...gpu.outputs
+    });
+    const formats: Record<string, unknown> = {};
+    const checkedGetter = <Format extends GPUGraphVectorFormat>(
+      port: string,
+      format?: Format | readonly Format[]
+    ) => {
+      formats[port] = format;
+      return getView<Format>(port);
+    };
+    const contributor = gpu.createContributor(checkedGetter);
+    expect(contributor).toHaveProperty('props.output.outputMask', getView('outputMask'));
+    expect(formats).toMatchObject({
+      values: 'float32',
+      parameters: 'float32',
+      mask: 'uint32',
+      rationalProbabilities: 'uint32'
+    });
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  GPUColumnQuantilesOperation,
+  CPUColumnQuantilesOperation
+])('%s rejects unknown output keys before capturing declared output fields', Operation => {
+  const output = {...PROPS.output, filterBonds: 'misspelled'};
+  expect(() => new Operation({...PROPS, output})).toThrow(
+    'quantiles-check output.filterBonds is not an output of this operation'
+  );
 });

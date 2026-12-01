@@ -66,7 +66,8 @@ import {
 } from '../spatial-weights/index';
 import {
   getGPUSpatialWeightsTilePlan,
-  rewriteWeightsChunkTileBodyWGSL
+  getWeightsTileBodyWGSL,
+  getWeightsProbeTileBodyWGSL
 } from './chunked-weights-kernels';
 import {
   GPU_SPATIAL_WEIGHTS_TRACES_DEFAULT_PROBE_COUNT,
@@ -575,10 +576,11 @@ const PROBE_TOTAL: u32 = ${probeTotal}u;`;
           [...csrBindings('', dispatch.weights), f32('normPartial', normPartial, 'read_write')],
           dispatch.chunkTileCount,
           `${constants}${dispatch.tileConstantsWGSL ? `\n${dispatch.tileConstantsWGSL}` : ''}`,
-          rewriteWeightsChunkTileBodyWGSL(
+          getWeightsTileBodyWGSL(
+            id,
             dispatch,
-            `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+            ({getRowOffset, firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var largest = 0.0;${
     includeGram
       ? `
@@ -588,7 +590,7 @@ const PROBE_TOTAL: u32 = ${probeTotal}u;`;
   }
   for (var row = firstRow; row < lastRow; row++) {
     var sum = 0.0;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       if (neighbors[neighborsOffset + slot] >= ROWS) {
         continue;
       }
@@ -606,11 +608,11 @@ const PROBE_TOTAL: u32 = ${probeTotal}u;`;
     }
     largest = max(largest, sum);
   }
-  normPartial[normPartialOffset + index * ${normPartialWidth}u] = largest;${
+  normPartial[normPartialOffset + ${partialTile} * ${normPartialWidth}u] = largest;${
     includeGram
       ? `
-  normPartial[normPartialOffset + index * 3u + 1u] = inverseMinimum;
-  normPartial[normPartialOffset + index * 3u + 2u] = maximum;`
+  normPartial[normPartialOffset + ${partialTile} * 3u + 1u] = inverseMinimum;
+  normPartial[normPartialOffset + ${partialTile} * 3u + 2u] = maximum;`
       : ''
   }`
           ),
@@ -727,14 +729,15 @@ const PROBE_TOTAL: u32 = ${probeTotal}u;`;
             ],
             dispatch.chunkTileCount,
             `${constants}${dispatch.tileConstantsWGSL ? `\n${dispatch.tileConstantsWGSL}` : ''}`,
-            rewriteWeightsChunkTileBodyWGSL(
+            getWeightsTileBodyWGSL(
+              id,
               dispatch,
-              `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+              ({getRowOffset, firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var tileSum = 0.0;
   for (var row = firstRow; row < lastRow; row++) {
     var sum = 0.0;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       let neighbor = neighbors[neighborsOffset + slot];
       if (neighbor >= ROWS) {
         continue;
@@ -744,7 +747,7 @@ const PROBE_TOTAL: u32 = ${probeTotal}u;`;
     vectorOut[vectorOutOffset + row] = sum;
     tileSum += sum;
   }
-  sumsPartial[sumsPartialOffset + index] = tileSum;`
+  sumsPartial[sumsPartialOffset + ${partialTile}] = tileSum;`
             ),
             undefined,
             TILE_WORKGROUP_SIZE
@@ -931,23 +934,31 @@ const SUMS_STRIDE: u32 = ${sumsStride}u;`,
               batchProbeCount * dispatch.chunkTileCount,
               `${constants}${dispatch.tileConstantsWGSL ? `\n${dispatch.tileConstantsWGSL}` : ''}
 ${probeDeclarations}`,
-              rewriteWeightsChunkTileBodyWGSL(
+              getWeightsProbeTileBodyWGSL(
+                id,
                 dispatch,
-                `let probe = index / TILE_COUNT;
+                ({
+                  getRowOffset,
+                  probe,
+                  tile,
+                  firstRow,
+                  lastRow,
+                  partialTile
+                }) => `let probe = ${probe};
   if (probe >= batchInformation[batchInformationOffset + 1u]) {
     return;
   }
-  let tile = index % TILE_COUNT;
+  let tile = ${tile};
   let globalProbe = batchInformation[batchInformationOffset] + probe;
   let probeSeed = batchInformation[batchInformationOffset + 2u];
   let base = probe * ROWS;
-  let firstRow = tile * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+  let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var powerDot = 0.0;
   var gramDot = 0.0;
   for (var row = firstRow; row < lastRow; row++) {
     var sum = 0.0;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       let neighbor = neighbors[neighborsOffset + slot];
       if (neighbor >= ROWS) {
         continue;
@@ -965,8 +976,10 @@ ${
 }${powerDot ? '    powerDot += getProbeValue(probeSeed, globalProbe, row) * sum;\n' : ''}${
   gramStep ? '    gramDot += vectorIn[vectorInOffset + base + row] * sum;\n' : ''
 }  }
-${powerDot ? '  partialPower[partialPowerOffset + probe * TILE_COUNT + tile] = powerDot;\n' : ''}${
-  gramStep ? '  partialGram[partialGramOffset + probe * TILE_COUNT + tile] = gramDot;\n' : ''
+${powerDot ? `  partialPower[partialPowerOffset + probe * TILE_COUNT + ${partialTile}] = powerDot;\n` : ''}${
+  gramStep
+    ? `  partialGram[partialGramOffset + probe * TILE_COUNT + ${partialTile}] = gramDot;\n`
+    : ''
 }  _ = powerDot;
   _ = gramDot;`
               ),

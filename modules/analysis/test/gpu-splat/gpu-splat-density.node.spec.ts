@@ -5,6 +5,11 @@
 import {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
+  GPUPointCloudNeighborhoods,
+  GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY,
+  GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/pointcloud-analysis';
+import {
   GPUSplatDensity,
   GPU_SPLAT_DENSITY_MAXIMUM_ROWS,
   GPU_SPLAT_DENSITY_PARAMETER_LENGTH,
@@ -198,6 +203,9 @@ it('packs valid settings and rejects invalid radius, threshold, and rank', () =>
     Math.fround(1 / 255),
     0
   ]);
+  expect(
+    Array.from(getGPUSplatDensityParameterValues({radius: 'neighbors', k: 2, includeSelf: true}, 6))
+  ).toEqual([0, 2, Math.fround(1 / 255), 1]);
   for (const radius of [0, 2 ** -76, 2 ** 64]) {
     expect(() => getGPUSplatDensityParameterValues({radius}, 6)).toThrow(
       /^gpu-splat-density radius must be positive with a finite nonzero float32 square/
@@ -209,6 +217,96 @@ it('packs valid settings and rejects invalid radius, threshold, and rank', () =>
   expect(() => getGPUSplatDensityParameterValues({radius: 1, k: 1.5}, 6)).toThrow(
     /^gpu-splat-density k must be an integer in \[1, 6\]/
   );
+});
+
+it('uses the producer radius binding and rejects an explicit query order at construction', () => {
+  const {device, graph, props, view} = makeDensityFixture(2);
+  try {
+    expect(GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY).toBe(GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY);
+    const searchParameters = view('float32', GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH);
+    const searchProps = {
+      positions: props.scene.positions,
+      radius: 1,
+      parameters: searchParameters,
+      output: props.neighbors
+    };
+    const queryRows = view('uint32', 2);
+    const explicit = new GPUPointCloudNeighborhoods({...searchProps, queryRows}).outputNeighbors;
+    expect(explicit.queryOrder).toEqual({kind: 'explicit', queryRows});
+    expect(() => new GPUSplatDensity({...props, neighbors: explicit})).toThrow(
+      /^gpu-splat-density neighbors\.queryRows is unsupported/
+    );
+    const neighbors = new GPUPointCloudNeighborhoods(searchProps).outputNeighbors;
+    const density = new GPUSplatDensity({...props, parameters: undefined, neighbors});
+    const nodes = density.getCommandNodes(graph);
+    const resolveRadius = nodes.find(node => node.id === 'gpu-splat-density-resolve-radius');
+    expect(resolveRadius).toBeDefined();
+    expect(resolveRadius?.resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({buffer: searchParameters, usage: 'storage-read'})
+      ])
+    );
+    expect(getParsedKernelSources(nodes).get(resolveRadius!.id)).toContain(
+      'neighborhood[neighborhoodOffset + 0u]'
+    );
+    expect(density.estimatedCommandNodeCount).toBeGreaterThanOrEqual(nodes.length);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('requires producer lists to use the scene positions range', () => {
+  const {device, graph, props, view} = makeDensityFixture(2);
+  try {
+    const positions = view('float32x3', 3);
+    const neighborhood = new GPUPointCloudNeighborhoods({
+      positions: graph.createDataView(positions.buffer, {format: 'float32x3', length: 2}),
+      radius: 1,
+      output: props.neighbors
+    });
+    const neighbors = neighborhood.outputNeighbors;
+    expect(() => new GPUSplatDensity({...props, neighbors})).toThrow(
+      /^gpu-splat-density neighbors\.positions must match .*scene\.positions/
+    );
+    const shifted = graph.createDataView(positions.buffer, {
+      format: 'float32x3',
+      length: 2,
+      byteOffset: 12
+    });
+    expect(
+      () => new GPUSplatDensity({...props, scene: {...props.scene, positions: shifted}, neighbors})
+    ).toThrow(/^gpu-splat-density neighbors\.positions must match .*scene\.positions/);
+    const sameRange = graph.createDataView(positions.buffer, {format: 'float32x3', length: 2});
+    expect(sameRange).not.toBe(neighbors.positions);
+    expect(
+      () =>
+        new GPUSplatDensity({...props, scene: {...props.scene, positions: sameRange}, neighbors})
+    ).not.toThrow();
+  } finally {
+    device.destroy();
+  }
+});
+
+it('keeps external density parameters for incomplete producer metadata', () => {
+  const {device, graph, props, view} = makeDensityFixture(2);
+  try {
+    const radius = view('float32', GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH);
+    const neighbors = {...props.neighbors, radius, queryOrder: {kind: 'identity'} as const};
+    const nodes = new GPUSplatDensity({...props, neighbors}).getCommandNodes(graph);
+    const sources = getParsedKernelSources(nodes);
+    expect(nodes.some(node => node.id === 'gpu-splat-density-resolve-radius')).toBe(false);
+    expect(sources.get('gpu-splat-density-walk')).toContain(
+      'let radius = parameters[parametersOffset]'
+    );
+    const walk = nodes.find(node => node.id === 'gpu-splat-density-walk');
+    expect(walk?.resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({buffer: props.parameters, usage: 'storage-read'})
+      ])
+    );
+  } finally {
+    device.destroy();
+  }
 });
 
 it('snapshots nested ports and literal settings and audits both shader routes', async () => {

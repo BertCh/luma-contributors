@@ -10,6 +10,10 @@ import {
   type GPUCommandNode
 } from '@luma.gl/graph/gpu-core';
 import {fp64arithmetic} from '@luma.gl/shaders';
+import {
+  GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT as PRODUCER_INCOMPLETE,
+  GPU_NEIGHBORHOOD_STATUS_TRUNCATED as PRODUCER_TRUNCATED
+} from '../../analysis-core/contracts/neighborhoods';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {
   createFillNode,
@@ -36,9 +40,6 @@ const NODES_PER_ROUND = 4;
 // Bounds the published packed scan and reduction hierarchies at 524288 rows each.
 const MAXIMUM_REDUCTION_NODES = 4;
 const MAXIMUM_SCAN_NODES = 8;
-// GPUPointCloudNeighborhoods reports invalid query / truncated / unsupported extent as 1 / 2 / 4.
-const PRODUCER_TRUNCATED = 2;
-const PRODUCER_INCOMPLETE = 1 | 4;
 
 const ROW_FLAGS_WGSL = /* wgsl */ `
 const INVALID: u32 = ${SPLAT_CLUSTERING_ROW_FLAGS.invalid}u;
@@ -51,14 +52,14 @@ const NOISE_WGSL = 'const NOISE: u32 = 0xffffffffu;';
 export function getSplatClusteringNodeBudget(
   rowCount: number,
   maximumIterations: number,
-  compactLabels: boolean
+  denseLabels: boolean
 ): number {
   if (rowCount === 0) return EMPTY_STATUS_NODE_COUNT;
   return (
     11 + // Includes the optional upload of literal settings.
     maximumIterations * NODES_PER_ROUND +
     3 * MAXIMUM_REDUCTION_NODES +
-    (compactLabels ? MAXIMUM_SCAN_NODES : 0)
+    (denseLabels ? MAXIMUM_SCAN_NODES : 0)
   );
 }
 
@@ -73,7 +74,7 @@ export function getSplatClusteringNodes<Parameters>(
   const {scene, neighbors, parameters, output} = props;
   const {positions, scales, rotations, opacities, mask} = scene;
   const {indices, counts, capacity, status: neighborStatus} = neighbors;
-  const {labels, clusterSizes, compactLabels, rowStatus, status} = output;
+  const {labels, clusterSizes, denseLabels, rowStatus, status} = output;
   if (rowCount === 0) {
     return Object.entries(status).map(([name, view]) =>
       createFillNode(graph, {
@@ -497,7 +498,7 @@ export function getSplatClusteringNodes<Parameters>(
     }).getCommandNodes(graph)
   );
 
-  const ranks = compactLabels
+  const ranks = denseLabels
     ? createTransientView(graph, `${id}-compact-ranks`, 'uint32', rowCount)
     : undefined;
   if (ranks) {
@@ -516,10 +517,11 @@ export function getSplatClusteringNodes<Parameters>(
         getWGSLKernelBinding('kept', kept),
         getWGSLKernelBinding('labels', labels, 'read_write'),
         getWGSLKernelBinding('clusterSizes', clusterSizes, 'read_write'),
-        ...(ranks && compactLabels
+        ...(ranks && denseLabels
           ? [
               getWGSLKernelBinding('ranks', ranks),
-              getWGSLKernelBinding('compactLabels', compactLabels, 'read_write')
+              // Keep the shader binding spelling stable for shader hashes.
+              getWGSLKernelBinding('compactLabels', denseLabels, 'read_write')
             ]
           : [])
       ],

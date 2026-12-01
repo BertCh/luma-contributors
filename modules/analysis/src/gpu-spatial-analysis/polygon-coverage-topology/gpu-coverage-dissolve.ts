@@ -67,7 +67,7 @@ const DEFAULT_SNAPPED_VERTEX_TOLERANCE = 1e-6;
 /**
  * Caller-owned outputs of {@link GPUCoverageDissolve}: the outputs of `GPUSegmentRingAssembly`
  * (rings, holes, shells, the GeoArrow `polygons` layout, `status.count`, `status.overflow`, ...) plus the number
- * of boundary segments. Request `polygons` with `sourceIds` to receive one polygon per
+ * of boundary segments. Request `polygons` with `shellGroups` to receive one polygon per
  * connected region together with its label, or `ringGroups` for the label of every ring.
  */
 export type GPUCoverageDissolveOutput = Omit<GPUSegmentRingAssemblyOutput, 'status'> & {
@@ -189,7 +189,7 @@ export type GPUCoverageDissolveProps = GPUPolygonGeometryFields & {
  *
  * **Output.** Rings and polygons are in `GPUSegmentRingAssembly` order (deterministic: by lowest
  * boundary-segment index, which follows input vertex order). The label of a polygon is in
- * `output.polygons.sourceIds`. Ring and vertex capacity of the output are caller-set; the
+ * `output.polygons.shellGroups`. Ring and vertex capacity of the output are caller-set; the
  * input vertex count always suffices for vertices (plus one closing vertex per ring).
  *
  * **Cost.** Two sorts of `O(vertices)` keys, scans, a per-ring serial area walk and the assembly.
@@ -259,7 +259,7 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
             'ringOffsets',
             'polygonOffsets',
             'featureOffsets',
-            'sourceIds'
+            'shellGroups'
           ])
       })
     });
@@ -352,7 +352,7 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
         ringOutput.polygons?.ringOffsets,
         ringOutput.polygons?.polygonOffsets,
         ringOutput.polygons?.featureOffsets,
-        ringOutput.polygons?.sourceIds,
+        ringOutput.polygons?.shellGroups,
         ringOutput.status.count,
         ringOutput.status.overflow,
         ringOutput.status.requiredCount,

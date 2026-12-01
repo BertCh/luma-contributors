@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer, type BindingDeclaration} from '@luma.gl/core';
 import {Kernel} from '@luma.gl/graph';
 import {
   isRecordingWGSLKernelNodes,
@@ -259,9 +259,30 @@ export function createGraphChunkGroupKernelNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GraphChunkGroupKernelProps<Parameters>
 ): GPUCommandNode<Parameters> {
+  const {bindings: storageBindings, extraResources, parameterValues} = props;
+  const description = Object.freeze({
+    id: props.id,
+    operation: props.operation,
+    variant: props.variant,
+    pipelineId: props.pipelineId,
+    bindings: Object.freeze(
+      storageBindings.map(({name, view, type, access}) => Object.freeze({name, view, type, access}))
+    ),
+    invocationCount: props.invocationCount,
+    workgroupSize: props.workgroupSize,
+    rowBase: props.rowBase,
+    totalLength: props.totalLength,
+    declarations: props.declarations,
+    body: props.body,
+    condition: props.condition,
+    extraResources:
+      extraResources &&
+      Object.freeze(extraResources.map(({buffer, usage}) => Object.freeze({buffer, usage}))),
+    parameterValues: parameterValues && Object.freeze([...parameterValues])
+  });
   validateKernelNamespace(
-    props.id,
-    props.bindings,
+    description.id,
+    description.bindings,
     [],
     [
       'main',
@@ -271,74 +292,107 @@ export function createGraphChunkGroupKernelNode<Parameters>(
       'workgroupCount'
     ]
   );
-  const workgroupSize = props.workgroupSize ?? GRAPH_CHUNK_GROUP_WORKGROUP_SIZE;
-  validateGraphChunkGroupKernelSupport(graph, props.id, props.bindings.length, workgroupSize);
+  const workgroupSize = description.workgroupSize ?? GRAPH_CHUNK_GROUP_WORKGROUP_SIZE;
+  validateGraphChunkGroupKernelSupport(
+    graph,
+    description.id,
+    description.bindings.length,
+    workgroupSize
+  );
   validateGraphChunkBindingRanges(
     graph,
-    props.id,
-    Object.fromEntries(props.bindings.map(binding => [binding.name, binding.view]))
+    description.id,
+    Object.fromEntries(description.bindings.map(binding => [binding.name, binding.view]))
   );
-  validateCapacity(props.id, 'invocationCount', props.invocationCount, 0);
-  validateCapacity(props.id, 'rowBase', props.rowBase ?? 0, 0);
+  validateCapacity(description.id, 'invocationCount', description.invocationCount, 0);
+  validateCapacity(description.id, 'rowBase', description.rowBase ?? 0, 0);
   validateCapacity(
-    props.id,
+    description.id,
     'rowBase plus invocationCount',
-    (props.rowBase ?? 0) + props.invocationCount,
+    (description.rowBase ?? 0) + description.invocationCount,
     0
   );
-  validateCapacity(props.id, 'totalLength', props.totalLength ?? props.invocationCount, 0);
+  validateCapacity(
+    description.id,
+    'totalLength',
+    description.totalLength ?? description.invocationCount,
+    0
+  );
   validateMaximumCount(
-    props.id,
+    description.id,
     'extra parameter count',
-    props.parameterValues?.length ?? 0,
+    description.parameterValues?.length ?? 0,
     GRAPH_CHUNK_GROUP_PARAMETER_WORD_COUNT - GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET
   );
   const values = new Uint32Array(GRAPH_CHUNK_GROUP_PARAMETER_WORD_COUNT);
   values.set([
-    props.rowBase ?? 0,
-    props.invocationCount,
-    props.totalLength ?? props.invocationCount,
+    description.rowBase ?? 0,
+    description.invocationCount,
+    description.totalLength ?? description.invocationCount,
     0
   ]);
-  for (const [bindingIndex, binding] of props.bindings.entries())
+  for (const [bindingIndex, binding] of description.bindings.entries())
     values[4 + bindingIndex] = getViewElementOffset(binding.view);
-  for (const [parameterIndex, value] of (props.parameterValues ?? []).entries()) {
-    validateCapacity(props.id, `parameterValues[${parameterIndex}]`, value, 0);
+  for (const [parameterIndex, value] of (description.parameterValues ?? []).entries()) {
+    validateCapacity(description.id, `parameterValues[${parameterIndex}]`, value, 0);
     values[GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET + parameterIndex] = value;
   }
   const layout = getBoundedDispatchLayout(
-    props.id,
-    props.invocationCount,
+    description.id,
+    description.invocationCount,
     workgroupSize,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
   // Guard before multiplying: the final partial workgroup may reach uint32's last value.
   const MAXIMUM_LINEAR_WORKGROUP_COUNT = (GRAPH_CHUNK_MAXIMUM_ROW_COUNT + 1) / workgroupSize;
-  const source = `${props.bindings
+  const source = `${description.bindings
     .map(
       (binding, bindingIndex) =>
         `@group(0) @binding(${bindingIndex}) var<storage, ${binding.access}> ${binding.name}: array<${binding.type}>;\nvar<private> ${binding.name}Offset: u32;`
     )
     .join('\n')}
 struct GraphChunkGroupParameters { words: array<vec4<u32>, ${GRAPH_CHUNK_GROUP_PARAMETER_WORD_COUNT / 4}> }
-@group(0) @binding(${props.bindings.length}) var<uniform> graphChunkGroupParameters: GraphChunkGroupParameters;
+@group(0) @binding(${description.bindings.length}) var<uniform> graphChunkGroupParameters: GraphChunkGroupParameters;
 fn getChunkParameter(word: u32) -> u32 { return graphChunkGroupParameters.words[word / 4u][word % 4u]; }
-${props.declarations ?? ''}
+${description.declarations ?? ''}
 @compute @workgroup_size(${workgroupSize})
 fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
   @builtin(num_workgroups) workgroupCount: vec3<u32>,
   @builtin(local_invocation_index) localInvocationIndex: u32) {
-  ${props.bindings.map(binding => `_ = &${binding.name};`).join('\n  ')}
+  ${description.bindings.map(binding => `_ = &${binding.name};`).join('\n  ')}
   let workgroupIndex = (workgroupId.z * workgroupCount.y + workgroupId.y) * workgroupCount.x + workgroupId.x;
   if (workgroupIndex >= ${MAXIMUM_LINEAR_WORKGROUP_COUNT}u) { return; }
   let index = workgroupIndex * ${workgroupSize}u + localInvocationIndex;
   if (index >= getChunkParameter(1u)) { return; }
-  ${props.bindings.map((binding, bindingIndex) => `${binding.name}Offset = getChunkParameter(${4 + bindingIndex}u);`).join('\n  ')}
-  ${props.body}
+  ${description.bindings.map((binding, bindingIndex) => `${binding.name}Offset = getChunkParameter(${4 + bindingIndex}u);`).join('\n  ')}
+  ${description.body}
 }`;
+  const shaderBindings: BindingDeclaration[] = [
+    ...description.bindings.map((binding, location) =>
+      Object.freeze({
+        name: binding.name,
+        group: 0,
+        location,
+        type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+      })
+    ),
+    Object.freeze({
+      name: 'graphChunkGroupParameters',
+      group: 0,
+      location: description.bindings.length,
+      type: 'uniform'
+    })
+  ];
+  const kernelDescription = Object.freeze({
+    entryPoint: 'main',
+    workgroupSize: Object.freeze([workgroupSize, 1, 1] as const),
+    bindings: Object.freeze(shaderBindings),
+    source
+  });
   // Keep declaration-time facts even if recording is first enabled before compilation.
-  const {id, operation, variant, body, declarations, invocationCount, bindings} = props;
-  const indirect = props.condition?.source === 'gpu' && props.condition.mode === 'indirect';
+  const {id, operation, variant, body, declarations, invocationCount, bindings} = description;
+  const indirect =
+    description.condition?.source === 'gpu' && description.condition.mode === 'indirect';
   const createRecord = (): WGSLKernelNodeRecord => ({
     id,
     operation,
@@ -347,7 +401,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
     body,
     declarations,
     entryPoint: 'main',
-    workgroupSize: [workgroupSize, 1, 1],
+    workgroupSize: kernelDescription.workgroupSize,
     workgroups: [layout.x, layout.y, layout.z],
     invocationCount,
     constants: {},
@@ -358,57 +412,42 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
   let record = isRecordingWGSLKernelNodes(graph) ? createRecord() : undefined;
   if (record) registerWGSLKernelNodeRecord(graph, record);
   return createGPUComputeCommandNode<Parameters>({
-    id: props.id,
-    condition: props.condition,
+    id: description.id,
+    condition: description.condition,
+    kernel: kernelDescription,
     resources: [
-      ...props.bindings.map(binding => ({
+      ...description.bindings.map(binding => ({
         buffer: binding.view,
         usage:
           binding.access === 'read' ? ('storage-read' as const) : ('storage-read-write' as const)
       })),
-      ...(props.extraResources ?? [])
+      ...(description.extraResources ?? []).map(resource => ({...resource}))
     ],
     workload: {
-      operation: props.operation,
-      ...(props.variant ? {variant: props.variant} : {}),
+      operation: description.operation,
+      ...(description.variant ? {variant: description.variant} : {}),
       commandCount: 1,
-      maximumInvocationCount: props.invocationCount,
+      maximumInvocationCount: description.invocationCount,
       maximumWorkgroupCount: layout.x * layout.y * layout.z,
-      readByteLength: props.bindings
+      readByteLength: description.bindings
         .filter(binding => binding.access === 'read')
         .reduce((sum, binding) => sum + binding.view.length * binding.view.rowByteLength, 0),
-      writeByteLength: props.bindings
+      writeByteLength: description.bindings
         .filter(binding => binding.access !== 'read')
         .reduce((sum, binding) => sum + binding.view.length * binding.view.rowByteLength, 0)
     },
     compile: function compileRecordedKernel({device}) {
       const parameters = device.createBuffer({
-        id: `${props.id}-row-parameters`,
+        id: `${description.id}-row-parameters`,
         data: values,
         usage: Buffer.UNIFORM | Buffer.COPY_DST
       });
       let kernel: Kernel;
       try {
         kernel = new Kernel(device, {
-          id: props.pipelineId ?? props.id,
+          id: description.pipelineId ?? description.id,
           source,
-          shaderLayout: {
-            bindings: [
-              ...props.bindings.map((binding, location) => ({
-                name: binding.name,
-                group: 0,
-                location,
-                type:
-                  binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
-              })),
-              {
-                name: 'graphChunkGroupParameters',
-                group: 0,
-                location: props.bindings.length,
-                type: 'uniform'
-              }
-            ]
-          }
+          shaderLayout: {bindings: [...kernelDescription.bindings]}
         });
         if (isRecordingWGSLKernelNodes(graph)) {
           record ??= createRecord();
@@ -422,7 +461,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>,
         encode: ({computePass, getBuffer}) =>
           kernel.dispatch(computePass, {
             bindings: Object.fromEntries([
-              ...props.bindings.map(binding => [
+              ...description.bindings.map(binding => [
                 binding.name,
                 getViewBinding(binding.view, getBuffer)
               ]),

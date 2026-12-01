@@ -47,7 +47,10 @@ export {
   computeMaximumInscribedCircleOnCPU,
   CPUMaximumInscribedCircleOperation
 } from './cpu-maximum-inscribed-circle-operation';
-export type {CPUMaximumInscribedCircleResult} from './cpu-maximum-inscribed-circle-operation';
+export type {
+  CPUMaximumInscribedCircleOperationProps,
+  CPUMaximumInscribedCircleResult
+} from './cpu-maximum-inscribed-circle-operation';
 export {GPUMaximumInscribedCircleOperation} from './gpu-maximum-inscribed-circle-operation';
 export type {MaximumInscribedCircleOperationProps} from './gpu-maximum-inscribed-circle-operation';
 export {

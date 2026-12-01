@@ -209,3 +209,211 @@ fn getParentCluster(cluster: u32) -> u32 {
   selectedCount[selectedCountOffset] = label;`
   });
 }
+
+const HDBSCAN_OPERATION = 'GPUHDBSCAN';
+
+function getFiveWordConstants(shape: HierarchicalDensityShape): string {
+  return `const ROW_COUNT: u32 = ${shape.rowCount}u;
+const NODE_COUNT: u32 = ${2 * shape.rowCount}u;
+const MINIMUM_SAMPLES: u32 = ${shape.minimumSamples}u;
+const MINIMUM_CLUSTER_SIZE: u32 = ${shape.minimumClusterSize}u;
+const CLUSTER_CAPACITY: u32 = ${shape.clusterCapacity}u;
+const LEAF_CAPACITY: u32 = ${shape.leafCapacity}u;
+const INTERNAL_NODE_COUNT: u32 = ${shape.internalNodeCount}u;
+const LEVEL_COUNT: u32 = ${shape.levelCount}u;
+const EDGE_WORDS: u32 = 3u;
+const NODE_WORDS: u32 = 5u;
+const DENDROGRAM_WORDS: u32 = 5u;
+const CLUSTER_WORDS: u32 = 3u;
+const SELECTION_WORDS: u32 = 4u;
+const NONE: u32 = 0xffffffffu;
+const FLOAT32_MAXIMUM: f32 = 3.402823e38;
+fn isFiniteNumber(value: f32) -> bool {
+  return (bitcast<u32>(value) & 0x7f800000u) != 0x7f800000u;
+}`;
+}
+
+/** WGSL helpers over a `dendrogram` binding. */
+const DENDROGRAM_WGSL = /* wgsl */ `
+fn getNodeParent(node: u32) -> u32 {
+  return dendrogram[dendrogramOffset + node * DENDROGRAM_WORDS];
+}
+fn getNodeSize(node: u32) -> u32 {
+  return dendrogram[dendrogramOffset + node * DENDROGRAM_WORDS + 1u];
+}
+// Merge density 1 / weight; a zero weight (duplicate points) gives the largest f32 instead of
+// scikit-learn's infinity, so differences stay finite.
+fn getNodeLambda(node: u32) -> f32 {
+  let weight = bitcast<f32>(dendrogram[dendrogramOffset + node * DENDROGRAM_WORDS + 2u]);
+  return select(FLOAT32_MAXIMUM, 1.0 / weight, weight > 0.0);
+}
+fn isBigNode(node: u32) -> bool {
+  return node != NONE && getNodeSize(node) >= MINIMUM_CLUSTER_SIZE;
+}
+// A node of at least minimumClusterSize points whose parent is a true split (both children big),
+// or the root, starts a condensed cluster.
+fn isClusterStart(node: u32) -> bool {
+  if (!isBigNode(node)) { return false; }
+  let parent = getNodeParent(node);
+  if (parent == NONE) { return true; }
+  let base = dendrogramOffset + parent * DENDROGRAM_WORDS;
+  return isBigNode(dendrogram[base + 3u]) && isBigNode(dendrogram[base + 4u]);
+}`;
+
+/**
+ * Initial condensing pointers per dendrogram node: word 0 points to the node itself when it starts
+ * a cluster, else to its parent (pointer jumping then finds each big node's cluster start); word 1
+ * points to the node itself when it is big, else to its parent (pointer jumping then finds each
+ * point's lowest big ancestor, where it falls out of its cluster). Also writes the cluster-start
+ * flags for the compact cluster IDs. @internal
+ */
+export function createHierarchicalDensityPointerInitNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: {
+    id: string;
+    shape: HierarchicalDensityShape;
+    dendrogram: GraphDataView<'uint32'>;
+    pointers: GraphDataView<'uint32'>;
+    startFlags: GraphDataView<'uint32'>;
+  }
+): GPUCommandNode<Parameters> {
+  return createWGSLKernelNode<Parameters>(graph, {
+    id: props.id,
+    operation: HDBSCAN_OPERATION,
+    variant: 'pointer-init',
+    bindings: [
+      {name: 'dendrogram', view: props.dendrogram, type: 'u32', access: 'read'},
+      {name: 'pointers', view: props.pointers, type: 'u32', access: 'read_write'},
+      {name: 'startFlags', view: props.startFlags, type: 'u32', access: 'read_write'}
+    ],
+    invocationCount: 2 * props.shape.rowCount,
+    declarations: `${getFiveWordConstants(props.shape)}
+${DENDROGRAM_WGSL}`,
+    body: `let parent = getNodeParent(index);
+  let isStart = isClusterStart(index);
+  pointers[pointersOffset + index * 2u] = select(parent, index, isStart);
+  pointers[pointersOffset + index * 2u + 1u] = select(parent, index, isBigNode(index));
+  startFlags[startFlagsOffset + index] = select(0u, 1u, isStart);`
+  });
+}
+
+/**
+ * Per condensed cluster (from its start node): birth lambda (the parent split's lambda, 0 for the
+ * root), parent cluster ID, and point count for heavy-path contraction. @internal
+ */
+export function createHierarchicalDensityClusterInfoNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: {
+    id: string;
+    shape: HierarchicalDensityShape;
+    dendrogram: GraphDataView<'uint32'>;
+    startFlags: GraphDataView<'uint32'>;
+    clusterOffsets: GraphDataView<'uint32'>;
+    pointers: GraphDataView<'uint32'>;
+    clusterInfo: GraphDataView<'uint32'>;
+  }
+): GPUCommandNode<Parameters> {
+  return createWGSLKernelNode<Parameters>(graph, {
+    id: props.id,
+    operation: HDBSCAN_OPERATION,
+    variant: 'cluster-info',
+    bindings: [
+      {name: 'dendrogram', view: props.dendrogram, type: 'u32', access: 'read'},
+      {name: 'startFlags', view: props.startFlags, type: 'u32', access: 'read'},
+      {name: 'clusterOffsets', view: props.clusterOffsets, type: 'u32', access: 'read'},
+      {name: 'pointers', view: props.pointers, type: 'u32', access: 'read'},
+      {name: 'clusterInfo', view: props.clusterInfo, type: 'u32', access: 'read_write'}
+    ],
+    invocationCount: 2 * props.shape.rowCount,
+    declarations: `${getFiveWordConstants(props.shape)}
+${DENDROGRAM_WGSL}`,
+    body: `if (startFlags[startFlagsOffset + index] == 0u) { return; }
+  let cluster = clusterOffsets[clusterOffsetsOffset + index];
+  if (cluster >= CLUSTER_CAPACITY) { return; }
+  let parent = getNodeParent(index);
+  var birth = 0.0;
+  var parentCluster = NONE;
+  if (parent != NONE) {
+    birth = getNodeLambda(parent);
+    let parentStart = pointers[pointersOffset + parent * 2u];
+    parentCluster = clusterOffsets[clusterOffsetsOffset + parentStart];
+  }
+  clusterInfo[clusterInfoOffset + cluster * CLUSTER_WORDS] = bitcast<u32>(birth);
+  clusterInfo[clusterInfoOffset + cluster * CLUSTER_WORDS + 1u] = parentCluster;
+  clusterInfo[clusterInfoOffset + cluster * CLUSTER_WORDS + 2u] = getNodeSize(index);`
+  });
+}
+
+/**
+ * Stability contributions, one row per dendrogram node (scikit-learn's condensed tree rows): a
+ * point contributes `lambda_p - birth(C)` to the cluster `C` it falls out of at `lambda_p` (its
+ * lowest big ancestor), and a child cluster `D` contributes `size(D) (birth(D) - birth(C))` to its
+ * parent `C`. Other rows get the key `CLUSTER_CAPACITY`, which the segment sum skips. Also writes
+ * each point's lowest cluster for the labels. @internal
+ */
+export function createHierarchicalDensityContributionsNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  props: {
+    id: string;
+    shape: HierarchicalDensityShape;
+    dendrogram: GraphDataView<'uint32'>;
+    startFlags: GraphDataView<'uint32'>;
+    clusterOffsets: GraphDataView<'uint32'>;
+    pointers: GraphDataView<'uint32'>;
+    clusterInfo: GraphDataView<'uint32'>;
+    contributionKeys: GraphDataView<'uint32'>;
+    contributions: GraphDataView<'float32'>;
+    lowClusters: GraphDataView<'uint32'>;
+  }
+): GPUCommandNode<Parameters> {
+  return createWGSLKernelNode<Parameters>(graph, {
+    id: props.id,
+    operation: HDBSCAN_OPERATION,
+    variant: 'contributions',
+    bindings: [
+      {name: 'dendrogram', view: props.dendrogram, type: 'u32', access: 'read'},
+      {name: 'startFlags', view: props.startFlags, type: 'u32', access: 'read'},
+      {name: 'clusterOffsets', view: props.clusterOffsets, type: 'u32', access: 'read'},
+      {name: 'pointers', view: props.pointers, type: 'u32', access: 'read'},
+      {name: 'clusterInfo', view: props.clusterInfo, type: 'u32', access: 'read'},
+      {name: 'contributionKeys', view: props.contributionKeys, type: 'u32', access: 'read_write'},
+      {name: 'contributions', view: props.contributions, type: 'f32', access: 'read_write'},
+      {name: 'lowClusters', view: props.lowClusters, type: 'u32', access: 'read_write'}
+    ],
+    invocationCount: 2 * props.shape.rowCount,
+    declarations: `${getFiveWordConstants(props.shape)}
+${DENDROGRAM_WGSL}
+fn getBirth(cluster: u32) -> f32 {
+  return bitcast<f32>(clusterInfo[clusterInfoOffset + cluster * CLUSTER_WORDS]);
+}`,
+    body: `var key = CLUSTER_CAPACITY;
+  var value = 0.0;
+  if (index < ROW_COUNT) {
+    var lowCluster = NONE;
+    let fallNode = pointers[pointersOffset + index * 2u + 1u];
+    if (fallNode != NONE) {
+      let start = pointers[pointersOffset + fallNode * 2u];
+      if (start != NONE) {
+        let cluster = clusterOffsets[clusterOffsetsOffset + start];
+        if (cluster < CLUSTER_CAPACITY) {
+          lowCluster = cluster;
+          key = cluster;
+          value = getNodeLambda(fallNode) - getBirth(cluster);
+        }
+      }
+    }
+    lowClusters[lowClustersOffset + index] = lowCluster;
+  } else if (startFlags[startFlagsOffset + index] != 0u) {
+    let cluster = clusterOffsets[clusterOffsetsOffset + index];
+    if (cluster < CLUSTER_CAPACITY) {
+      let parentCluster = clusterInfo[clusterInfoOffset + cluster * CLUSTER_WORDS + 1u];
+      if (parentCluster != NONE) {
+        key = parentCluster;
+        value = f32(getNodeSize(index)) * (getBirth(cluster) - getBirth(parentCluster));
+      }
+    }
+  }
+  contributionKeys[contributionKeysOffset + index] = key;
+  contributions[contributionsOffset + index] = value;`
+  });
+}

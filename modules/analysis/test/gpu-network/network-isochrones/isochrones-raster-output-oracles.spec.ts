@@ -125,7 +125,7 @@ it('isochrone raster output oracle: second submission removes the square from th
   expectOracleValues(result['polygonRingOffsets'], [0, 0, 0]);
   expectOracleValues(result['polygonOffsets'], [0, 0, 0]);
   expectOracleValues(result['featureOffsets'], [0, 0, 0]);
-  expectOracleValues(result['sourceIds'], [NONE, NONE]);
+  expectOracleValues(result['shellGroups'], [NONE, NONE]);
 });
 
 for (const selection of selections) {

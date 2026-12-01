@@ -122,12 +122,37 @@ it('validates packed formats, lengths, aliasing, ray form and a nonempty output 
   ).toThrow(
     /^gpu-splat-raycast output.hitNormals must not share a buffer with output.hitPositions/
   );
-  expect(() => new GPUSplatRaycast({...props, rayForm: 'segment-endpoints'})).toThrow(
-    /^gpu-splat-raycast targets must be given/
-  );
   expect(() => new GPUSplatRaycast({...props, output: {}})).toThrow(
     /^gpu-splat-raycast output must include at least one/
   );
+});
+
+it('requires direction information and keeps the two ray forms exclusive', () => {
+  const {props, view} = makeRaycast();
+  const {directions, ...base} = props;
+  const targets = view('targets', 'float32x3', props.origins.length);
+  const segments = view('segments', 'float32x2', props.origins.length);
+  expect(() => {
+    // @ts-expect-error Omitting rayForm selects the form that requires directions.
+    new GPUSplatRaycast(base);
+  }).toThrow(/^gpu-splat-raycast directions must be given/);
+  expect(() => {
+    // @ts-expect-error The endpoint form requires targets.
+    new GPUSplatRaycast({...base, rayForm: 'segment-endpoints'});
+  }).toThrow(/^gpu-splat-raycast targets must be given/);
+  expect(() => {
+    // @ts-expect-error The endpoint form forbids directions.
+    new GPUSplatRaycast({...base, rayForm: 'segment-endpoints', targets, directions});
+  }).toThrow(/^gpu-splat-raycast directions and segments are only supported/);
+  expect(() => {
+    // @ts-expect-error The endpoint form forbids distance segments.
+    new GPUSplatRaycast({...base, rayForm: 'segment-endpoints', targets, segments});
+  }).toThrow(/^gpu-splat-raycast directions and segments are only supported/);
+  expect(() => {
+    // @ts-expect-error The default form forbids targets.
+    new GPUSplatRaycast({...props, targets});
+  }).toThrow(/^gpu-splat-raycast targets is only supported/);
+  expect(() => new GPUSplatRaycast({...base, rayForm: 'segment-endpoints', targets})).not.toThrow();
 });
 
 it('packs finite settings and rejects out-of-range or reversed values', () => {
@@ -257,7 +282,7 @@ it('chooses unordered, no-scene and zero-ray routes with exact node counts', () 
 });
 
 it('shares one walk shader for owned and external settings', () => {
-  const build = (settings: Partial<GPUSplatRaycastProps>) => {
+  const build = (settings: Pick<GPUSplatRaycastProps, 'parameters' | 'minimumAlpha'>) => {
     const {props, graph} = makeRaycast();
     const cast = new GPUSplatRaycast({...props, ...settings});
     const nodes = cast.getCommandNodes(graph);

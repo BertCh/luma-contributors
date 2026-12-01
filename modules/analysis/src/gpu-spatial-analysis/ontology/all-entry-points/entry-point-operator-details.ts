@@ -15,6 +15,7 @@ export type EntryPointOperatorDetail = {
   /** Repository-relative documentation page. */
   documentation: string;
   dimensionality?: GPUSpatialAnalysisOperator['dimensionality'];
+  cardinality?: GPUSpatialAnalysisOperator['cardinality'];
   /** Audited public scalar status fields; omitted means unknown. */
   status?: GPUSpatialAnalysisOperator['status'];
   /** Audited readback behavior; omitted means unknown. */
@@ -136,7 +137,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     package: `${PACKAGE}/gpu-network`,
     summary: 'Bounded uniform-cost search over simple edge paths, independent queries on the GPU.',
     tests: 'modules/analysis/test/gpu-network/alternative-routes/gpu-alternative-routes.spec.ts',
-    documentation: 'docs/api/gpu-network/expansion.md',
+    documentation: 'docs/api/gpu-network/alternative-routes.md',
     dimensionality: 'topology'
   },
   GPUNetworkPointRouting: {
@@ -1476,7 +1477,8 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'Computes choropleth class breaks of one column on the GPU every frame, with no readback: equal interval, quantile, standard deviation, head/tail, box plot.',
     tests:
       'modules/analysis/test/gpu-dataframe/column-classification/gpu-class-breaks.node.spec.ts',
-    documentation: 'docs/api/gpu-dataframe-analysis.md'
+    documentation: 'docs/api/gpu-dataframe-analysis.md',
+    cardinality: 'capacity-bounded'
   },
   GPUColorScale: {
     package: `${PACKAGE}/dataframe-analysis`,
@@ -1770,7 +1772,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUPointCloudHeight: {
     package: `${PACKAGE}/pointcloud-analysis`,
     summary:
-      'Height above ground using the containing terrain cell, explicitly preserving negative heights.',
+      'Computes height above ground using the containing cell, bilinear sampling or inverse-distance weighting, preserving negative heights.',
     tests: 'modules/analysis/test/gpu-pointcloud/gpu-pointcloud-advanced.spec.ts',
     documentation: 'docs/api/pointcloud-analysis.md',
     dimensionality: '3d'
@@ -1778,7 +1780,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUPointCloudICP: {
     package: `${PACKAGE}/pointcloud-analysis`,
     summary:
-      "Bounded GPU point-to-point ICP with distance rejection and Horn's rigid least-squares solve.",
+      'Bounded GPU iterative closest point registration with point-to-point and point-to-plane metrics and distance rejection.',
     tests: 'modules/analysis/test/gpu-pointcloud/gpu-pointcloud-advanced.spec.ts',
     documentation: 'docs/api/pointcloud-analysis.md',
     dimensionality: '3d'
@@ -1913,7 +1915,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUSplatDepthVariance: {
     package: SPLAT_PACKAGE,
     summary:
-      'Measures blended depth dispersion, depth quantiles and multi-surface ambiguity per pixel. The frozen port descriptor has variance set to null when no variance destination is supplied.',
+      'Measures blended depth dispersion, depth quantiles and multi-surface ambiguity per pixel. The scene is required exactly in ray-maximum mode. The frozen port descriptor has variance set to null when no variance destination is supplied.',
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-depth-variance.spec.ts`,
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
@@ -2098,11 +2100,19 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUSplatToMesh: {
     package: SPLAT_PACKAGE,
     summary:
-      'Extracts capacity-bounded oriented isosurface triangles from a scalar voxel field and reports upstream field loss, approximation and unresolved work through candidateOverflow.',
+      'Extracts capacity-bounded oriented isosurface triangles from a scalar voxel field. Reports field capacity loss, approximation, unresolved work, and extraction completeness separately.',
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-to-mesh.spec.ts`,
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
-    status: ['candidateOverflow', 'count', 'overflow', 'requiredCount'],
+    status: [
+      'approximation',
+      'candidateOverflow',
+      'complete',
+      'count',
+      'overflow',
+      'requiredCount',
+      'unresolvedCount'
+    ],
     readback: 'none'
   },
   GPUSplatToPointCloud: {
@@ -2140,7 +2150,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-tsdf-fusion.spec.ts`,
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
-    status: ['candidateOverflow', 'count', 'nonfiniteDepthCount'],
+    status: ['candidateOverflow', 'complete', 'count', 'invalidParameters', 'nonfiniteDepthCount'],
     readback: 'none'
   },
   GPUSplatViewshed: {

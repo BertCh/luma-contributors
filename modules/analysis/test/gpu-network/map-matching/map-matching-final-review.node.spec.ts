@@ -435,6 +435,8 @@ it('network:G11 certified misses search only the CSR row regardless of spare cap
 
 it('network:F6 binds an explicit CPU route budget when the table certificate is cleared', () => {
   const input = createFinalMatchingInput();
+  input.routeTable.costLimit[0] = 50;
+  expect(getMatchingGraphInputs(input)['tableCostLimit'].values).toEqual(Float32Array.of(40));
   const options = {cellSize: 1, candidateCount: 1, routeNodeBudget: 8, traversedEdgeCapacity: 16};
   const certified = computeMapMatchingOnCPU(input, options);
   expect(certified.breaks).toEqual(Uint32Array.of(0, 0));

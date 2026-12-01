@@ -1079,24 +1079,32 @@ export const entries: CatalogEntry[] = [
     kind: 'class',
     importPath: IMPORT_PATH,
     title: 'Chunked weights transpose',
-    summary: 'Transposes chunked weights into one whole CSR.',
+    summary: 'Transposes chunked weights into packed or chunked CSR.',
     explanation:
-      'Best when the source is too large for a single buffer but the transpose fits. Packing is explicit: the result is one caller-owned CSR. An optional check counts asymmetric slots.',
+      'Use packed output when the transpose fits a single buffer. Chunked output uses caller-owned row ranges that can differ from the input ranges. An optional check counts asymmetric slots.',
     dataTypes: {input: ['spatial-weights'], output: ['spatial-weights']},
     useCases: ['transform'],
     domains: ['spatial-statistics', 'data-engineering'],
     params: [
       param('weights', 'GPUChunkedSpatialWeights', 'Chunked weights W.', {required: true}),
-      param('output', 'GPUSpatialWeightsTransposeOutput', 'Caller-owned CSR of the transpose.', {
-        required: true
-      }),
+      param(
+        'output',
+        'GPUSpatialWeightsTransposeOutput | GPUChunkedSpatialWeightsTransposeOutput',
+        'Caller-owned packed CSR or CSR chunks of the transpose.',
+        {required: true}
+      ),
       param('columnCount', 'number | undefined', 'Columns of W.'),
       param('symmetryTolerance', 'number | undefined', 'Absolute tolerance of the symmetry check.')
     ],
     outputs: [
       output('offsets', "GraphDataView<'uint32'>", 'CSR row offsets of the transpose.'),
       output('neighbors', "GraphDataView<'uint32'>", 'Transposed neighbor ids.'),
-      output('weights', "GraphDataView<'float32'>", 'Transposed weights.')
+      output('weights', "GraphDataView<'float32'>", 'Transposed weights.'),
+      output(
+        'chunks',
+        "GPUChunkedSpatialWeightsTransposeOutput['chunks']",
+        'Chunked output only. Consecutive row ranges with zero-based CSR offsets.'
+      )
     ],
     example: makeExample(
       ['GPUChunkedSpatialWeightsTranspose'],

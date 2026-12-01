@@ -98,7 +98,7 @@ defineLensScenario({
               ringOffsets: {view: polygons.ringOffsets, role: 'intermediate'},
               pieceOffsets: {view: output.pieceOffsets, role: 'intermediate'},
               sourceIds: {
-                view: output.pieces.sourceIds,
+                view: output.pieces.sourceFeatureRows,
                 role: 'intermediate',
                 keySpace: 'piece',
                 meaning: 'source road index (zero-based); unused slots are 0xffffffff'

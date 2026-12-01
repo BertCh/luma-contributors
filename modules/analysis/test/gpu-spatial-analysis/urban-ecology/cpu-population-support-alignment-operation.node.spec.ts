@@ -20,6 +20,7 @@ import {
   decodePopulationSupportAlignmentCode
 } from '../../../src/gpu-spatial-analysis/landscape-ecology/gpu-population-support-alignment';
 import {addPopulationSupportAlignmentRecipe} from '../../../src/gpu-spatial-analysis/landscape-ecology/segregation-counterfactual';
+import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources,
@@ -38,6 +39,32 @@ const PROPS: PopulationSupportAlignmentOperationProps = {
     status: 'status'
   }
 };
+
+it('keeps the declared target count after the caller changes the props', async () => {
+  const props = {...PROPS, targetCount: 1};
+  const operation = new CPUPopulationSupportAlignmentOperation(props);
+  props.targetCount = 2;
+  const device = createNullWebGPUDevice();
+  try {
+    const result = await runOperationGraph(device, {
+      inputs: {
+        inputPopulations: {format: 'float32x2', values: Float32Array.of(3, 7)},
+        sourceIds: {format: 'uint32', values: Uint32Array.of(17)},
+        targetIds: {format: 'uint32', values: Uint32Array.of(17)}
+      },
+      outputs: ['populations', 'alignmentCode', 'matchedMask', 'status'],
+      operations: [operation]
+    });
+    expect(result).toEqual({
+      populations: Float32Array.of(3, 7),
+      alignmentCode: Uint32Array.of(0),
+      matchedMask: Uint32Array.of(1),
+      status: Uint32Array.of(1, 0, 0, 0)
+    });
+  } finally {
+    device.destroy();
+  }
+});
 
 it.each([
   {targets: [7, 8], values: [10, 99], selected: [1, 0], count: 1, median: 10},

@@ -22,6 +22,7 @@ export const GPU_SPATIAL_ANALYSIS_CONTRACT_NAMES = [
   'GPUWardRegionsOutput',
   'GPULocationAllocationOutput',
   'GPUNodedSegmentPort',
+  'GPUSegmentRingAssemblyOutput',
   'GPUPolygonizeOutput'
 ] as const;
 

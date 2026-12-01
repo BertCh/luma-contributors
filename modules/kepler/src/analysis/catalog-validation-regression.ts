@@ -51,7 +51,7 @@ export const VALIDATION_REGRESSION_BINDINGS = [false, true].map(multiscale => {
     summary:
       'Fits local space-time regressions and publishes coefficients, fitted values, residuals and numerical diagnostics.',
     contributorNames: [contributor],
-    capabilityIds: ['expansion-regression'],
+    capabilityIds: ['local-panel-and-regime-regression'],
     inputs: [
       makeInputSpec(
         'points',

@@ -27,7 +27,6 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
-  getStorageBindingElementLimit,
   getNextPowerOfTwo,
   validateCapacity,
   validateMaximumCount,
@@ -38,7 +37,10 @@ import {
   validateGPUNetworkTopology,
   type GPUNetworkAdjacency
 } from '../../analysis-core/contracts/network-topology';
-import {GPUNearestFeatureJoin} from '../../gpu-spatial-analysis/spatial-join/index';
+import {
+  getGPUNearestFeatureJoinMaximumLeafCapacity,
+  GPUNearestFeatureJoin
+} from '../../gpu-spatial-analysis/spatial-join/gpu-nearest-feature-join';
 import type {
   GPUSpatialContext,
   GPUSpatialContextSupport
@@ -58,13 +60,13 @@ const OPERATION = 'GPUNetworkSnapping';
 export const GPU_NETWORK_SNAPPING_NONE = 0xffffffff;
 
 /**
- * Largest edge count of {@link GPUNetworkSnapping} with `candidateCapacity` on `device`: the
- * nearest-edge BVH holds 8 bytes of node bounds per node (`2 * edges - 1` nodes) in one storage
- * binding, so 8388608 on a default device (128 MiB bindings). This equals the leaf limit of
- * `GPUNearestFeatureJoin`, whose function can replace the body once it is exported.
+ * Largest edge count allowed by the nearest-edge BVH bounds binding of {@link GPUNetworkSnapping}.
+ * The BVH rounds the edge count up to a power-of-two leaf capacity and stores 8 bytes for each of
+ * its `2 * leafCapacity - 1` nodes in one binding. The limit is 8388608 on a default device
+ * (128 MiB bindings). Great-circle snapping also has a separate packed traversal table limit.
  */
 export function getGPUNetworkSnappingMaximumCandidateEdgeCount(device: Device): number {
-  return getStorageBindingElementLimit(device, 16);
+  return getGPUNearestFeatureJoinMaximumLeafCapacity(device);
 }
 
 /**

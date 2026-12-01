@@ -23,6 +23,7 @@ import type {
   GPUSplatDepthToPointCloudOutput,
   GPUSplatDepthToPointCloudProps
 } from './gpu-splat-depth-to-point-cloud';
+import {SPLAT_CAMERA_LAYOUT} from './splat-camera-layout';
 import {SPLAT_COVARIANCE_WGSL} from './splat-covariance-wgsl';
 import {SPLAT_FRAME_CAMERA_WGSL} from './splat-frame-projection-wgsl';
 
@@ -114,9 +115,9 @@ fn getCameraAxis(pixelDelta: f32, depthWeight: f32, scale: f32, scaleWord: u32) 
   return CameraAxis(ldexp(quotient.fract, exponent), true);
 }
 fn unprojectDepth(pixelCentre: vec2f, depth: f32, depthWeight: f32) -> ProjectedPoint {
-  let scale = vec2f(camera[cameraOffset + 16u], camera[cameraOffset + 17u]);
+  let scale = vec2f(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.scaleX}u], camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.scaleY}u]);
   let scaleWords = bitcast<vec2u>(scale);
-  let principalPoint = vec2f(camera[cameraOffset + 18u], camera[cameraOffset + 19u]);
+  let principalPoint = vec2f(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.principalPointX}u], camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.principalPointY}u]);
   let delta = pixelCentre - principalPoint;
   if (any(scaleWords == vec2u(0u)) || any(scaleWords >= vec2u(0x7f800000u)) ||
       !isSplatFinite(delta.x) || !isSplatFinite(delta.y)) {

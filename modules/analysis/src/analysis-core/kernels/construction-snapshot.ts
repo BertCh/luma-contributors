@@ -5,7 +5,10 @@ import type {GPUSpatialContext, GPUSpatialFrame} from '../contracts/spatial-cont
 
 const constructionSpatialContextSnapshots = new WeakSet<GPUSpatialContext>();
 
-/** @internal Capture declared fields, including inherited/non-enumerable getters, once. */
+/**
+ * @internal Capture declared fields once, including inherited and non-enumerable getters.
+ * Returns a partial copy typed as the whole props object. Prefer {@link captureConstructionFields}.
+ */
 export function snapshotConstructionFields<Props extends object>(
   props: Props,
   fields: readonly (keyof Props)[]
@@ -18,6 +21,17 @@ export function snapshotConstructionFields<Props extends object>(
     if (value !== undefined || field in props) entries.push([field, value]);
   }
   return Object.freeze(Object.fromEntries(entries)) as Props;
+}
+
+/** @internal Capture and freeze a tuple's selected fields, preserving property presence and value identity. */
+export function captureConstructionFields<
+  Props extends object,
+  const Keys extends readonly (keyof Props)[]
+>(
+  props: Props,
+  fields: Keys & (number extends Keys['length'] ? never : unknown)
+): Readonly<Pick<Props, Keys[number]>> {
+  return snapshotConstructionFields(props, fields);
 }
 
 /** @internal Copy and freeze context metadata without cloning graph views or buffers. */

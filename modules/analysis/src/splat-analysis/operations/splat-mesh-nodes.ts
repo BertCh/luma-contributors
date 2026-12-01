@@ -48,6 +48,31 @@ type MeshInputProps = Pick<MeshNodeProps, 'dimensions' | 'field' | 'weights'> & 
   parameters: GraphDataView<'float32'>;
 };
 
+const MESH_FIELD_KEY_WGSL = /* wgsl */ `fn getMeshFieldKey(value: f32) -> u32 {
+  // Treat +0 and -0 as equal while preserving the ordering of subnormal values.
+  if ((bitcast<u32>(value) & 0x7fffffffu) == 0u) { return 0x80000000u; }
+  return getOrderedKey(value);
+}`;
+
+const MESH_ORIGIN_WGSL = /* wgsl */ `fn getMeshOrigin() -> vec3f {
+  return vec3f(settings[settingsOffset], settings[settingsOffset + 1u], settings[settingsOffset + 2u]);
+}`;
+
+const MESH_SETTINGS_CHECK_WGSL = /* wgsl */ `let isoValue = settings[settingsOffset + 4u];
+let minimumWeight = settings[settingsOffset + 5u];
+let cellSize = settings[settingsOffset + 3u];
+let cellSizeWord = bitcast<u32>(cellSize);
+// 2^-126 is the smallest normal float32 cell size accepted by the voxel grid.
+if (!isSplatFinite(isoValue) || !isSplatFinite(minimumWeight) ||
+    getMeshFieldKey(minimumWeight) < 0x80000000u ||
+    cellSizeWord < 0x00800000u || cellSizeWord >= 0x7f800000u) { return; }
+let origin = getMeshOrigin();
+let displacement = (vec3f(getMeshVoxelDimensions()) - vec3f(0.5)) * cellSize;
+let lastCentre = origin + displacement;
+if (!isSplatFinite(origin.x) || !isSplatFinite(origin.y) || !isSplatFinite(origin.z) ||
+    !isSplatFinite(displacement.x) || !isSplatFinite(displacement.y) || !isSplatFinite(displacement.z) ||
+    !isSplatFinite(lastCentre.x) || !isSplatFinite(lastCentre.y) || !isSplatFinite(lastCentre.z)) { return; }`;
+
 const CUBE_CORNERS_WGSL = /* wgsl */ `
 const MESH_CORNERS = array<vec3u, ${CUBE_CORNER_COUNT}>(
   vec3u(0u, 0u, 0u), vec3u(1u, 0u, 0u), vec3u(1u, 1u, 0u), vec3u(0u, 1u, 0u),
@@ -230,11 +255,7 @@ fn getMeshCellLocation(index: u32) -> vec3u {
 fn getMeshVoxelIndex(location: vec3u) -> u32 {
   return location.x + VOXEL_COLUMNS * (location.y + VOXEL_ROWS * location.z);
 }
-fn getMeshFieldKey(value: f32) -> u32 {
-  // Treat +0 and -0 as equal while preserving the ordering of subnormal values.
-  if ((bitcast<u32>(value) & 0x7fffffffu) == 0u) { return 0x80000000u; }
-  return getOrderedKey(value);
-}
+${MESH_FIELD_KEY_WGSL}
 fn isMeshUsable(sampleIndex: u32, value: f32, minimumWeight: f32) -> bool {
   ${
     weights
@@ -244,9 +265,7 @@ fn isMeshUsable(sampleIndex: u32, value: f32, minimumWeight: f32) -> bool {
       : 'return isSplatFinite(value);'
   }
 }
-fn getMeshOrigin() -> vec3f {
-  return vec3f(settings[settingsOffset], settings[settingsOffset + 1u], settings[settingsOffset + 2u]);
-}
+${MESH_ORIGIN_WGSL}
 `
   };
 }
@@ -276,20 +295,7 @@ function createMeshClassificationNode<Parameters>(
     body: /* wgsl */ `
 meshCases[meshCasesOffset + index] = 0u;
 triangleCounts[triangleCountsOffset + index] = 0u;
-let isoValue = settings[settingsOffset + 4u];
-let minimumWeight = settings[settingsOffset + 5u];
-let cellSize = settings[settingsOffset + 3u];
-let cellSizeWord = bitcast<u32>(cellSize);
-// 2^-126 is the smallest normal float32 cell size accepted by the voxel grid.
-if (!isSplatFinite(isoValue) || !isSplatFinite(minimumWeight) ||
-    getMeshFieldKey(minimumWeight) < 0x80000000u ||
-    cellSizeWord < 0x00800000u || cellSizeWord >= 0x7f800000u) { return; }
-let origin = getMeshOrigin();
-let displacement = (vec3f(getMeshVoxelDimensions()) - vec3f(0.5)) * cellSize;
-let lastCentre = origin + displacement;
-if (!isSplatFinite(origin.x) || !isSplatFinite(origin.y) || !isSplatFinite(origin.z) ||
-    !isSplatFinite(displacement.x) || !isSplatFinite(displacement.y) || !isSplatFinite(displacement.z) ||
-    !isSplatFinite(lastCentre.x) || !isSplatFinite(lastCentre.y) || !isSplatFinite(lastCentre.z)) { return; }
+${MESH_SETTINGS_CHECK_WGSL}
 
 let cell = getMeshCellLocation(index);
 let isoKey = getMeshFieldKey(isoValue);
@@ -438,11 +444,21 @@ function getMeshStatusNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   {
     id,
+    dimensions,
     extractionCellCount,
     capacity,
     fieldStatus,
+    parameters,
     output: {
-      status: {count, requiredCount, overflow, candidateOverflow}
+      status: {
+        count,
+        requiredCount,
+        overflow,
+        candidateOverflow,
+        approximation,
+        unresolvedCount,
+        complete
+      }
     },
     trianglePrefix
   }: MeshNodeProps & {trianglePrefix?: GraphDataView<'uint32'>}
@@ -470,34 +486,104 @@ count[countOffset] = min(required, TRIANGLE_CAPACITY);
 overflow[overflowOffset] = select(0u, 1u, required > TRIANGLE_CAPACITY);
 `
   });
-  if (!candidateOverflow) return [status];
+  const nodes = [status];
+  const candidateBindings = (
+    [
+      ['fieldOverflow', fieldStatus?.overflow],
+      ['fieldCandidateOverflow', fieldStatus?.candidateOverflow]
+    ] as const
+  ).flatMap(([name, view]) => (view ? [getWGSLKernelBinding(name, view)] : []));
+  const unresolvedBinding =
+    fieldStatus?.unresolvedCount &&
+    getWGSLKernelBinding('fieldUnresolvedCount', fieldStatus.unresolvedCount);
+  const getValue = (binding: {name: string}) => `${binding.name}[${binding.name}Offset]`;
+  const capacityLoss = candidateBindings.map(binding => `${getValue(binding)} != 0u`);
 
-  // Separate field loss from scan publication so the full producer map fits in six bindings.
-  const lossInputs = {
-    overflow: fieldStatus?.overflow,
-    candidateOverflow: fieldStatus?.candidateOverflow,
-    approximation: fieldStatus?.approximation,
-    unresolvedCount: fieldStatus?.unresolvedCount,
-    complete: fieldStatus?.complete
-  };
-  const bindings = Object.entries(lossInputs).flatMap(([name, view]) =>
-    view ? [getWGSLKernelBinding(name, view)] : []
-  );
-  const lossChecks = bindings.map(({name}) => {
-    const comparison = name === 'complete' ? '==' : '!=';
-    return `${name}[${name}Offset] ${comparison} 0u`;
-  });
-  return [
-    status,
+  if (candidateOverflow || approximation || unresolvedCount) {
+    const approximationBinding =
+      fieldStatus?.approximation &&
+      getWGSLKernelBinding('fieldApproximation', fieldStatus.approximation);
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-field-loss`,
+        operation: OPERATION,
+        bindings: [
+          ...candidateBindings,
+          ...(approximationBinding ? [approximationBinding] : []),
+          ...(unresolvedBinding ? [unresolvedBinding] : []),
+          ...(candidateOverflow
+            ? [getWGSLKernelBinding('meshCandidateOverflow', candidateOverflow, 'read_write')]
+            : []),
+          ...(approximation
+            ? [getWGSLKernelBinding('approximation', approximation, 'read_write')]
+            : []),
+          ...(unresolvedCount
+            ? [getWGSLKernelBinding('unresolvedCount', unresolvedCount, 'read_write')]
+            : [])
+        ],
+        invocationCount: 1,
+        body: [
+          candidateOverflow &&
+            `meshCandidateOverflow[meshCandidateOverflowOffset] = select(0u, 1u, ${capacityLoss.join(' || ') || 'false'});`,
+          approximation &&
+            `approximation[approximationOffset] = ${approximationBinding ? `select(0u, 1u, ${getValue(approximationBinding)} != 0u)` : '0u'};`,
+          unresolvedCount &&
+            `unresolvedCount[unresolvedCountOffset] = ${unresolvedBinding ? getValue(unresolvedBinding) : '0u'};`
+        ]
+          .filter(Boolean)
+          .join('\n')
+      })
+    );
+  }
+  if (!complete) return nodes;
+
+  const fieldComplete =
+    fieldStatus?.complete && getWGSLKernelBinding('fieldComplete', fieldStatus.complete);
+  const liveSettings = extractionCellCount > 0 ? parameters : undefined;
+  const [columns, rows, layers] = dimensions;
+  const incomplete = [
+    ...capacityLoss,
+    ...(unresolvedBinding ? [`${getValue(unresolvedBinding)} != 0u`] : []),
+    ...(fieldComplete ? [`${getValue(fieldComplete)} == 0u`] : []),
+    ...(trianglePrefix
+      ? ['trianglePrefix[trianglePrefixOffset + LAST_CELL] > TRIANGLE_CAPACITY']
+      : [])
+  ];
+  nodes.push(
     createWGSLKernelNode(graph, {
-      id: `${id}-field-loss`,
+      id: `${id}-complete`,
       operation: OPERATION,
       bindings: [
-        ...bindings,
-        getWGSLKernelBinding('meshCandidateOverflow', candidateOverflow, 'read_write')
+        ...candidateBindings,
+        ...(unresolvedBinding ? [unresolvedBinding] : []),
+        ...(fieldComplete ? [fieldComplete] : []),
+        ...(trianglePrefix ? [getWGSLKernelBinding('trianglePrefix', trianglePrefix)] : []),
+        ...(liveSettings ? [getWGSLKernelBinding('settings', liveSettings)] : []),
+        getWGSLKernelBinding('complete', complete, 'read_write')
       ],
       invocationCount: 1,
-      body: `meshCandidateOverflow[meshCandidateOverflowOffset] = select(0u, 1u, ${lossChecks.join(' || ') || 'false'});`
+      constants: trianglePrefix
+        ? {LAST_CELL: extractionCellCount - 1, TRIANGLE_CAPACITY: capacity}
+        : undefined,
+      declarations: /* wgsl */ `
+${trianglePrefix ? 'override LAST_CELL: u32;\noverride TRIANGLE_CAPACITY: u32;' : ''}
+${
+  liveSettings
+    ? `
+${SPLAT_COVARIANCE_WGSL}
+${GET_ORDERED_KEY_WGSL}
+${MESH_FIELD_KEY_WGSL}
+${MESH_ORIGIN_WGSL}
+fn getMeshVoxelDimensions() -> vec3u { return vec3u(${columns}u, ${rows}u, ${layers}u); }
+`
+    : ''
+}`,
+      body: /* wgsl */ `
+complete[completeOffset] = 0u;
+${liveSettings ? MESH_SETTINGS_CHECK_WGSL : ''}
+complete[completeOffset] = select(1u, 0u, ${incomplete.join(' || ') || 'false'});
+`
     })
-  ];
+  );
+  return nodes;
 }

@@ -278,7 +278,7 @@ export const CURATED_LANDSCAPE_METRICS_BINDING: CatalogOperationBinding = {
   domain: 'raster',
   summary:
     'Label categorical land cover and measure patch, class and landscape fragmentation, core area and isolation.',
-  capabilityIds: ['coverage-landscape-ecology'],
+  capabilityIds: ['landscape-ecology-and-connectivity'],
   contributorNames: ['addLandscapeMetricsRecipe', 'addPatchProximityRecipe'],
   gpuContributorNames: [
     'GPURasterConnectedComponents',

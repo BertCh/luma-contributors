@@ -13,12 +13,14 @@ import {
   createHierarchicalDensityContributionsNode as createSplitContributionsNode,
   createHierarchicalDensityPointerInitNode as createSplitPointerInitNode
 } from '../../../src/gpu-spatial-analysis/spatial-clustering/hdbscan-kernels';
-import {getHDBSCANDendrogramNodes} from '../../../src/gpu-spatial-analysis/spatial-clustering/hdbscan-tree';
 import {
   createHierarchicalDensityClusterInfoNode,
   createHierarchicalDensityContributionsNode,
+  createHierarchicalDensityPointerInitNode
+} from './hierarchical-density-tree-legacy';
+import {getHDBSCANDendrogramNodes} from '../../../src/gpu-spatial-analysis/spatial-clustering/hdbscan-tree';
+import {
   createHierarchicalDensityLabelsNode,
-  createHierarchicalDensityPointerInitNode,
   type HierarchicalDensityShape
 } from '../../../src/gpu-spatial-analysis/spatial-clustering/hierarchical-density-clustering-kernels';
 import {

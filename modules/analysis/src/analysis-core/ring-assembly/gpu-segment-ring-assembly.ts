@@ -1458,7 +1458,7 @@ ${getExactRingWindingWGSL('getShellWinding', 'getRingVertex')}`
     polygonStarts[polygonStartsOffset + shellScan[shellScanOffset + index] - 1u] = index;
   }`
         ),
-        ...(polygons.sourceIds && ringGroups
+        ...(polygons.shellGroups && ringGroups
           ? [
               kernel(
                 'polygon-groups',
@@ -1467,7 +1467,7 @@ ${getExactRingWindingWGSL('getShellWinding', 'getRingVertex')}`
                   read('polygonStarts', polygonStarts),
                   read('sortedIds', sortedPolygonIds),
                   read('ringGroups', ringGroups),
-                  write('sourceIds', polygons.sourceIds)
+                  write('sourceIds', polygons.shellGroups)
                 ],
                 ringCapacity,
                 `var group = ${none};

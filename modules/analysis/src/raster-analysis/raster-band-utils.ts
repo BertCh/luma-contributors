@@ -30,8 +30,11 @@ import {
 import {IS_FINITE_VALUE_WGSL} from '../analysis-core/kernels/wgsl-common';
 import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import type {GPURasterCellSizeMode} from '../analysis-core/contracts/raster-grid';
+import type {GPUVerticalDatumMetadata} from '../analysis-core/contracts/vertical-datum';
 import {validateRasterWritableDispatches} from './raster-grid/raster-view-validation';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
+
+export {snapshotRasterGrid} from './raster-grid/raster-construction-snapshot';
 
 /** Native nearest-label inputs must retain identity calibration. @internal */
 export function validateRasterLabelBand(
@@ -213,39 +216,6 @@ export function getRasterReprojectionShader(
   return {...shader, source: shader.source.replace(declaration, '')};
 }
 
-/** Captures declared grid fields and CRS JSON without retaining caller metadata. @internal */
-export function snapshotRasterGrid(grid: GPURasterMetadata): GPURasterMetadata {
-  const captured = snapshotConstructionFields(grid, [
-    'width',
-    'height',
-    'affine',
-    'pixelInterpretation',
-    'coordinateReferenceSystem',
-    'level',
-    'levelZeroOrigin'
-  ]);
-  return Object.freeze({
-    ...captured,
-    affine: Object.freeze([...captured.affine]) as typeof grid.affine,
-    levelZeroOrigin: captured.levelZeroOrigin
-      ? (Object.freeze([...captured.levelZeroOrigin]) as typeof grid.levelZeroOrigin)
-      : undefined,
-    coordinateReferenceSystem: captured.coordinateReferenceSystem
-      ? Object.freeze(
-          JSON.parse(
-            JSON.stringify(
-              snapshotConstructionFields(captured.coordinateReferenceSystem, [
-                'authority',
-                'wellKnownText',
-                'projectionJson'
-              ])
-            )
-          ) as NonNullable<typeof grid.coordinateReferenceSystem>
-        )
-      : undefined
-  });
-}
-
 /**
  * Throws unless the grid width and height are positive integers whose product fits in uint32 and
  * the affine is finite.
@@ -395,7 +365,9 @@ export function validateRasterTextureBand(
 }
 
 /** Captures band metadata and bindings while retaining GPU view identities and per-frame contents. @internal */
-export function snapshotRasterBand(band: GPURasterBand): GPURasterBand {
+export function snapshotRasterBand(
+  band: GPURasterBand & GPUVerticalDatumMetadata
+): GPURasterBand & GPUVerticalDatumMetadata {
   const captured = snapshotConstructionFields(band, [
     'id',
     'format',
@@ -403,7 +375,8 @@ export function snapshotRasterBand(band: GPURasterBand): GPURasterBand {
     'validity',
     'noDataValue',
     'scale',
-    'offset'
+    'offset',
+    'verticalDatum'
   ]);
   const storage = captured.storage;
   // Read declared fields even when supplied by a prototype or non-enumerable getter.
@@ -413,7 +386,7 @@ export function snapshotRasterBand(band: GPURasterBand): GPURasterBand {
       storage.kind === 'buffer'
         ? snapshotConstructionFields(storage, ['kind', 'values'])
         : snapshotConstructionFields(storage, ['kind', 'view', 'channel'])
-  } as GPURasterBand;
+  } as GPURasterBand & GPUVerticalDatumMetadata;
 }
 
 /** Throws when band storage or any texture belongs to a different graph. @internal */

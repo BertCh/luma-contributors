@@ -718,8 +718,12 @@ export function createNetworkCentralityContinuation(
   let destroyed = false;
   const submit = (name: string) => {
     const encoder = device.createCommandEncoder();
-    compiled[name].encode(encoder, {parameters: undefined});
-    device.submit(encoder.finish());
+    try {
+      compiled[name].encode(encoder, {parameters: undefined});
+      device.submit(encoder.finish());
+    } finally {
+      encoder.destroy();
+    }
   };
   return {
     estimatedCommandNodeCount: schedule.estimatedCommandNodeCount,

@@ -282,7 +282,7 @@ export function computeMapMatchingOnCPU(
   input: CPUMapMatchingInput,
   options: CPUMapMatchingOptions
 ): CPUMapMatchingResult {
-  options = snapshotMapMatchingConstructionProps(options);
+  options = snapshotMapMatchingConstructionProps(options, 'builtCostLimit');
   validateOptions('computeMapMatchingOnCPU', options);
   if (options.traversedEdgeCapacity !== undefined)
     validateCapacity(
@@ -672,7 +672,7 @@ export function computeMapMatchingOnCPU(
 /** CPU twin; explicit route budgets and output status meanings match the GPU form. */
 export class CPUMapMatchingOperation extends GPUCPUOperation {
   constructor(props: MapMatchingOperationProps) {
-    props = snapshotMapMatchingConstructionProps(props);
+    props = snapshotMapMatchingConstructionProps(props, 'costLimit');
     const id = props.id ?? 'map-matching';
     validateOptions(id, props);
     for (const name of ['pointCount', 'trackCount', 'nodeCount', 'edgeCount'] as const)

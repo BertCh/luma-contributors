@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
+import {SPLAT_CAMERA_LAYOUT} from './splat-camera-layout';
 import {SPLAT_COVARIANCE_WGSL} from './splat-covariance-wgsl';
 import {SPLAT_FRAME_DYADIC_WGSL} from './splat-frame-dyadic-wgsl';
 
@@ -218,8 +219,8 @@ fn projectFrameGaussian(
   );
   let translation = readFrameCameraColumn(12u);
   let centre = getSplatCameraSpacePoint(position, cameraRotation, translation);
-  let pixelScale = vec2f(camera[cameraOffset + 16u], camera[cameraOffset + 17u]);
-  let principal = vec2f(camera[cameraOffset + 18u], camera[cameraOffset + 19u]);
+  let pixelScale = vec2f(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.scaleX}u], camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.scaleY}u]);
+  let principal = vec2f(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.principalPointX}u], camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.principalPointY}u]);
   if (!isSplatFinite(pixelScale.x) || !isSplatFinite(pixelScale.y) ||
       any(pixelScale <= vec2f(0.0))) {
     result.unresolvedConic = true;
@@ -229,17 +230,17 @@ fn projectFrameGaussian(
     result.unresolvedConic = true;
     return result;
   }
-  if (FRAME_CAMERA_KIND == FRAME_ORTHOGRAPHIC && camera[cameraOffset + 22u] == 1.0) {
+  if (FRAME_CAMERA_KIND == FRAME_ORTHOGRAPHIC && camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.hasNadirBottomElevation}u] == 1.0) {
     // Nadir stores the scene elevation bounds separately from the rounded camera depth.
     let topElevation = translation.z;
-    let bottomElevation = camera[cameraOffset + 23u];
+    let bottomElevation = camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.nadirBottomElevation}u];
     if (!isSplatFinite(bottomElevation) || bottomElevation >= topElevation ||
         position.z < bottomElevation || position.z > topElevation) {
       return result;
     }
   } else if (FRAME_CAMERA_KIND != FRAME_SLICE) {
-    let nearDepth = camera[cameraOffset + 20u];
-    let farDepth = camera[cameraOffset + 21u];
+    let nearDepth = camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.near}u];
+    let farDepth = camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.far}u];
     if (!isSplatFinite(nearDepth) || !isSplatFinite(farDepth) || nearDepth >= farDepth ||
         centre.z < nearDepth || centre.z > farDepth) {
       return result;

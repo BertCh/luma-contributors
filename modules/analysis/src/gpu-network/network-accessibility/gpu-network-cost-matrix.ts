@@ -83,18 +83,23 @@ export type GPUNetworkCostMatrixOutput = {
  * `localIterations`, and which optional views exist. Per-frame: the contents of the topology (live
  * weights, closures), start nodes, start costs, start rows, target nodes, and `costLimit`.
  */
-export type GPUNetworkCostMatrixProps = {
+export type GPUNetworkCostMatrixProps = (
+  | {
+      /**
+       * An exact-size CSR. Pass the reverse topology to get the cost from every node to each row's
+       * start nodes. Targets `>= nodeCount` are ignored and negative or NaN weights are impassable.
+       */
+      topology: GPUNetworkTopology;
+      nodedTopology?: never;
+    }
+  | {
+      topology?: never;
+      /** Noding output with the CSR, live node count and build diagnostics. */
+      nodedTopology: GPUNodedNetworkTopologyPort;
+    }
+) & {
   /** Prefix for generated node and transient IDs. Defaults to `'network-cost-matrix'`. */
   id?: string;
-  /**
-   * The network. Pass the reverse topology to get the cost from every node to each row's start
-   * nodes (opportunity-side accessibility on a directed network); an undirected network that lists
-   * both directions uses the same topology either way. Targets `>= nodeCount` are ignored and
-   * negative or NaN weights are impassable.
-   */
-  topology: GPUNetworkTopology;
-  /** Borrow the noding output, retaining its live node count and build diagnostics. Must describe topology. */
-  nodedTopology?: GPUNodedNetworkTopologyPort;
   /** Physical trip direction between the start and target axes. Reverse CSR searches use 'target-to-start'. */
   direction?: 'start-to-target' | 'target-to-start';
   /** Start node per start. Out-of-range nodes are ignored. */
@@ -175,6 +180,8 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
   readonly id: string;
   /** Validated properties. */
   readonly props: GPUNetworkCostMatrixProps;
+  /** Captured CSR fields. The noded port in props retains the producer's CSR object. */
+  private readonly topology: GPUNetworkTopology;
   /** Number of network nodes. */
   readonly nodeCount: number;
   /** Number of matrix rows. */
@@ -216,7 +223,11 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
   }
 
   constructor(props: GPUNetworkCostMatrixProps) {
-    const captured = snapshotConstructionFields(props, [
+    const {
+      topology: exactTopology,
+      nodedTopology,
+      ...captured
+    } = snapshotConstructionFields(props, [
       'id',
       'topology',
       'nodedTopology',
@@ -232,12 +243,23 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
       'localIterations',
       'output'
     ]);
-    const output = snapshotConstructionFields(captured.output, ['costs', 'status']);
-    const noded =
-      captured.nodedTopology &&
-      snapshotConstructionFields(captured.nodedTopology, ['topology', 'nodes', 'pieces', 'status']);
     const snapshotId = captured.id ?? 'network-cost-matrix';
-    const topology = snapshotConstructionFields(captured.topology, [
+    validateRequirement(
+      snapshotId,
+      (exactTopology === undefined) !== (nodedTopology === undefined),
+      'topology and nodedTopology require exactly one network input'
+    );
+    const output = snapshotConstructionFields(captured.output, ['costs', 'status']);
+    const noded = nodedTopology
+      ? snapshotConstructionFields(nodedTopology, ['topology', 'nodes', 'pieces', 'status'])
+      : undefined;
+    const sourceTopology = noded ? noded.topology : exactTopology;
+    validateRequirement(
+      snapshotId,
+      sourceTopology != null,
+      `${noded ? 'nodedTopology.topology' : 'topology'} is required`
+    );
+    const topology = snapshotConstructionFields(sourceTopology, [
       'offsets',
       'neighbors',
       'weights',
@@ -289,15 +311,7 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
         );
       }
       nodedSnapshot = Object.freeze({
-        topology:
-          noded.topology === captured.topology
-            ? topology
-            : snapshotConstructionFields(noded.topology, [
-                'offsets',
-                'neighbors',
-                'weights',
-                'nodePositions'
-              ]),
+        topology: noded.topology,
         nodes: Object.freeze({status: nodeStatus}),
         pieces: Object.freeze({status: pieceStatus}),
         status:
@@ -306,8 +320,7 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
     }
     props = Object.freeze({
       ...captured,
-      topology,
-      nodedTopology: nodedSnapshot,
+      ...(nodedSnapshot ? {nodedTopology: nodedSnapshot} : {topology}),
       output: Object.freeze({
         ...output,
         status:
@@ -322,6 +335,7 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
     this.id = props.id ?? 'network-cost-matrix';
     validateNetworkCostMatrixIterations(this.id, props);
     this.props = props;
+    this.topology = topology;
     validateNetworkWritableViews(this.id, props.output, [
       {outputs: {costs: props.output.costs}},
       {outputs: {status: props.output.status}}
@@ -340,18 +354,11 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
         Boolean(props.output.status?.sourceComplete),
         'nodedTopology requires output.status.sourceComplete to retain source build evidence'
       );
-      for (const name of ['offsets', 'neighbors', 'weights'] as const) {
-        validateRequirement(
-          id,
-          props.topology[name] === props.nodedTopology.topology[name],
-          `nodedTopology.topology.${name} must be the topology.${name} view`
-        );
-      }
     }
     const {costs} = props.output;
     const converged = props.output.status?.converged;
     const iterationLimitReached = props.output.status?.iterationLimitReached;
-    const {nodeCount, edgeCount} = validateGPUNetworkTopology(id, props.topology, {weights: true});
+    const {nodeCount, edgeCount} = validateGPUNetworkTopology(id, topology, {weights: true});
     this.nodeCount = nodeCount;
     for (const [name, view] of [
       ['startNodes', props.startNodes],
@@ -462,7 +469,7 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
     validateGraphOutputsDisjointFromInputs(
       id,
       [costs, converged, iterationLimitReached, props.output.status?.sourceComplete],
-      getInputs(props)
+      getInputs(props, topology)
     );
   }
 
@@ -476,11 +483,11 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props, nodeCount, rowCount, laneCount, batchCount, startsPerRow} = this;
     const {targetNodes} = props;
-    const {offsets, neighbors, weights} = props.topology;
+    const {offsets, neighbors, weights} = this.topology;
     const {costs} = props.output;
     const iterationLimitReached = props.output.status?.iterationLimitReached;
     validateNetworkViewBindings(id, graph, [
-      ...getInputs(props),
+      ...getInputs(props, this.topology),
       targetNodes ? costs : undefined,
       props.output.status?.converged,
       iterationLimitReached,
@@ -911,9 +918,12 @@ function getGreatestCommonDivisor(left: number, right: number): number {
 }
 
 /** Returns every read-only view of a cost matrix. */
-function getInputs(props: GPUNetworkCostMatrixProps): (GraphDataView | undefined)[] {
+function getInputs(
+  props: GPUNetworkCostMatrixProps,
+  topology: GPUNetworkTopology
+): (GraphDataView | undefined)[] {
   return [
-    ...getGPUNetworkTopologyViews(props.topology),
+    ...getGPUNetworkTopologyViews(topology),
     props.startNodes,
     props.startCosts,
     props.startRows,

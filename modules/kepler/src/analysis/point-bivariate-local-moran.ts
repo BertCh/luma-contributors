@@ -13,6 +13,7 @@ import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPULocalPermutationTest,
   getGPUPermutationParameterValues,
+  getGPUSpatialWeightsOrChunksViews,
   GPU_PERMUTATION_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
@@ -27,7 +28,7 @@ import {
   type KeplerPointWeightsBinding
 } from './point-weights';
 import {copyPointStatus} from './point-hotspots';
-import {getKeplerPointWeightsViews} from './point-weights-chunked';
+import {addInferenceOverflow, createPermutationOverflowViews} from './point-local-moran';
 
 export type KeplerPointBivariateLocalMoranSettings = Readonly<{
   islands: 'exclude' | 'keep';
@@ -47,7 +48,7 @@ export type KeplerPointBivariateLocalMoranOutputs = {
   quadrants?: GraphDataView<'uint32'>;
   significant?: GraphDataView<'uint32'>;
   status?: {
-    /** Incomplete weights or an active degree above the permutation scratch limit. */
+    /** Incomplete weights, including a failed certificate, or an exceeded neighbor limit. */
     inferenceOverflow?: GraphDataView<'uint32'>;
     weightsOverflow?: GraphDataView<'uint32'>;
   };
@@ -130,10 +131,10 @@ export function addKeplerPointBivariateLocalMoran<Parameters>(
     secondValues,
     mask,
     pointWeights.coordinateMask,
-    ...getKeplerPointWeightsViews(pointWeights.weights),
+    ...getGPUSpatialWeightsOrChunksViews(pointWeights.weights, true),
     ...suppliedViews
   ])
-    if (view.buffer.graph !== graph)
+    if (view && view.buffer.graph !== graph)
       throw new Error('Bivariate Local Moran views must belong to the consumer graph');
   const localI =
     provided.localI ?? createTransientView(graph, `${id}-local-i`, 'float32', rowCount);
@@ -187,11 +188,15 @@ export function addKeplerPointBivariateLocalMoran<Parameters>(
       `let included = isFiniteValue(firstValues[firstValuesOffset + index]) && isFiniteValue(secondValues[secondValuesOffset + index]) && populationMask[populationMaskOffset + index] != 0u && coordinateMask[coordinateMaskOffset + index] != 0u;
 effectiveMask[effectiveMaskOffset + index] = select(0u, 1u, included);`
     );
+    const permutationStatus = createPermutationOverflowViews(graph, `${id}-permutation`);
     const contributor = new GPULocalPermutationTest({
       id: `${id}-permutation`,
       values,
       secondValues,
-      weights: {...pointWeights.weights, status: pointWeights.status},
+      weights: {
+        ...pointWeights.weights,
+        status: {...pointWeights.weights.status, ...pointWeights.status}
+      },
       mask: effectiveMask,
       statistic: 'localBivariateMoran',
       alternative: 'two-sided',
@@ -209,10 +214,17 @@ effectiveMask[effectiveMaskOffset + index] = select(0u, 1u, included);`
         adjustedPValues,
         significant,
         quadrants: ungatedQuadrants,
-        status: {overflow: inferenceOverflow}
+        status: permutationStatus
       }
     });
     graph.add(contributor);
+    addInferenceOverflow(
+      graph,
+      `${id}-publish-inference-overflow`,
+      permutationStatus,
+      inferenceOverflow,
+      contributor
+    );
     addKeplerLinearKernel(
       graph,
       `${id}-quadrant-gate`,

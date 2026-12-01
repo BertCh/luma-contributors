@@ -113,7 +113,7 @@ function declareClustering(
   const rowCount = scene.positions.length;
   const labels = fixture.view('uint32', new Uint32Array(rowCount).fill(POISON), 16);
   const clusterSizes = fixture.view('uint32', new Uint32Array(rowCount).fill(POISON));
-  const compactLabels = fixture.view('uint32', new Uint32Array(rowCount).fill(POISON));
+  const denseLabels = fixture.view('uint32', new Uint32Array(rowCount).fill(POISON));
   const rowStatus = fixture.view('uint32', new Uint32Array(rowCount).fill(POISON));
   const scalarUploads: ReturnType<Fixture['view']>[] = [];
   const status = makeClusteringStatus(() => {
@@ -129,7 +129,7 @@ function declareClustering(
       output: {
         labels: labels.view,
         clusterSizes: clusterSizes.view,
-        compactLabels: compactLabels.view,
+        denseLabels: denseLabels.view,
         rowStatus: rowStatus.view,
         status
       }
@@ -143,7 +143,7 @@ function declareClustering(
     return {
       labels: (await readIntegers(labels.buffer, 16)).slice(0, rowCount),
       clusterSizes: (await readIntegers(clusterSizes.buffer)).slice(0, rowCount),
-      compactLabels: (await readIntegers(compactLabels.buffer)).slice(0, rowCount),
+      denseLabels: (await readIntegers(denseLabels.buffer)).slice(0, rowCount),
       rowStatus: (await readIntegers(rowStatus.buffer)).slice(0, rowCount),
       status: Object.fromEntries(scalarNames.map((name, index) => [name, words[index]]))
     };
@@ -271,7 +271,7 @@ it('connects two 3D lattices only through the bridge, and ignores alpha in the R
           11
         ]);
         expect(
-          color.compactLabels,
+          color.denseLabels,
           'canonical labels zero and eight compact to zero and one'
         ).toEqual([...new Array(8).fill(0), ...new Array(8).fill(1), 0, 0, 0]);
         expectFinished(color.status, 2, 'color-filtered lattice');
@@ -376,7 +376,7 @@ it('jumps across a one-sided chain, publishes partial groups, and rewrites on pa
       expect(result.labels, `${name} replay: every singleton becomes noise`).toEqual(
         new Array(rowCount).fill(NOISE)
       );
-      expect(result.compactLabels, `${name} replay replaces compact IDs`).toEqual(result.labels);
+      expect(result.denseLabels, `${name} replay replaces dense IDs`).toEqual(result.labels);
       expect(result.clusterSizes, `${name} replay zeroes all sizes`).toEqual(
         new Array(rowCount).fill(0)
       );
@@ -876,7 +876,7 @@ it('applies scale-aware distance, overlap, class equality and unoriented normals
       expect(result.clusterSizes, `${route} pair populations`).toEqual(
         overlapFixture.flatMap(({retained}) => (retained ? [2, 2] : [1, 1]))
       );
-      expect(result.compactLabels, `${route} dense labels`).toEqual(
+      expect(result.denseLabels, `${route} dense labels`).toEqual(
         expectedLabels.map(label => retainedLabels.indexOf(label))
       );
       expect(result.rowStatus, `${route} row status`).toEqual(new Array(positions.length).fill(0));
@@ -1159,7 +1159,7 @@ it('publishes an empty converged partition with every scalar rewritten', async (
     expect(result).toEqual({
       labels: [],
       clusterSizes: [],
-      compactLabels: [],
+      denseLabels: [],
       rowStatus: [],
       status: {
         clusterCount: 0,

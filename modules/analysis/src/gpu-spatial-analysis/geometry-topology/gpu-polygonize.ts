@@ -578,7 +578,14 @@ groups[groupsOffset + index] = group;`
           segmentRings: output.directedEdges.ringIds,
           segmentFlags: output.directedEdges.flags,
           status: {count: ringCount, requiredCount: ringRequiredCount, overflow: ringOverflow},
-          polygons: output.polygons
+          polygons: {
+            kind: output.polygons.kind,
+            positions: output.polygons.positions,
+            featureOffsets: output.polygons.featureOffsets,
+            polygonOffsets: output.polygons.polygonOffsets,
+            ringOffsets: output.polygons.ringOffsets,
+            shellGroups: output.polygons.sourceIds
+          }
         }
       }).getCommandNodes(graph)
     );

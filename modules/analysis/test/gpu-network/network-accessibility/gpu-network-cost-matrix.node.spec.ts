@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
 import {WgslExec, WgslParser} from 'wgsl_reflect';
 import {CPUNetworkCostMatrixOperation} from '../../../src/gpu-network/network-accessibility/cpu-network-cost-matrix-operation';
 import {
@@ -19,6 +19,7 @@ import {
   GPUNetworkCostMatrix,
   type GPUNetworkCostMatrixProps
 } from '../../../src/gpu-network/network-accessibility/index';
+import {getResourceBuffer} from '../network-resource-buffers';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodePipelineKeys,
@@ -31,6 +32,8 @@ const EDGE_COUNT = 12;
 
 let viewCount = 0;
 
+type ExactTopologyProps = Extract<GPUNetworkCostMatrixProps, {topology: object}>;
+
 function createView<Format extends 'uint32' | 'float32'>(
   graph: GPUCommandGraph,
   format: Format,
@@ -42,9 +45,9 @@ function createView<Format extends 'uint32' | 'float32'>(
 function createProps(
   graph: GPUCommandGraph,
   rowCount: number,
-  overrides: Partial<GPUNetworkCostMatrixProps> = {},
+  overrides: Partial<ExactTopologyProps> = {},
   columnCount: number = NODE_COUNT
-): GPUNetworkCostMatrixProps {
+): ExactTopologyProps {
   return {
     id: 'matrix',
     topology: {
@@ -114,9 +117,42 @@ it('GPUNetworkCostMatrix without targetNodes keeps its node list', () => {
   expect(nodes.map(node => node.id)).toEqual(SNAPSHOT_IDS);
 });
 
+it('accepts either network input and borrows the noded CSR by identity', () => {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const {topology, ...options} = createProps(graph, 2);
+  const word = () => createView(graph, 'uint32', 1);
+  const nodedTopology = {
+    topology,
+    nodes: {status: {count: word()}},
+    pieces: {status: {count: word(), overflow: word()}}
+  };
+  const output = {...options.output, status: {sourceComplete: word()}};
+  const exactProps = {...options, topology};
+  const nodedProps = {...options, nodedTopology, output};
+  const doubledProps = {...nodedProps, topology};
+  expectTypeOf(exactProps).toExtend<GPUNetworkCostMatrixProps>();
+  expectTypeOf(nodedProps).toExtend<GPUNetworkCostMatrixProps>();
+  expectTypeOf(doubledProps).not.toExtend<GPUNetworkCostMatrixProps>();
+  expectTypeOf(options).not.toExtend<GPUNetworkCostMatrixProps>();
+  expect(new GPUNetworkCostMatrix(exactProps).props.topology?.offsets).toBe(topology.offsets);
+  const matrix = new GPUNetworkCostMatrix(nodedProps);
+  expect(matrix.props.nodedTopology?.topology).toBe(topology);
+  expect(matrix.props.nodedTopology?.nodes.status.count).toBe(nodedTopology.nodes.status.count);
+  expect(matrix.nodeCount).toBe(NODE_COUNT);
+  const relax = matrix.getCommandNodes(graph).find(node => node.id === 'matrix-batch-0-relax-0');
+  for (const view of [topology.offsets, topology.neighbors, topology.weights]) {
+    expect(relax?.resources?.map(getResourceBuffer)).toContain(view);
+  }
+  for (const invalidProps of [doubledProps, options]) {
+    expect(() => new GPUNetworkCostMatrix(invalidProps as GPUNetworkCostMatrixProps)).toThrow(
+      /topology and nodedTopology require exactly one network input/
+    );
+  }
+});
+
 it('rejects a JavaScript noded handoff without mandatory live count or piece overflow (B7)', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
-  const props = createProps(graph, 2);
+  const {topology, ...props} = createProps(graph, 2);
   const count = createView(graph, 'uint32', 1);
   const overflow = createView(graph, 'uint32', 1);
   for (const missing of ['count', 'overflow']) {
@@ -125,7 +161,7 @@ it('rejects a JavaScript noded handoff without mandatory live count or piece ove
         new GPUNetworkCostMatrix({
           ...props,
           nodedTopology: {
-            topology: props.topology,
+            topology,
             nodes: {status: {count: missing === 'count' ? undefined! : count}},
             pieces: {status: {count, overflow: missing === 'overflow' ? undefined! : overflow}},
             status: {overflow, uncertainCount: overflow}
@@ -142,12 +178,12 @@ it('rejects a JavaScript noded handoff without mandatory live count or piece ove
   }
 });
 
-it('snapshots a topology shared with the noded port only once (S2)', () => {
+it('snapshots the noded topology fields only once (S2)', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
-  const props = createProps(graph, 2);
+  const {topology: exactTopology, ...props} = createProps(graph, 2);
   let reads = 0;
   const topology = {
-    ...props.topology,
+    ...exactTopology,
     get offsets() {
       reads++;
       return createView(graph, 'uint32', NODE_COUNT + 1);
@@ -158,7 +194,6 @@ it('snapshots a topology shared with the noded port only once (S2)', () => {
     () =>
       new GPUNetworkCostMatrix({
         ...props,
-        topology,
         nodedTopology: {
           topology,
           nodes: {status: {count: word()}},
@@ -180,7 +215,6 @@ it('reuses the dense live-row mask pipeline across 24 batches (S3)', () => {
   };
   const word = () => createView(graph, 'uint32', 1);
   const contributor = new GPUNetworkCostMatrix({
-    topology,
     startNodes: createView(graph, 'uint32', 24),
     laneCount: 1,
     maximumIterations: 1,
@@ -233,7 +267,11 @@ it.each([
 ])('masks dense live rows without clearing the prefix at byte offset %i (S3)', (byteOffset, prefixWordCount) => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   recordWGSLKernelNodes(graph);
-  const props = createProps(graph, 3, {id: 'offset-mask', laneCount: 1, maximumIterations: 1});
+  const {topology, ...props} = createProps(graph, 3, {
+    id: 'offset-mask',
+    laneCount: 1,
+    maximumIterations: 1
+  });
   const storageView = createView(graph, 'float32', byteOffset / 4 + 24);
   const costs = graph.createDataView(storageView.buffer, {
     format: 'float32',
@@ -244,7 +282,7 @@ it.each([
   const contributor = new GPUNetworkCostMatrix({
     ...props,
     nodedTopology: {
-      topology: props.topology,
+      topology,
       nodes: {status: {count: word()}},
       pieces: {status: {count: word(), overflow: word()}},
       status: {overflow: word(), uncertainCount: word()}
@@ -410,7 +448,12 @@ it('GPUNetworkCostMatrix with targetNodes compiles the same pipelines for every 
 it('retains noded live cardinality and source loss independently of convergence', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   recordWGSLKernelNodes(graph);
-  const props = createProps(graph, 2, {targetNodes: createView(graph, 'uint32', 1)}, 1);
+  const {topology, ...props} = createProps(
+    graph,
+    2,
+    {targetNodes: createView(graph, 'uint32', 1)},
+    1
+  );
   const count = createView(graph, 'uint32', 1);
   const overflow = createView(graph, 'uint32', 1);
   const uncertainCount = createView(graph, 'uint32', 1);
@@ -420,7 +463,7 @@ it('retains noded live cardinality and source loss independently of convergence'
   const contributor = new GPUNetworkCostMatrix({
     ...props,
     nodedTopology: {
-      topology: props.topology,
+      topology,
       nodes: {status: {count}},
       status: {overflow, uncertainCount},
       pieces: {status: {count, overflow: pieceOverflow, candidateOverflow}}
@@ -479,12 +522,12 @@ it.each([
 ] as const)('handles omitted optional noded %s evidence (S4)', omitted => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
   recordWGSLKernelNodes(graph);
-  const props = createProps(graph, 2);
+  const {topology, ...props} = createProps(graph, 2);
   const word = () => createView(graph, 'uint32', 1);
   const contributor = new GPUNetworkCostMatrix({
     ...props,
     nodedTopology: {
-      topology: props.topology,
+      topology,
       nodes: {status: {count: word()}},
       pieces: {
         status: {

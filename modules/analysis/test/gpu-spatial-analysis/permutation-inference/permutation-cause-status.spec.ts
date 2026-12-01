@@ -113,19 +113,28 @@ it('SSR-113 publishes independent local and global causes and clears them on res
     const fixture = createFixture(device);
     const {graph, uint, float} = fixture;
     const causes = {
+      overflow: uint('test-capacity'),
       weightsOverflow: uint('cause-final'),
       candidateOverflow: uint('cause-candidate'),
-      invalidInput: uint('cause-settings')
+      invalidInput: uint('cause-settings'),
+      invalidCount: uint('invalid-count'),
+      complete: uint('test-complete')
     };
+    const mask = fixture.uintInput('mask', Uint32Array.of(1, 1, 1, 1));
+    const probability = float('probability', scope === 'local' ? 4 : 12);
     const neighbor = scope === 'local' ? uint('cause-neighbors') : undefined;
     const status = {
+      overflow: causes.overflow.view,
       weightsOverflow: causes.weightsOverflow.view,
       candidateOverflow: causes.candidateOverflow.view,
-      invalidInput: causes.invalidInput.view
+      invalidInput: causes.invalidInput.view,
+      invalidCount: causes.invalidCount.view,
+      complete: causes.complete.view
     };
     const props = {
       weights: fixture.weights,
       values: fixture.values.view,
+      mask: mask.view,
       parameters: fixture.parameters.view,
       maximumPermutations: 9
     };
@@ -135,12 +144,12 @@ it('SSR-113 publishes independent local and global causes and clears them on res
             ...props,
             statistic: 'localMoran',
             maximumNeighbors: 2,
+            islands: 'keep',
             output: {
               exceedances: uint('exceedances', 4).view,
-              pseudoPValues: float('p-values', 4).view,
+              pseudoPValues: probability.view,
               status: {
                 ...status,
-                overflow: uint('aggregate').view,
                 neighborOverflow: neighbor!.view
               }
             }
@@ -148,41 +157,62 @@ it('SSR-113 publishes independent local and global causes and clears them on res
         : new GPUGlobalPermutationTest({
             ...props,
             statistic: 'moran',
-            output: {summary: float('summary', 12).view, status}
+            output: {summary: probability.view, status}
           })
     );
     const compiled = graph.compile();
-    const check = async (expected: number[], expectedNeighbor = 0) => {
+    const check = async (
+      expected: Partial<Record<keyof typeof causes, number>>,
+      expectedNeighbor = 0
+    ) => {
       submitGraph(device, compiled, undefined);
-      const actual = [];
-      for (const resource of Object.values(causes))
-        actual.push((await readUint32(resource.buffer, 1))[0]);
-      expect(actual).toEqual(expected);
+      for (const name of Object.keys(causes) as (keyof typeof causes)[]) {
+        expect(await readUint32(causes[name].buffer, 1), `${scope} ${name}`).toEqual([
+          expected[name] ?? 0
+        ]);
+      }
+      const results = await readFloat32(probability.buffer, scope === 'local' ? 4 : 12);
+      const pValues = scope === 'local' ? results : [results[1]];
+      expect(pValues.every(expected.complete ? Number.isFinite : Number.isNaN)).toBe(true);
       if (neighbor) expect((await readUint32(neighbor.buffer, 1))[0]).toBe(expectedNeighbor);
     };
     try {
-      await check([0, 0, 0]);
+      await check({complete: 1});
       fixture.finalLoss.buffer.write(Uint32Array.of(1));
-      await check([1, 0, 0]);
+      await check({weightsOverflow: 1});
       fixture.finalLoss.buffer.write(Uint32Array.of(0));
       fixture.candidateLoss.buffer.write(Uint32Array.of(1));
-      await check([0, 1, 0]);
+      await check({candidateOverflow: 1});
       fixture.candidateLoss.buffer.write(Uint32Array.of(0));
       const invalid = getGPUPermutationParameterValues({seed: 7, permutationCount: 9});
       invalid[2] = 0;
       fixture.parameters.buffer.write(invalid);
-      await check([0, 0, 1]);
+      await check({invalidInput: 1});
+      invalid[2] = 10;
+      fixture.parameters.buffer.write(invalid);
+      await check({invalidInput: 1});
       fixture.parameters.buffer.write(
         getGPUPermutationParameterValues({seed: 7, permutationCount: 9})
       );
+      mask.buffer.write(new Uint32Array(4));
+      await check({});
+      mask.buffer.write(Uint32Array.of(1, 1, 1, 1));
       if (neighbor) {
         fixture.offsets.buffer.write(Uint32Array.of(0, 3, 6, 9, 12));
         fixture.neighbors.buffer.write(Uint32Array.of(1, 2, 3, 0, 2, 3, 0, 1, 3, 0, 1, 2));
-        await check([0, 0, 0], 1);
+        await check({overflow: 1}, 1);
         fixture.offsets.buffer.write(Uint32Array.of(0, 1, 3, 5, 6));
         fixture.neighbors.buffer.write(Uint32Array.of(1, 0, 2, 1, 3, 2, 0, 0, 0, 0, 0, 0));
+        fixture.offsets.buffer.write(Uint32Array.of(0, 1, 3, 4, 4));
+        submitGraph(device, compiled, undefined);
+        const pValues = await readFloat32(probability.buffer, 4);
+        expect(pValues.slice(0, 3).every(Number.isFinite)).toBe(true);
+        expect(pValues[3]).toBeNaN();
+        expect(await readUint32(causes.complete.buffer, 1)).toEqual([0]);
+        expect(await readUint32(causes.overflow.buffer, 1)).toEqual([0]);
+        fixture.offsets.buffer.write(Uint32Array.of(0, 1, 3, 5, 6));
       }
-      await check([0, 0, 0]);
+      await check({complete: 1});
     } finally {
       compiled.destroy();
       fixture.destroy();
@@ -198,7 +228,8 @@ it('W5-10 legacy Quantile LISA rejects 1/25 at packed .04 and includes exact 1/3
   fixture.values.buffer.write(new Float32Array(4).fill(1));
   const significant = uint('significant', 4),
     classes = uint('classes', 4),
-    probabilities = float('p', 4);
+    probabilities = float('p', 4),
+    complete = uint('complete');
   graph.add(
     new GPUQuantileLISA({
       alternative: 'geoda-legacy',
@@ -216,7 +247,7 @@ it('W5-10 legacy Quantile LISA rejects 1/25 at packed .04 and includes exact 1/3
         significant: significant.view,
         exceedances: uint('exceedances', 4).view,
         pseudoPValues: probabilities.view,
-        status: {overflow: uint('overflow').view}
+        status: {overflow: uint('overflow').view, complete: complete.view}
       }
     })
   );
@@ -235,6 +266,7 @@ it('W5-10 legacy Quantile LISA rejects 1/25 at packed .04 and includes exact 1/3
         })
       );
       submitGraph(device, compiled, undefined);
+      expect(await readUint32(complete.buffer, 1)).toEqual([1]);
       expect(await readUint32(significant.buffer, 4)).toEqual(new Array(4).fill(expected));
       expect(await readUint32(classes.buffer, 4)).toEqual(new Array(4).fill(expected));
       const actual = await readFloat32(probabilities.buffer, 4);
@@ -265,10 +297,21 @@ it('W5-11 root and child complete certificates suppress inference independently 
               chunks: [
                 {
                   rowStart: 0,
-                  rowCount: 4,
+                  rowCount: 2,
                   weights: {
-                    ...fixture.weights,
-                    status: placement === 'child' ? status : fixture.weights.status
+                    offsets: fixture.uintInput('first-offsets', Uint32Array.of(0, 1, 3)).view,
+                    neighbors: fixture.uintInput('first-neighbors', Uint32Array.of(1, 0, 2)).view,
+                    weights: fixture.floatInput('first-weights', Float32Array.of(1, 1, 1)).view
+                  }
+                },
+                {
+                  rowStart: 2,
+                  rowCount: 2,
+                  weights: {
+                    offsets: fixture.uintInput('last-offsets', Uint32Array.of(0, 2, 3)).view,
+                    neighbors: fixture.uintInput('last-neighbors', Uint32Array.of(1, 3, 2)).view,
+                    weights: fixture.floatInput('last-weights', Float32Array.of(1, 1, 1)).view,
+                    status: placement === 'child' ? status : undefined
                   }
                 }
               ]
@@ -278,14 +321,20 @@ it('W5-11 root and child complete certificates suppress inference independently 
         candidateLoss = uint('candidate-cause');
       const probabilities = float('p', 4),
         summary = float('summary', 12),
-        overflow = uint('aggregate');
+        overflow = uint('test-capacity'),
+        testedPopulationComplete = uint('test-complete');
       const props = {
         weights,
         values: fixture.values.view,
         parameters: fixture.parameters.view,
         maximumPermutations: 9
       };
-      const causes = {weightsOverflow: finalLoss.view, candidateOverflow: candidateLoss.view};
+      const causes = {
+        weightsOverflow: finalLoss.view,
+        candidateOverflow: candidateLoss.view,
+        overflow: overflow.view,
+        complete: testedPopulationComplete.view
+      };
       graph.add(
         scope === 'local'
           ? new GPULocalPermutationTest({
@@ -295,7 +344,7 @@ it('W5-11 root and child complete certificates suppress inference independently 
                 analysisCount: analysisCount.view,
                 exceedances: uint('exceedances', 4).view,
                 pseudoPValues: probabilities.view,
-                status: {...causes, overflow: overflow.view}
+                status: causes
               }
             })
           : new GPUGlobalPermutationTest({
@@ -306,20 +355,30 @@ it('W5-11 root and child complete certificates suppress inference independently 
       );
       const compiled = graph.compile();
       try {
-        for (const certificate of [1, 0, 1]) {
+        for (const [certificate, final, candidate] of [
+          [1, 0, 0],
+          [1, 1, 0],
+          [1, 0, 1],
+          [0, 0, 0],
+          [1, 0, 0]
+        ]) {
+          const tested = certificate && !final && !candidate;
           complete.buffer.write(Uint32Array.of(certificate));
+          fixture.finalLoss.buffer.write(Uint32Array.of(final));
+          fixture.candidateLoss.buffer.write(Uint32Array.of(candidate));
           submitGraph(device, compiled, undefined);
-          expect(await readUint32(analysisCount.buffer, 1)).toEqual([certificate ? 4 : 0]);
-          expect(await readUint32(finalLoss.buffer, 1)).toEqual([0]);
-          expect(await readUint32(candidateLoss.buffer, 1)).toEqual([0]);
+          expect(await readUint32(analysisCount.buffer, 1)).toEqual([tested ? 4 : 0]);
+          expect(await readUint32(finalLoss.buffer, 1)).toEqual([final]);
+          expect(await readUint32(candidateLoss.buffer, 1)).toEqual([candidate]);
+          expect(await readUint32(overflow.buffer, 1)).toEqual([0]);
+          expect(await readUint32(testedPopulationComplete.buffer, 1)).toEqual([Number(tested)]);
           if (scope === 'local') {
-            expect(await readUint32(overflow.buffer, 1)).toEqual([certificate ? 0 : 1]);
             const actual = await readFloat32(probabilities.buffer, 4);
-            expect(actual.every(certificate ? Number.isFinite : Number.isNaN)).toBe(true);
+            expect(actual.every(tested ? Number.isFinite : Number.isNaN)).toBe(true);
           } else {
             const actual = await readFloat32(summary.buffer, 12);
             for (const index of [0, 1]) {
-              if (certificate) expect(Number.isFinite(actual[index])).toBe(true);
+              if (tested) expect(Number.isFinite(actual[index])).toBe(true);
               else expect(actual[index]).toBeNaN();
             }
           }
@@ -405,6 +464,7 @@ it('SSR-114 records fixed and stopped draws and untested local rows on a reused 
         const mask = fixture.uintInput('mask', Uint32Array.of(1, 1, 1, 0));
         const counts = uint('counts', 4);
         const summary = float('summary', 12);
+        const complete = uint('complete');
         const props = {
           weights: fixture.weights,
           values: fixture.values.view,
@@ -423,14 +483,14 @@ it('SSR-114 records fixed and stopped draws and untested local rows on a reused 
                   exceedances: uint('exceedances', 4).view,
                   pseudoPValues: float('p', 4).view,
                   permutationCounts: counts.view,
-                  status: {overflow: uint('overflow').view}
+                  status: {overflow: uint('overflow').view, complete: complete.view}
                 }
               })
             : new GPUGlobalPermutationTest({
                 ...props,
                 permutationBatchSize,
                 statistic: 'getisOrdG',
-                output: {summary: summary.view}
+                output: {summary: summary.view, status: {complete: complete.view}}
               })
         );
         const compiled = graph.compile();
@@ -442,6 +502,7 @@ it('SSR-114 records fixed and stopped draws and untested local rows on a reused 
             submitGraph(device, compiled, undefined);
             const expected =
               stopAfterExceedances === undefined ? requested : Math.min(requested, 2);
+            expect(await readUint32(complete.buffer, 1)).toEqual([1]);
             if (scope === 'local')
               expect(await readUint32(counts.buffer, 4)).toEqual([
                 expected,
@@ -453,6 +514,7 @@ it('SSR-114 records fixed and stopped draws and untested local rows on a reused 
           }
           mask.buffer.write(new Uint32Array(4));
           submitGraph(device, compiled, undefined);
+          expect(await readUint32(complete.buffer, 1)).toEqual([0]);
           if (scope === 'local')
             expect(await readUint32(counts.buffer, 4)).toEqual(new Array(4).fill(0xffffffff));
           mask.buffer.write(Uint32Array.of(1, 1, 1, 0));
@@ -580,7 +642,7 @@ it('S3 local inference rejects invalid resident cutoffs and clears the cause on 
       fixture.parameters.buffer.write(parameters);
       submitGraph(device, compiled, undefined);
       expect(await readUint32(invalidInput.buffer, 1)).toEqual([1]);
-      expect(await readUint32(overflow.buffer, 1)).toEqual([1]);
+      expect(await readUint32(overflow.buffer, 1)).toEqual([0]);
       const values = await readFloat32(probabilities.buffer, 4);
       expect(values).toHaveLength(4);
       expect(values.every(Number.isNaN)).toBe(true);

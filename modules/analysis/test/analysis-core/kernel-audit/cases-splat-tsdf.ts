@@ -65,7 +65,9 @@ function makeFusionProps(
       status: {
         count: view('uint32', 1),
         nonfiniteDepthCount: view('uint32', 1),
-        candidateOverflow: view('uint32', 1)
+        candidateOverflow: view('uint32', 1),
+        invalidParameters: view('uint32', 1),
+        complete: view('uint32', 1)
       }
     }
   };
@@ -94,7 +96,9 @@ function buildRejectedShape(context: KernelAuditContext, change: RejectedShape) 
       status: {
         count: view('uint32', 1),
         nonfiniteDepthCount: view('uint32', 1),
-        candidateOverflow: view('uint32', 1)
+        candidateOverflow: view('uint32', 1),
+        invalidParameters: view('uint32', 1),
+        complete: view('uint32', 1)
       }
     }
   };

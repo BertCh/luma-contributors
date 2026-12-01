@@ -37,9 +37,13 @@ export type GPUNetworkDisruptionOutput = {
   scenarioAccessibility: GraphDataView<'float32'>;
   accessibilityDifferences: GraphDataView<'float32'>;
 };
+type NetworkDisruptionSearch =
+  | Omit<Extract<GPUNetworkCostMatrixProps, {topology: object}>, 'id' | 'output'>
+  | Omit<Extract<GPUNetworkCostMatrixProps, {nodedTopology: object}>, 'id' | 'output'>;
+
 export type GPUNetworkDisruptionRecipeProps = {
   id?: string;
-  search: Omit<GPUNetworkCostMatrixProps, 'id' | 'output'>;
+  search: NetworkDisruptionSearch;
   rowCount: number;
   /** Zero closes a CSR edge slot. Original nodes, parallel edges and source slots remain stable. */
   edgeMask?: GraphDataView<'uint32'>;
@@ -86,10 +90,17 @@ function declareNetworkDisruptionRecipe<Parameters>(
 ): GPUNetworkDisruptionRecipeResult {
   const id = props.id ?? 'network-disruption-recipe';
   const builder = new RecipeBuilder(graph);
-  const columnCount = props.search.targetNodes?.length ?? props.search.topology.offsets.length - 1;
-  const edgeCount = props.search.topology.weights.length;
+  const {topology: exactTopology, nodedTopology: noded, ...searchOptions} = props.search;
+  validateRequirement(
+    id,
+    (exactTopology === undefined) !== (noded === undefined),
+    'search.topology and search.nodedTopology require exactly one network input'
+  );
+  const topology = noded?.topology ?? exactTopology;
+  validateRequirement(id, topology != null, 'search network must contain a topology');
+  const columnCount = props.search.targetNodes?.length ?? topology.offsets.length - 1;
+  const edgeCount = topology.weights.length;
   const pairCount = props.rowCount * columnCount;
-  const noded = props.search.nodedTopology;
   validateRequirement(
     id,
     !noded || !props.baseline || Boolean(props.baseline.status.sourceComplete),
@@ -160,7 +171,7 @@ function declareNetworkDisruptionRecipe<Parameters>(
     )
   };
   validateOutputOwnership(graph, id, Object.values(outputs), [
-    ...getGPUNetworkTopologyViews(props.search.topology),
+    ...getGPUNetworkTopologyViews(topology),
     props.search.startNodes,
     props.search.startRows,
     props.search.startCosts,
@@ -204,7 +215,8 @@ function declareNetworkDisruptionRecipe<Parameters>(
   if (!props.baseline)
     builder.add(
       new GPUNetworkCostMatrix({
-        ...props.search,
+        ...searchOptions,
+        ...(noded ? {nodedTopology: noded} : {topology}),
         id: `${id}-baseline`,
         output: {
           costs: outputs.baselineCosts,
@@ -222,7 +234,7 @@ function declareNetworkDisruptionRecipe<Parameters>(
       bindings: [
         {
           name: 'source',
-          view: props.replacementCosts ?? props.search.topology.weights,
+          view: props.replacementCosts ?? topology.weights,
           type: 'f32',
           access: 'read'
         },
@@ -234,13 +246,14 @@ function declareNetworkDisruptionRecipe<Parameters>(
       body: `destination[destinationOffset + index] = ${props.edgeMask ? 'select(-1.0, source[sourceOffset + index], mask[maskOffset + index] != 0u)' : 'source[sourceOffset + index]'};`
     })
   );
-  const scenarioTopology = {...props.search.topology, weights};
+  const scenarioTopology = {...topology, weights};
   builder.add(
     new GPUNetworkCostMatrix({
-      ...props.search,
+      ...searchOptions,
       id: `${id}-scenario`,
-      topology: scenarioTopology,
-      nodedTopology: noded && {...noded, topology: scenarioTopology},
+      ...(noded
+        ? {nodedTopology: {...noded, topology: scenarioTopology}}
+        : {topology: scenarioTopology}),
       output: {
         costs: outputs.scenarioCosts,
         status: {converged: scenarioConverged, sourceComplete: scenarioSourceComplete}
@@ -419,7 +432,7 @@ difference[differenceOffset + index] = delta;`
       weights,
       originNodes: props.search.startNodes,
       targetNodes: props.search.targetNodes,
-      topology: props.search.topology
+      topology
     },
     status: {
       baselineRoutingComplete,

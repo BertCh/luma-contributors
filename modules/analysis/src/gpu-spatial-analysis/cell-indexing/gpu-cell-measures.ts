@@ -182,8 +182,8 @@ export class GPUCellMeasures implements GPUCommandNodeProducer {
 
   private readonly precision: 'float32' | 'double-single';
 
-  constructor(props: GPUCellMeasuresProps) {
-    props = snapshotCellConstruction(props, [
+  constructor(inputProps: GPUCellMeasuresProps) {
+    const props = snapshotCellConstruction(inputProps, [
       'id',
       'family',
       'cells',

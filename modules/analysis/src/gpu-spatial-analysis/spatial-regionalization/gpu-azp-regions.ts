@@ -152,6 +152,11 @@ export const GPU_AZP_STATUS_LAYOUT = {
   length: 4
 } as const;
 
+/** Word zero is emitted as the bare binding offset. */
+function getStatusAddress(word: number): string {
+  return word === 0 ? 'statusOffset' : `statusOffset + ${word}u`;
+}
+
 export type GPUAZPRegionsProps = {
   id?: string;
   /**
@@ -693,7 +698,7 @@ const REGION_CAPACITY: u32 = ${props.regionCapacity}u;`;
     let first = sortedRows[sortedRowsOffset + regionOffsets[regionOffsetsOffset + label]];
     invalid += select(0u, 1u, first != index);
   }
-  if (invalid > 0u) { atomicAdd(&status[statusOffset + 3u], invalid); }`
+  if (invalid > 0u) { atomicAdd(&status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.invalidCount)}], invalid); }`
       })
     );
 
@@ -728,10 +733,10 @@ const REGION_CAPACITY: u32 = ${props.regionCapacity}u;`;
         ],
         body: `state[stateOffset] = 0u;
   objective[objectiveOffset] = 0.0;
-  status[statusOffset] = 0u;
-  status[statusOffset + 1u] = 0u;
-  status[statusOffset + 2u] = 0u;
-  status[statusOffset + 3u] = 0u;`
+  status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.iterationCount)}] = 0u;
+  status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.converged)}] = 0u;
+  status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.iterationLimitReached)}] = 0u;
+  status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.invalidCount)}] = 0u;`
       }),
       ...(constrained
         ? [
@@ -756,7 +761,7 @@ ${IS_FINITE_FLOAT_WGSL}`,
               body: `// Words 2..ROWS + 1 hold row extensive values and word ROWS + 2 the threshold, as float bits.
   var value = threshold[thresholdOffset];
   if (index < ROWS) { value = extensive[extensiveOffset + index]; }
-  if (!isFiniteFloat(value) || value < 0.0) { atomicAdd(&status[statusOffset + 3u], 1u); }
+  if (!isFiniteFloat(value) || value < 0.0) { atomicAdd(&status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.invalidCount)}], 1u); }
   state[stateOffset + 2u + index] = bitcast<u32>(value);`
             })
           ]
@@ -796,7 +801,7 @@ ${IS_FINITE_FLOAT_WGSL}`,
   for (var column = 0u; column < COLUMNS; column++) {
     invalidCount += select(0u, 1u, !isFiniteFloat(values[valuesOffset + index * COLUMNS + column]));
   }
-  if (invalidCount > 0u) { atomicAdd(&status[statusOffset + 3u], invalidCount); }`
+  if (invalidCount > 0u) { atomicAdd(&status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.invalidCount)}], invalidCount); }`
       }),
       ...new GPUSort({
         id: `${id}-label-sort`,
@@ -861,7 +866,7 @@ ${IS_FINITE_FLOAT_WGSL}`,
           iterationGate.binding
         ],
         // Invalid input never searches, so its gate starts closed.
-        body: `let invalid = status[statusOffset + 3u] > 0u;
+        body: `let invalid = status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.invalidCount)}] > 0u;
   state[stateOffset] = select(0u, 1u, invalid);
   if (invalid) {
     ${iterationGate.disarmWGSL}
@@ -1212,7 +1217,7 @@ fn isRemovalSafe(row: u32, source: u32) -> bool {
     return;
   }
   state[stateOffset + 1u] = 0u;
-  status[statusOffset] += 1u;`
+  status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.iterationCount)}] += 1u;`
         })
       );
     }
@@ -1233,7 +1238,7 @@ fn isRemovalSafe(row: u32, source: u32) -> bool {
           {name: 'status', view: output.status, type: 'u32', access: 'read'}
         ],
         declarations,
-        body: `if (status[statusOffset + 3u] > 0u) { deltaOut[deltaOutOffset + index] = 0.0; return; }
+        body: `if (status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.invalidCount)}] > 0u) { deltaOut[deltaOutOffset + index] = 0.0; return; }
     let region = labels[labelsOffset + index];
     let count = f32(regionCount(region));
     var contribution = 0.0;
@@ -1278,7 +1283,7 @@ fn isRemovalSafe(row: u32, source: u32) -> bool {
           },
           {name: 'status', view: output.status, type: 'u32', access: 'read'}
         ],
-        body: `objectiveOut[objectiveOutOffset] = select(objectiveIn[objectiveInOffset], 0.0, status[statusOffset + 3u] > 0u);`
+        body: `objectiveOut[objectiveOutOffset] = select(objectiveIn[objectiveInOffset], 0.0, status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.invalidCount)}] > 0u);`
       }),
       createWGSLKernelNode<Parameters>(graph, {
         id: `${id}-finalize`,
@@ -1290,9 +1295,9 @@ fn isRemovalSafe(row: u32, source: u32) -> bool {
           {name: 'status', view: output.status, type: 'u32', access: 'read_write'}
         ],
         declarations: `const MAXIMUM_ITERATIONS: u32 = ${props.maximumIterations}u;`,
-        body: `let invalid = status[statusOffset + 3u] > 0u;
-  status[statusOffset + 1u] = select(0u, 1u, !invalid && state[stateOffset] != 0u);
-  status[statusOffset + 2u] = select(0u, 1u, !invalid && state[stateOffset] == 0u && status[statusOffset] == MAXIMUM_ITERATIONS);`
+        body: `let invalid = status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.invalidCount)}] > 0u;
+  status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.converged)}] = select(0u, 1u, !invalid && state[stateOffset] != 0u);
+  status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.iterationLimitReached)}] = select(0u, 1u, !invalid && state[stateOffset] == 0u && status[${getStatusAddress(GPU_AZP_STATUS_LAYOUT.iterationCount)}] == MAXIMUM_ITERATIONS);`
       })
     );
     nodes.push(

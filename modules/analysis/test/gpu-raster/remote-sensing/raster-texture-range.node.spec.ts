@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {GPURasterTexture} from '../../../src/raster-analysis/remote-sensing/gpu-raster-texture';
+import {
+  GPURasterTexture,
+  type GPURasterTextureProps
+} from '../../../src/raster-analysis/remote-sensing/gpu-raster-texture';
 import {createKernelAuditContext} from '../../analysis-core/kernel-audit/kernel-audit-context';
 import {getGPUCommandNodeKernelSources} from '../../utils/gpu-contributor-test-utils';
 
@@ -79,6 +82,37 @@ it('B3 uses stable exact bin boundaries instead of a reciprocal-sensitive quotie
     // Hand-worked breaks are 5,10,15,20; equality with 5 enters bin 1 on every backend.
     expect(source).toContain('value >= 5.0');
     expect(source).not.toContain('getScaledQuotient(value -');
+  } finally {
+    device.destroy();
+  }
+});
+
+it('keeps the histogram and window settings from construction after caller mutation', () => {
+  const {device, graph, view} = createKernelAuditContext('texture-construction');
+  try {
+    const offset: [number, number] = [1, 0];
+    const props: GPURasterTextureProps = {
+      grid: {width: 2, height: 1, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
+      values: view('float32', 2),
+      levels: 4,
+      range: [0, 8],
+      radius: 1,
+      offset,
+      features: view('float32', 14),
+      pairCount: view('uint32', 2)
+    };
+    const texture = new GPURasterTexture(props);
+    props.levels = 2;
+    props.radius = 2;
+    offset[0] = -1;
+
+    const [kernel] = getGPUCommandNodeKernelSources(texture.getCommandNodes(graph));
+    expect(texture.requiredHalo).toBe(1);
+    expect(kernel.source).toContain('var histogram: array<u32, 16>;');
+    expect(kernel.source).toContain('histogram[first * 4u + second]');
+    expect(kernel.source).toContain('value >= 6.0');
+    expect(kernel.source).toContain('vec2<i32>(1, 0)');
+    expect(kernel.source).toContain('center - vec2<i32>(1)');
   } finally {
     device.destroy();
   }

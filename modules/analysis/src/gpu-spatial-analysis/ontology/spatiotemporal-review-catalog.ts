@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {resolveOperatorDescriptor} from './all-entry-points/resolve-operator-descriptor';
-import type {GPUAnalysisOperator} from './spatial-analysis-ontology';
+import {LOCAL_PERMUTATION_STATUS, type GPUAnalysisOperator} from './spatial-analysis-ontology';
 
 /**
  * Descriptor of an operator added to the catalog after the original 261. It names the original
@@ -94,9 +94,9 @@ export const SPATIOTEMPORAL_OPERATOR_NAMES: ReadonlySet<string> = new Set([
 
 const PACKAGE = '@luma-contributors/analysis/gpu-spatial-analysis' as const;
 const SPACE_TIME_FAMILY = 'spatial-autocorrelation-and-inference';
-const PREDICTION_FAMILY = 'coverage-local-prediction';
+const PREDICTION_FAMILY = 'local-prediction-and-simulation';
 const MOVEMENT_FAMILY = 'movement-analysis';
-const REGRESSION_FAMILY = 'expansion-regression';
+const REGRESSION_FAMILY = 'local-panel-and-regime-regression';
 
 const STX08_DESCRIPTOR = {
   primaryCapability: SPACE_TIME_FAMILY,
@@ -301,7 +301,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     topology: 'fixed',
     cardinality: 'source-sized',
     semantics: 'stochastic',
-    status: ['overflow'],
+    status: LOCAL_PERMUTATION_STATUS,
     evidence: 'partial',
     tests: `${TEST_ROOT}/space-time-statistics/space-time-statistics.spec.ts`,
     documentation: `${DOCUMENTATION_ROOT}/space-time-statistics.md`,
@@ -916,7 +916,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     contract: 'GPUHealpixCellAggregationProps'
   },
   GPUPopulationSupportAlignment: {
-    primaryCapability: 'coverage-landscape-ecology',
+    primaryCapability: 'landscape-ecology-and-connectivity',
     inputs: ['attributes'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['topological'],
@@ -932,7 +932,7 @@ const SPATIOTEMPORAL_REVIEW_OPERATOR_OVERRIDES: Readonly<
     contract: 'GPUPopulationSupportAlignmentProps'
   },
   addRasterResistanceConnectivityRecipe: {
-    primaryCapability: 'coverage-landscape-ecology',
+    primaryCapability: 'landscape-ecology-and-connectivity',
     inputs: ['surface', 'parameters'],
     outputs: ['attributes', 'summary'],
     coordinateModels: ['grid'],
@@ -977,7 +977,7 @@ export const SPATIOTEMPORAL_REVIEW_OPERATORS: readonly GPUAnalysisOperator[] = O
     readback: override.readback ?? 'none',
     summary: override.summary,
     role: 'operator',
-    tier: 'scale',
+    tier: 'unknown',
     evidence: {
       status: override.evidence,
       tests: override.tests,

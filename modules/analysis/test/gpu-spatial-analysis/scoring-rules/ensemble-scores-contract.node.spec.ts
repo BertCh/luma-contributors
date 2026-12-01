@@ -19,8 +19,17 @@ import {expect, it} from 'vitest';
 import {GPUEnsembleScoresOperation} from '../../../src/gpu-spatial-analysis/scoring-rules/gpu-ensemble-scores-operation';
 import {CPUEnsembleScoresOperation} from '../../../src/gpu-spatial-analysis/scoring-rules/cpu-ensemble-scores-operation';
 
-it('TYP-01 captures score destinations and optional input selections at construction', async () => {
-  const output = {energyScore: 'energy', variogramScore: 'variogram'};
+it('both forms declare and use the same score destinations from one read per construction', async () => {
+  let variogramReads = 0;
+  let variogramDestination = 'variogram';
+  const output = {
+    crps: 'crps-by-dimension',
+    energyScore: 'energy',
+    get variogramScore() {
+      variogramReads++;
+      return variogramReads <= 2 ? variogramDestination : undefined;
+    }
+  };
   const props = {
     ensemble: 'members',
     observations: 'observed',
@@ -30,12 +39,18 @@ it('TYP-01 captures score destinations and optional input selections at construc
     variogramWeights: 'weights' as string | undefined,
     output
   };
-  const operation = new CPUEnsembleScoresOperation(props);
+  const gpu = new GPUEnsembleScoresOperation(props);
+  const cpu = new CPUEnsembleScoresOperation(props);
+  expect(variogramReads).toBe(2);
+  expect(cpu.inputs).toEqual(gpu.inputs);
+  expect(cpu.outputs).toEqual(gpu.contract.outputs);
+  output.crps = 'replacement-crps';
   output.energyScore = 'variogram';
-  output.variogramScore = 'energy';
+  variogramDestination = 'energy';
   props.variogramPairs = undefined;
   props.variogramWeights = undefined;
   props.memberCount = 1;
+  props.dimension = 1;
   const vector = (values: Float32Array) => ({
     format: 'float32' as const,
     length: values.length,
@@ -43,7 +58,7 @@ it('TYP-01 captures score destinations and optional input selections at construc
     pack: () => values
   });
   const pairs = Uint32Array.of(0, 1);
-  const result = await operation.execute({
+  const result = await cpu.execute({
     inputs: {
       ensemble: vector(Float32Array.of(1, 1, 3, 3)),
       observations: vector(Float32Array.of(2, 2)),
@@ -59,6 +74,26 @@ it('TYP-01 captures score destinations and optional input selections at construc
   // E||X-y|| = sqrt(2); empirical pair correction = sqrt(2)/2.
   expect(Array.from(result['energy'] as Float32Array)).toEqual([0.7071067690849304]);
   expect(Array.from(result['variogram'] as Float32Array)).toEqual([0]);
+  expect(result['crps-by-dimension']).toEqual(Float32Array.of(0.5, 0.5));
+  expect(Object.keys(result)).toEqual(Object.keys(cpu.outputs));
+  const device = createNullWebGPUDevice();
+  try {
+    const getView = createOperationTestViewGetter(new GPUCommandGraph(device), {
+      ensemble: {format: 'float32', length: 4},
+      observations: {format: 'float32', length: 2},
+      variogramPairs: {format: 'uint32x2', length: 1},
+      variogramWeights: {format: 'float32', length: 1},
+      crps: {format: 'float32', length: 2},
+      energyScore: {format: 'float32', length: 1},
+      variogramScore: {format: 'float32', length: 1}
+    });
+    const contributor = gpu.createContributor(getView);
+    expect(contributor).toHaveProperty('props.output.crps', getView('crps'));
+    expect(contributor).toHaveProperty('props.output.variogramScore', getView('variogramScore'));
+  } finally {
+    device.destroy();
+  }
+  expect(variogramReads).toBe(2);
 });
 
 it.each([
@@ -73,7 +108,9 @@ it.each([
     dimension: 1,
     output
   };
-  expect(() => new Operation(props)).toThrow('ensemble-scores output.energyScroe is unknown');
+  expect(() => new Operation(props)).toThrow(
+    'ensemble-scores output.energyScroe is not an output of this operation (known: crps, energyScore, variogramScore)'
+  );
 });
 
 it('TYP-07 asks the core getter to check every input and declared output format', () => {

@@ -60,7 +60,7 @@ const REUSED_OPERATOR_DESCRIPTORS: readonly OperatorDescriptor[] = [
     evidence: {
       status: 'partial',
       tests:
-        'modules/analysis/test/dataframe-analysis/column-profile/wide-numeric-contract.node.spec.ts',
+        'modules/analysis/test/dataframe-analysis/column-profile/wide-numeric-contract.spec.ts',
       documentation: 'docs/api/reused-analysis-preparation.md',
       contract: 'WideInteger64Summary'
     }

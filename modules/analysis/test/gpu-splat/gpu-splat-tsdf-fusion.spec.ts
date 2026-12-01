@@ -53,13 +53,17 @@ function makeOutputs(fixture: ReturnType<typeof makeSpatialFixture>, cells: numb
   const count = fixture.view('uint32', new Uint32Array([0xffffffff]));
   const nonfiniteDepthCount = fixture.view('uint32', new Uint32Array([0xffffffff]));
   const candidateOverflow = fixture.view('uint32', new Uint32Array([0xffffffff]), 4);
+  const invalidParameters = fixture.view('uint32', new Uint32Array([0xffffffff]), 8);
+  const complete = fixture.view('uint32', new Uint32Array([0xffffffff]), 4);
   const output = {
     distances: distances.view,
     weights: weights.view,
     status: {
       count: count.view,
       nonfiniteDepthCount: nonfiniteDepthCount.view,
-      candidateOverflow: candidateOverflow.view
+      candidateOverflow: candidateOverflow.view,
+      invalidParameters: invalidParameters.view,
+      complete: complete.view
     }
   };
   return {
@@ -69,6 +73,8 @@ function makeOutputs(fixture: ReturnType<typeof makeSpatialFixture>, cells: numb
     count,
     nonfiniteDepthCount,
     candidateOverflow,
+    invalidParameters,
+    complete,
     output
   };
 }
@@ -124,6 +130,7 @@ it('integrates a nadir plane at voxel centres and resets the whole field and sta
       await readIntegers(targets.nonfiniteDepthCount.buffer),
       'nadir invalid depth count'
     ).toEqual([0]);
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([1]);
 
     depth.buffer.write(new Float32Array([NaN, NaN, Infinity, 3.5]), 4);
     validity.buffer.write(new Uint32Array([2, 0, 1, 0]));
@@ -140,6 +147,7 @@ it('integrates a nadir plane at voxel centres and resets the whole field and sta
       await readIntegers(targets.nonfiniteDepthCount.buffer),
       'two invalid pixels sampled by seven layers'
     ).toEqual([14]);
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([0]);
 
     validity.buffer.write(new Uint32Array(4));
     await fixture.run();
@@ -147,6 +155,7 @@ it('integrates a nadir plane at voxel centres and resets the whole field and sta
       await readIntegers(targets.nonfiniteDepthCount.buffer),
       'all invalid depths masked on replay'
     ).toEqual([0]);
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([1]);
   } finally {
     fixture.destroy();
   }
@@ -328,7 +337,9 @@ it('orders two camera instances on the same volume and matches a float64 nonunif
           status: {
             count: secondCount.view,
             nonfiniteDepthCount: secondNonfiniteDepthCount.view,
-            candidateOverflow: fixture.view('uint32', new Uint32Array([0xffffffff])).view
+            candidateOverflow: fixture.view('uint32', new Uint32Array([0xffffffff])).view,
+            invalidParameters: fixture.view('uint32', new Uint32Array([0xffffffff])).view,
+            complete: fixture.view('uint32', new Uint32Array([0xffffffff])).view
           }
         }
       })
@@ -703,6 +714,7 @@ function addRenderedDepth(
   const invalidCount = includeInvalidCount
     ? fixture.view('uint32', new Uint32Array([0xffffffff]))
     : undefined;
+  const depthProduct = {depth: depth.view, validity: validity.view};
   const producer = new GPUSplatDepth({
     ...props,
     ...(rayMaximumScene
@@ -710,7 +722,7 @@ function addRenderedDepth(
       : {splatDepth: 'center' as const}),
     frame,
     output: {
-      [product]: {depth: depth.view, validity: validity.view},
+      ...(product === 'expected' ? {expected: depthProduct} : {maximumWeight: depthProduct}),
       status: {
         candidateOverflow: candidateOverflow.view,
         ...(invalidCount ? {invalidCount: invalidCount.view} : {})
@@ -718,7 +730,9 @@ function addRenderedDepth(
     }
   });
   fixture.graph.add(producer);
-  return {depth, validity, candidateOverflow, invalidCount, raster: producer.port[product]!};
+  const raster = producer.port[product];
+  if (!raster) throw new Error(`Missing depth product ${product}`);
+  return {depth, validity, candidateOverflow, invalidCount, raster};
 }
 
 const ORTHOGRAPHIC_CAMERA: GPUSplatOrthographicCamera = {
@@ -778,6 +792,8 @@ it('skips a valid but truncated GPUSplatDepth pixel and resumes fusion when the 
     ]);
     expect(await readIntegers(depth.candidateOverflow.buffer, 4), 'depth overflow').toEqual([1]);
     expect(await readIntegers(targets.candidateOverflow.buffer, 4), 'fusion loss').toEqual([1]);
+    expect(await readIntegers(targets.invalidParameters.buffer, 8)).toEqual([0]);
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([0]);
     await expectVoxels(
       targets.distances.buffer,
       [0.25],
@@ -799,6 +815,7 @@ it('skips a valid but truncated GPUSplatDepth pixel and resumes fusion when the 
     expect(await readIntegers(targets.candidateOverflow.buffer, 4), 'fusion loss clears').toEqual([
       0
     ]);
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([1]);
     await expectVoxels(
       targets.distances.buffer,
       [0.5],
@@ -1164,16 +1181,21 @@ it.each([
 it.each([
   false,
   true
-])('preserves the volume for an invalid runtime cell size with reset=%s', async reset => {
+])('preserves both fields for invalid runtime settings with reset=%s', async reset => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
   try {
     const grid: GPUSplatVoxelGrid = {origin: [0, 0, 1], cellSize: 1, dimensions: [2, 2, 2]};
     const targets = makeOutputs(fixture, 8);
-    targets.distances.buffer.write(new Float32Array(8).fill(1), targets.distanceOffset);
+    const initialDistance = -0.75;
+    targets.distances.buffer.write(
+      new Float32Array(8).fill(initialDistance),
+      targets.distanceOffset
+    );
     targets.weights.buffer.write(new Float32Array(8).fill(1));
-    const parameters = fixture.view('float32', new Float32Array([1, 4, 0, 0, 1, 0]));
+    const liveSettings = new Float32Array([1, 4, 0, 0, 1, 0.5]);
+    const parameters = fixture.view('float32', liveSettings);
     const overflow = fixture.view('uint32', new Uint32Array([0]));
     const candidateOverflow = fixture.view('uint32', new Uint32Array([0]));
     fixture.graph.add(
@@ -1194,19 +1216,45 @@ it.each([
       })
     );
 
-    for (const cellSize of [0, 2 ** -149, -1, Infinity, NaN]) {
-      parameters.buffer.write(new Float32Array([cellSize]), 5 * Float32Array.BYTES_PER_ELEMENT);
+    for (const [word, invalid] of [
+      [5, 0],
+      [5, 2 ** -149],
+      [5, -1],
+      [5, Infinity],
+      [5, NaN],
+      [0, 0],
+      [0, NaN],
+      [1, -1],
+      [1, Infinity],
+      [2, NaN]
+    ]) {
+      const invalidSettings = liveSettings.slice();
+      invalidSettings[word] = invalid;
+      parameters.buffer.write(invalidSettings);
       await fixture.run();
       expect(await readFloats(targets.distances.buffer, targets.distanceOffset)).toEqual(
-        Array(8).fill(1)
+        Array(8).fill(initialDistance)
       );
       expect(await readFloats(targets.weights.buffer)).toEqual(Array(8).fill(1));
       expect(await readIntegers(targets.count.buffer)).toEqual([0]);
       expect(await readIntegers(targets.nonfiniteDepthCount.buffer)).toEqual([0]);
-      expect(await readIntegers(targets.candidateOverflow.buffer, 4)).toEqual([1]);
+      expect(await readIntegers(targets.candidateOverflow.buffer, 4)).toEqual([0]);
+      expect(await readIntegers(targets.invalidParameters.buffer, 8)).toEqual([1]);
+      expect(await readIntegers(targets.complete.buffer, 4)).toEqual([0]);
     }
 
-    parameters.buffer.write(new Float32Array([0.5]), 5 * Float32Array.BYTES_PER_ELEMENT);
+    overflow.buffer.write(Uint32Array.of(1));
+    await fixture.run();
+    expect(await readIntegers(targets.candidateOverflow.buffer, 4)).toEqual([1]);
+    expect(await readIntegers(targets.invalidParameters.buffer, 8)).toEqual([1]);
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([0]);
+    expect(await readFloats(targets.distances.buffer, targets.distanceOffset)).toEqual(
+      Array(8).fill(initialDistance)
+    );
+    expect(await readFloats(targets.weights.buffer)).toEqual(Array(8).fill(1));
+    overflow.buffer.write(Uint32Array.of(0));
+
+    parameters.buffer.write(liveSettings);
     if (!reset) {
       overflow.buffer.write(new Uint32Array([1]));
       await fixture.run();
@@ -1214,13 +1262,17 @@ it.each([
         await readIntegers(targets.candidateOverflow.buffer, 4),
         'raw overflow alone gates fusion'
       ).toEqual([1]);
+      expect(await readIntegers(targets.invalidParameters.buffer, 8)).toEqual([0]);
+      expect(await readIntegers(targets.complete.buffer, 4)).toEqual([0]);
       expect(await readIntegers(targets.count.buffer)).toEqual([0]);
       expect(await readFloats(targets.weights.buffer)).toEqual(Array(8).fill(1));
       overflow.buffer.write(new Uint32Array([0]));
     }
     await fixture.run();
     // The unit pixel covers the first x/y centre at both z layers, 1.25 and 1.75.
-    const expectedDistances = [reset ? -0.25 : 0.375, 1, 1, 1, reset ? -0.75 : 0.125, 1, 1, 1];
+    const expectedDistances = Array(8).fill(reset ? 1 : initialDistance);
+    expectedDistances[0] = reset ? -0.25 : -0.5;
+    expectedDistances[4] = -0.75;
     const expectedWeights = Array(8).fill(reset ? 0 : 1);
     expectedWeights[0] = expectedWeights[4] = reset ? 1 : 2;
     expect(await readFloats(targets.distances.buffer, targets.distanceOffset)).toEqual(
@@ -1229,6 +1281,8 @@ it.each([
     expect(await readFloats(targets.weights.buffer)).toEqual(expectedWeights);
     expect(await readIntegers(targets.count.buffer)).toEqual([2]);
     expect(await readIntegers(targets.candidateOverflow.buffer, 4)).toEqual([0]);
+    expect(await readIntegers(targets.invalidParameters.buffer, 8)).toEqual([0]);
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([1]);
   } finally {
     fixture.destroy();
   }
@@ -1263,12 +1317,16 @@ it('extracts the fused plane through Mesh and drops its triangles when replay cl
     const requiredCount = fixture.view('uint32', new Uint32Array([0xffffffff]));
     const overflow = fixture.view('uint32', new Uint32Array([0xffffffff]));
     const candidateOverflow = fixture.view('uint32', new Uint32Array([0xffffffff]));
+    const meshComplete = fixture.view('uint32', new Uint32Array([0xffffffff]));
     fixture.graph.add(
       new GPUSplatToMesh({
         grid,
         field: volume.output.distances,
         weights: volume.output.weights,
-        fieldStatus: volume.output.status,
+        fieldStatus: {
+          candidateOverflow: volume.output.status.candidateOverflow,
+          complete: volume.output.status.complete
+        },
         isovalue: 0,
         minimumWeight: 0,
         orientation: 'increasing',
@@ -1279,7 +1337,8 @@ it('extracts the fused plane through Mesh and drops its triangles when replay cl
             count: count.view,
             requiredCount: requiredCount.view,
             overflow: overflow.view,
-            candidateOverflow: candidateOverflow.view
+            candidateOverflow: candidateOverflow.view,
+            complete: meshComplete.view
           }
         }
       })
@@ -1293,6 +1352,7 @@ it('extracts the fused plane through Mesh and drops its triangles when replay cl
     expect(await readIntegers(requiredCount.buffer)).toEqual([2]);
     expect(await readIntegers(overflow.buffer)).toEqual([0]);
     expect(await readIntegers(candidateOverflow.buffer)).toEqual([0]);
+    expect(await readIntegers(meshComplete.buffer)).toEqual([1]);
     const vertices = await readFloats(positions.buffer);
     const directions = await readFloats(normals.buffer);
     const corners = new Set<string>();

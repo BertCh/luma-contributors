@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {expect, expectTypeOf, it} from 'vitest';
 import {
   GPUSegmentRingAssembly,
   type GPUSegmentRingAssemblyProps
@@ -45,6 +45,38 @@ it('GPUSegmentRingAssembly declares hash, sort, tracing, scan, placement and rin
     createProps(single, {splitTouchingRings: false})
   ).getCommandNodes(single);
   expect(fewer.length).toBeLessThan(nodes.length);
+});
+
+it('publishes polygon shell groups under their own output name', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const props = createProps(graph);
+    const groups = createTransientView(graph, 'groups', 'uint32', props.endpoints.length);
+    const shellGroups = createTransientView(graph, 'shell-groups', 'uint32', 4);
+    const polygons = {
+      kind: 'polygons' as const,
+      positions: createTransientView(graph, 'polygon-positions', 'float32x2', 32),
+      ringOffsets: createTransientView(graph, 'polygon-rings', 'uint32', 5),
+      polygonOffsets: createTransientView(graph, 'polygon-parts', 'uint32', 5),
+      featureOffsets: createTransientView(graph, 'polygon-features', 'uint32', 5),
+      shellGroups
+    };
+    const producer = new GPUSegmentRingAssembly({
+      ...props,
+      groups,
+      output: {...props.output, polygons}
+    });
+    type PolygonResult = NonNullable<typeof producer.props.output.polygons>;
+    expectTypeOf<PolygonResult>()
+      .toHaveProperty('shellGroups')
+      .toEqualTypeOf<GraphDataView<'uint32'> | undefined>();
+    expectTypeOf<PolygonResult>().not.toHaveProperty('sourceIds');
+    expect(producer.props.output.polygons!.shellGroups).toBe(shellGroups);
+    expect(producer.props.output.polygons).not.toHaveProperty('sourceIds');
+  } finally {
+    device.destroy();
+  }
 });
 
 it('snapshots ring options, context and nested output maps before graph declaration', () => {

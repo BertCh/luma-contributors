@@ -14,7 +14,7 @@ import {
   GPU_SPLAT_TO_MESH_PARAMETER_LENGTH,
   type GPUSplatToMeshProps
 } from '@luma-contributors/analysis/splat-analysis';
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {makeSpatialFixture} from '../spatial-test-utils';
 import {
@@ -129,10 +129,10 @@ it('validates packed formats, exact lengths, scalars and the native Cartesian fr
           ...props,
           output: {
             ...output,
-            status: {...output.status, complete: output.status.count} as typeof output.status
+            status: {...output.status, complete: output.status.count}
           }
         })
-    ).toThrow(/^mesh-validation output\.status\.complete is unsupported;/);
+    ).toThrow(/output\.status\.(?:count|complete).*output\.status\.(?:count|complete).*logical/);
     expect(() => new GPUSplatToMesh({...props, isovalue: Infinity})).toThrow(
       /^mesh-validation isovalue must be a finite number/
     );
@@ -171,19 +171,19 @@ it('validates packed formats, exact lengths, scalars and the native Cartesian fr
   }
 });
 
-it('rejects inherited and hidden unwritten completeness on a zero-capacity mesh', () => {
+it('rejects inherited and hidden unwritten convergence status on a zero-capacity mesh', () => {
   const device = createNullWebGPUDevice();
   const fixture = makeSpatialFixture(device);
   try {
-    const complete = fixture.view('uint32', new Uint32Array([1])).view;
+    const converged = fixture.view('uint32', new Uint32Array([1])).view;
     const field = fixture.view('float32', new Float32Array([-1, 1, 1, 1, 1, 1, 1, 1])).view;
     const {output} = makeMeshOutput(fixture, 0);
     const grid = {origin: [0, 0, 0], cellSize: 1, dimensions: [2, 2, 2]} as const;
     const inherited = Object.assign(
-      Object.create({complete}),
+      Object.create({converged}),
       output.status
     ) as typeof output.status;
-    const hidden = Object.defineProperty({...output.status}, 'complete', {
+    const hidden = Object.defineProperty({...output.status}, 'converged', {
       get() {
         throw new Error('unsupported status getter was invoked');
       }
@@ -197,7 +197,7 @@ it('rejects inherited and hidden unwritten completeness on a zero-capacity mesh'
             field,
             output: {...output, status}
           })
-      ).toThrow(/^mesh-validation output\.status\.complete is unsupported;/);
+      ).toThrow(/^mesh-validation output\.status\.converged is unsupported;/);
     }
   } finally {
     fixture.destroy();
@@ -206,17 +206,38 @@ it('rejects inherited and hidden unwritten completeness on a zero-capacity mesh'
 });
 
 it('validates field evidence and its downstream writer before snapshotting the bindings', () => {
+  type Diagnostics = 'candidateOverflow' | 'approximation' | 'unresolvedCount' | 'complete';
+  expectTypeOf<Pick<GPUSplatToMeshProps['output']['status'], Diagnostics>>().toEqualTypeOf<
+    Partial<Record<Diagnostics, GraphDataView<'uint32'>>>
+  >();
   const {graph, props, device} = makeFixture();
   try {
     const complete = createTransientView(graph, 'field-complete', 'uint32', 1);
     const candidateOverflow = createTransientView(graph, 'mesh-candidate-overflow', 'uint32', 1);
     const output = {
       ...props.output,
-      status: {...props.output.status, candidateOverflow}
+      status: {
+        ...props.output.status,
+        candidateOverflow,
+        complete: createTransientView(graph, 'mesh-complete', 'uint32', 1)
+      }
     };
-    expect(() => new GPUSplatToMesh({...props, fieldStatus: {complete}})).toThrow(
-      /^mesh-validation output\.status\.candidateOverflow must be given$/
-    );
+    for (const name of ['approximation', 'unresolvedCount', 'complete'] as const) {
+      expect(() => new GPUSplatToMesh({...props, fieldStatus: {[name]: complete}})).toThrow(
+        `mesh-validation output.status.${name} must be given`
+      );
+    }
+    expect(
+      () =>
+        new GPUSplatToMesh({
+          ...props,
+          fieldStatus: {complete},
+          output: {
+            ...props.output,
+            status: {...props.output.status, complete: output.status.complete}
+          }
+        })
+    ).not.toThrow();
     expect(
       () =>
         new GPUSplatToMesh({
@@ -255,7 +276,7 @@ it('validates field evidence and its downstream writer before snapshotting the b
     };
     const mesh = new GPUSplatToMesh({...props, fieldStatus, output});
     certificate = props.output.status.count;
-    const status = mesh.getCommandNodes(graph).find(node => node.id.endsWith('-field-loss'));
+    const status = mesh.getCommandNodes(graph).find(node => node.id.endsWith('-complete'));
     expect(reads).toBe(1);
     expect(nonfiniteDepthCountReads).toBe(1);
     expect(status?.resources).toContainEqual({buffer: complete, usage: 'storage-read'});

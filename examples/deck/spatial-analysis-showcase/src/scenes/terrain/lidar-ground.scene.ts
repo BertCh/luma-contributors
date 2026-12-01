@@ -293,9 +293,8 @@ export default defineScene<LidarGroundOptions>({
 import {
   GPUPointCloudNeighborhoods, GPUPointCloudStatisticalFilter,
   GPUPointCloudGround, GPUPointCloudHeight, GPUPointCloudFeatures,
-  GPUPointCloudSurfaces, GPUPointCloudCoverageValidity, getRasterMetadataFromPointCloudGrid
+  GPUPointCloudSurfaces, GPUPointCloudCoverageValidity
 } from '@luma-contributors/analysis/pointcloud-analysis';
-import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
 import {GPUElementwise, GPUCompaction} from '@luma.gl/graph/gpu-core';
 import {createSupportedGroundClassesNode, createGroundDisplayClassesNode} from './point-cloud-ground-support';
 
@@ -312,11 +311,12 @@ graph.add(new GPUPointCloudCoverageValidity({id: 'lidar-ground-seed-support', co
 graph.add(new GPUPointCloudGround({positions, classifications, minimumSurface, coverage: groundSeedCoverage, grid, radii: [1], initialThreshold: 0.3, slope: 0.1, maximumThreshold: 2, output: {groundMask, outputClassifications, status: groundStatus}}));
 graph.add(createSupportedGroundClassesNode(graph, outputClassifications, groundStatus, supportedClassifications));
 graph.add(createGroundDisplayClassesNode(graph, groundMask, groundStatus, groundDisplay));
-graph.add(new GPUPointCloudSurfaces({id: 'lidar-ground-classified-surfaces', positions, classifications: supportedClassifications, grid,
-  output: {terrain, surface, canopy, coverage}}));
-graph.add(new GPUPointCloudCoverageValidity({id: 'lidar-ground-raster-validity', coverage, output: {surfaceValidity, terrainValidity, canopyValidity}}));
-const terrainBand = makeGPURasterBand(terrain, getRasterMetadataFromPointCloudGrid(grid), {validity: terrainValidity});
-if (!terrainBand.validity) throw new Error('lidar-ground terrain band must carry ground validity');
+const terrainProducer = new GPUPointCloudSurfaces({id: 'lidar-ground-classified-surfaces', positions, classifications: supportedClassifications, grid,
+  elevationRaster: {coverageValidity: {id: 'lidar-ground-raster-validity', output: {surfaceValidity, terrainValidity, canopyValidity}}},
+  output: {terrain, surface, canopy, coverage}});
+graph.add(terrainProducer);
+const terrainBand = terrainProducer.outputElevation?.band;
+if (!terrainBand?.validity) throw new Error('lidar-ground terrain band must carry ground validity');
 // Zero metres is valid ground wherever terrainValidity is 1; occupancy alone is insufficient.
 graph.add(new GPUPointCloudHeight({positions, grid, terrain: terrainBand.storage.values,
   coverage: terrainBand.validity, coverageBit: 1, output: {heights, status: heightStatus}}));

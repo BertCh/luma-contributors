@@ -333,7 +333,7 @@ const SPHERICAL_BINDING: CatalogOperationBinding = {
   domain: 'geometry',
   summary:
     'Tests points against polygons whose edges are great-circle arcs on the sphere (no planar longitude/latitude assumption, antimeridian and polar polygons work).',
-  capabilityIds: ['coverage-global-coordinates'],
+  capabilityIds: ['spherical-geometry-and-s2-cells'],
   contributorNames: ['GPUSphericalPolygonContains'],
   gpuContributorNames: ['GPUSphericalPolygonContains'],
   engine: 'gpu-or-cpu',

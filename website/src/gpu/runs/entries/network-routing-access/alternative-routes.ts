@@ -18,7 +18,6 @@ import {
 import {addVertexSegments} from './shared/display';
 import {parameters} from './alternative-routes.parameters';
 
-const _MAXIMUM_ROUTES = 4;
 const ROUTE_COLORS = [
   [1, 0.78, 0.25, 1],
   [0.35, 0.8, 1, 1],
@@ -43,7 +42,7 @@ export default defineOperationRun({
   },
   build(builder, inputs, values) {
     const {network} = inputs;
-    const routeCount = Math.round(values.routeCount);
+    const routeCount = Math.round(values['routeCount']);
     const {topology, weights} = uploadNetworkTopology(builder, network);
     const vertices = builder.allocate('vertices', 'uint32', routeCount * network.nodeCount);
     const edges = builder.allocate('edges', 'uint32', routeCount * network.nodeCount);
@@ -86,6 +85,8 @@ export default defineOperationRun({
         ...uploadRoads(builder, network),
         routes,
         costs,
+        counts,
+        complete,
         source: builder.upload(
           'source-position',
           'float32x2',
@@ -98,7 +99,7 @@ export default defineOperationRun({
         outputsTarget.write(
           Float32Array.of(network.nodes[inputs.target * 2], network.nodes[inputs.target * 2 + 1])
         );
-        network.fillWeights(inputs.costs, current.congestion);
+        network.fillWeights(inputs.costs, current['congestion']);
         weights.write(inputs.costs);
       }
     };
@@ -118,11 +119,18 @@ export default defineOperationRun({
       const changed = node !== inputs.target;
       inputs.target = node;
       const costs = peek(outputs.costs);
-      const costText = costs
-        ? Array.from(costs.subarray(0, Math.round(values.routeCount)), cost =>
-            Number.isFinite(cost) && cost < 1e20 ? cost.toFixed(2) : '-'
-          ).join(' / ')
-        : '';
+      const found = peek(outputs.counts)?.[0];
+      const complete = peek(outputs.complete)?.[0];
+      const requested = Math.round(values['routeCount']);
+      let readout = `routes pending / ${requested}`;
+      if (!changed && costs && found !== undefined && complete !== undefined) {
+        const costText = Array.from(costs.subarray(0, found), cost =>
+          Number.isFinite(cost) && cost < 1e20 ? cost.toFixed(2) : '-'
+        ).join(' / ');
+        readout = `routes ${found} / ${requested}`;
+        if (costText) readout += ` · costs ${costText}`;
+        if (complete === 0) readout += ' · incomplete search';
+      }
       return {
         rerun: changed,
         glyphs: [
@@ -132,7 +140,7 @@ export default defineOperationRun({
             size: 14
           }
         ],
-        readout: `routes ${Math.round(values.routeCount)} · costs ${costText}`
+        readout
       };
     }
   },

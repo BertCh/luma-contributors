@@ -1140,7 +1140,7 @@ const ISOCHRONE_RING_OUTPUT_FIELDS = {
     ringOffsets: true,
     polygonOffsets: true,
     featureOffsets: true,
-    sourceIds: true
+    shellGroups: true
   },
   status: {
     ...ISOCHRONE_COMPACT_STATUS_FIELDS,

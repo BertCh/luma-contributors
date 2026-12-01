@@ -261,8 +261,8 @@ export function computeLocationChangePointsOnCPU(
 
 /** CPU twin; full partitioning without the GPU private-array and integer-time limits. */
 export class CPULocationChangePointsOperation extends GPUCPUOperation {
-  constructor(props: LocationChangePointsOperationProps) {
-    props = snapshotChangePointProps(props);
+  constructor(inputProps: LocationChangePointsOperationProps) {
+    const props = snapshotChangePointProps(inputProps);
     const id = props.id ?? 'location-change-points';
     validateLocationChangeShape(id, props, 'cpu');
     validateLocationChangeOperationPorts(id, props);

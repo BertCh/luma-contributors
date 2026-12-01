@@ -95,7 +95,7 @@ export function captureRingAssemblyProps(
           'ringOffsets',
           'polygonOffsets',
           'featureOffsets',
-          'sourceIds'
+          'shellGroups'
         ])
     })
   });
@@ -183,14 +183,14 @@ export function validateRingAssemblyProps(id: string, props: GPUSegmentRingAssem
     if (polygons.positions.length !== output.positions.length) {
       throw new Error(`${id} output.polygons.positions must match output.positions length`);
     }
-    if (polygons.sourceIds) {
+    if (polygons.shellGroups) {
       if (!props.groups) {
-        throw new Error(`${id} output.polygons.sourceIds needs the groups input`);
+        throw new Error(`${id} output.polygons.shellGroups needs the groups input`);
       }
-      validatePackedUint32View(polygons.sourceIds, `${id} output.polygons.sourceIds`);
-      if (polygons.sourceIds.length !== ringCapacity) {
+      validatePackedUint32View(polygons.shellGroups, `${id} output.polygons.shellGroups`);
+      if (polygons.shellGroups.length !== ringCapacity) {
         throw new Error(
-          `${id} output.polygons.sourceIds must have ${ringCapacity} rows (the ring capacity)`
+          `${id} output.polygons.shellGroups must have ${ringCapacity} rows (the ring capacity)`
         );
       }
     }

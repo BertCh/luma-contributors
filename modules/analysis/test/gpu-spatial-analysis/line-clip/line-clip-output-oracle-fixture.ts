@@ -70,7 +70,7 @@ export function createClipPaddingFixture(view: OracleView, intersectionCapacity:
     output: {
       pieces: {
         geometry: {kind: 'lines', positions: view('float32x2', 4), lineOffsets: view('uint32', 3)},
-        sourceIds: view('uint32', 2),
+        sourceFeatureRows: view('uint32', 2),
         status: {count, overflow}
       },
       status: {uncertainCount}
@@ -104,7 +104,7 @@ export function createClipUncertaintyFixture(view: OracleView, includeUncertain:
     output: {
       pieces: {
         geometry: {kind: 'lines', positions: view('float32x2', 8), lineOffsets: view('uint32', 5)},
-        sourceIds: view('uint32', 4),
+        sourceFeatureRows: view('uint32', 4),
         status: {count, overflow}
       },
       status: {uncertainCount}
@@ -151,7 +151,8 @@ export function createClipCapacityFixture(
 ) {
   const positions = view('float32x2', capacity);
   const lineOffsets = view('uint32', 3);
-  const sourceIds = view('uint32', 2);
+  const sourceFeatureRows = view('uint32', 2);
+  const sourceFeatureIds = view('uint32', 2);
   const sourcePartRows = optional === 'parts' ? view('uint32', 2) : undefined;
   const count = view('uint32', 1);
   const overflow = view('uint32', 1);
@@ -181,7 +182,8 @@ export function createClipCapacityFixture(
     output: {
       pieces: {
         geometry: {kind: 'lines', positions, lineOffsets},
-        sourceIds,
+        sourceFeatureRows,
+        sourceFeatureIds,
         sourcePartRows,
         vertexSourceEdges,
         status: {count, overflow, vertexCount, requiredVertexCount}
@@ -192,7 +194,8 @@ export function createClipCapacityFixture(
     contributor,
     positions,
     lineOffsets,
-    sourceIds,
+    sourceFeatureRows,
+    sourceFeatureIds,
     sourcePartRows,
     count,
     overflow,

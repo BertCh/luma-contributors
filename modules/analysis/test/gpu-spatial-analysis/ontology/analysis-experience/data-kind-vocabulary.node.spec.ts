@@ -195,8 +195,11 @@ describe('operator kind supplements', () => {
   const catalogueByName = new Map(catalogue.map(operator => [operator.exportName, operator]));
 
   it('populates every static kind record in the raw catalogue', () => {
+    const catalogueByIdentity = new Map(
+      catalogue.map(operator => [`${operator.package}:${operator.exportName}`, operator])
+    );
     for (const [name, kinds] of Object.entries(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS)) {
-      const operator = catalogueByName.get(name);
+      const operator = catalogueByIdentity.get(name) ?? catalogueByName.get(name);
       expect(operator, `stale kind record: ${name}`).toBeDefined();
       expect(operator?.inputs, `${name} raw inputs`).toEqual(kinds.inputs);
       expect(operator?.outputs, `${name} raw outputs`).toEqual(kinds.outputs);
@@ -223,8 +226,12 @@ describe('operator kind supplements', () => {
   });
 
   it('records individual contracts across every added entry point', () => {
-    const supplemented = catalogue.filter(operator =>
-      Object.hasOwn(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS, operator.exportName)
+    const supplemented = catalogue.filter(
+      operator =>
+        Object.hasOwn(
+          GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS,
+          `${operator.package}:${operator.exportName}`
+        ) || Object.hasOwn(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS, operator.exportName)
     );
     expect(supplemented.length).toBe(Object.keys(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS).length);
     expect(new Set(supplemented.map(operator => operator.package))).toEqual(

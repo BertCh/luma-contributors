@@ -94,7 +94,11 @@ function createCompleteOperatorFactories(): Record<
     overflow: view('uint32', 1),
     candidateOverflow: view('uint32', 1)
   });
-  const pieces = () => ({geometry: lines(), sourceIds: view('uint32', 1), status: status()});
+  const pieces = () => ({
+    geometry: lines(),
+    sourceFeatureRows: view('uint32', 1),
+    status: status()
+  });
   return {
     GPUCoverageSimplification: spatialContext =>
       new GPUCoverageSimplification({

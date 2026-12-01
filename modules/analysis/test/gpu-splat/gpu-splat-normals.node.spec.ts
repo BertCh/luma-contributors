@@ -270,7 +270,7 @@ it('captures the real depth port status once and binds every accepted loss view'
     frame: covariance.frame,
     output: {expected: {depth: depth.depth, validity: depth.validity}, status: {candidateOverflow}}
   });
-  const raster = producer.port.expected!;
+  const raster = producer.port.expected;
   const overflow = view('depth-hard-overflow', 'uint32', 1);
   const complete = view('depth-complete', 'uint32', 1);
   const invalidCount = view('depth-invalid-count', 'uint32', 1);

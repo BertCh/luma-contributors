@@ -16,13 +16,9 @@ import {
   validateNetworkTimeRoutingOperationProps,
   type CPUNetworkTimeRoutingInput
 } from '../network-optimization/cpu-network-time-routing-operation';
-import {
-  getNetworkTravelTimePercentilesOperationDescriptors,
-  type NetworkTravelTimePercentilesOperationProps
-} from './gpu-network-travel-time-percentiles-operation';
-import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import type {NetworkTravelTimePercentilesOperationProps} from './gpu-network-travel-time-percentiles-operation';
+import {getNetworkTravelTimePercentilesOperationPorts} from './network-travel-time-percentiles-operation-ports';
 import {getNetworkTravelTimePercentileRank} from './network-travel-time-percentile-rank';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Packed inputs for regular-window FIFO travel-time percentiles. */
 export type CPUNetworkTravelTimePercentilesInput = Omit<
@@ -155,50 +151,19 @@ export function computeNetworkTravelTimePercentilesOnCPU(
  * and clears reachedCounts. The pure function always returns its certificate and incumbents.
  */
 export class CPUNetworkTravelTimePercentilesOperation extends GPUCPUOperation {
-  constructor(originalProps: NetworkTravelTimePercentilesOperationProps) {
-    const settings = snapshotConstructionFields(originalProps, [
-      'id',
-      'stateCount',
-      'transitionCount',
-      'stateVertices',
-      'transitions',
-      'costs',
-      'initialState',
-      'window',
-      'vertexCount',
-      'departureCount',
-      'percentiles',
-      'costModel',
-      'maximumRelaxations',
-      'samplesPerTransition',
-      'waitingPolicy',
-      'output'
-    ]);
-    const props = {
-      ...settings,
-      percentiles: Object.freeze(Array.from(settings.percentiles)),
-      output: snapshotConstructionFields(settings.output, [
-        'travelTimes',
-        'reachedCounts',
-        'status',
-        'unrepresentable'
-      ])
-    };
+  constructor(inputProps: NetworkTravelTimePercentilesOperationProps) {
+    const plan = getNetworkTravelTimePercentilesOperationPorts(inputProps);
+    const {props} = plan;
     const id = props.id ?? 'network-travel-time-percentiles';
     validatePercentileOptions(id, props);
     validateNetworkTimeRoutingOperationProps(id, props);
-    // Validate graph names and output aliases independently of the GPU routing limits.
-    const operation = new GPUContributorOperation({
-      ...getNetworkTravelTimePercentilesOperationDescriptors(props),
-      createContributor: () => {
-        throw new Error(`${id}: CPU descriptors do not lower a contributor`);
-      }
-    });
+    for (const [port, output] of Object.entries(plan.outputs))
+      validateCapacity(id, `outputs.${port}.length`, output.length);
     super({
       id,
-      inputs: operation.inputs,
+      inputs: plan.inputs,
       outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
+        Object.values(plan.outputs).map(output => [
           output.value,
           gpuGraph.vector(output.format, {length: output.length})
         ])
@@ -228,15 +193,12 @@ export class CPUNetworkTravelTimePercentilesOperation extends GPUCPUOperation {
           result.travelTimes.fill(NaN);
           result.reachedCounts.fill(0);
         }
-        const outputs: Record<string, Float32Array | Uint32Array> = {
-          [props.output.travelTimes]: result.travelTimes
-        };
-        if (props.output.reachedCounts !== undefined)
-          outputs[props.output.reachedCounts] = result.reachedCounts;
-        if (props.output.status !== undefined) outputs[props.output.status] = result.status;
-        if (props.output.unrepresentable !== undefined)
-          outputs[props.output.unrepresentable] = result.unrepresentable;
-        return outputs;
+        return Object.fromEntries(
+          Object.entries(plan.outputs).map(([port, output]) => [
+            output.value,
+            result[port as keyof CPUNetworkTravelTimePercentilesResult]
+          ])
+        );
       }
     });
   }

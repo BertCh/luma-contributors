@@ -159,7 +159,7 @@ it('updates the population deviation multiplier with empty and padded neighbor l
   }
 });
 
-it('updates progressive ground thresholds at inclusive float32 boundaries', async () => {
+it('updates resident-only ground thresholds at inclusive float32 boundaries', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
@@ -184,9 +184,6 @@ it('updates progressive ground thresholds at inclusive float32 boundaries', asyn
         classifications: fixture.view('uint32', new Uint32Array(4).fill(1)).view,
         grid,
         radii,
-        initialThreshold: 0,
-        slope: 0,
-        maximumThreshold: 0,
         parameters: parameters.view,
         minimumSurface: fixture.view('float32', new Float32Array(81)).view,
         coverage: fixture.view('uint32', new Uint32Array(81).fill(1)).view,

@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {createTransientView, GPUCommandGraph, type GPUCPUVector} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  gpuGraph,
+  type GPUCPUVector
+} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
@@ -16,6 +21,7 @@ import {
   getGPUCommandNodeKernelSources,
   getGPUCommandNodePipelineKeys
 } from '../../utils/gpu-contributor-test-utils';
+import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 
 const INPUT = {
   stateVertices: Uint32Array.of(0, 1),
@@ -258,6 +264,128 @@ it.each([
   expect((await operation.execute({inputs: getCPUInputs()}))['times']).toEqual(
     Float32Array.of(0, 5)
   );
+});
+
+it('declares the same percentile ports on both backends and retains their original shapes', async () => {
+  const props = {...PROPS, percentiles: [50], output: {...PROPS.output}};
+  const cpu = new CPUNetworkTravelTimePercentilesOperation(props);
+  const gpu = new GPUNetworkTravelTimePercentilesOperation(props);
+  props.percentiles[0] = 100;
+  props.percentiles.push(100);
+  props.departureCount = 3;
+  props.window = 'new-window';
+  props.output.travelTimes = 'new-times';
+  expect(cpu.inputs).toEqual(gpu.inputs);
+  expect(cpu.inputs['window']).toBe('window');
+  expect(cpu.outputs).toEqual(
+    Object.fromEntries(
+      Object.values(gpu.outputs).map(({value, format, length}) => [
+        value,
+        gpuGraph.vector(format, {length})
+      ])
+    )
+  );
+  const result = await cpu.execute({inputs: getCPUInputs()});
+  expect(result).toEqual({
+    times: Float32Array.of(0, 5),
+    reached: Uint32Array.of(2, 2),
+    status: Uint32Array.of(1, 1, 1, 1)
+  });
+  const {device, views} = createGPUFixture();
+  try {
+    const resolveView = vi.fn((port: string) => views[port as keyof typeof views] as never);
+    const contributor = gpu.createContributor(resolveView) as GPUNetworkTravelTimePercentiles;
+    expect(resolveView).toHaveBeenCalledWith('stateVertices', 'uint32');
+    expect(resolveView).toHaveBeenCalledWith('transitions', 'uint32x2');
+    expect(resolveView).toHaveBeenCalledWith('costs', 'float32x2');
+    expect(resolveView).toHaveBeenCalledWith('initialState', 'uint32');
+    expect(resolveView).toHaveBeenCalledWith('window', 'float32');
+    expect(contributor.props.percentiles).toEqual([50]);
+    expect(contributor.props.departureCount).toBe(2);
+    expect(contributor.props.output.travelTimes).toBe(views.travelTimes);
+    expect(contributor.props.output.status).toBe(views.status);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('refuses unknown percentile outputs and retains the CPU-only output contract', () => {
+  const unknownOutput = {...PROPS.output, reachedCount: 'typo'};
+  for (const Operation of [
+    CPUNetworkTravelTimePercentilesOperation,
+    GPUNetworkTravelTimePercentilesOperation
+  ])
+    expect(() => new Operation({...PROPS, output: unknownOutput})).toThrow(
+      /percentile-review.*output\.reachedCount is not an output of this operation/
+    );
+  const output = {...PROPS.output, unrepresentable: 'overflow'};
+  expect(
+    new CPUNetworkTravelTimePercentilesOperation({...PROPS, output}).outputs['overflow']
+  ).toEqual(gpuGraph.vector('uint32', {length: 2}));
+  expect(() => new GPUNetworkTravelTimePercentilesOperation({...PROPS, output})).toThrow(
+    /percentile-review.*output\.unrepresentable requires CPUNetworkTravelTimePercentilesOperation/
+  );
+});
+
+it('publishes percentile count rows under a graph value named __proto__', async () => {
+  const reads: string[] = [];
+  const output = Object.defineProperty(
+    {
+      get status() {
+        reads.push('status');
+        return PROPS.output.status;
+      },
+      get travelTimes() {
+        reads.push('travelTimes');
+        return PROPS.output.travelTimes;
+      }
+    },
+    'reachedCounts',
+    {
+      get: () => {
+        reads.push('reachedCounts');
+        return '__proto__';
+      }
+    }
+  );
+  const operation = new CPUNetworkTravelTimePercentilesOperation({...PROPS, output});
+  const result = await operation.execute({inputs: getCPUInputs()});
+  expect(Object.hasOwn(result, '__proto__')).toBe(true);
+  expect(result['__proto__']).toEqual(Uint32Array.of(2, 2));
+  expect(reads).toEqual(['status', 'travelTimes', 'reachedCounts']);
+
+  const device = createNullWebGPUDevice();
+  try {
+    const rows = await runOperationGraph(device, {
+      inputs: {
+        vertices: {format: 'uint32', values: INPUT.stateVertices},
+        transitions: {format: 'uint32x2', values: INPUT.transitions},
+        costs: {format: 'float32x2', values: INPUT.costs},
+        initial: {format: 'uint32', values: INPUT.initialState},
+        window: {format: 'float32', values: INPUT.window}
+      },
+      operations: [operation],
+      outputs: ['__proto__']
+    });
+    expect(Object.hasOwn(rows, '__proto__')).toBe(true);
+    expect(rows['__proto__']).toEqual(Uint32Array.of(2, 2));
+  } finally {
+    device.destroy();
+  }
+});
+
+it('checks derived CPU percentile output lengths before a graph can allocate them', () => {
+  expect(
+    () =>
+      new CPUNetworkTravelTimePercentilesOperation({
+        ...PROPS,
+        vertexCount: 0xffffffff,
+        percentiles: [50, 100]
+      })
+  ).toThrow(/percentile-review.*outputs\.travelTimes\.length/);
+  expect(
+    () => new CPUNetworkTravelTimePercentilesOperation({...PROPS, departureCount: 0xffffffff})
+  ).toThrow(/percentile-review.*outputs\.status\.length/);
 });
 
 for (const boundary of ['contributor', 'operation'] as const) {

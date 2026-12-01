@@ -8,6 +8,7 @@ import {
 } from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {createHash} from 'node:crypto';
 import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUNetworkCostTableResult} from '@luma-contributors/analysis/gpu-network';
 import {getResourceBuffer} from '../network-resource-buffers';
 import {expect, it} from 'vitest';
 import {
@@ -15,6 +16,7 @@ import {
   GPUMapMatching,
   type GPUMapMatchingProps
 } from '../../../src/gpu-network/map-matching/index';
+import {GPUNetworkCostTable} from '../../../src/gpu-network/network-cost-table/gpu-network-cost-table';
 import {
   createNullWebGPUDevice,
   getParsedKernelSources,
@@ -219,10 +221,39 @@ function createRouteTable(graph: GPUCommandGraph, withComplete = true) {
     offsets: view('uint32', 5),
     targets: view('uint32', 16),
     costs: view('float32', 16),
-    costLimit: view('float32', 1),
+    builtCostLimit: view('float32', 1),
     ...(withComplete ? {status: {complete: view('uint32', 1)}} : {})
   };
 }
+
+it('passes the published cost table straight into map matching', () => {
+  const graph = new GPUCommandGraph(createNullWebGPUDevice());
+  const props = createProps(graph);
+  const output = createRouteTable(graph);
+  const request = createTransientView(graph, 'limit-request', 'float32', 1);
+  const tableProps = {
+    topology: {
+      ...props.topology,
+      weights: createTransientView(graph, 'table-weights', 'float32', 8)
+    },
+    costLimit: request,
+    output
+  };
+  const table = new GPUNetworkCostTable(tableProps);
+  const routeTable: Readonly<GPUNetworkCostTableResult> | undefined = table.outputTable;
+  const matcher = new GPUMapMatching({...props, routeTable});
+  expect(matcher.props.routeTable?.offsets).toBe(output.offsets);
+  expect(matcher.props.routeTable?.targets).toBe(output.targets);
+  expect(matcher.props.routeTable?.costs).toBe(output.costs);
+  expect(matcher.props.routeTable?.builtCostLimit).toBe(output.builtCostLimit);
+  expect(matcher.props.routeTable?.builtCostLimit).not.toBe(request);
+  expect(matcher.props.routeTable?.status?.complete).toBe(output.status?.complete);
+  for (const missing of [{builtCostLimit: undefined}, {status: undefined}]) {
+    expect(
+      new GPUNetworkCostTable({...tableProps, output: {...output, ...missing}}).outputTable
+    ).toBeUndefined();
+  }
+});
 
 it('unfinished cost tables fall through to A* within eight storage bindings', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -295,7 +326,7 @@ it('GPUMapMatching routeTable kernels parse, bind the table and stay within 8 bi
     expect(byId('map-matching-route-table')).toEqual(
       expect.arrayContaining([routeTable.offsets, routeTable.targets, routeTable.costs])
     );
-    expect(byId('map-matching-route-bounds')).toContain(routeTable.costLimit);
+    expect(byId('map-matching-route-bounds')).toContain(routeTable.builtCostLimit);
     expect(byId('map-matching-route-bounds').includes(routeTable.status?.complete)).toBe(true);
     // The row search is a binary search of ascending targets.
     expect(sources.get('map-matching-route-table')).toContain('fn findTableCost');
@@ -320,8 +351,9 @@ it('GPUMapMatching validates routeTable', () => {
   expect(make({costs: view('float32', 15)})).toThrow(
     /routeTable.costs length must equal routeTable.targets length/
   );
-  expect(make({costLimit: view('float32', 2)})).toThrow(
-    /routeTable.costLimit must contain exactly one row/
+  expect(make({builtCostLimit: undefined})).toThrow(/routeTable.builtCostLimit is required/);
+  expect(make({builtCostLimit: view('float32', 2)})).toThrow(
+    /routeTable.builtCostLimit must contain exactly one row/
   );
   expect(make({status: {complete: view('uint32', 2)}})).toThrow(
     /routeTable.status.complete must contain exactly one row/

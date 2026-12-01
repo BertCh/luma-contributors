@@ -8,6 +8,11 @@ export type GPUTerrainHeightReference = 'ground' | 'absolute';
 /** Reserved vertical datum: heights above the reference ellipsoid (GNSS, drone, ICESat-2). */
 export const GPU_ELLIPSOIDAL_VERTICAL_DATUM = 'ellipsoidal';
 
+/** Declared vertical datum of the height values, when known. */
+export type GPUVerticalDatumMetadata = {
+  verticalDatum?: string;
+};
+
 /**
  * Throws when both vertical datums are declared and differ (keys: trim + upper-case, no aliases).
  * Other strings name a geoid/national datum: 'EPSG:5773' (EGM96), 'EPSG:3855' (EGM2008),
@@ -38,5 +43,7 @@ export function resolveGPUElevationVerticalDatum(
   elevation: object,
   elevationVerticalDatum?: string
 ): string | undefined {
-  return elevationVerticalDatum ?? (elevation as {verticalDatum?: string}).verticalDatum;
+  if (elevationVerticalDatum != null) return elevationVerticalDatum;
+  const verticalDatum = (elevation as {verticalDatum?: unknown}).verticalDatum;
+  return typeof verticalDatum === 'string' ? verticalDatum : undefined;
 }

@@ -300,11 +300,6 @@ export class CPUNeighborhoodSummaryOperation extends GPUCPUOperation {
       !statistics.includes('median') || props.output.status !== undefined,
       'median requires output.status.overflow'
     );
-    validateRequirement(
-      id,
-      props.valuesFormat === undefined || ['float32', 'uint32'].includes(props.valuesFormat),
-      'valuesFormat must be float32 or uint32'
-    );
     if (props.weights.information)
       validateRequirement(
         id,
@@ -354,6 +349,9 @@ export class CPUNeighborhoodSummaryOperation extends GPUCPUOperation {
       },
       outputs,
       execute({inputs}) {
+        const values = inputs['values'];
+        const valuesFormat =
+          props.valuesFormat ?? (typeof values === 'number' ? undefined : values?.format);
         const offsets = getCPUOperationUint32Rows(id, inputs, 'offsets');
         if (offsets.length !== props.rowCount + 1)
           throw new Error(`${id} offsets length must equal rowCount + 1`);
@@ -382,7 +380,7 @@ export class CPUNeighborhoodSummaryOperation extends GPUCPUOperation {
             },
             values:
               props.values !== undefined
-                ? props.valuesFormat === 'uint32'
+                ? valuesFormat === 'uint32'
                   ? getCPUOperationUint32Rows(id, inputs, 'values')
                   : getCPUOperationFloat32Rows(id, inputs, 'values')
                 : undefined,

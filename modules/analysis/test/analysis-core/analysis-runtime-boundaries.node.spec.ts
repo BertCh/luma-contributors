@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {existsSync, readFileSync} from 'node:fs';
-import {dirname, join, relative, resolve} from 'node:path';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {dirname, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import typescript from 'typescript';
 import {expect, it} from 'vitest';
 
 const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../src');
+const ONTOLOGY_DIRECTORY = 'gpu-spatial-analysis/ontology';
+const ADVICE_DIRECTORY = `${ONTOLOGY_DIRECTORY}/analysis-experience`;
 const ANALYSIS_ENTRIES = [
   'geospatial-analysis',
   'dataframe-analysis',
@@ -27,6 +29,13 @@ function getRuntimeSpecifiers(source: string): string[] {
     typescript.ScriptTarget.Latest
   );
   const specifiers: string[] = [];
+  function addSpecifier(specifier: typescript.Node | undefined): void {
+    while (specifier && typescript.isParenthesizedExpression(specifier))
+      specifier = specifier.expression;
+    if (specifier && typescript.isStringLiteralLike(specifier)) {
+      specifiers.push(specifier.text);
+    }
+  }
   function visit(node: typescript.Node): void {
     if (typescript.isImportDeclaration(node)) {
       const clause = node.importClause;
@@ -53,19 +62,50 @@ function getRuntimeSpecifiers(source: string): string[] {
         specifiers.push(node.moduleSpecifier.text);
       }
     } else if (
+      typescript.isImportEqualsDeclaration(node) &&
+      !node.isTypeOnly &&
+      typescript.isExternalModuleReference(node.moduleReference)
+    ) {
+      addSpecifier(node.moduleReference.expression);
+    } else if (
       typescript.isCallExpression(node) &&
       (node.expression.kind === typescript.SyntaxKind.ImportKeyword ||
-        (typescript.isIdentifier(node.expression) && node.expression.text === 'require')) &&
-      node.arguments[0] &&
-      (typescript.isStringLiteral(node.arguments[0]) ||
-        typescript.isNoSubstitutionTemplateLiteral(node.arguments[0]))
+        (typescript.isIdentifier(node.expression) && node.expression.text === 'require'))
     ) {
-      specifiers.push(node.arguments[0].text);
+      addSpecifier(node.arguments[0]);
     }
     typescript.forEachChild(node, visit);
   }
   visit(sourceFile);
   return specifiers;
+}
+
+function getSourceRelativePath(file: string): string {
+  return relative(SOURCE_ROOT, file).split(sep).join('/');
+}
+
+function resolveRuntimeTarget(file: string, specifier: string): string | undefined {
+  if (specifier.startsWith('.')) {
+    return resolve(dirname(file), specifier.replace(/\.(?:js|mjs|cjs)$/, ''));
+  }
+  if (specifier === '@luma-contributors/analysis') return join(SOURCE_ROOT, 'index.ts');
+  const packagePrefix = '@luma-contributors/analysis/';
+  return specifier.startsWith(packagePrefix)
+    ? resolve(SOURCE_ROOT, specifier.slice(packagePrefix.length))
+    : undefined;
+}
+
+function resolveRuntimeSourceFile(
+  target: string,
+  fileExists: (file: string) => boolean
+): string | undefined {
+  return [
+    target,
+    ...['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'].map(
+      extension => `${target}${extension}`
+    ),
+    join(target, 'index.ts')
+  ].find(candidate => /\.[cm]?[jt]sx?$/.test(candidate) && fileExists(candidate));
 }
 
 it('recognizes runtime imports and re-exports while allowing type-only dependencies', () => {
@@ -111,15 +151,9 @@ function findRuntimeBoundaryViolations(
         violations.push([...chain, specifier].join(' -> '));
         continue;
       }
-      const target = specifier.startsWith('.')
-        ? resolve(dirname(file), specifier.replace(/\.(?:js|mjs|cjs)$/, ''))
-        : specifier === '@luma-contributors/analysis'
-          ? resolve(SOURCE_ROOT, 'index.ts')
-          : specifier.startsWith('@luma-contributors/analysis/')
-            ? resolve(SOURCE_ROOT, specifier.slice('@luma-contributors/analysis/'.length))
-            : undefined;
+      const target = resolveRuntimeTarget(file, specifier);
       if (!target) continue;
-      const targetPath = relative(SOURCE_ROOT, target);
+      const targetPath = getSourceRelativePath(target);
       const nextChain = [...chain, targetPath];
       if (
         targetPath === 'testing' ||
@@ -129,16 +163,97 @@ function findRuntimeBoundaryViolations(
         violations.push(nextChain.join(' -> '));
         continue;
       }
-      const resolvedFile = [target, `${target}.ts`, `${target}.tsx`, join(target, 'index.ts')].find(
-        candidate =>
-          candidate.endsWith('.ts') || candidate.endsWith('.tsx') ? fileExists(candidate) : false
-      );
+      const resolvedFile = resolveRuntimeSourceFile(target, fileExists);
       if (resolvedFile) visit(resolvedFile, nextChain);
     }
   }
   visit(join(SOURCE_ROOT, entry, 'index.ts'), [entry]);
   return {visited, violations};
 }
+
+function findAdviceImportViolations(
+  sourceFiles: readonly string[],
+  readSource: (file: string) => string = file => readFileSync(file, 'utf8'),
+  fileExists: (file: string) => boolean = existsSync
+): string[] {
+  function findAdviceChain(file: string, visited: Set<string>): string[] | undefined {
+    if (visited.has(file)) return undefined;
+    visited.add(file);
+    const sourcePath = getSourceRelativePath(file);
+    for (const specifier of getRuntimeSpecifiers(readSource(file))) {
+      const target = resolveRuntimeTarget(file, specifier);
+      if (!target) continue;
+      const targetPath = getSourceRelativePath(target);
+      if (targetPath === ADVICE_DIRECTORY || targetPath.startsWith(`${ADVICE_DIRECTORY}/`)) {
+        return [sourcePath, targetPath];
+      }
+      // Follow ontology barrels and helpers. Every other source file is checked independently.
+      if (targetPath === ONTOLOGY_DIRECTORY || targetPath.startsWith(`${ONTOLOGY_DIRECTORY}/`)) {
+        const resolvedFile = resolveRuntimeSourceFile(target, fileExists);
+        const chain = resolvedFile && findAdviceChain(resolvedFile, visited);
+        if (chain) return [sourcePath, ...chain];
+      }
+    }
+    return undefined;
+  }
+
+  const violations: string[] = [];
+  for (const file of sourceFiles) {
+    if (getSourceRelativePath(file).startsWith(`${ONTOLOGY_DIRECTORY}/`)) continue;
+    const chain = findAdviceChain(file, new Set());
+    if (chain) violations.push(chain.join(' -> '));
+  }
+  return violations;
+}
+
+it('reports direct and barrel-mediated advice imports while allowing type-only imports', () => {
+  const files = new Map([
+    [
+      join(SOURCE_ROOT, 'gpu-spatial-analysis/direct.ts'),
+      "import {getAdvice} from './ontology/analysis-experience/index';"
+    ],
+    [
+      join(SOURCE_ROOT, 'gpu-spatial-analysis/indirect.ts'),
+      "import {getAdvice} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';"
+    ],
+    [
+      join(SOURCE_ROOT, 'gpu-spatial-analysis/dynamic.ts'),
+      "void import(('./ontology/analysis-experience/index'));"
+    ],
+    [
+      join(SOURCE_ROOT, 'gpu-spatial-analysis/import-equals.ts'),
+      "import advice = require('./ontology/analysis-experience/index'); void advice;"
+    ],
+    [
+      join(SOURCE_ROOT, 'gpu-spatial-analysis/type-only.ts'),
+      `export {type Advice} from './ontology/analysis-experience/index';
+       import type AdviceModule = require('./ontology/analysis-experience/index');`
+    ],
+    [join(SOURCE_ROOT, ONTOLOGY_DIRECTORY, 'index.ts'), "export * from './analysis-experience';"]
+  ]);
+  expect(
+    findAdviceImportViolations(
+      [...files.keys()],
+      file => files.get(file)!,
+      file => files.has(file)
+    )
+  ).toEqual([
+    'gpu-spatial-analysis/direct.ts -> gpu-spatial-analysis/ontology/analysis-experience/index',
+    'gpu-spatial-analysis/indirect.ts -> gpu-spatial-analysis/ontology/index.ts -> gpu-spatial-analysis/ontology/analysis-experience',
+    'gpu-spatial-analysis/dynamic.ts -> gpu-spatial-analysis/ontology/analysis-experience/index',
+    'gpu-spatial-analysis/import-equals.ts -> gpu-spatial-analysis/ontology/analysis-experience/index'
+  ]);
+});
+
+it('keeps value imports into analysis experience within ontology', () => {
+  const sourceFiles = readdirSync(SOURCE_ROOT, {recursive: true, withFileTypes: true})
+    .filter(entry => entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name))
+    .map(entry => join(entry.parentPath, entry.name))
+    .sort();
+  expect(sourceFiles.length).toBeGreaterThan(0);
+  const violations = findAdviceImportViolations(sourceFiles);
+  expect(violations, violations.join('\n')).toEqual([]);
+});
 
 it('rejects a transitive runtime visualization dependency', () => {
   const files = new Map([

@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validatePermutationInputBindings} from '../permutation-inference/permutation-inference-kernels';
+import {validatePermutationStatusKeys} from '../permutation-inference/permutation-cause-status';
 import {PERMUTATION_SIGNIFICANCE_WGSL} from '../permutation-inference/permutation-significance';
 import type {GPUQuantileLISAAlternative} from '../../analysis-core/contracts/inference';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
@@ -157,8 +158,11 @@ export class GPUQuantileLISA implements GPUCommandNodeProducer {
     ]);
     props = Object.freeze({...props, output: capturedOutput});
     const tested = props.output.tested;
+    const id = props.id ?? 'quantile-lisa';
+    if (props.output.status) validatePermutationStatusKeys(id, props.output.status, true);
     const status = snapshotConstructionFields(props.output.status, [
       'overflow',
+      'complete',
       'invalidCount',
       'weightsOverflow',
       'candidateOverflow',
@@ -173,7 +177,7 @@ export class GPUQuantileLISA implements GPUCommandNodeProducer {
       output: Object.freeze({...props.output, tested, status})
     });
     this.props = props;
-    this.id = props.id ?? 'quantile-lisa';
+    this.id = id;
     validateRequirement(
       this.id,
       ['greater', 'two-sided', 'geoda-legacy'].includes(props.alternative),

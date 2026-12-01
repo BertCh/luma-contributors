@@ -4,7 +4,7 @@
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {getGPUSpatialWeightsTilePlan, wrapWeightsChunkRowBodyWGSL} from './chunked-weights-kernels';
+import {getGPUSpatialWeightsTilePlan, getWeightsRowBodyWGSL} from './chunked-weights-kernels';
 import {getRegressionTileLayout, getRowTileSumNodes} from './regression-row-tiles';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPUSpatialLagMaximumLikelihoodProps} from './gpu-spatial-lag-maximum-likelihood';
@@ -53,10 +53,11 @@ fn getSpatialLagRoundedConstant(words:ptr<function,array<u32,8>>,minimum:i32,neg
  if(exponent>127i){return getNaN();}
  return bitcast<f32>(sign|(u32(exponent+127i)<<23u)|(significand&0x7fffffu));
 }`,
-      body: wrapWeightsChunkRowBodyWGSL(
+      body: getWeightsRowBodyWGSL(
+        id,
         dispatch,
-        `witness[witnessOffset+index]=getNaN();
-let begin=offsets[offsetsOffset + index];let end=offsets[offsetsOffset + index + 1u];
+        getRowOffset => `witness[witnessOffset+index]=getNaN();
+let begin=${getRowOffset('index')};let end=${getRowOffset('index', 1)};
 let referenceBegin=referenceOffsets[referenceOffsetsOffset];let referenceEnd=referenceOffsets[referenceOffsetsOffset+1u];
 if(end<begin || end>${dispatch.weights.weights.length}u || referenceEnd<referenceBegin || referenceEnd>${reference.weights.length}u){return;}
 var minimum=10000i;var maximum=-10000i;

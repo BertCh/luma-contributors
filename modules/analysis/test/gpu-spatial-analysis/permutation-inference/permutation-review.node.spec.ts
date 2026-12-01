@@ -54,7 +54,7 @@ it('review 2 R2a local G and GStar reject the whole analyzed negative-input fami
     expect(actual.exceedances).toEqual([0xffffffff, 0xffffffff, 0xffffffff]);
     expect(actual.observed).toEqual([NaN, NaN, NaN]);
     expect(actual.pseudoPValues).toEqual([NaN, NaN, NaN]);
-    expect(actual.overflow).toBe(1);
+    expect(actual.overflow).toBe(0);
   }
 });
 

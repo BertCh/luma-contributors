@@ -589,13 +589,18 @@ it('UNI-01 LiDAR uses public coverage conversion and an explicit raster-band han
   expect(helper).toContain('new GPUPointCloudCoverageValidity(');
   expect(helper).not.toContain('(coverage[coverageOffset + index] & 2u)');
   const source = readFileSync(`${showcase}terrain/lidar-ground.compute.ts`, 'utf8');
-  expect(source).toContain(
-    'makeGPURasterBand(terrain, getRasterMetadataFromPointCloudGrid(RASTER_GRID)'
+  expect(source).toContain('terrainProducer.outputElevation?.band');
+  expect(source).toMatch(/coverageValidity: \{[^}]*\bterrainValidity:/);
+  expect(source).toMatch(
+    /terrain: terrainBand\.storage\.values,\s*coverage: terrainBand\.validity,\s*coverageBit: 1/
   );
-  expect(source).toContain('validity: terrainValidity');
   const scene = readFileSync(`${showcase}terrain/lidar-ground.scene.ts`, 'utf8');
   expect(scene).toContain('GPUPointCloudCoverageValidity');
-  expect(scene).toContain('getRasterMetadataFromPointCloudGrid(grid)');
+  expect(scene).toContain('terrainProducer.outputElevation?.band');
+  expect(scene).toMatch(/coverageValidity: \{[^}]*\bterrainValidity\b/);
+  expect(scene).toMatch(
+    /terrain: terrainBand\.storage\.values,\s*coverage: terrainBand\.validity,\s*coverageBit: 1/
+  );
   expect(scene).toContain('createSupportedGroundClassesNode');
   expect(scene).toContain('createGroundDisplayClassesNode');
 });

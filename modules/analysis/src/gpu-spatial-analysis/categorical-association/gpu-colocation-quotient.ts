@@ -130,8 +130,8 @@ export class GPUColocationQuotient implements GPUCommandNodeProducer {
   /** Rows of the weights graph. */
   readonly rowCount: number;
 
-  constructor(props: GPUColocationQuotientProps) {
-    props = snapshotCategoricalAssociationProps(props, [
+  constructor(inputProps: GPUColocationQuotientProps) {
+    const props = snapshotCategoricalAssociationProps(inputProps, [
       'globalQuotients',
       'localQuotients',
       'categoryRowCounts'

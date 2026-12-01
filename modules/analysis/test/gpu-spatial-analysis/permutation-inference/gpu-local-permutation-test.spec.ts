@@ -421,7 +421,7 @@ it('GPULocalPermutationTest never clamps an invalid permutation count', async ()
     const words = getGPUPermutationParameterValues({seed: 1, permutationCount: 99});
     words[2] = requested;
     const result = await harness.run(words);
-    expect(result.overflow, `P=${requested}`).toBe(1);
+    expect(result.overflow, `P=${requested}`).toBe(0);
     expect(result.exceedances.every(count => count === GPU_LOCAL_PERMUTATION_NOT_TESTED)).toBe(
       true
     );

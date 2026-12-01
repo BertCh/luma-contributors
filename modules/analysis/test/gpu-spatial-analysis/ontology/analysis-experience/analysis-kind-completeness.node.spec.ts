@@ -278,14 +278,23 @@ describe('authoritative operator kind completeness', () => {
   });
 
   it('uses the same frozen records for the raw catalogue, resolver and legacy supplement export', () => {
+    const catalogueByIdentity = new Map(
+      catalogue.map(operator => [`${operator.package}:${operator.exportName}`, operator])
+    );
     expect(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS).toBe(GPU_ANALYSIS_OPERATOR_KIND_RECORDS);
     expect(Object.isFrozen(GPU_ANALYSIS_OPERATOR_KIND_RECORDS)).toBe(true);
     for (const [name, kinds] of Object.entries(GPU_ANALYSIS_OPERATOR_KIND_RECORDS)) {
-      const operator = catalogueByName.get(name);
+      const operator = catalogueByIdentity.get(name) ?? catalogueByName.get(name);
       expect(operator, `kind record for absent operator ${name}`).toBeDefined();
-      expect(operator?.inputs, `${name} raw inputs`).toBe(kinds.inputs);
-      expect(operator?.outputs, `${name} raw outputs`).toBe(kinds.outputs);
-      const resolved = resolveGPUAnalysisOperatorKinds({exportName: name, inputs: [], outputs: []});
+      if (!operator) continue;
+      expect(operator.inputs, `${name} raw inputs`).toBe(kinds.inputs);
+      expect(operator.outputs, `${name} raw outputs`).toBe(kinds.outputs);
+      const resolved = resolveGPUAnalysisOperatorKinds({
+        package: operator.package,
+        exportName: operator.exportName,
+        inputs: [],
+        outputs: []
+      });
       expect(resolved.inputs, name).toBe(kinds.inputs);
       expect(resolved.outputs, name).toBe(kinds.outputs);
       expect(Object.isFrozen(kinds), name).toBe(true);

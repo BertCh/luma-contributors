@@ -111,7 +111,7 @@ export class SpatialAnalysisResources {
  * Samples each screen edge at quarter intervals because its projected shape can be curved.
  */
 export function getViewportMetricBounds(
-  viewport: Viewport,
+  viewport: Pick<Viewport, 'width' | 'height' | 'unproject'>,
   projection: {project(longitude: number, latitude: number): [number, number]}
 ): [number, number, number, number] {
   const {width, height} = viewport;

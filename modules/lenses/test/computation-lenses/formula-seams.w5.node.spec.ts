@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
+import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {expect, test} from 'vitest';
+import {GPUMantelTest} from '../../../analysis/src/gpu-spatial-analysis/space-time-tests/gpu-mantel-test';
+import {
+  GPU_SPACE_TIME_PARAMETER_LENGTH,
+  GPU_SPACE_TIME_SUMMARY_LENGTH
+} from '../../../analysis/src/gpu-spatial-analysis/space-time-tests/space-time-parameters';
 import {DYNAMICS_OPERATORS} from '../../src/gpu-spatial-analysis/computation-pack/operators/dynamics';
 import {STATISTICS_SUMMARY_OPERATORS} from '../../src/gpu-spatial-analysis/computation-pack/operators/statistics-summaries';
 import {STATISTICS_CLUSTERING_OPERATORS} from '../../src/gpu-spatial-analysis/computation-pack/operators/statistics-clustering';
-import {expectFormulaBindingsExist} from '../gpu-spatial-analysis/computation-pack/formula-bindings';
+import {
+  expectFormulaBindingsExist,
+  expectFormulaBindingsOnNodes
+} from '../gpu-spatial-analysis/computation-pack/formula-bindings';
 
 test.each([
-  [
-    DYNAMICS_OPERATORS['GPUMantelTest'],
-    [
-      'modules/analysis/src/gpu-spatial-analysis/space-time-tests/gpu-mantel-test.ts',
-      'modules/analysis/src/gpu-spatial-analysis/space-time-tests/mantel-inference-publication.ts'
-    ]
-  ],
   [
     STATISTICS_SUMMARY_OPERATORS['GPUNeighborhoodSummary'],
     ['modules/analysis/src/gpu-spatial-analysis/neighborhood-summary/gpu-neighborhood-summary.ts']
@@ -27,6 +30,61 @@ test.each([
 ] as const)('corrected formula %# retains exact kernel-symbol bindings', (entry, sources) => {
   if ('formula' in entry.formula) throw new Error('Expected a curated formula');
   expectFormulaBindingsExist(entry.formula, [...sources]);
+});
+
+test('Mantel binds Pearson terms and the upper-tail probability to their production kernels', () => {
+  const formula = DYNAMICS_OPERATORS['GPUMantelTest'].formula;
+  if ('formula' in formula) throw new Error('Mantel requires a curated formula');
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const mantel = new GPUMantelTest({
+      maximumPermutations: 2,
+      pairs: {
+        offsets: createTransientView(graph, 'offsets', 'uint32', 4),
+        neighbors: createTransientView(graph, 'neighbors', 'uint32', 3),
+        weights: createTransientView(graph, 'weights', 'float32', 3),
+        distances: createTransientView(graph, 'distances', 'float32', 3)
+      },
+      times: createTransientView(graph, 'times', 'float32', 3),
+      parameters: createTransientView(
+        graph,
+        'parameters',
+        'uint32',
+        GPU_SPACE_TIME_PARAMETER_LENGTH
+      ),
+      output: {
+        statistics: createTransientView(graph, 'statistics', 'float32', 3),
+        summary: createTransientView(graph, 'summary', 'float32', GPU_SPACE_TIME_SUMMARY_LENGTH)
+      }
+    });
+    expectFormulaBindingsOnNodes(formula, mantel.getCommandNodes(graph), {
+      r: `${mantel.id}-reduce`,
+      covariance: `${mantel.id}-reduce`,
+      varianceX: `${mantel.id}-reduce`,
+      varianceY: `${mantel.id}-reduce`,
+      pairCount: `${mantel.id}-reduce`,
+      p: `${mantel.id}-usable-inference`
+    });
+  } finally {
+    device.destroy();
+  }
+  expect(
+    existsSync(
+      'modules/analysis/src/gpu-spatial-analysis/space-time-tests/mantel-inference-publication.ts'
+    )
+  ).toBe(false);
+});
+
+test('the Mantel guide gives the CPU exceedance precision before publication rounding', () => {
+  const guide = readFileSync(
+    'docs/api/gpu-spatial-analysis/space-time-statistics.md',
+    'utf8'
+  ).replace(/\s+/g, ' ');
+  expect(guide).toMatch(/CPU inference compares [^.]+ in float64 [^.]+ rounds [^.]+ to float32/);
+  expect(guide).toContain(
+    'Correlations that round to the same value can therefore differ for exceedance counting and sequential stopping.'
+  );
 });
 
 test('W5-25: both Mantel formula forms condition inference on usable null draws', () => {

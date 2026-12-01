@@ -7,6 +7,7 @@ import {createWeightsCountNodes} from './spatial-weights-count';
 import {validateSpatialStatisticsBindings} from './spatial-statistics-bindings';
 import {snapshotWeightsPort} from './weights-construction-snapshot';
 import {
+  createWeightsCompleteNodes,
   createWeightsLossNodes,
   getWeightsLossSources,
   validateWeightsLossSources
@@ -42,7 +43,8 @@ import {
   type GPUSpatialWeightsProducerOutput as GPUSpatialWeightsOutput,
   type GPUSpatialWeightsTransformState,
   validateGPUSpatialWeights,
-  validateGPUSpatialWeightsOutput
+  validateGPUSpatialWeightsOutput,
+  validateGPUSpatialWeightsStoppingStatus
 } from './spatial-weights';
 import {
   createCSRStages,
@@ -380,7 +382,11 @@ function getAlgebraOutputInformation(
  * attached. `symmetric` is `true` only when it is guaranteed by the operands' `information.symmetric`
  * (union, intersection, difference and symmetric difference of two symmetric operands, a symmetric
  * `higherOrder`, `selfWeight` or `subgraph` input, and `block`), else `'unknown'`. The
- * outputWeights preserves all operand loss in candidateOverflow. Destination overflow reports
+ * outputWeights folds operand overflow and candidateOverflow into candidateOverflow.
+ * If an operand supplies complete, outputWeights publishes a derived complete word accounting
+ * for all supplied certificates and both output loss flags.
+ * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
+ * Operands carrying iterationLimitReached or converged are unsupported. Destination overflow reports
  * only this operation's final capacity; candidateOverflow also carries higher-order work loss.
  * Both flags are overwritten on every submission; requiredCount describes the retained
  * computation after loss and is not a bound on the complete result.
@@ -408,16 +414,15 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
       props.id ?? 'spatial-weights-algebra',
       props.output.status
     );
-    getWeightsLossSources(
-      'left' in props ? [props.left, props.right] : 'weights' in props ? [props.weights] : [],
-      props.id ?? 'spatial-weights-algebra',
-      true
-    );
     const id = props.id ?? 'spatial-weights-algebra';
     this.id = id;
     this.props = props;
     const outputRows = validateGPUSpatialWeightsOutput(id, props.output, undefined, true);
     const inputs = this.getInputWeights();
+    const inputNames = inputs.length === 2 ? ['left', 'right'] : ['weights'];
+    inputs.forEach((input, index) =>
+      validateGPUSpatialWeightsStoppingStatus(id, input.status, `${inputNames[index]}.status`)
+    );
     const inputLossViews = validateWeightsLossSources(id, inputs, true);
     let spatialContext: GPUSpatialContext | undefined;
     for (const input of inputs) {
@@ -557,18 +562,18 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
       inputLossViews.length ||
       props.operation === 'higherOrder'
     ) {
+      const graph = props.output.offsets.buffer.graph as GPUCommandGraph;
+      const statusId = `${id}-${props.output.offsets.buffer.id}-${props.output.offsets.byteOffset}`;
       this.outputWeights = {
         ...this.outputWeights,
         status: {
           ...this.outputWeights.status,
           candidateOverflow:
             props.output.status.candidateOverflow ??
-            createTransientView(
-              props.output.offsets.buffer.graph as GPUCommandGraph,
-              `${id}-${props.output.offsets.buffer.id}-${props.output.offsets.byteOffset}-candidate-overflow`,
-              'uint32',
-              1
-            )
+            createTransientView(graph, `${statusId}-candidate-overflow`, 'uint32', 1),
+          ...(inputs.some(input => input.status?.complete)
+            ? {complete: createTransientView(graph, `${statusId}-complete`, 'uint32', 1)}
+            : {})
         }
       };
     }
@@ -669,7 +674,13 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
             true,
             sources.complete
           )
-        : [])
+        : []),
+      ...createWeightsCompleteNodes(
+        graph,
+        `${id}-complete`,
+        sources.complete,
+        this.outputWeights.status!
+      )
     ];
   }
 

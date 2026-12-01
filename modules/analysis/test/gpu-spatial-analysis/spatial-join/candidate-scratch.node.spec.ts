@@ -703,3 +703,105 @@ it('predicate scalar publication audits every wired field and matches independen
     device.destroy();
   }
 });
+
+it('includes a null pair diagnostic fallback in the estimated peak transient bytes', () => {
+  const {device, contributor} = createFixture();
+  try {
+    const pairs = contributor.props.output.pairs!;
+    const status = {...pairs.status};
+    Reflect.set(status, 'candidateOverflow', null);
+    const explicitNull = new GPUSpatialPredicateJoin({
+      ...contributor.props,
+      output: {pairs: {...pairs, status}}
+    });
+    expect(explicitNull.getCapacityPlan().estimatedPeakTransientBytes).toBe(
+      contributor.getCapacityPlan().estimatedPeakTransientBytes
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('reserves graph-owned diagnostics in the same finalize groups used for alias validation', () => {
+  const {device, graph, contributor} = createFixture(false, 8);
+  const word = (name: string, length = 1) => createTransientView(graph, name, 'uint32', length);
+  try {
+    const shared = word('shared-diagnostics', 2);
+    const adjacent = graph.createDataView(shared.buffer, {
+      format: 'uint32',
+      byteOffset: 4,
+      length: 1
+    });
+    const first = graph.createDataView(shared.buffer, {format: 'uint32', length: 1});
+    const pairs = contributor.props.output.pairs!;
+    const weights = {
+      offsets: word('weight-offsets', 2),
+      neighbors: word('weight-neighbors', 4),
+      weights: createTransientView(graph, 'weight-values', 'float32', 4),
+      status: {
+        count: word('weights-count'),
+        requiredCount: word('weights-required'),
+        uncertainCount: first
+      }
+    };
+    const status = {overflow: word('overall-overflow')};
+    const allocation = vi.spyOn(graph, 'createTransientBuffer');
+    expect(
+      () =>
+        new GPUSpatialPredicateJoin({
+          ...contributor.props,
+          output: {
+            pairs,
+            weights: {...weights, status: {...weights.status, count: adjacent}},
+            status
+          }
+        })
+    ).toThrow(/aligned binding byte ranges must not overlap/);
+    expect(allocation).not.toHaveBeenCalled();
+
+    const join = new GPUSpatialPredicateJoin({
+      ...contributor.props,
+      id: 'grouped-diagnostics',
+      output: {pairs: {...pairs, status: {...pairs.status, overflow: adjacent}}, weights, status}
+    });
+    expect(allocation.mock.calls.map(([props]) => props.id)).toEqual([
+      expect.stringMatching(/^grouped-diagnostics-pairs-candidate-overflow-\d+$/),
+      expect.stringMatching(/^grouped-diagnostics-weights-overflow-\d+$/),
+      expect.stringMatching(/^grouped-diagnostics-weights-candidate-overflow-\d+$/)
+    ]);
+    allocation.mockRestore();
+    const finalizeNodes = join
+      .getCommandNodes(graph)
+      .filter(node => /-finalize(?:-\d+)?$/.test(node.id));
+    expect(finalizeNodes.map(node => node.id)).toEqual([
+      'grouped-diagnostics-finalize',
+      'grouped-diagnostics-finalize-1'
+    ]);
+    expect(
+      getGPUCommandNodeKernelSources(finalizeNodes).map(kernel =>
+        new WgslReflect(kernel.source).storage.map(binding => binding.name)
+      )
+    ).toEqual([
+      [
+        'state',
+        'bvhOverflow',
+        'overflow',
+        'weightsCount',
+        'weightsTotal',
+        'weightsOverflow',
+        'weightsCandidateOverflow',
+        'weightsUncertainCount'
+      ],
+      [
+        'state',
+        'bvhOverflow',
+        'pairsOverflow',
+        'pairsCandidateOverflow',
+        'pairsCount',
+        'pairsTotal'
+      ]
+    ]);
+  } finally {
+    device.destroy();
+  }
+});

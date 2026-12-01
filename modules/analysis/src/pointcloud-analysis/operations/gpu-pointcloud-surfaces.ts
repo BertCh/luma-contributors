@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {GPURaster, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -28,6 +28,14 @@ import {
 import {getPointCloudKernelNodes, validatePointCloudPackedViews} from './pointcloud-kernel-nodes';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validatePointCloudGridParameters} from './pointcloud-grid-parameters';
+import {
+  makeGPURasterBand,
+  type GPUElevationRaster
+} from '../../analysis-core/contracts/raster-band';
+import {
+  GPUPointCloudCoverageValidity,
+  type GPUPointCloudCoverageValidityProps
+} from './gpu-pointcloud-coverage-validity';
 
 // One exact uint32 classification, read each encoding rather than specialized into the pipeline.
 export const GPU_POINT_CLOUD_SURFACES_PARAMETER_LENGTH = 1;
@@ -188,6 +196,20 @@ export type GPUPointCloudSurfacesProps = {
   classifications: GraphDataView<'uint32'>;
   groundClass?: number;
   grid: PointCloudRasterGrid;
+  /**
+   * Publish a borrowed ground elevation raster using the caller-owned validity destinations.
+   * Requires a fixed grid. If the origin or cell size changes, rebuild the producer and consumers
+   * with the new grid. Runtime grid parameters can change the affine on replay and are incompatible
+   * with this output.
+   */
+  elevationRaster?: {
+    /** Coverage-to-validity outputs, written after the surface rasters. */
+    coverageValidity: Omit<GPUPointCloudCoverageValidityProps, 'coverage'>;
+    /** Optional identifier for the band. Defaults to the contributor ID with an elevation suffix. */
+    bandId?: string;
+    /** Optional datum of the point elevations. */
+    verticalDatum?: string;
+  };
   /** Caller-owned result views; their contents are written by the graph. */
   output: GPUPointCloudSurfacesOutput;
 };
@@ -203,11 +225,17 @@ export const GPU_POINT_CLOUD_COVERAGE_GROUND = 2;
  * Total width * height <= GPU_POINT_CLOUD_MAXIMUM_GRID_CELLS = 4,294,967,294 cells; each axis
  * <= GPU_POINT_CLOUD_MAXIMUM_GRID_AXIS_CELLS = 16,777,216. Device binding limits apply separately.
  * Per-frame: input contents, parameters (groundClass), and gridParameters (origin/cellSize).
- * Compile-time: grid dimensions/row direction and view shapes.
+ * Compile-time: grid dimensions/row direction, elevationRaster selection and view shapes.
  * Without parameters, groundClass retains its constructor-time behavior.
  */
 export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
   readonly id: string;
+  private readonly coverageValidity?: GPUPointCloudCoverageValidity;
+  private readonly elevationRaster?: GPUElevationRaster<{
+    /** Original per-cell any-point and ground-coverage bits. */
+    coverage: GraphDataView<'uint32'>;
+  }>;
+
   constructor(readonly props: GPUPointCloudSurfacesProps) {
     props = snapshotConstructionFields(props, [
       'gridParameters',
@@ -217,6 +245,7 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
       'classifications',
       'groundClass',
       'grid',
+      'elevationRaster',
       'output'
     ]);
     this.id = props.id ?? 'gpu-pointcloud-surfaces';
@@ -233,13 +262,58 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
       'rowDirection'
     ]);
     validatePointCloudGrid(grid, this.id);
+    const output = snapshotConstructionFields(props.output, [
+      'terrain',
+      'surface',
+      'canopy',
+      'coverage'
+    ]);
+    const elevationRaster = props.elevationRaster
+      ? snapshotConstructionFields(props.elevationRaster, [
+          'coverageValidity',
+          'bandId',
+          'verticalDatum'
+        ])
+      : undefined;
+    if (elevationRaster) {
+      validateRequirement(
+        this.id,
+        !props.gridParameters,
+        'elevationRaster requires a fixed grid without gridParameters'
+      );
+      validateRequirement(
+        this.id,
+        elevationRaster.coverageValidity != null,
+        'elevationRaster.coverageValidity must be given'
+      );
+      const coverageValidity = snapshotConstructionFields(elevationRaster.coverageValidity, [
+        'id',
+        'output'
+      ]);
+      this.coverageValidity = new GPUPointCloudCoverageValidity({
+        ...coverageValidity,
+        id: coverageValidity.id ?? `${this.id}-coverage-validity`,
+        coverage: output.coverage
+      });
+    }
     this.props = props = Object.freeze({
       ...props,
       grid: Object.freeze({
         ...grid,
         origin: Object.freeze([grid.origin[0], grid.origin[1]] as const)
       }),
-      output: snapshotConstructionFields(props.output, ['terrain', 'surface', 'canopy', 'coverage'])
+      ...(elevationRaster && this.coverageValidity
+        ? {
+            elevationRaster: Object.freeze({
+              ...elevationRaster,
+              coverageValidity: snapshotConstructionFields(this.coverageValidity.props, [
+                'id',
+                'output'
+              ])
+            })
+          }
+        : {}),
+      output
     });
     validatePointCloudGridParameters(this.id, props.gridParameters);
     for (const [name, view, format] of [
@@ -281,7 +355,7 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
     validatePointCloudPackedViews(
       this.id,
       inputs,
-      outputs,
+      {...outputs, ...this.coverageValidity?.props.output},
       props.gridParameters
         ? [
             {inputs, outputs: {terrain: props.output.terrain, surface: props.output.surface}},
@@ -308,7 +382,42 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
             ]
           : [{inputs, outputs}]
     );
+    if (elevationRaster && this.coverageValidity) {
+      const {bandId, verticalDatum} = elevationRaster;
+      const elevationBandId = bandId ?? `${this.id}-elevation`;
+      validateRequirement(
+        this.id,
+        typeof elevationBandId === 'string' && elevationBandId.length > 0,
+        'elevationRaster.bandId must be a non-empty string'
+      );
+      const rasterGrid = getRasterMetadataFromPointCloudGrid(props.grid);
+      const band = makeGPURasterBand(props.output.terrain, rasterGrid, {
+        id: elevationBandId,
+        validity: this.coverageValidity.props.output.terrainValidity,
+        verticalDatum
+      });
+      const raster = new GPURaster({
+        id: `${this.id} elevationRaster`,
+        metadata: rasterGrid,
+        bands: [band]
+      });
+      this.elevationRaster = Object.freeze({
+        grid: Object.freeze(raster.metadata),
+        band: Object.freeze(band),
+        ...(verticalDatum !== undefined ? {verticalDatum} : {}),
+        status: Object.freeze({coverage: props.output.coverage})
+      });
+    }
   }
+
+  /**
+   * Borrowed ground elevation with ground-only raster validity and the original coverage bits
+   * in `status.coverage`. Available when `elevationRaster` is configured.
+   */
+  get outputElevation() {
+    return this.elevationRaster;
+  }
+
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
@@ -325,6 +434,7 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
       surface,
       canopy,
       coverage,
+      ...this.coverageValidity?.props.output,
       parameters: this.props.parameters,
       gridParameters: this.props.gridParameters
     });
@@ -404,7 +514,8 @@ writeCoverage(index, u32(hasPoint) | (u32(hasGround) * 2u));
 writeTerrain(index, select(0.0, minimum, hasGround)); writeSurface(index, select(0.0, maximum, hasPoint));
 writeCanopy(index, select(0.0, maximum - minimum, hasGround && hasPoint));`
           })
-        : [])
+        : []),
+      ...(this.coverageValidity?.getCommandNodes(graph) ?? [])
     ];
   }
 }

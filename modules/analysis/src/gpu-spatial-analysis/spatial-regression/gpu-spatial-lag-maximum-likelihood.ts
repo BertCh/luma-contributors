@@ -54,8 +54,8 @@ import {
 } from '../spatial-weights/index';
 import {
   getGPUSpatialWeightsTilePlan,
-  rewriteWeightsChunkTileBodyWGSL,
-  wrapWeightsChunkRowBodyWGSL
+  getWeightsRowBodyWGSL,
+  getWeightsTileBodyWGSL
 } from './chunked-weights-kernels';
 import type {GPUSolverStatusPort} from '../../analysis-core/contracts/index';
 import {GPU_REGRESSION_PRECISION_CONDITION_LIMIT} from '../../analysis-core/contracts/model-result';
@@ -838,6 +838,8 @@ ${IS_FINITE_VALUE_WGSL}`;
     // The weights-reading norm tiles are laid out per chunk; every other tile kernel tiles all rows.
     const tilePlan = getGPUSpatialWeightsTilePlan(weights, tileRowCount);
     const normTileCount = tilePlan.tileCount;
+    const hierarchicalNormMerge = normTileCount > REGRESSION_TILE_MERGE_GROUP_SIZE;
+    const normTileLoopBound = hierarchicalNormMerge ? 'NORM_TILE_COUNT' : `${normTileCount}u`;
 
     // ---- First stage: the lag column, ||W||_inf tiles and the two OLS fits. ----
     // `lagged` holds W (y - ybar) after the tile pass and the lag column v after the shift pass.
@@ -918,9 +920,8 @@ ${IS_FINITE_VALUE_WGSL}`;
         const source = bindings.find(binding => binding.name !== 'partialNorm')!;
         partials.push({name: source.name, termCount: source.view.length / tileCount});
       }
-      if (readsNorm && normTileCount > REGRESSION_TILE_MERGE_GROUP_SIZE) {
+      if (readsNorm && hierarchicalNormMerge) {
         declarations += `\nconst NORM_TILE_COUNT: u32 = ${normTileCount}u;`;
-        body = body.replace(`tile < ${normTileCount}u`, 'tile < NORM_TILE_COUNT');
       }
       return getRowTileMergeNodes(
         graph,
@@ -949,7 +950,7 @@ ${IS_FINITE_VALUE_WGSL}`;
               ],
               dispatch.rowCount,
               `${constants}${dispatch.constantsWGSL ? `\n${dispatch.constantsWGSL}` : ''}\n${IS_FINITE_VALUE_WGSL}`,
-              wrapWeightsChunkRowBodyWGSL(dispatch, getSpatialErrorScalarCertificateWGSL())
+              getWeightsRowBodyWGSL(id, dispatch, getSpatialErrorScalarCertificateWGSL)
             )
           )
         : []),
@@ -1012,10 +1013,11 @@ ${IS_FINITE_VALUE_WGSL}`;
           `${constants}${dispatch.tileConstantsWGSL ? `\n${dispatch.tileConstantsWGSL}` : ''}
 ${ROUNDED_DIFFERENCE_WGSL}
 ${ADDITION_ROUNDING_ERROR_WGSL}`,
-          rewriteWeightsChunkTileBodyWGSL(
+          getWeightsTileBodyWGSL(
+            id,
             dispatch,
-            `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+            ({getRowOffset, firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   let responseMean = workspace[workspaceOffset + W_YBAR];
   let runtimeZero = bitcast<u32>(workspace[workspaceOffset + W_RUNTIME_ZERO]);
   var largest = 0.0;
@@ -1025,7 +1027,7 @@ ${ADDITION_ROUNDING_ERROR_WGSL}`,
     var absoluteSum = 0.0;
     var rowSum = 0.0;
     var rowSumError = 0.0;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       let neighbor = neighbors[neighborsOffset + slot];
       if (neighbor >= ROWS) {
         continue;
@@ -1043,8 +1045,8 @@ ${ADDITION_ROUNDING_ERROR_WGSL}`,
     largest = max(largest, absoluteSum);
     largestRowSum = max(largestRowSum, rowSum);
   }
-  partialNorm[partialNormOffset + 2u * index] = largest;
-  partialNorm[partialNormOffset + 2u * index + 1u] = largestRowSum;`
+  partialNorm[partialNormOffset + 2u * ${partialTile}] = largest;
+  partialNorm[partialNormOffset + 2u * ${partialTile} + 1u] = largestRowSum;`
           ),
           {workgroupSize: TILE_WORKGROUP_SIZE}
         )
@@ -1057,7 +1059,7 @@ ${ADDITION_ROUNDING_ERROR_WGSL}`,
         1,
         constants,
         `var largestRowSum = -3.0e38;
-  for (var tile = 0u; tile < ${normTileCount}u; tile++) {
+  for (var tile = 0u; tile < ${normTileLoopBound}; tile++) {
     largestRowSum = max(largestRowSum, partialNorm[partialNormOffset + 2u * tile + 1u]);
   }
   workspace[workspaceOffset + W_ROW_SUM] = largestRowSum;`
@@ -1247,7 +1249,7 @@ fn getDerivative(rho: f32) -> f32 {
 }
 ${getParameterSearchWGSL()}`,
         `var largest = 0.0;
-  for (var tile = 0u; tile < ${normTileCount}u; tile++) {
+  for (var tile = 0u; tile < ${normTileLoopBound}; tile++) {
     largest = max(largest, partialNorm[partialNormOffset + 2u * tile]);
   }
   let validNorm = largest > 0.0 && isFiniteValue(largest);
@@ -1398,11 +1400,12 @@ ${finiteDeclarations}`,
             ],
             dispatch.rowCount,
             `${constants}${dispatch.constantsWGSL ? `\n${dispatch.constantsWGSL}` : ''}`,
-            wrapWeightsChunkRowBodyWGSL(
+            getWeightsRowBodyWGSL(
+              id,
               dispatch,
-              `let rho = workspace[workspaceOffset + W_PARAMETER];
+              getRowOffset => `let rho = workspace[workspaceOffset + W_PARAMETER];
   var sum = 0.0;
-  for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
+  for (var slot = ${getRowOffset('index')}; slot < ${getRowOffset('index', 1)}; slot++) {
     let neighbor = neighbors[neighborsOffset + slot];
     if (neighbor >= ROWS) {
       continue;
@@ -1427,10 +1430,11 @@ ${finiteDeclarations}`,
           ],
           dispatch.rowCount,
           `${constants}${dispatch.constantsWGSL ? `\n${dispatch.constantsWGSL}` : ''}`,
-          wrapWeightsChunkRowBodyWGSL(
+          getWeightsRowBodyWGSL(
+            id,
             dispatch,
-            `var sum = 0.0;
-  for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
+            getRowOffset => `var sum = 0.0;
+  for (var slot = ${getRowOffset('index')}; slot < ${getRowOffset('index', 1)}; slot++) {
     let neighbor = neighbors[neighborsOffset + slot];
     if (neighbor >= ROWS) {
       continue;

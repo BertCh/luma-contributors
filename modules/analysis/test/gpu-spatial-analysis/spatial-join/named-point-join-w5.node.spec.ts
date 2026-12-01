@@ -13,7 +13,10 @@ import {
   type BufferSelectionOperationProps
 } from '../../../src/gpu-spatial-analysis/spatial-join/gpu-buffer-selection-operation';
 import {createCPUBufferSelectionOperation} from '../../../src/gpu-spatial-analysis/spatial-join/cpu-buffer-selection-operation';
-import type {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
+import {
+  GPU_CONTRIBUTOR_OPERATION_LOWERING,
+  type GPUContributorOperation
+} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPUPointInPolygonJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';
 
@@ -83,6 +86,46 @@ function resolve(
     device.destroy();
   }
 }
+
+for (const factory of [createPointInPolygonJoinOperation, createCPUPointInPolygonJoinOperation]) {
+  it(`${factory.name} names the missing polygon hierarchy field`, () => {
+    const input = pipProps();
+    for (const field of ['featureOffsets', 'polygonOffsets', 'ringOffsets'] as const) {
+      const polygons = {...input.polygons};
+      delete polygons[field];
+      expect(() => factory({...input, polygons})).toThrow(
+        `point-in-polygon-join-operation polygons.${field} is required`
+      );
+    }
+  });
+}
+
+it('checks each geometry format at the named graph port before lowering the contributor', () => {
+  const operation = createPointInPolygonJoinOperation(pipProps());
+  const inputs = {
+    points: {format: 'float32x2', length: 1},
+    vertices: {format: 'float32x2', length: 8},
+    features: {format: 'uint32', length: 3},
+    polygons: {format: 'uint32', length: 3},
+    rings: {format: 'uint32', length: 3},
+    sourceIds: {format: 'uint32', length: 2}
+  };
+  for (const {value, port, format} of [
+    {value: 'points', port: 'pointspositions', format: 'float32x2'},
+    {value: 'rings', port: 'polygonsringOffsets', format: 'uint32'},
+    {value: 'sourceIds', port: 'polygonssourceIds', format: 'uint32'}
+  ] as const) {
+    const context = {
+      resolveVector: (name: keyof typeof inputs) => ({
+        data: [name === value ? {...inputs[name], format: 'float32'} : inputs[name]]
+      }),
+      lower: () => {}
+    } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
+    expect(() => GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context)).toThrow(
+      `port "${port}" (graph value "${value}") must have format ${format}, not float32`
+    );
+  }
+});
 
 it('captures the same point-in-polygon output map it checks for retired keys', () => {
   const input = pipProps();

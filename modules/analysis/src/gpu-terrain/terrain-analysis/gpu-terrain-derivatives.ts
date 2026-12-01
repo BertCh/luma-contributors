@@ -25,6 +25,7 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
+import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   captureGraphCommandNodes,
   validateFiniteNumber,
@@ -36,6 +37,7 @@ import {
   getRasterBandViews,
   getRasterBufferBandNodes,
   RASTER_WGSL_HELPERS,
+  snapshotRasterBand,
   validateParameterTarget,
   validateRasterBandBelongsToGraph,
   validateRasterBuffersDistinct,
@@ -45,6 +47,7 @@ import {
   validateRasterParameters,
   validateRasterOutputTexture
 } from '../../raster-analysis/raster-band-utils';
+import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {
   getRasterGroundCellSizeWGSL,
   getRasterRowNorthSignWGSL,
@@ -195,10 +198,34 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
   /** Row direction the kernels use: the prop, or the direction the grid affine states. */
   readonly rowDirection: GPURasterRowDirection;
 
-  constructor(props: GPUTerrainDerivativesProps) {
+  constructor(input: GPUTerrainDerivativesProps) {
+    const captured = snapshotConstructionFields(input, [
+      'id',
+      'grid',
+      'elevation',
+      'parameters',
+      'output',
+      'cellSizeMode',
+      'slopeUnits',
+      'rowDirection',
+      'borderMode'
+    ]);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      elevation: Object.freeze(snapshotRasterBand(captured.elevation)),
+      output: snapshotConstructionFields(captured.output, [
+        'slope',
+        'aspect',
+        'hillshade',
+        'outputValidity',
+        'hillshadeTexture'
+      ])
+    });
     this.id = props.id ?? 'terrain-derivatives';
     this.props = props;
-    this.requiredHalo = (props.borderMode ?? 'one-sided') === 'one-sided' ? 2 : 1;
+    const borderMode = props.borderMode ?? 'one-sided';
+    this.requiredHalo = borderMode === 'one-sided' ? 2 : 1;
     const {id} = this;
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
@@ -239,11 +266,7 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
       throw new Error(`${id} slopeUnits must be degrees or percent`);
     }
     this.rowDirection = resolveTerrainRowDirection(id, props.grid, props.rowDirection);
-    if (
-      !['one-sided', 'clamp', 'reflect', 'constant', 'nodata'].includes(
-        props.borderMode ?? 'one-sided'
-      )
-    ) {
+    if (!['one-sided', 'clamp', 'reflect', 'constant', 'nodata'].includes(borderMode)) {
       throw new Error(`${id} borderMode must be one-sided, clamp, reflect, constant, or nodata`);
     }
     validateRasterBuffersDistinct(
@@ -257,15 +280,15 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    validateTerrainBindings(graph, this.id, this.props, {
-      'gradient scratch':
-        4 *
-        (this.props.grid.width + ((this.props.borderMode ?? 'one-sided') === 'one-sided' ? 2 : 0)) *
-        (this.props.grid.height + ((this.props.borderMode ?? 'one-sided') === 'one-sided' ? 2 : 0))
-    });
     const {id, props} = this;
     const {output} = props;
     const {width, height} = props.grid;
+    const borderMode = props.borderMode ?? 'one-sided';
+    const isOneSided = borderMode === 'one-sided';
+    const padding = isOneSided ? 2 : 0;
+    validateTerrainBindings(graph, id, props, {
+      'gradient scratch': 4 * (width + padding) * (height + padding)
+    });
     validateRasterBandBelongsToGraph(id, graph, props.elevation, [output.hillshadeTexture]);
     validateGraphViewsBelongToGraph(id, graph, [
       props.parameters,
@@ -275,8 +298,6 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
       output.outputValidity
     ]);
     const pixelCount = width * height;
-    const borderMode = props.borderMode ?? 'one-sided';
-    const isOneSided = borderMode === 'one-sided';
     // The one-sided ring is extrapolated from calibrated values, so that path canonicalizes first
     // (a float32 band that already has validity and no calibration passes through).
     const source = getRasterBufferBandNodes(

@@ -9,6 +9,7 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUSplatToDSMOutput, GPUSplatToDSMSurface} from './gpu-splat-to-dsm';
+import {SPLAT_CAMERA_LAYOUT} from './splat-camera-layout';
 import {SPLAT_COVARIANCE_WGSL} from './splat-covariance-wgsl';
 import {GPU_SPLAT_FRAME_RECORD_MEAN_X, GPU_SPLAT_FRAME_RECORD_MEAN_Y} from './splat-frame-port';
 import type {GPUSplatScene} from './splat-scene';
@@ -130,7 +131,7 @@ let rotationOffset = rotationsOffset + index * 4u;
 let scale = vec3f(scales[scaleOffset], scales[scaleOffset + 1u], scales[scaleOffset + 2u]);
 let rotation = vec4f(rotations[rotationOffset], rotations[rotationOffset + 1u],
   rotations[rotationOffset + 2u], rotations[rotationOffset + 3u]);
-let pixelsPerUnit = vec2f(camera[cameraOffset + 16u], camera[cameraOffset + 17u]);
+let pixelsPerUnit = vec2f(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.scaleX}u], camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.scaleY}u]);
 let slope = getRaySlope(scale, rotation, pixelsPerUnit);
 let slopeOffset = raySlopesOffset + index * 2u;
 raySlopes[slopeOffset] = slope.x;
@@ -272,11 +273,11 @@ fn isNadirCamera() -> bool {
   let right = vec3f(readCamera(0u), readCamera(1u), readCamera(2u));
   let down = vec3f(readCamera(4u), readCamera(5u), readCamera(6u));
   let forward = vec3f(readCamera(8u), readCamera(9u), readCamera(10u));
-  let scale = readCamera(16u);
+  let scale = readCamera(${SPLAT_CAMERA_LAYOUT.scaleX}u);
   return all(right == vec3f(1.0, 0.0, 0.0)) && all(down == vec3f(0.0, -1.0, 0.0)) &&
     all(forward == vec3f(0.0, 0.0, -1.0)) &&
-    isSplatFinite(scale) && scale > 0.0 && scale == readCamera(17u) &&
-    isSplatFinite(readCamera(18u)) && isSplatFinite(readCamera(19u));
+    isSplatFinite(scale) && scale > 0.0 && scale == readCamera(${SPLAT_CAMERA_LAYOUT.scaleY}u) &&
+    isSplatFinite(readCamera(${SPLAT_CAMERA_LAYOUT.principalPointX}u)) && isSplatFinite(readCamera(${SPLAT_CAMERA_LAYOUT.principalPointY}u));
 }`,
     body: /* wgsl */ `
 let depthWord = validity[validityOffset + index];

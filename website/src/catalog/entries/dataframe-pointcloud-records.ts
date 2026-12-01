@@ -2370,7 +2370,7 @@ graph.add(new GPUPointCloudSurfaces({
     kind: 'class',
     importPath: '@luma-contributors/analysis/pointcloud-analysis',
     title: 'Height Above Ground',
-    summary: 'Height of each point above the containing terrain cell, preserving negative heights.',
+    summary: 'Signed height above terrain using cell, bilinear or inverse-distance sampling.',
     explanation:
       'Normalizes a cloud to terrain so trees, buildings and cars share one baseline. Sampling is cell-constant by default, with optional bilinear or inverse-distance interpolation.',
     dataTypes: {input: ['point-cloud', 'terrain'], output: ['point-cloud']},
@@ -2454,7 +2454,7 @@ graph.add(new GPUPointCloudHeight({
     summary:
       'Bounded progressive morphological filter that classifies ground points over growing square windows.',
     explanation:
-      'Best for a quick ground classification from a cell-minimum surface. Each stage opens the surface with a larger window and rejects points that rise above a slope-based threshold; it is a PMF, not SMRF.',
+      'Best for a quick ground classification from a cell-minimum surface. Each stage opens the surface with a larger window and rejects points that rise above a slope-based threshold; it is a PMF, not SMRF. A resident parameters view supplies one threshold per radius.',
     dataTypes: {input: ['point-cloud'], output: ['point-cloud']},
     useCases: ['classify', 'transform'],
     domains: ['three-d', 'remote-sensing', 'hydrology'],
@@ -2492,20 +2492,20 @@ graph.add(new GPUPointCloudHeight({
       {
         name: 'initialThreshold',
         type: 'number',
-        required: true,
-        description: 'Starting elevation threshold.'
+        required: false,
+        description: 'Starting elevation threshold, required without parameters.'
       },
       {
         name: 'slope',
         type: 'number',
-        required: true,
-        description: 'Terrain slope used to grow the threshold.'
+        required: false,
+        description: 'Terrain slope, required without parameters.'
       },
       {
         name: 'maximumThreshold',
         type: 'number',
-        required: true,
-        description: 'Upper limit of the threshold.'
+        required: false,
+        description: 'Upper threshold limit, required without parameters.'
       }
     ],
     moreRequired: ['coverage'],

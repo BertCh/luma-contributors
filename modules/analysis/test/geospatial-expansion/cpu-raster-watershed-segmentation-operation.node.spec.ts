@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {
   computeRasterWatershedSegmentationOnCPU,
@@ -13,6 +14,8 @@ import {
   type RasterWatershedSegmentationOperationProps
 } from '../../src/raster-analysis/raster-watershed/gpu-raster-watershed-segmentation-operation';
 import {constructRasterOperationContributor} from '../utils/raster-operation-test-utils';
+import {createNullWebGPUDevice} from '../utils/gpu-contributor-test-utils';
+import {createOperationTestViewGetter} from '../utils/statistics-dynamics-operation-test-utils';
 import {calculateWatershedScanReference} from './watershed-scan-reference';
 
 const GRID = makeGPURasterMetadata({width: 7, height: 1});
@@ -54,6 +57,32 @@ it('FIFO heap agrees with the independent full-grid priority scan', () => {
     expect(Array.from(result.labels)).toEqual(expected.labels);
     expect(Array.from(result.converged)).toEqual(expected.converged);
     expect(result.iterationLimitReached[0]).toBe(0);
+  }
+});
+
+it('keeps the watershed grid datum from operation construction', () => {
+  const datum = {name: 'Original datum'};
+  const operation = new GPURasterWatershedSegmentationOperation({
+    ...PROPS,
+    grid: {...GRID, coordinateReferenceSystem: {projectionJson: {datum}}}
+  });
+  datum.name = 'Edited datum';
+
+  const device = createNullWebGPUDevice();
+  try {
+    const getView = createOperationTestViewGetter(new GPUCommandGraph(device), {
+      values: {format: 'float32', length: 7},
+      markers: {format: 'uint32', length: 7},
+      ...operation.outputs
+    });
+    expect(operation.createContributor(getView)).toMatchObject({
+      props: {
+        grid: {coordinateReferenceSystem: {projectionJson: {datum: {name: 'Original datum'}}}}
+      }
+    });
+  } finally {
+    operation.destroy();
+    device.destroy();
   }
 });
 

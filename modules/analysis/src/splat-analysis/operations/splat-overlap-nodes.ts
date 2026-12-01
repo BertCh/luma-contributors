@@ -9,6 +9,10 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {
+  GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT as PRODUCER_INCOMPLETE_BITS,
+  GPU_NEIGHBORHOOD_STATUS_TRUNCATED as PRODUCER_TRUNCATED_BIT
+} from '../../analysis-core/contracts/neighborhoods';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {
   createFillNode,
@@ -32,9 +36,6 @@ export const SPLAT_OVERLAP_ROW_STATUS = {
 const EXCLUDED_ROW_BITS = SPLAT_OVERLAP_ROW_STATUS.invalid | SPLAT_OVERLAP_ROW_STATUS.masked;
 const INCOMPLETE_ROW_BITS =
   SPLAT_OVERLAP_ROW_STATUS.truncated | SPLAT_OVERLAP_ROW_STATUS.incompleteNeighborhood;
-// GPUPointCloudNeighborhoods encodes invalid query / truncated / unsupported extent as 1 / 2 / 4.
-const PRODUCER_TRUNCATED_BIT = 2;
-const PRODUCER_INCOMPLETE_BITS = 1 | 4;
 const READ_GEOMETRY_WGSL = /* wgsl */ `
 fn readPosition(row: u32) -> vec3f {
   let base = positionsOffset + 3u * row;

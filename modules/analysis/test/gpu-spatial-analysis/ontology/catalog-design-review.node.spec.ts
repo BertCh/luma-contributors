@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+
+import {readFileSync} from 'node:fs';
+import {expect, it} from 'vitest';
+import {
+  GPU_SPATIAL_ANALYSIS_OPERATORS,
+  getGPUAnalysisCapabilityCatalog,
+  getGPUAnalysisOperator,
+  getGPUAnalysisOperatorCatalog,
+  getGPUAnalysisOperatorForms,
+  queryGPUAnalysisOperators,
+  type GPUSpatialAnalysisStatusKind
+} from '../../../src/gpu-spatial-analysis/ontology/index';
+
+it('records the scene input exactly for ray-maximum splat depth variance', () => {
+  const operator = getGPUAnalysisOperator('GPUSplatDepthVariance')!;
+  expect(operator.inputs).toEqual(['splat-frame', 'splat-scene', 'parameters']);
+  expect(operator.summary).toContain('scene is required exactly in ray-maximum mode');
+});
+
+it('lists class-count-bounded breaks while retaining source-sized classification as a family bound', () => {
+  const operator = getGPUAnalysisOperator('GPUClassBreaks')!;
+  expect(operator.cardinality).toBe('capacity-bounded');
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(family => family.id === operator.primaryCapability)
+      ?.outputBound
+  ).toBe('source-sized');
+});
+
+it('lists the fitting helpers as attribute producers', () => {
+  for (const exportName of [
+    'GPUFittingGradientSums',
+    'GPUAdamStep',
+    'GPUFittingMinibatchOrder',
+    'GPUFittingCoordinateEncoder'
+  ]) {
+    expect(getGPUAnalysisOperator(exportName)?.outputs, exportName).toEqual(['attributes']);
+  }
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(family => family.id === 'model-fitting-kernels')?.outputs
+  ).toEqual(['attributes']);
+});
+
+it('links ring assembly evidence to polygon shell group provenance', () => {
+  const {evidence, limitation} = getGPUAnalysisOperator('GPUSegmentRingAssembly')!;
+  expect(evidence.contract).toBe('GPUSegmentRingAssemblyOutput');
+  expect(limitation).toContain(
+    "Optional polygons.shellGroups holds each polygon's shell input group."
+  );
+  expect(evidence.status).toBe('proven');
+  expect(evidence.tests).toBe(
+    'modules/analysis/test/gpu-spatial-analysis/ring-assembly/ring-output-oracles.spec.ts'
+  );
+  expect(evidence.documentation).toBe('docs/api/gpu-spatial-analysis/operators-cells.md');
+});
+
+it('publishes the separate fusion and mesh status fields', () => {
+  const fusion = getGPUAnalysisOperator('GPUSplatTSDFFusion')!;
+  expect(fusion.status).toEqual([
+    'candidateOverflow',
+    'complete',
+    'count',
+    'invalidParameters',
+    'nonfiniteDepthCount'
+  ]);
+  expect(fusion.limitation).toContain(
+    'Invalid live fusion settings set invalidParameters and preserve the voxel fields.'
+  );
+  expect(fusion.limitation).toContain('certifies only the current integration submission');
+
+  const mesh = getGPUAnalysisOperator('GPUSplatToMesh')!;
+  expect(mesh.status).toEqual([
+    'approximation',
+    'candidateOverflow',
+    'complete',
+    'count',
+    'overflow',
+    'requiredCount',
+    'unresolvedCount'
+  ]);
+  expect(mesh.summary).toContain(
+    'Reports field capacity loss, approximation, unresolved work, and extraction completeness separately.'
+  );
+});
+
+it('links the integer64 aggregate to the GPU oracle', () => {
+  expect(getGPUAnalysisOperator('aggregateInteger64OnGpu')?.evidence.tests).toBe(
+    'modules/analysis/test/dataframe-analysis/column-profile/wide-numeric-contract.spec.ts'
+  );
+});
+
+it('describes the bounded heap and links the alternative routes contract', () => {
+  const operator = getGPUAnalysisOperator('GPUAlternativeRoutes')!;
+  const nodeBound = operator.limits?.find(limit => limit.name === 'nodeCount');
+  expect(nodeBound?.reason).toContain('storage-buffer min heap');
+  expect(nodeBound?.reason).toContain('stops after routeCount destinations');
+  expect(operator.limits?.find(limit => limit.name === 'routeCount')?.reason).toBe(
+    'Bounds the retained routes written per query.'
+  );
+  expect(operator.evidence.documentation).toBe('docs/api/gpu-network/alternative-routes.md');
+});
+
+it('describes height interpolation and both ICP metrics in the catalog and class comment', () => {
+  const height = getGPUAnalysisOperator('GPUPointCloudHeight')!.summary;
+  expect(height).toContain('bilinear sampling or inverse-distance weighting');
+  expect(height).toContain('preserving negative heights');
+  const icp = getGPUAnalysisOperator('GPUPointCloudICP')!.summary;
+  expect(icp).toContain('point-to-point and point-to-plane');
+  const source = readFileSync(
+    'modules/analysis/src/pointcloud-analysis/operations/gpu-pointcloud-icp.ts',
+    'utf8'
+  );
+  const classComment = source.slice(0, source.indexOf('export class GPUPointCloudICP'));
+  const openingSentence = classComment.slice(classComment.lastIndexOf('/**')).split('\n')[1];
+  expect(openingSentence?.trim()).toBe(`* ${icp}`);
+});
+
+it('points directly to the track-similarity and chunked-weights contracts', () => {
+  expect(getGPUAnalysisOperator('GPUTrackSimilaritySearch')?.evidence.documentation).toBe(
+    'docs/api/gpu-spatial-analysis/track-similarity-measures.md'
+  );
+  for (const exportName of [
+    'GPUChunkedSpatialWeightsAlgebra',
+    'GPUChunkedSpatialWeightsTransform',
+    'GPUChunkedSpatialWeightsTranspose',
+    'GPUChunkedSpatialWeightsValidation'
+  ]) {
+    expect(getGPUAnalysisOperator(exportName)?.evidence.documentation, exportName).toBe(
+      'docs/api/gpu-spatial-analysis/operators-weights.md'
+    );
+  }
+});
+
+it('discovers permutation status at the scopes that publish each field', () => {
+  const packageName = '@luma-contributors/analysis/gpu-spatial-analysis';
+  const localOperators = [
+    'GPULocalPermutationTest',
+    'GPULOSHResidualPermutationTest',
+    'GPUQuantileLISA',
+    'GPUSpaceTimeLocalMoran'
+  ];
+  const directOperators = ['GPUGlobalPermutationTest', ...localOperators];
+  const hotSpotRecipe = 'addHotSpotAnalysisRecipe';
+  const allOperators = [...directOperators, hotSpotRecipe, 'addRateClusterMapRecipe'];
+  const cases = [
+    ['overflow', allOperators],
+    ['candidateOverflow', allOperators],
+    ['complete', directOperators],
+    ['invalidCount', [...directOperators, hotSpotRecipe]],
+    ['weightsOverflow', allOperators],
+    ['invalidInput', allOperators],
+    ['neighborOverflow', localOperators]
+  ] as const satisfies readonly (readonly [GPUSpatialAnalysisStatusKind, readonly string[]])[];
+
+  for (const [status, expected] of cases) {
+    const matches = queryGPUAnalysisOperators({package: packageName, status})
+      .map(record => record.exportName)
+      .filter(exportName => allOperators.includes(exportName));
+    expect(matches.sort(), status).toEqual([...expected].sort());
+  }
+});
+
+it('counts tier evidence across the two registration paths and keeps audited tiers', () => {
+  expect(
+    GPU_SPATIAL_ANALYSIS_OPERATORS.filter(operator => operator.tier === 'unknown')
+  ).toHaveLength(243);
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(68);
+  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(32);
+  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(493);
+  expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');
+  expect(getGPUAnalysisOperator('GPUHDBSCAN')?.tier).toBe('scale');
+});
+
+it('publishes unspecified per-operator size without changing published coordinate models', () => {
+  const operators = getGPUAnalysisOperatorCatalog();
+  expect(operators.filter(operator => operator.cardinality === 'unspecified')).toHaveLength(461);
+  expect(getGPUAnalysisOperator('GPUForestInference')).toMatchObject({
+    cardinality: 'unspecified',
+    coordinateModels: ['none', 'grid']
+  });
+  expect(getGPUAnalysisOperator('GPUTrackSimilaritySearch')?.coordinateModels).toEqual(['planar']);
+  expect(
+    operators.filter(operator => operator.coordinateModels.includes('unspecified'))
+  ).toHaveLength(148);
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(
+      family => family.id === 'trajectory-estimation-and-search'
+    )?.coordinateModels
+  ).toEqual(['planar']);
+});
+
+it('walks from the primary raster region graph to the tiled builder and its stages', () => {
+  const identity = {
+    package: '@luma-contributors/analysis/raster-analysis',
+    exportName: 'GPURasterRegionGraph'
+  } as const;
+  const forms = getGPUAnalysisOperatorForms(identity);
+  expect(forms).toBe(getGPUAnalysisOperator(identity)?.forms);
+  const builder = forms?.variants?.find(form => form.relationship === 'tiled-builder');
+  expect(builder?.exportName).toBe('addRasterRegionGraphTiles');
+  expect(builder).toBeDefined();
+  const builderForms = getGPUAnalysisOperatorForms(builder!);
+  expect(builderForms?.contract).toBe(builder?.contract);
+  expect(builderForms?.recipeStages).toEqual([{...identity, appliesWhen: 'always'}]);
+  expect(builderForms?.contractNotes?.join('\n')).toContain('assembly');
+  expect(Object.isFrozen(builderForms?.recipeStages)).toBe(true);
+  expect(
+    getGPUAnalysisOperatorForms({
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: builder!.exportName
+    })
+  ).toBeUndefined();
+});
+
+it('looks up CPU, GPU, array and prepared forms by qualified identity', () => {
+  const spatial = '@luma-contributors/analysis/gpu-spatial-analysis';
+  const forms = getGPUAnalysisOperatorForms({package: spatial, exportName: 'GPUMaxPRegions'})!;
+  const array = forms.arrays?.find(form => form.exportName === 'computeMaxPRegionsOnCPU');
+  expect(array?.signature).toContain('CPUMaxPRegionsResult & {evidence: Uint32Array}');
+  expect(array?.contract?.signature).toBe(`export ${array?.signature}`);
+  for (const form of [forms.cpu, forms.gpu, array]) {
+    expect(form).toBeDefined();
+    const details = getGPUAnalysisOperatorForms(form!);
+    expect(details?.contract?.signature).toBe(form?.contract?.signature);
+    expect(details?.contract?.signature).toBeTruthy();
+  }
+  const prepared = getGPUAnalysisOperatorForms({
+    package: spatial,
+    exportName: 'GPUSpatialJoinPrepared'
+  });
+  expect(prepared?.contract?.signature).toContain('GPUSpatialJoinPrepared');
+});
+
+it('describes format binding, captured options and status validation on qualified forms', () => {
+  const spatial = '@luma-contributors/analysis/gpu-spatial-analysis';
+  const terrain = '@luma-contributors/analysis/gpu-terrain';
+  const network = '@luma-contributors/analysis/gpu-network';
+  for (const backend of ['CPU', 'GPU']) {
+    const neighborhood = getGPUAnalysisOperatorForms({
+      package: spatial,
+      exportName: `${backend}NeighborhoodSummaryOperation`
+    })?.contract;
+    expect(neighborhood?.optionHandling).toContain(
+      'Omitted valuesFormat uses the bound float32 or uint32 vector format. An explicit valuesFormat must match the bound vector.'
+    );
+
+    const projection = getGPUAnalysisOperatorForms({
+      package: spatial,
+      exportName: `${backend}LocalFrameProjectionOperation`
+    })?.contract;
+    expect(projection?.defaults).toContain('positionsFormat defaults to float32x2.');
+    expect(JSON.stringify(projection?.optionHandling)).toContain(
+      'captures its frame reference, bounds, row count, tolerance and graph value names'
+    );
+
+    const streamOrder = getGPUAnalysisOperatorForms({
+      package: terrain,
+      exportName: `${backend}TerrainStreamOrderOperation`
+    })?.contract;
+    expect(streamOrder?.optionHandling).toContain(
+      'output accepts streamOrder and status. output.status accepts converged, iterationLimitReached and iterationCount. Both maps reject unknown enumerable keys at construction.'
+    );
+    expect(
+      JSON.stringify(backend === 'CPU' ? streamOrder?.limits : streamOrder?.defaults)
+    ).toContain(backend === 'CPU' ? 'captured.maximumIterations' : 'captured.output.status');
+
+    const louvain = getGPUAnalysisOperatorForms({
+      package: network,
+      exportName: `${backend}NetworkLouvainOperation`
+    })?.contract;
+    expect(louvain?.defaults).toContain(
+      'maximumLevels defaults to 8 and maximumIterations defaults to 16.'
+    );
+    expect(JSON.stringify(louvain?.optionHandling)).toContain('determine the trace length');
+  }
+  expect(
+    JSON.stringify(
+      getGPUAnalysisOperatorForms({package: spatial, exportName: 'GPUNeighborhoodSummaryOperation'})
+        ?.contract?.limits
+    )
+  ).toContain('VALUES_FORMATS.includes(props.valuesFormat)');
+  expect(
+    JSON.stringify(
+      getGPUAnalysisOperatorForms({
+        package: spatial,
+        exportName: 'GPULocalFrameProjectionOperation'
+      })?.contract?.limits
+    )
+  ).toContain('positionsFormat must be float32x2 or uint32x4');
+  const alignment = getGPUAnalysisOperatorForms({
+    package: spatial,
+    exportName: 'CPUPopulationSupportAlignmentOperation'
+  })?.contract;
+  expect(alignment?.defaults).toContain("captured.id ?? 'population-support-alignment'");
+  expect(JSON.stringify(alignment?.limits)).toContain('targetIds.length === targetCount');
+  expect(
+    getGPUAnalysisOperatorForms({package: network, exportName: 'computeNetworkLouvainOnCPU'})
+      ?.contract?.limits
+  ).toContain('Supply exactly one of weights or topology.');
+});

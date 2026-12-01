@@ -140,6 +140,7 @@ for (const tail of LOSH_HANDOFF_TAILS) {
       const neighborCause = rig.output('uint32', 1);
       const invalidCause = rig.output('uint32', 1);
       const candidateCause = rig.output('uint32', 1);
+      const complete = rig.output('uint32', 1);
       rig.graph.add(
         new GPULOSHResidualPermutationTest({
           values,
@@ -182,7 +183,8 @@ for (const tail of LOSH_HANDOFF_TAILS) {
                 weightsOverflow: weightsCause.view,
                 neighborOverflow: neighborCause.view,
                 invalidInput: invalidCause.view,
-                candidateOverflow: candidateCause.view
+                candidateOverflow: candidateCause.view,
+                complete: complete.view
               }
             }
           }
@@ -230,12 +232,13 @@ for (const tail of LOSH_HANDOFF_TAILS) {
             expect(await readUint32(significant.buffer, 8)).toEqual(
               loss ? new Array(8).fill(0) : [...tail.significant, 0, 0, 0]
             );
-            expect(await readUint32(overflow.buffer, 1)).toEqual([Number(loss !== 0)]);
+            expect(await readUint32(overflow.buffer, 1)).toEqual([0]);
             expect(await readUint32(invalid.buffer, 1)).toEqual([0]);
             expect(await readUint32(weightsCause.buffer, 1)).toEqual([0]);
             expect(await readUint32(neighborCause.buffer, 1)).toEqual([0]);
             expect(await readUint32(invalidCause.buffer, 1)).toEqual([0]);
             expect(await readUint32(candidateCause.buffer, 1)).toEqual([Number(loss !== 0)]);
+            expect(await readUint32(complete.buffer, 1)).toEqual([Number(loss === 0)]);
           }
         }
       } finally {

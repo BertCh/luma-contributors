@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPU_ANALYSIS_OPERATOR_KIND_RECORDS} from './analysis-experience/analysis-operator-kind-records';
 import {GPU_SPATIAL_ANALYSIS_CAPABILITIES} from './spatial-analysis-catalog';
 import {SPATIAL_ANALYSIS_OPERATOR_SUMMARIES} from './spatial-analysis-operator-summaries';
-import {GPU_SPATIAL_ANALYSIS_DATA_KINDS} from './spatial-analysis-ontology';
+import {
+  GLOBAL_PERMUTATION_STATUS,
+  GPU_SPATIAL_ANALYSIS_DATA_KINDS,
+  LOCAL_PERMUTATION_STATUS
+} from './spatial-analysis-ontology';
 import {freezeCatalog} from './freeze-catalog';
 import {KEPLER_ANALYSIS_OPERATOR_OVERRIDES} from './kepler-analysis-catalog';
 import {COVERAGE_EXPANSION_OPERATOR_OVERRIDES} from './coverage-expansion-catalog';
 import {
+  getGPUAnalysisOperatorKindRecord,
   projectSpatialOperator,
   resolveOperatorDescriptor
 } from './all-entry-points/resolve-operator-descriptor';
@@ -96,7 +100,10 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   // status. Packed transpose strips input cardinalities because output columns can be dropped.
   GPUSpatialWeightsTransform: {status: FORWARDED_WEIGHTS_STATUS},
   GPUSpatialWeightsTranspose: {status: PACKED_TRANSPOSE_STATUS},
-  GPUChunkedSpatialWeightsTransform: {status: FORWARDED_WEIGHTS_STATUS},
+  GPUChunkedSpatialWeightsTransform: {
+    status: FORWARDED_WEIGHTS_STATUS,
+    documentation: 'docs/api/gpu-spatial-analysis/operators-weights.md'
+  },
   GPULocalMoran: {status: ['invalidCount', 'overflow', 'candidateOverflow']},
   GPUHotSpotAnalysis: {status: ['invalidCount', 'overflow', 'candidateOverflow']},
   GPUGlobalSpatialStatistics: {status: ['overflow', 'candidateOverflow']},
@@ -169,11 +176,20 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPUCellSetOutline: {status: BOUNDED_STATUS},
   GPUCellTableCompare: {status: COMPACT_CANDIDATE_STATUS},
   // Spatial weights.
-  GPUChunkedSpatialWeightsAlgebra: {status: ['requiredCount', 'overflow', 'candidateOverflow']},
-  // Destination chunks publish cardinalities; the outer matrix forwards other diagnostics.
-  GPUChunkedSpatialWeightsTranspose: {status: FORWARDED_WEIGHTS_STATUS},
+  GPUChunkedSpatialWeightsAlgebra: {
+    status: ['requiredCount', 'overflow', 'candidateOverflow'],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-weights.md'
+  },
+  // Destination chunks publish cardinalities; the outer matrix can carry a complete certificate.
+  GPUChunkedSpatialWeightsTranspose: {
+    status: [...FORWARDED_WEIGHTS_STATUS, 'complete'],
+    documentation: 'docs/api/gpu-spatial-analysis/operators-weights.md'
+  },
   // Validation computes invalidCount and preserves other supplied status views in outputWeights.
-  GPUChunkedSpatialWeightsValidation: {status: FORWARDED_WEIGHTS_STATUS},
+  GPUChunkedSpatialWeightsValidation: {
+    status: FORWARDED_WEIGHTS_STATUS,
+    documentation: 'docs/api/gpu-spatial-analysis/operators-weights.md'
+  },
   GPUContiguityWeights: {status: ['requiredCount', 'overflow', 'candidateOverflow']},
   GPULatticeWeights: {status: ['requiredCount', 'overflow']},
   GPUNeighborSearch: {status: ['requiredCount', 'overflow', 'invalidCount']},
@@ -187,8 +203,8 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPUEmpiricalBayesRates: {status: ['invalidCount']},
   GPUGeographicallyWeightedRegression: {status: ['approximation']},
   GPUGeographicallyWeightedRegressionNonstationarityTest: {status: ['approximation']},
-  GPUGlobalPermutationTest: {status: ['invalidCount']},
-  GPULocalPermutationTest: {status: ['overflow', 'invalidCount']},
+  GPUGlobalPermutationTest: {status: GLOBAL_PERMUTATION_STATUS},
+  GPULocalPermutationTest: {status: LOCAL_PERMUTATION_STATUS},
   GPULISAMarkov: {status: ['converged']},
   GPUMapColoring: {status: ['converged', 'iterationCount']},
   GPUSpatialErrorMaximumLikelihood: {status: ['converged']},
@@ -216,10 +232,19 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   addClockEncounters: {status: COMPACT_CANDIDATE_STATUS},
   addClusterAndOutlineRecipe: {status: [...BOUNDED_STATUS, 'invalidCount']},
   addHotSpotAnalysisRecipe: {
-    status: [...COMPACT_CANDIDATE_STATUS, 'uncertainCount', 'invalidCount', 'approximation']
+    status: [
+      ...COMPACT_CANDIDATE_STATUS,
+      'uncertainCount',
+      'invalidCount',
+      'approximation',
+      'weightsOverflow',
+      'invalidInput'
+    ]
   },
   addPeriodComparisonRecipe: {status: COMPACT_CANDIDATE_STATUS},
-  addRateClusterMapRecipe: {status: ['requiredCount', 'overflow', 'candidateOverflow']},
+  addRateClusterMapRecipe: {
+    status: ['requiredCount', 'overflow', 'candidateOverflow', 'weightsOverflow', 'invalidInput']
+  },
   // Caller-supplied cell IDs retain cells.weights.status as the recipe's weights stage.
   addSpaceTimeHotSpotsRecipe: {status: FORWARDED_WEIGHTS_STATUS},
   // OLS and spatial diagnostics publish scalar solver codes; optional GWR uses rowCodes.
@@ -240,6 +265,10 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   },
   ...KEPLER_ANALYSIS_OPERATOR_OVERRIDES,
   ...COVERAGE_EXPANSION_OPERATOR_OVERRIDES,
+  GPUTrackSimilaritySearch: {
+    ...COVERAGE_EXPANSION_OPERATOR_OVERRIDES['GPUTrackSimilaritySearch'],
+    documentation: 'docs/api/gpu-spatial-analysis/track-similarity-measures.md'
+  },
   addVisibilityGraphRecipe: {
     ...COVERAGE_EXPANSION_OPERATOR_OVERRIDES['addVisibilityGraphRecipe'],
     limits: VISIBILITY_GRAPH_LIMITS
@@ -318,7 +347,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
     cardinality: 'source-sized',
     semantics: 'approximate',
     deterministic: true,
-    status: ['overflow'],
+    status: LOCAL_PERMUTATION_STATUS,
     evidence: 'partial',
     tests: 'modules/analysis/test/geospatial-expansion/losh-backlog-inference.spec.ts',
     documentation: 'docs/api/gpu-spatial-analysis/losh-residual-permutation.md',
@@ -713,10 +742,10 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
     coordinateModels: ['planar', 'topological'],
     dimensionality: 'topology',
     status: [...BOUNDED_STATUS, 'invalidCount'],
-    contract: 'GPUPolygonGeometryPort & GPUGeneratedGeometryPort',
+    contract: 'GPUSegmentRingAssemblyOutput',
+    documentation: 'docs/api/gpu-spatial-analysis/operators-cells.md',
     evidence: 'proven',
-    tests:
-      'modules/analysis/test/gpu-spatial-analysis/ring-assembly/gpu-segment-ring-assembly.spec.ts'
+    tests: 'modules/analysis/test/gpu-spatial-analysis/ring-assembly/ring-output-oracles.spec.ts'
   },
   GPULineNoding: {
     inputs: ['lines'],
@@ -997,9 +1026,8 @@ function makeOperator(
   exportName: string
 ): SpatialOperatorDescriptor {
   const override = OPERATOR_OVERRIDES[exportName] ?? {};
-  const kindRecord = Object.hasOwn(GPU_ANALYSIS_OPERATOR_KIND_RECORDS, exportName)
-    ? GPU_ANALYSIS_OPERATOR_KIND_RECORDS[exportName]
-    : undefined;
+  const packageName = override.package ?? '@luma-contributors/analysis/gpu-spatial-analysis';
+  const kindRecord = getGPUAnalysisOperatorKindRecord({package: packageName, exportName});
   const capabilityEvidence = capability.evidence;
   if (!capabilityEvidence) {
     throw new Error(`available capability ${capability.id} needs execution evidence`);
@@ -1009,7 +1037,7 @@ function makeOperator(
     summary: override.summary ?? SPATIAL_ANALYSIS_OPERATOR_SUMMARIES[exportName],
     primaryCapability: capability.id,
     tags: override.tags ?? [],
-    package: override.package ?? '@luma-contributors/analysis/gpu-spatial-analysis',
+    package: packageName,
     inputs: override.inputs?.length
       ? override.inputs
       : (kindRecord?.inputs ?? override.inputs ?? []),
@@ -1028,7 +1056,7 @@ function makeOperator(
     ...(override.limits ? {limits: override.limits} : {}),
     readback: override.readback ?? 'none',
     role: 'operator',
-    tier: 'scale',
+    tier: 'unknown',
     evidence: {
       status: override.evidence ?? 'partial',
       tests: override.tests ?? TEST_ROOT,

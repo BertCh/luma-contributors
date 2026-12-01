@@ -114,7 +114,8 @@ export function createWeightsLossNodes<Parameters>(
   inputs: readonly GraphDataView<'uint32'>[],
   output: GraphDataView<'uint32'>,
   merge = false,
-  completeInputs: readonly GraphDataView<'uint32'>[] = []
+  completeInputs: readonly GraphDataView<'uint32'>[] = [],
+  outputPolarity: 'loss' | 'complete' = 'loss'
 ): GPUCommandNode<Parameters>[] {
   const checks = [
     ...inputs.map(view => ({view, invert: false})),
@@ -145,9 +146,12 @@ export function createWeightsLossNodes<Parameters>(
       'use a smaller packed status view'
     );
   const nodes: GPUCommandNode<Parameters>[] = [];
+  const previousLoss = outputPolarity === 'loss' ? '!=' : '==';
+  const result = outputPolarity === 'loss' ? 'flag' : '1u - flag';
   // Seven read-only scalar inputs plus one read/write result fit baseline WebGPU.
   for (let first = 0; first === 0 || first < checks.length; first += 7) {
     const batch = checks.slice(first, first + 7);
+    const initialLoss = merge || first > 0 ? `u32(loss[lossOffset] ${previousLoss} 0u)` : '0u';
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-${first / 7}`,
@@ -162,13 +166,33 @@ export function createWeightsLossNodes<Parameters>(
           })),
           {name: 'loss', view: output, type: 'u32', access: 'read_write'}
         ],
-        body: `var flag = ${merge || first > 0 ? 'u32(loss[lossOffset] != 0u)' : '0u'};
+        body: `var flag = ${initialLoss};
 ${batch.map(({invert}, index) => `flag |= u32(lossInput${index}[lossInput${index}Offset] ${invert ? '==' : '!='} 0u);`).join('\n')}
-loss[lossOffset] = flag;`
+loss[lossOffset] = ${result};`
       })
     );
   }
   return nodes;
+}
+
+/** @internal Certify a derived result only when every supplied certificate and capacity check passes. */
+export function createWeightsCompleteNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  completeInputs: readonly GraphDataView<'uint32'>[],
+  status: NonNullable<WeightsLossInput['status']>
+): GPUCommandNode<Parameters>[] {
+  return status.complete
+    ? createWeightsLossNodes(
+        graph,
+        id,
+        [status.overflow, status.candidateOverflow].filter(view => view !== undefined),
+        status.complete,
+        false,
+        completeInputs,
+        'complete'
+      )
+    : [];
 }
 
 /** @internal One aggregate input gate for inference kernels already at eight bindings. */

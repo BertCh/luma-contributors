@@ -17,6 +17,13 @@ import {
 } from './analysis-operator-kind-records';
 
 export * from './analysis-operator-kind-records';
+export {getGPUAnalysisPortSuccessors} from './analysis-operator-port-successors';
+export type {
+  GPUAnalysisPortSuccessor,
+  GPUAnalysisPortSuccessorFacts,
+  GPUAnalysisPortSuccessorResult,
+  GPUAnalysisSuccessorPort
+} from './analysis-operator-port-successors';
 
 /** Most operators a path may chain. Longer chains are rarely meaningful and the count grows fast. */
 export const GPU_ANALYSIS_MAXIMUM_PATH_STEPS = 3;
@@ -75,10 +82,16 @@ function validateDataKind(functionName: string, argumentName: string, value: unk
  * in the published catalogue.
  */
 export function resolveGPUAnalysisOperatorKinds(
-  operator: GPUAnalysisOperatorKindRecord
+  operator: GPUAnalysisOperatorKindRecord & {package?: string}
 ): GPUAnalysisResolvedOperatorKinds {
-  const row = Object.hasOwn(GPU_ANALYSIS_OPERATOR_KIND_RECORDS, operator.exportName)
-    ? GPU_ANALYSIS_OPERATOR_KIND_RECORDS[operator.exportName]
+  const qualifiedKey = `${operator.package}:${operator.exportName}`;
+  const key =
+    operator.package !== undefined &&
+    Object.hasOwn(GPU_ANALYSIS_OPERATOR_KIND_RECORDS, qualifiedKey)
+      ? qualifiedKey
+      : operator.exportName;
+  const row = Object.hasOwn(GPU_ANALYSIS_OPERATOR_KIND_RECORDS, key)
+    ? GPU_ANALYSIS_OPERATOR_KIND_RECORDS[key]
     : undefined;
   const inputs = resolveSide(operator.inputs, row?.inputs);
   const outputs = resolveSide(operator.outputs, row?.outputs);

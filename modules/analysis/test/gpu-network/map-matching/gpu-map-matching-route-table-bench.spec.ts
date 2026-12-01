@@ -172,6 +172,7 @@ it('GPUMapMatching route table bench: A* search against a prebuilt cost table', 
     points: input(points),
     trackOffsets: input(trackOffsets),
     tableCostLimit: input(Float32Array.of(TABLE_COST_LIMIT)),
+    tableBuiltCostLimit: output(1),
     tableOffsets: output(NODE_COUNT + 1),
     tableTargets: output(TABLE_CAPACITY),
     tableCosts: output(TABLE_CAPACITY),
@@ -220,7 +221,7 @@ it('GPUMapMatching route table bench: A* search against a prebuilt cost table', 
               offsets: view('table-offsets', sharedBuffers.tableOffsets, 'uint32', NODE_COUNT + 1),
               targets: view('table-targets', sharedBuffers.tableTargets, 'uint32', TABLE_CAPACITY),
               costs: view('table-costs', sharedBuffers.tableCosts, 'float32', TABLE_CAPACITY),
-              costLimit: view('table-limit', sharedBuffers.tableCostLimit, 'float32', 1),
+              builtCostLimit: view('table-limit', sharedBuffers.tableBuiltCostLimit, 'float32', 1),
               status: {
                 complete: view('table-complete', sharedBuffers.tableComplete, 'uint32', 1)
               }
@@ -264,6 +265,12 @@ it('GPUMapMatching route table bench: A* search against a prebuilt cost table', 
         offsets: buildView('table-offsets', sharedBuffers.tableOffsets, 'uint32', NODE_COUNT + 1),
         targets: buildView('table-targets', sharedBuffers.tableTargets, 'uint32', TABLE_CAPACITY),
         costs: buildView('table-costs', sharedBuffers.tableCosts, 'float32', TABLE_CAPACITY),
+        builtCostLimit: buildView(
+          'table-built-limit',
+          sharedBuffers.tableBuiltCostLimit,
+          'float32',
+          1
+        ),
         status: {
           overflow: buildView('table-overflow', sharedBuffers.tableOverflow, 'uint32', 1),
           complete: buildView('table-complete', sharedBuffers.tableComplete, 'uint32', 1),

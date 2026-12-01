@@ -256,6 +256,47 @@ test.each([
   }
 });
 
+test.each([
+  'spatial-join-prepared',
+  'spatial-predicate-join'
+])('%s preserves its archive bindings and shader hashes across declarations', async name => {
+  const scenarioId = `gpu-spatial-analysis.${name}`;
+  const scenario = scenarios.find(candidate => candidate.id === scenarioId)!;
+  const recorded = fromRecordedLensFile(
+    JSON.parse(
+      readFileSync(
+        new URL(`../../../../docs/lens-records/${scenarioId}.json`, import.meta.url),
+        'utf8'
+      )
+    )
+  ).record;
+  const expected = getStructureSignature(recorded, getRecordedCaptureNames(recorded));
+  const shaderHashes = (record: records.GPUComputationRecord) => {
+    const hashes = new Map(record.refs.sources.map(source => [source.id, source.hash]));
+    return record.graphs.map(graph =>
+      graph.nodes.map(node => [node.id, node.source && hashes.get(node.source)])
+    );
+  };
+  const expectedShaderHashes = shaderHashes(recorded);
+  const archivedShaderTexts = recorded.refs.sources.filter(source => source.text !== undefined);
+  expect(archivedShaderTexts.length).toBeGreaterThan(0);
+  const storageBufferLimit = getRecordedStorageBufferLimit(recorded);
+  for (const attempt of [1, 2]) {
+    const declared = await declareLensScenario(scenario, storageBufferLimit);
+    expect(shaderHashes(declared.record), `declaration ${attempt}`).toEqual(expectedShaderHashes);
+    const liveShaderTexts = new Map(
+      declared.record.refs.sources.map(source => [source.id, source.text])
+    );
+    for (const source of archivedShaderTexts) {
+      expect(liveShaderTexts.get(source.id) === source.text, source.moduleId).toBe(true);
+    }
+    const actual = getStructureSignature(declared.record, declared.captureNames);
+    expect(getStructureMismatches(scenarioId, actual, expected), `declaration ${attempt}`).toEqual(
+      []
+    );
+  }
+});
+
 for (const scenario of scenarios) {
   let declaration: ReturnType<typeof declareLensScenario> | undefined;
   const declare = () => (declaration ??= declareLensScenario(scenario));

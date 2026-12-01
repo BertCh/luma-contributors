@@ -25,7 +25,7 @@ import {
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
+import {getGraphViewBufferIdentity} from '../../analysis-core/graph-support/buffer-identity';
 import {validateSplatImageSize} from './splat-camera';
 import {
   createSplatChangeDetectionNodes,
@@ -474,7 +474,7 @@ function resolveEpoch(
 }
 
 function getPhysicalBuffer(view: GraphDataView) {
-  return view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
+  return getGraphViewBufferIdentity(view);
 }
 
 /**

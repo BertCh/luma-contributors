@@ -26,7 +26,8 @@ import type {
 } from '../../analysis-core/contracts/index';
 import {
   GPU_PERMUTATION_PARAMETER_LENGTH,
-  GPULocalPermutationTest
+  GPULocalPermutationTest,
+  type GPULocalPermutationTestOutput
 } from '../permutation-inference/index';
 import {GPUEmpiricalBayesRates} from '../rate-smoothing/index';
 import {
@@ -78,6 +79,13 @@ export type GPURateClusterMapRecipeSettings = {
 
 /** Which empirical-Bayes output is analysed. */
 export type GPURateClusterMapRate = 'standardized' | 'smoothed';
+
+type GPURateClusterMapPermutationStatus = Required<
+  Pick<
+    GPULocalPermutationTestOutput['status'],
+    'overflow' | 'weightsOverflow' | 'candidateOverflow' | 'invalidInput'
+  >
+>;
 
 /** Properties for {@link addRateClusterMapRecipe}. */
 export type GPURateClusterMapRecipeProps = {
@@ -199,7 +207,7 @@ export type GPURateClusterMapRecipeProps = {
       pseudoPValues?: GraphDataView<'float32'>;
       adjustedPValues?: GraphDataView<'float32'>;
       significant?: GraphDataView<'uint32'>;
-      status?: {overflow?: GPUStatusScalar};
+      status?: Partial<GPURateClusterMapPermutationStatus>;
     };
   },
   {
@@ -274,7 +282,7 @@ type GPURateClusterMapRecipeViews = {
     /** Pseudo p-values adjusted by `multipleTesting` (NaN where not tested). */
     adjustedPValues: GraphDataView<'float32'>;
     significant: GraphDataView<'uint32'>;
-    status: {overflow: GPUStatusScalar};
+    status: GPURateClusterMapPermutationStatus;
   };
   /** Status words next to the per-stage `stages`. */
   status: {
@@ -287,7 +295,10 @@ type GPURateClusterMapRecipeViews = {
      * `neighborCapacity` (stage `weights`). A lower bound while weightsCandidateOverflow is set.
      */
     weightsRequiredCount: GPUStatusScalar;
-  } & GPURecipeStatusPort;
+    stages: readonly (GPURecipeStatusPort['stages'][number] & {
+      status: Partial<Pick<GPURateClusterMapPermutationStatus, 'weightsOverflow' | 'invalidInput'>>;
+    })[];
+  };
 };
 
 /**
@@ -397,6 +408,9 @@ function declareRateClusterMapRecipe<Parameters>(
       outputs.permutation?.adjustedPValues,
       outputs.permutation?.significant,
       outputs.permutation?.status?.overflow,
+      outputs.permutation?.status?.weightsOverflow,
+      outputs.permutation?.status?.candidateOverflow,
+      outputs.permutation?.status?.invalidInput,
       scratch.rawRates,
       scratch.summary,
       scratch.spatialLag,
@@ -582,6 +596,27 @@ function declareRateClusterMapRecipe<Parameters>(
           'uint32',
           1,
           provided.status?.overflow
+        ),
+        weightsOverflow: getOrCreateView(
+          graph,
+          `${id}-permutation-weights-overflow`,
+          'uint32',
+          1,
+          provided.status?.weightsOverflow
+        ),
+        candidateOverflow: getOrCreateView(
+          graph,
+          `${id}-permutation-candidate-overflow`,
+          'uint32',
+          1,
+          provided.status?.candidateOverflow
+        ),
+        invalidInput: getOrCreateView(
+          graph,
+          `${id}-permutation-invalid-input`,
+          'uint32',
+          1,
+          provided.status?.invalidInput
         )
       }
     };

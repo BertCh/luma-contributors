@@ -590,7 +590,7 @@ async function createNodingView(env: Environment): Promise<View> {
           output: {
             pieces: {
               geometry: {kind: 'lines', positions: positionsView, lineOffsets: offsetsView},
-              sourceIds: imp('split-line-ids', splitLineIds, 'uint32', pieceCapacity),
+              sourceFeatureRows: imp('split-line-ids', splitLineIds, 'uint32', pieceCapacity),
               status: {
                 count: imp('split-count', splitCount, 'uint32', 1),
                 overflow: imp('split-overflow', splitOverflow, 'uint32', 1),
@@ -695,7 +695,7 @@ async function createNodingView(env: Environment): Promise<View> {
                 positions: imp('net-positions', piecesPositions, 'float32x2', vertexCapacity),
                 lineOffsets: imp('net-offsets', piecesOffsets, 'uint32', pieceCapacity + 1)
               },
-              sourceIds: imp('net-line-ids', piecesLineIds, 'uint32', pieceCapacity),
+              sourceFeatureRows: imp('net-line-ids', piecesLineIds, 'uint32', pieceCapacity),
               status: {
                 count: imp('net-count', piecesCount, 'uint32', 1),
                 overflow: imp('net-piece-overflow', splitOverflow, 'uint32', 1),

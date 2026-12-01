@@ -122,8 +122,8 @@ export function computePointToCellOnCPU(
 
 /** CPU twin with the same vector ports and packed keys as GPUPointToCellOperation. */
 export class CPUPointToCellOperation extends GPUCPUOperation {
-  constructor(props: PointToCellOperationProps) {
-    props = snapshotCellConstruction(props, [
+  constructor(inputProps: PointToCellOperationProps) {
+    const props = snapshotCellConstruction(inputProps, [
       'id',
       'family',
       'resolution',

@@ -47,6 +47,7 @@ import {validatePointCloudGridParameters} from './pointcloud-grid-parameters';
 const POINT_CLOUD_GROUND_UNSUPPORTED_CELL = 4;
 // Bounded morphology and classification need at most nine uint32 dispatch words.
 const POINT_CLOUD_GROUND_MAXIMUM_DISPATCH_WORD_COUNT = 9;
+const DEFAULT_IDENTIFIER = 'gpu-pointcloud-ground';
 
 export type GPUPointCloudGroundSettings = {
   /** Nonnegative elevation threshold added at every stage, in z units. */
@@ -62,19 +63,44 @@ export function getGPUPointCloudGroundParameterLength(radii: readonly number[]):
   return radii.length;
 }
 
-/**
- * Pack stage thresholds for a caller-owned GPUParameterBuffer. Evaluate in float64 and round once,
- * preserving the constructor convention even at float32 classification boundaries.
- * @param settings Per-frame threshold settings.
- * @param grid The contributor's compile-time grid.
- * @param radii The contributor's compile-time radii, in cells.
- */
-export function getGPUPointCloudGroundParameterValues(
-  settings: GPUPointCloudGroundSettings,
-  grid: PointCloudRasterGrid,
-  radii: readonly number[]
-): Float32Array {
-  const identifier = 'gpu-pointcloud-ground';
+function validateGroundRadii(identifier: string, radii: readonly number[]): void {
+  validateCapacity(
+    identifier,
+    'radii.length',
+    radii.length,
+    1,
+    GPU_POINT_CLOUD_MAXIMUM_GROUND_RADIUS_COUNT
+  );
+  for (const [index, radius] of radii.entries()) {
+    validateCapacity(
+      identifier,
+      `radii[${index}]`,
+      radius,
+      1,
+      GPU_POINT_CLOUD_MAXIMUM_GROUND_RADIUS_CELLS
+    );
+    validateRequirement(
+      identifier,
+      index === 0 || radius > radii[index - 1],
+      'radii must be strictly increasing'
+    );
+  }
+}
+
+function hasGroundThresholdSettings(
+  settings: Partial<GPUPointCloudGroundSettings>
+): settings is GPUPointCloudGroundSettings {
+  return (
+    settings.initialThreshold !== undefined &&
+    settings.slope !== undefined &&
+    settings.maximumThreshold !== undefined
+  );
+}
+
+function validateGroundThresholdSettings(
+  identifier: string,
+  settings: GPUPointCloudGroundSettings
+): void {
   validateFiniteNumber(identifier, 'initialThreshold', settings.initialThreshold, 0);
   validateFiniteNumber(identifier, 'slope', settings.slope, 0);
   validateFiniteNumber(identifier, 'maximumThreshold', settings.maximumThreshold, 0);
@@ -83,12 +109,36 @@ export function getGPUPointCloudGroundParameterValues(
     settings.maximumThreshold >= settings.initialThreshold,
     'maximumThreshold must be at least initialThreshold'
   );
+}
+
+function getGroundStageThreshold(
+  settings: GPUPointCloudGroundSettings,
+  cellSize: number,
+  radiusIncrement: number
+): number {
+  return Math.min(
+    settings.maximumThreshold,
+    settings.initialThreshold + settings.slope * cellSize * radiusIncrement
+  );
+}
+
+/**
+ * Pack stage thresholds for a caller-owned GPUParameterBuffer. Evaluate in float64 and round once,
+ * preserving the constructor convention even at float32 classification boundaries.
+ * @param settings Per-frame threshold settings.
+ * @param grid The contributor's compile-time grid.
+ * @param radii The contributor's compile-time radii, in cells.
+ * @throws If radii violate the contributor's count, integer bounds or strict ordering requirements.
+ */
+export function getGPUPointCloudGroundParameterValues(
+  settings: GPUPointCloudGroundSettings,
+  grid: PointCloudRasterGrid,
+  radii: readonly number[]
+): Float32Array {
+  validateGroundThresholdSettings(DEFAULT_IDENTIFIER, settings);
+  validateGroundRadii(DEFAULT_IDENTIFIER, radii);
   return Float32Array.from(radii, (radius, index) =>
-    Math.min(
-      settings.maximumThreshold,
-      settings.initialThreshold +
-        settings.slope * grid.cellSize * (radius - (radii[index - 1] ?? 0))
-    )
+    getGroundStageThreshold(settings, grid.cellSize, radius - (radii[index - 1] ?? 0))
   );
 }
 
@@ -105,11 +155,9 @@ export type GPUPointCloudGroundOutput = {
   status: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
 };
 
-export type GPUPointCloudGroundProps = {
-  /** Runtime origin/cellSize; supplied stage parameters still override threshold defaults. */
+type GPUPointCloudGroundSharedProps = {
+  /** Runtime origin and cell size. */
   gridParameters?: GraphDataView<'float32'>;
-  /** Per-frame stage thresholds; overrides initialThreshold, slope and maximumThreshold. */
-  parameters?: GraphDataView<'float32'>;
   id?: string;
   positions: GraphDataView<'float32x3'> | GraphVectorView<'float32x3'>;
   classifications: GraphDataView<'uint32'> | GraphVectorView<'uint32'>;
@@ -119,27 +167,23 @@ export type GPUPointCloudGroundProps = {
   coverage: GraphDataView<'uint32'>;
   /** Strictly increasing square-window radii in cells, each 1–32. */
   radii: readonly number[];
-  /** Elevation threshold added at every stage, in the units of z. */
-  initialThreshold: number;
-  /**
-   * Terrain slope (rise over run) per cell of radius increment. Stage `k` rejects a point more
-   * than `min(maximumThreshold, initialThreshold + slope * cellSize * (radii[k] - radii[k - 1]))`
-   * above the opening, with `radii[-1] = 0`.
-   *
-   * This is not equation 7 of Zhang et al. (2003), which uses `initialThreshold` alone while the
-   * window is at most 3 cells wide and `initialThreshold + slope * (w[k] - w[k - 1]) * cellSize`
-   * afterwards, with the full window width `w = 2 * radius + 1`. Two consequences: the first
-   * stage here already adds `slope * cellSize * radii[0]`, and at later stages the same `slope` is
-   * half as permissive, because a radius increment is half a window-width increment. Pass twice
-   * the slope to match Zhang's later stages. With `radii: [1, 2]`, `cellSize: 1`, `slope: 0.1`
-   * and `initialThreshold: 0.2` the thresholds here are 0.3 and 0.3; Zhang's are 0.2 and 0.4.
-   */
-  slope: number;
-  /** Upper limit of every stage's threshold. */
-  maximumThreshold: number;
   /** Caller-owned result views; their contents are written by the graph. */
   output: GPUPointCloudGroundOutput;
 };
+
+/**
+ * Without `parameters`, supply `initialThreshold`, `slope` and `maximumThreshold`.
+ * A resident `parameters` view supplies one threshold per stage and takes precedence over any
+ * supplied literal threshold settings. A complete literal triple is validated in either mode.
+ */
+export type GPUPointCloudGroundProps = GPUPointCloudGroundSharedProps &
+  (
+    | ({parameters?: undefined} & GPUPointCloudGroundSettings)
+    | ({
+        /** Per-frame float32 stage thresholds, one per radius. */
+        parameters: GraphDataView<'float32'>;
+      } & Partial<GPUPointCloudGroundSettings>)
+  );
 
 /** `GPUPointCloudGround` status bit 1: outside the grid, not finite, or an uncovered cell. */
 export const GPU_POINT_CLOUD_GROUND_STATUS_UNSUPPORTED = 1;
@@ -147,9 +191,14 @@ export const GPU_POINT_CLOUD_GROUND_STATUS_UNSUPPORTED = 1;
 export const GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW = 2;
 
 /**
- * Bounded progressive morphological filter; a square-window PMF, not SMRF equivalence. The stage
- * threshold grows with the radius increment, not with the window-width increment of Zhang et al.
- * (2003): see the `slope` prop. Per-frame: input contents and parameters (stage thresholds).
+ * Bounded square-window progressive morphological filter. The threshold at stage `k` is
+ * `min(maximumThreshold, initialThreshold + slope * cellSize * (radii[k] - radii[k - 1]))`,
+ * with `radii[-1] = 0`. Equation 7 of Zhang et al. (2003) uses `initialThreshold` alone
+ * for windows at most 3 cells wide and adds slope per increment of the full window width
+ * `2 * radius + 1` at later stages. Pass twice the slope to match Zhang's later stages.
+ * With `radii: [1, 2]`, `cellSize: 1`, `slope: 0.1` and `initialThreshold: 0.2`, the thresholds
+ * here are 0.3 and 0.3. Zhang's are 0.2 and 0.4.
+ * Per-frame: input contents and parameters (stage thresholds).
  * Compile-time: grid, radii and view shapes. Without parameters, threshold props retain their
  * constructor-time behavior. Point rows and outputs accept identical aligned chunks; the raster stays packed.
  */
@@ -173,7 +222,7 @@ export class GPUPointCloudGround implements GPUCommandNodeProducer {
       'maximumThreshold',
       'output'
     ]);
-    this.id = props.id ?? 'gpu-pointcloud-ground';
+    this.id = props.id ?? DEFAULT_IDENTIFIER;
     validateGraphPorts(this.id, props, {
       positions: {required: true, viewType: 'either', formats: ['float32x3']},
       classifications: {required: true, viewType: 'either', formats: ['uint32']},
@@ -212,35 +261,10 @@ export class GPUPointCloudGround implements GPUCommandNodeProducer {
     });
     validatePointCloudGrid(props.grid, this.id);
     validatePointCloudGridParameters(this.id, props.gridParameters);
-    validateCapacity(
-      this.id,
-      'radii.length',
-      props.radii.length,
-      1,
-      GPU_POINT_CLOUD_MAXIMUM_GROUND_RADIUS_COUNT
-    );
-    props.radii.forEach((radius, index) => {
-      validateCapacity(
-        this.id,
-        `radii[${index}]`,
-        radius,
-        1,
-        GPU_POINT_CLOUD_MAXIMUM_GROUND_RADIUS_CELLS
-      );
-      validateRequirement(
-        this.id,
-        !index || radius > props.radii[index - 1],
-        'radii must be strictly increasing'
-      );
-    });
-    validateFiniteNumber(this.id, 'initialThreshold', props.initialThreshold, 0);
-    validateFiniteNumber(this.id, 'slope', props.slope, 0);
-    validateFiniteNumber(this.id, 'maximumThreshold', props.maximumThreshold, 0);
-    validateRequirement(
-      this.id,
-      props.maximumThreshold >= props.initialThreshold,
-      'maximumThreshold must be at least initialThreshold'
-    );
+    validateGroundRadii(this.id, props.radii);
+    if (!props.parameters || hasGroundThresholdSettings(props)) {
+      validateGroundThresholdSettings(this.id, props);
+    }
     if (props.parameters) {
       validateViewLength(
         this.id,
@@ -299,7 +323,10 @@ export class GPUPointCloudGround implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {grid, radii, parameters, gridParameters, minimumSurface, coverage} = this.props;
+    const props = this.props;
+    const {grid, radii, parameters, gridParameters, minimumSurface, coverage} = props;
+    const thresholdSettings =
+      !props.parameters || hasGroundThresholdSettings(props) ? props : undefined;
     if (!this.chunkPlan.nonemptyChunkCount) return [];
     validateGraphChunkDispatchBindings(graph, this.id, this.chunkPlan);
     validateGraphChunkBindingRanges(graph, this.id, {
@@ -386,25 +413,24 @@ writeResult(index, select(0.0, value, count > 0u));
 writeSupport(index, select(${GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW}u, 0u, count == fullSupport && complete) | select(0u, ${POINT_CLOUD_GROUND_UNSUPPORTED_CELL}u, readCoverage(index) == 0u));`
           })
         );
-      const threshold = Math.min(
-        this.props.maximumThreshold,
-        this.props.initialThreshold +
-          this.props.slope * grid.cellSize * (radius - (radii[iteration - 1] ?? 0))
-      );
-      const thresholdWord = new Uint32Array(new Float32Array([threshold]).buffer)[0];
+      const radiusIncrement = radius - (radii[iteration - 1] ?? 0);
+      // Keep the literal dispatch words when supplied, even if the shader reads resident thresholds.
+      const thresholdWords = thresholdSettings
+        ? new Uint32Array(
+            Float32Array.of(
+              getGroundStageThreshold(thresholdSettings, grid.cellSize, radiusIncrement),
+              thresholdSettings.initialThreshold,
+              thresholdSettings.slope,
+              thresholdSettings.maximumThreshold
+            ).buffer
+          )
+        : [0, 0, 0, 0];
       nodes.push(
         ...getPointCloudChunkKernelNodes(graph, {
           id: `${this.id}-classify-${iteration}`,
           length: this.props.positions.length,
           plan: this.chunkPlan,
-          runtimeWords: [
-            iteration,
-            thresholdWord,
-            ...[this.props.initialThreshold, this.props.slope, this.props.maximumThreshold].map(
-              value => new Uint32Array(new Float32Array([value]).buffer)[0]
-            ),
-            radius - (radii[iteration - 1] ?? 0)
-          ],
+          runtimeWords: [iteration, ...thresholdWords, radiusIncrement],
           inputs: {
             positions: rowViews['positions'] as GraphDataView<'float32x3'>,
             opening,

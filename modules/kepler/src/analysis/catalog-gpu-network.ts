@@ -279,7 +279,7 @@ export async function nodeCatalogLines(
                 positions: piecePositions.view,
                 lineOffsets: pieceOffsets.view
               },
-              sourceIds: pieceSources.view,
+              sourceFeatureRows: pieceSources.view,
               status: {count: pieceCount.view, overflow: pieceOverflow.view}
             },
             nodes: {

@@ -239,6 +239,11 @@ export type AnalysisSummary = {
     islandCount: number;
     invalidQuantile: number;
     overflow: number;
+    weightsOverflow: number;
+    candidateOverflow: number;
+    invalidInput: number;
+    /** One certifies inference for the full analysis population. */
+    complete: number;
   };
   hotspot?: {weightsOverflow: number; weightsRequiredCount: number; invalidCount: number};
   pointWeights?: {weightsOverflow: number; weightsRequiredCount: number; invalidCount: number};
@@ -881,14 +886,12 @@ export class AnalysisRuntime {
           ? settings.pointHotspot
           : settings.mode === 'local-moran-points'
             ? settings.localMoran
-            : settings.mode === 'quantile-lisa-points'
-              ? settings.quantileLisa
-              : undefined;
+            : undefined;
     const requiresSummary =
       settings.mode === 'spatial-rate-polygons' ||
       settings.mode === 'hot-spots-polygons' ||
       settings.mode === 'local-moran-polygons' ||
-      settings.mode === 'quantile-lisa-polygons' ||
+      isQuantileLisaMode(settings.mode) ||
       settings.mode === 'ols' ||
       topology?.kind === 'distance-band' ||
       (settings.mode === 'local-moran-points' &&
@@ -1014,9 +1017,10 @@ export class AnalysisRuntime {
     return {
       revision: `${revision}:${selectionRevision}`,
       columns: {[name]: floatingResult ? this.tableValues : this.tableClasses, ...extraColumns},
-      validity: Object.fromEntries(
-        [name, ...Object.keys(extraColumns)].map(column => [column, this.tableValidity])
-      ),
+      validity: Object.fromEntries([
+        [name, quantileLisa?.tested ?? this.tableValidity],
+        ...Object.keys(extraColumns).map(column => [column, this.tableValidity] as const)
+      ]),
       isCurrent: () =>
         this.isEncodedCurrent() &&
         this.revision === revision &&
@@ -1483,7 +1487,12 @@ export class AnalysisRuntime {
         }
         const pointWeightsStatus = pointWeights
           ? bytes
-              .slice(2 + (hotspot ? 3 : 0) + (localMoran ? 2 : 0) + (quantileLisa ? 5 : 0))
+              .slice(
+                2 +
+                  (hotspot ? 3 : 0) +
+                  (localMoran ? 2 : 0) +
+                  (quantileLisa?.diagnostics.length ?? 0)
+              )
               .map(buffer => unsignedValues(buffer)[0])
           : undefined;
         if (pointWeightsStatus?.[0]) {
@@ -1496,7 +1505,7 @@ export class AnalysisRuntime {
         if (localMoran && unsignedValues(bytes[3])[0] !== 0) {
           this.currentSummary = null;
           this.currentError =
-            'Local Moran permutation capacity was exceeded; results are unavailable';
+            'Local Moran permutation inference is unavailable because weights are incomplete or the neighbor limit was exceeded';
           this.notify();
           this.requestUpdate();
           return;
@@ -1511,17 +1520,29 @@ export class AnalysisRuntime {
               validCount: unsignedValues(bytes[3])[0],
               islandCount: unsignedValues(bytes[4])[0],
               invalidQuantile: unsignedValues(bytes[5])[0],
-              overflow: unsignedValues(bytes[6])[0]
+              overflow: unsignedValues(bytes[6])[0],
+              weightsOverflow: unsignedValues(bytes[7])[0],
+              candidateOverflow: unsignedValues(bytes[8])[0],
+              invalidInput: unsignedValues(bytes[9])[0],
+              complete: unsignedValues(bytes[10])[0]
             }
           : undefined;
         if (
           quantileLisaStatus &&
-          (quantileLisaStatus.invalidQuantile || quantileLisaStatus.overflow)
+          (quantileLisaStatus.invalidQuantile ||
+            quantileLisaStatus.overflow ||
+            quantileLisaStatus.weightsOverflow ||
+            quantileLisaStatus.candidateOverflow ||
+            quantileLisaStatus.invalidInput)
         ) {
           this.currentSummary = null;
           this.currentError = quantileLisaStatus.invalidQuantile
             ? 'Quantile LISA quantile settings are invalid'
-            : 'Quantile LISA inference capacity was exceeded; results are unavailable';
+            : quantileLisaStatus.invalidInput
+              ? 'Quantile LISA permutation inputs are invalid'
+              : quantileLisaStatus.weightsOverflow || quantileLisaStatus.candidateOverflow
+                ? 'Quantile LISA weights are incomplete; results are unavailable'
+                : 'Quantile LISA inference capacity was exceeded; results are unavailable';
           this.notify();
           this.requestUpdate();
           return;
@@ -1630,7 +1651,8 @@ export class AnalysisRuntime {
         };
         this.summaryRevision = revision;
         this.notify();
-        if (olsSummary || localMoran || pointWeights || polygonWeights) this.requestUpdate();
+        if (olsSummary || localMoran || quantileLisa || pointWeights || polygonWeights)
+          this.requestUpdate();
       } finally {
         tracked.finish();
         releasePointWeightsRead?.();
@@ -1684,6 +1706,8 @@ export class AnalysisRuntime {
         recipe !== this.encodedRecipe
       )
         return null;
+      const value = floatingResult ? floatValues(bytes)[0] : unsignedValues(bytes)[0];
+      if (isQuantileLisaMode(recipe.operation.kind) && !Number.isFinite(value)) return null;
       return {
         sourceRowIndex,
         sourceRevision: recipe.source.revision,
@@ -1692,7 +1716,7 @@ export class AnalysisRuntime {
         recipe.operation.kind === 'quantile-lisa-polygons'
           ? {alternative: recipe.operation.alternative ?? 'geoda-legacy'}
           : {}),
-        value: floatingResult ? floatValues(bytes)[0] : unsignedValues(bytes)[0],
+        value,
         kind: isPolygonAnalysisOperation(recipe.operation)
           ? recipe.operation.kind
           : recipe.operation.kind === 'ols'

@@ -10,6 +10,7 @@ import {DynamicBuffer} from '@luma.gl/core/dynamic';
 import * as validationLeaf from '../../src/analysis-core/kernels/analysis-validation-error';
 import * as contributorUtils from '../../src/analysis-core/kernels/gpu-contributor-utils';
 import {getCoreDefaultBuffer} from '../../src/analysis-core/contracts/network-topology';
+import * as bufferIdentity from '../../src/analysis-core/graph-support/buffer-identity';
 import {planGraphChunkGroups} from '../../src/analysis-core/kernels/graph-chunk-groups';
 import {validateDisjointWritableViews} from '../../src/analysis-core/kernels/graph-chunk-dispatch';
 import {expect, it} from 'vitest';
@@ -81,14 +82,12 @@ it('TSC-01 preserves packed data acceptance and structured vector/format refusal
   }
 });
 
-// Execute the owned resolver source under real CommonJS dependency resolution without a build.
-function loadCommonJSBufferResolver(): typeof getCoreDefaultBuffer {
+function loadCommonJSBufferIdentity(): typeof bufferIdentity {
   const source = readFileSync(
-    new URL('../../src/analysis-core/contracts/network-topology.ts', import.meta.url),
+    new URL('../../src/analysis-core/graph-support/buffer-identity.ts', import.meta.url),
     'utf8'
   );
-  const exports = {} as {getCoreDefaultBuffer: typeof getCoreDefaultBuffer};
-  const require = createRequire(import.meta.url);
+  const exports = {} as typeof bufferIdentity;
   runInNewContext(
     typescript.transpileModule(source, {
       compilerOptions: {
@@ -98,11 +97,12 @@ function loadCommonJSBufferResolver(): typeof getCoreDefaultBuffer {
     }).outputText,
     {
       exports,
-      require: (specifier: string) =>
-        specifier === '../kernels/gpu-contributor-utils' ? contributorUtils : require(specifier)
+      require: (specifier: string): never => {
+        throw new Error(`unexpected runtime import ${specifier}`);
+      }
     }
   );
-  return exports.getCoreDefaultBuffer;
+  return exports;
 }
 
 it('W5-01 resolves genuine ESM/CommonJS dynamic buffers and rejects physical write aliases', () => {
@@ -113,7 +113,8 @@ it('W5-01 resolves genuine ESM/CommonJS dynamic buffers and rejects physical wri
     DynamicBuffer: typeof DynamicBuffer;
   };
   expect(ForeignDynamicBuffer).not.toBe(DynamicBuffer);
-  const resolveCommonJS = loadCommonJSBufferResolver();
+  expect(getCoreDefaultBuffer).toBe(bufferIdentity.getCoreDefaultBuffer);
+  const commonJSBufferIdentity = loadCommonJSBufferIdentity();
   const failures: string[] = [];
   try {
     for (const [condition, Dynamic] of [
@@ -126,7 +127,7 @@ it('W5-01 resolves genuine ESM/CommonJS dynamic buffers and rejects physical wri
         // One 16-byte allocation, not two allocations, is the independent identity expectation.
         for (const [resolverName, resolve] of [
           ['esm', getCoreDefaultBuffer],
-          ['commonjs', resolveCommonJS]
+          ['commonjs', commonJSBufferIdentity.getCoreDefaultBuffer]
         ] as const) {
           if (resolve(dynamic) !== dynamic.buffer) failures.push(`${resolverName} <- ${condition}`);
           expect(resolve(dynamic.buffer)).toBe(dynamic.buffer);
@@ -140,6 +141,13 @@ it('W5-01 resolves genuine ESM/CommonJS dynamic buffers and rejects physical wri
         const wrapped = importView('wrapped', dynamic);
         const backing = importView('backing', dynamic.buffer);
         const other = importView('distinct', distinct);
+        const transient = createTransientView(graph, 'transient', 'uint32', 1);
+        for (const {getGraphViewBufferIdentity} of [bufferIdentity, commonJSBufferIdentity]) {
+          expect(getGraphViewBufferIdentity(wrapped)).toBe(dynamic.buffer);
+          expect(getGraphViewBufferIdentity(backing)).toBe(dynamic.buffer);
+          expect(getGraphViewBufferIdentity(other)).toBe(distinct);
+          expect(getGraphViewBufferIdentity(transient)).toBe(transient.buffer);
+        }
         try {
           validateDisjointWritableViews(condition, {wrapped, backing});
           failures.push(`${condition} overlapping writes accepted`);

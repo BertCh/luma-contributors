@@ -333,9 +333,12 @@ export type GPUSpatialAnalysisStatusKind =
   | 'requiredCount'
   | 'overflow'
   | 'candidateOverflow'
+  | 'weightsOverflow'
+  | 'neighborOverflow'
   | 'excludedLocationCount'
   | 'uncertainCount'
   | 'invalidCount'
+  | 'invalidInput'
   | 'converged'
   | 'iterationLimitReached'
   | 'iterationCount'
@@ -353,6 +356,7 @@ export type GPUSpatialAnalysisStatusKind =
   | 'flaggedCount'
   | 'gainCount'
   | 'gainVolume'
+  | 'invalidParameters'
   | 'invalidDepthCount'
   | 'keptCount'
   | 'lossCount'
@@ -363,6 +367,18 @@ export type GPUSpatialAnalysisStatusKind =
   | 'stationOverflow'
   | 'validCount'
   | 'visibleCount';
+
+/** Catalog status kinds for the shared global and local permutation output contract. */
+export const GLOBAL_PERMUTATION_STATUS = [
+  'overflow',
+  'candidateOverflow',
+  'complete',
+  'invalidCount',
+  'weightsOverflow',
+  'invalidInput'
+] as const satisfies readonly GPUSpatialAnalysisStatusKind[];
+
+export const LOCAL_PERMUTATION_STATUS = [...GLOBAL_PERMUTATION_STATUS, 'neighborOverflow'] as const;
 
 /** All-entry family membership, including identities when export names overlap. */
 export type GPUAnalysisCapability = GPUSpatialAnalysisCapability &
@@ -515,6 +531,13 @@ export type GPUAnalysisOperator = Omit<GPUSpatialAnalysisOperator, 'evidence' | 
   Readonly<{
     /** `'unknown'` means unaudited; an empty array means no audited scalar under a catalog status name. */
     status: readonly GPUSpatialAnalysisStatusKind[] | 'unknown';
+    /** The CPU graph replacement and its standalone computation, or no registered graph twin. */
+    cpuTwin:
+      | 'none'
+      | Readonly<{
+          operation: GPUAnalysisOperatorIdentity;
+          compute: GPUAnalysisOperatorIdentity;
+        }>;
     /** Optional public operation wrappers and CPU twins; these are not additional contributors. */
     forms?: Readonly<{
       cpu?: GPUAnalysisOperatorIdentity & Readonly<{contract?: GPUAnalysisFormContract}>;

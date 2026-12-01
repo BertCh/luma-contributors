@@ -812,7 +812,7 @@ export const CELLS_AND_JOINS_CASES: KernelAuditCase[] = [
                   ringOffsets: view('uint32', capacity + 1),
                   polygonOffsets: view('uint32', capacity + 1),
                   featureOffsets: view('uint32', capacity + 1),
-                  sourceIds: view('uint32', capacity)
+                  shellGroups: view('uint32', capacity)
                 },
                 status: {
                   count: view('uint32', 1),

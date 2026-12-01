@@ -252,7 +252,7 @@ async function runGpuPermutations(
     );
     session.run();
     if ((await session.readScalar(overflow)) !== 0)
-      throw new CatalogGpuUnsupportedError('Permutation test incomplete');
+      throw new CatalogGpuUnsupportedError('Permutation test capacity exceeded');
     return {
       pValues: await session.readFloat32(pseudo),
       exceedances: await session.readUint32(exceedances)

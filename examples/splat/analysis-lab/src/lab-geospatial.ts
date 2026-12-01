@@ -7,7 +7,6 @@ import {
   getGPUTerrainDerivativesParameterValues,
   GPUTerrainDerivatives
 } from '@luma-contributors/analysis/gpu-terrain';
-import {makeGPURasterBand} from '@luma-contributors/analysis/raster-analysis';
 import {
   getGPUSplatCrossSectionParameterValues,
   getGPUSplatElevationProfileGridBounds,
@@ -17,7 +16,6 @@ import {
   getGPUSplatSimulateLiDARParameterValues,
   getGPUSplatToDSMParameterValues,
   getGPUSplatViewshedParameterValues,
-  getRasterGridAffineFromSplatGrid,
   getSplatNadirCamera,
   getSplatProfileStations,
   GPU_SPLAT_MAXIMUM_TILE_SPLATS,
@@ -81,33 +79,30 @@ export function addElevation(context: LabGraphContext): {
     validity: buffers.view('uint32', pixels),
     status: buffers.status('validCount', 'candidateOverflow')
   };
-  buffers.graph.add(
-    new GPUSplatToDSM({
-      frame,
-      scene,
-      splatDepth: 'ray-maximum',
-      maximumTileSplats: GPU_SPLAT_MAXIMUM_TILE_SPLATS,
-      parameters: labParameter(buffers, initial, getGPUSplatToDSMParameterValues),
-      output: surface
-    })
-  );
-  status['DSM'] = surface.status;
-  const terrainGrid = getRasterGridAffineFromSplatGrid(grid);
-  const elevation = makeGPURasterBand(surface.elevations, terrainGrid, {
-    id: 'lab-elevation',
-    validity: surface.validity
+  const dsm = new GPUSplatToDSM({
+    frame,
+    scene,
+    splatDepth: 'ray-maximum',
+    maximumTileSplats: GPU_SPLAT_MAXIMUM_TILE_SPLATS,
+    parameters: labParameter(buffers, initial, getGPUSplatToDSMParameterValues),
+    elevationRaster: {grid, bandId: 'lab-elevation'},
+    output: surface
   });
+  buffers.graph.add(dsm);
+  const elevation = dsm.outputElevation;
+  if (!elevation) throw new Error('lab DSM must publish its elevation raster');
+  status['DSM'] = elevation.status;
   const hillshade = buffers.view('float32', pixels);
   const hillshadeValidity = buffers.view('uint32', pixels);
   buffers.graph.add(
     new GPUTerrainDerivatives({
-      grid: terrainGrid,
-      elevation,
+      grid: elevation.grid,
+      elevation: elevation.band,
       borderMode: 'clamp',
       parameters: labParameter(buffers, initial, settings =>
         getGPUTerrainDerivativesParameterValues(
           {azimuthDegrees: settings.sunAzimuth, altitudeDegrees: settings.sunAltitude},
-          terrainGrid
+          elevation.grid
         )
       ),
       output: {hillshade, outputValidity: hillshadeValidity}
@@ -120,8 +115,8 @@ export function addElevation(context: LabGraphContext): {
       height,
       kind: 'raster',
       mode: 'hillshade',
-      values: surface.elevations,
-      validity: surface.validity,
+      values: elevation.band.storage.values,
+      validity: elevation.band.validity,
       secondary: hillshade,
       secondaryValidity: hillshadeValidity,
       range: [host.extent.bottom, host.extent.top],

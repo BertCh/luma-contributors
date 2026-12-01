@@ -4,7 +4,11 @@
 
 import {expect, it} from 'vitest';
 import {AnalysisValidationError} from '../../../src/analysis-core/kernels/analysis-validation-error';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {
+  GPUCommandGraph,
+  createTransientView,
+  type GPUGraphVectorFormat
+} from '@luma.gl/graph/gpu-core';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
@@ -273,7 +277,7 @@ for (const mutation of ['names', 'models'] as const) {
   });
 }
 
-it('final1b GPU variogram operation retains model order, budget and view identities at lowering', () => {
+it('both variogram forms retain model order, budget and declared shapes after mutation', async () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const models: VariogramModelType[] = ['exponential', 'spherical'];
@@ -288,9 +292,13 @@ it('final1b GPU variogram operation retains model order, budget and view identit
     output: {parameters: 'p', diagnostics: 'd', status: 's'}
   };
   const operation = new GPUVariogramModelFitOperation(props);
+  const cpu = new CPUVariogramModelFitOperation(props);
+  expect(cpu.inputs).toEqual(operation.inputs);
+  expect(cpu.outputs).toEqual(operation.contract.outputs);
   models.splice(0, models.length, 'gaussian');
   props.maximumIterations = 1;
   props.rangeSteps = 7;
+  props.distances = 'other-bins';
   props.output.parameters = 'other';
   try {
     const views = {
@@ -301,19 +309,65 @@ it('final1b GPU variogram operation retains model order, budget and view identit
       diagnostics: createTransientView(graph, 'diagnostics', 'float32x4', 2),
       status: createTransientView(graph, 'status', 'uint32', 2)
     };
-    const contributor = operation.createContributor(
-      name => views[name as keyof typeof views] as never
-    ) as GPUVariogramModelFit;
+    const formats: Record<string, unknown> = {};
+    const getView = <Format extends GPUGraphVectorFormat>(
+      port: string,
+      format?: Format | readonly Format[]
+    ) => {
+      formats[port] = format;
+      return views[port as keyof typeof views] as never;
+    };
+    const contributor = operation.createContributor(getView) as GPUVariogramModelFit;
     expect(contributor.models).toEqual(['exponential', 'spherical']);
     expect(contributor.maximumIterations).toBe(0);
     expect(contributor.rangeSteps).toBe(3);
     expect(contributor.props.output.parameters).toBe(views.parameters);
     expect(operation.outputs['parameters'].value).toBe('p');
     expect(operation.outputs['parameters'].length).toBe(2);
+    expect(formats).toMatchObject({
+      distances: 'float32',
+      semivariances: 'float32',
+      pairCounts: 'uint32'
+    });
+    const rows = (values: Float32Array | Uint32Array) => ({
+      format: values instanceof Uint32Array ? ('uint32' as const) : ('float32' as const),
+      length: values.length,
+      chunks: [{values, length: values.length}],
+      pack: () => values
+    });
+    const result = await cpu.execute({
+      inputs: {
+        distances: rows(Float32Array.of(1, 2, 3)),
+        semivariances: rows(Float32Array.of(0.5, 1, 1.25)),
+        pairCounts: rows(Uint32Array.of(5, 5, 5))
+      }
+    });
+    expect(Object.keys(result)).toEqual(['p', 'd', 's']);
+    expect(result['p']).toHaveLength(8);
+    expect(result['d']).toHaveLength(8);
+    expect((result['d'] as Float32Array)[3]).toBeCloseTo(2.24990487, 6);
+    expect(result['s']).toHaveLength(2);
   } finally {
     operation.destroy();
     device.destroy();
   }
+});
+
+it.each([
+  GPUVariogramModelFitOperation,
+  CPUVariogramModelFitOperation
+])('%s rejects unknown output keys before capturing declared output fields', Operation => {
+  const output = {parameters: 'p', diagnostics: 'd', status: 's', summary: 'extra'};
+  expect(
+    () =>
+      new Operation({
+        id: 'captured-fit',
+        distances: 'distances',
+        semivariances: 'semivariances',
+        pairCounts: 'pair-counts',
+        output
+      })
+  ).toThrow('captured-fit output.summary is not an output of this operation');
 });
 
 it('final1b direct GPU variogram snapshots mutable model arrays and getter-backed output maps', () => {

@@ -207,8 +207,8 @@ export function computeCellMeasuresOnCPU(
 
 /** CPU twin with the contributor's exact vector output layouts and optional ports. */
 export class CPUCellMeasuresOperation extends GPUCPUOperation {
-  constructor(props: CellMeasuresOperationProps) {
-    props = snapshotCellConstruction(props, [
+  constructor(inputProps: CellMeasuresOperationProps) {
+    const props = snapshotCellConstruction(inputProps, [
       'id',
       'family',
       'cells',

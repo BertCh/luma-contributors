@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   GPULocalFrameProjection,
   type GPULocalFrameProjectionProps
@@ -14,16 +16,44 @@ export type LocalFrameProjectionOperationProps = Pick<
   'id' | 'frame' | 'bounds' | 'tolerance'
 > & {
   positions: string;
+  /** Expected graph vector format. Defaults to float32x2. */
   positionsFormat?: 'float32x2' | 'uint32x4';
   rowCount: number;
   output: string;
   validity?: string;
 };
 
+/** @internal Capture the logical shape and bounds shared by both projection forms. */
+export function captureLocalFrameProjectionOperationProps(
+  props: LocalFrameProjectionOperationProps
+) {
+  const captured = captureConstructionFields(props, [
+    'id',
+    'frame',
+    'bounds',
+    'tolerance',
+    'positions',
+    'positionsFormat',
+    'rowCount',
+    'output',
+    'validity'
+  ]);
+  return {...captured, bounds: Object.freeze([...captured.bounds]) as typeof captured.bounds};
+}
+
 /** Operation form of GPULocalFrameProjection. */
 export class GPULocalFrameProjectionOperation extends GPUContributorOperation {
   constructor(props: LocalFrameProjectionOperationProps) {
+    props = captureLocalFrameProjectionOperationProps(props);
     const id = props.id ?? 'gpu-local-frame-projection';
+    const {positionsFormat} = props;
+    validateRequirement(
+      id,
+      positionsFormat === undefined ||
+        positionsFormat === 'float32x2' ||
+        positionsFormat === 'uint32x4',
+      'positionsFormat must be float32x2 or uint32x4'
+    );
     super({
       id,
       inputs: {positions: props.positions},
@@ -44,9 +74,9 @@ export class GPULocalFrameProjectionOperation extends GPUContributorOperation {
           ...props,
           id,
           positions:
-            props.positionsFormat === 'uint32x4'
-              ? getView<'uint32x4'>('positions')
-              : getView<'float32x2'>('positions'),
+            positionsFormat === 'uint32x4'
+              ? getView('positions', 'uint32x4')
+              : getView('positions', 'float32x2'),
           output: getView<'float32x2'>('output'),
           validity: props.validity === undefined ? undefined : getView<'uint32'>('validity')
         })

@@ -360,7 +360,7 @@ export function createPaddedSplitReviewCase(
         lineOffsets: allocate('padded-parts', 'uint32', 5),
         featureOffsets: allocate('padded-features', 'uint32', 2)
       },
-      sourceIds: allocate('padded-source', 'uint32', 4),
+      sourceFeatureRows: allocate('padded-source', 'uint32', 4),
       status: {
         count: allocate('padded-count', 'uint32', 1),
         vertexCount: allocate('padded-vertices', 'uint32', 1),
@@ -377,7 +377,7 @@ export function createPaddedSplitReviewCase(
       'pieces.geometry.positions': [0, 0, 2, 0],
       'pieces.geometry.lineOffsets': [0, 2, 2, 2, 2],
       'pieces.geometry.featureOffsets': [0, 1],
-      'pieces.sourceIds': [0, 0xffffffff, 0xffffffff, 0xffffffff],
+      'pieces.sourceFeatureRows': [0, 0xffffffff, 0xffffffff, 0xffffffff],
       'pieces.status.count': [1],
       'pieces.status.vertexCount': [2],
       'pieces.status.requiredCount': [1],

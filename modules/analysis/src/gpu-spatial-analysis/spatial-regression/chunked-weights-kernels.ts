@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {validateRequirement} from '../../analysis-core/kernels/analysis-validation-error';
 import {
   getGPUSpatialWeightsChunkDispatches,
   type GPUChunkedSpatialWeights,
@@ -57,65 +58,105 @@ const CHUNK_TILE_COUNT: u32 = ${chunkTileCount}u;`
   return {tileCount: tileBase, rowCount, dispatches};
 }
 
-const OFFSETS_PATTERN = /\boffsets\[offsetsOffset \+ (\w+)/g;
+/** Reads a CSR offset at a global row, with an optional increment for the end offset. */
+export type GetWeightsRowOffsetWGSL = (row: string, increment?: number) => string;
 
-/**
- * Rewrites a whole-CSR WGSL body that reads `offsets[offsetsOffset + <row>]` for a chunk whose
- * `offsets` start at `WEIGHTS_ROW_START`. Whole weights return the body unchanged.
- */
-export function shiftWeightsChunkOffsetsWGSL(
-  dispatch: GPUSpatialWeightsChunkDispatch,
-  body: string
-): string {
-  return dispatch.isWhole
-    ? body
-    : body.replace(OFFSETS_PATTERN, 'offsets[offsetsOffset + $1 - WEIGHTS_ROW_START');
-}
+export type WeightsTileAccessors = {
+  getRowOffset: GetWeightsRowOffsetWGSL;
+  firstRow: string;
+  lastRow: string;
+  partialTile: string;
+};
 
-/**
- * Rewrites the body of a row-indexed kernel (`index` is the row) for a chunk dispatched with
- * `rowCount` invocations: `index` becomes the global row and the CSR offsets are chunk-local.
- */
-export function wrapWeightsChunkRowBodyWGSL(
-  dispatch: GPUSpatialWeightsChunkDispatch,
-  body: string
-): string {
-  return dispatch.isWhole
-    ? body
-    : `{ let index = index + WEIGHTS_ROW_START;\n${shiftWeightsChunkOffsetsWGSL(dispatch, body)}\n}`;
-}
+type WeightsProbeTileAccessors = WeightsTileAccessors & {
+  probe: string;
+  tile: string;
+};
 
-/**
- * Rewrites a whole-CSR tile-kernel body for a chunk dispatch. The body has `firstRow = index *
- * TILE_ROWS` (tile-per-invocation kernels, where `index` is the tile) or `probe = index /
- * TILE_COUNT; tile = index % TILE_COUNT` (probe-by-tile kernels), `lastRow = min(firstRow +
- * TILE_ROWS, ROWS)`, and tile partials indexed by the global tile number. In a chunk dispatch the
- * tile-per-invocation `index` becomes the global tile (`TILE_BASE + index`) while the rows stay
- * those of the chunk. Whole weights return the body unchanged.
- */
-export function rewriteWeightsChunkTileBodyWGSL(
-  dispatch: GPUSpatialWeightsTileDispatch,
-  body: string
-): string {
+function getWeightsRowStart(
+  id: string,
+  dispatch: GPUSpatialWeightsChunkDispatch
+): string | undefined {
   if (dispatch.isWhole) {
-    return body;
+    return undefined;
   }
-  const rowBody = shiftWeightsChunkOffsetsWGSL(dispatch, body).replaceAll(
-    'min(firstRow + TILE_ROWS, ROWS)',
-    'min(firstRow + TILE_ROWS, WEIGHTS_ROW_START + WEIGHTS_ROW_COUNT)'
+  const {rowStartWGSL} = dispatch;
+  validateRequirement(
+    id,
+    typeof rowStartWGSL === 'string' && rowStartWGSL.trim().length > 0,
+    'rowStartWGSL must be a non-empty expression for a chunked weights dispatch'
   );
-  if (rowBody.includes('let probe = index / TILE_COUNT;')) {
-    return rowBody
-      .replaceAll('let probe = index / TILE_COUNT;', 'let probe = index / CHUNK_TILE_COUNT;')
-      .replaceAll('let tile = index % TILE_COUNT;', 'let tile = index % CHUNK_TILE_COUNT;')
-      .replaceAll(
-        'let firstRow = tile * TILE_ROWS;',
-        'let firstRow = WEIGHTS_ROW_START + tile * TILE_ROWS;'
-      )
-      .replaceAll('* TILE_COUNT + tile]', '* TILE_COUNT + TILE_BASE + tile]');
-  }
-  return `{ let index = index + TILE_BASE;\n${rowBody.replaceAll(
-    'let firstRow = index * TILE_ROWS;',
-    'let firstRow = WEIGHTS_ROW_START + (index - TILE_BASE) * TILE_ROWS;'
-  )}\n}`;
+  return rowStartWGSL;
+}
+
+export function getWeightsRowOffset(rowStart?: string): GetWeightsRowOffsetWGSL {
+  return (row, increment = 0) =>
+    `offsets[offsetsOffset + ${row}${rowStart ? ` - ${rowStart}` : ''}${increment ? ` + ${increment}u` : ''}]`;
+}
+
+/** A row invocation uses a global row index and reads offsets from the selected CSR. */
+export function getWeightsRowBodyWGSL(
+  id: string,
+  dispatch: GPUSpatialWeightsChunkDispatch,
+  getBody: (getRowOffset: GetWeightsRowOffsetWGSL) => string
+): string {
+  const rowStart = getWeightsRowStart(id, dispatch);
+  const body = getBody(getWeightsRowOffset(rowStart));
+  return rowStart
+    ? `{ let index = index + ${rowStart};
+${body}
+}`
+    : body;
+}
+
+function getWeightsTileLastRow(rowStart: string | undefined): string {
+  const rowEnd = rowStart ? `${rowStart} + WEIGHTS_ROW_COUNT` : 'ROWS';
+  return `min(firstRow + TILE_ROWS, ${rowEnd})`;
+}
+
+/** A tile invocation uses the global tile index for partials and the chunk-local tile for rows. */
+export function getWeightsTileAccessors(
+  id: string,
+  dispatch: GPUSpatialWeightsTileDispatch
+): WeightsTileAccessors & {wrapBody: (body: string) => string} {
+  const rowStart = getWeightsRowStart(id, dispatch);
+  return {
+    getRowOffset: getWeightsRowOffset(rowStart),
+    firstRow: rowStart ? `${rowStart} + (index - TILE_BASE) * TILE_ROWS` : 'index * TILE_ROWS',
+    lastRow: getWeightsTileLastRow(rowStart),
+    partialTile: 'index',
+    wrapBody: body =>
+      rowStart
+        ? `{ let index = index + TILE_BASE;
+${body}
+}`
+        : body
+  };
+}
+
+export function getWeightsTileBodyWGSL(
+  id: string,
+  dispatch: GPUSpatialWeightsTileDispatch,
+  getBody: (accessors: WeightsTileAccessors) => string
+): string {
+  const accessors = getWeightsTileAccessors(id, dispatch);
+  return accessors.wrapBody(getBody(accessors));
+}
+
+/** A probe invocation uses a chunk-local tile index for rows and a global tile index for partials. */
+export function getWeightsProbeTileBodyWGSL(
+  id: string,
+  dispatch: GPUSpatialWeightsTileDispatch,
+  getBody: (accessors: WeightsProbeTileAccessors) => string
+): string {
+  const rowStart = getWeightsRowStart(id, dispatch);
+  const tileCount = rowStart ? 'CHUNK_TILE_COUNT' : 'TILE_COUNT';
+  return getBody({
+    getRowOffset: getWeightsRowOffset(rowStart),
+    probe: `index / ${tileCount}`,
+    tile: `index % ${tileCount}`,
+    firstRow: rowStart ? `${rowStart} + tile * TILE_ROWS` : 'tile * TILE_ROWS',
+    lastRow: getWeightsTileLastRow(rowStart),
+    partialTile: rowStart ? 'TILE_BASE + tile' : 'tile'
+  });
 }

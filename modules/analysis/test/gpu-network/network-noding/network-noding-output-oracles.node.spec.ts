@@ -31,7 +31,7 @@ function createNodingBindingFixture() {
           positions: output('piece-positions', 'float32x2', 8),
           lineOffsets: output('piece-offsets', 'uint32', 5)
         },
-        sourceIds: output('piece-rows', 'uint32', 4),
+        sourceFeatureRows: output('piece-rows', 'uint32', 4),
         status: {count: output('pieces', 'uint32'), overflow: output('piece-overflow', 'uint32')}
       },
       nodes: {
@@ -225,7 +225,7 @@ it('network noding refuses inherited ports that its line-split stage never write
               positions: output('piece-positions', 'float32x2', 8),
               lineOffsets: output('piece-offsets', 'uint32', 5)
             },
-            sourceIds: output('piece-rows', 'uint32', 4),
+            sourceFeatureRows: output('piece-rows', 'uint32', 4),
             status: {
               count: output('pieces', 'uint32'),
               overflow: output('piece-overflow', 'uint32')

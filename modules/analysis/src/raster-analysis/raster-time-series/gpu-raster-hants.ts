@@ -18,6 +18,7 @@ import {
   type RasterTimeSeriesField,
   type RasterTimeSeriesScalarView
 } from './raster-time-series-chunks';
+import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphPorts,
   validateCapacity,
@@ -134,13 +135,58 @@ export class GPURasterHANTS<
 > implements GPUCommandNodeProducer
 {
   readonly id: string;
+  readonly props: GPURasterHANTSProps<Rows>;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkProps: readonly GPURasterHANTSProps<Rows>[];
   readonly rejectionPassCount: number;
   readonly rejectionSide: 'low' | 'high' | 'both';
   private readonly ticksPerYear: number;
 
-  constructor(readonly props: GPURasterHANTSProps<Rows>) {
+  constructor(input: GPURasterHANTSProps<Rows>) {
+    const captured = snapshotConstructionFields(input, [
+      'id',
+      'cellCount',
+      'sliceCount',
+      'values',
+      'mask',
+      'parameters',
+      'harmonicCount',
+      'rejectionSide',
+      'rejectionPassCount',
+      'dateAxis',
+      'output'
+    ]);
+    const dateAxis =
+      captured.dateAxis &&
+      snapshotConstructionFields(captured.dateAxis, ['acquisitionTimes', 'temporalContext']);
+    const props = Object.freeze({
+      ...captured,
+      ...(dateAxis
+        ? {
+            dateAxis: Object.freeze({
+              ...dateAxis,
+              temporalContext:
+                dateAxis.temporalContext &&
+                snapshotConstructionFields(dateAxis.temporalContext, [
+                  'unit',
+                  'epoch',
+                  'encoding',
+                  'timeZone',
+                  'axis'
+                ])
+            })
+          }
+        : {}),
+      output:
+        captured.output &&
+        snapshotConstructionFields(captured.output, [
+          'smoothed',
+          'coefficients',
+          'status',
+          'diagnostics'
+        ])
+    });
+    this.props = props;
     validateGraphPorts(props.id ?? 'raster-hants', props, {
       values: {required: true, viewType: 'either', formats: ['float32']},
       mask: {required: false, viewType: 'either', formats: ['uint32']},

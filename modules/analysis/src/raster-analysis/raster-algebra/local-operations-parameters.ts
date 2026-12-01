@@ -104,9 +104,9 @@ export function getGPURasterConditionalParameterValues(
     GPU_RASTER_CONDITIONAL_PARAMETER_LENGTH
   );
   const comparison = settings.comparison ?? '>';
-  if (!(comparison in COMPARISON_CODES)) {
+  if (!Object.hasOwn(COMPARISON_CODES, comparison)) {
     throw new Error(
-      `getGPURasterConditionalParameterValues comparison ${comparison} is not supported`
+      `getGPURasterConditionalParameterValues comparison ${String(comparison)} is not supported`
     );
   }
   const threshold = settings.threshold ?? 0;
@@ -201,13 +201,13 @@ export function getGPURasterArithmeticParameterValues(
     target,
     GPU_RASTER_ARITHMETIC_PARAMETER_LENGTH
   );
-  const code = GPU_RASTER_ARITHMETIC_OPERATION_CODES[settings.operation];
-  if (code === undefined) {
+  const {operation} = settings;
+  if (!Object.hasOwn(GPU_RASTER_ARITHMETIC_OPERATION_CODES, operation)) {
     throw new Error(
-      `getGPURasterArithmeticParameterValues operation ${settings.operation} is not supported`
+      `getGPURasterArithmeticParameterValues operation ${String(operation)} is not supported`
     );
   }
-  target[0] = code;
+  target[0] = GPU_RASTER_ARITHMETIC_OPERATION_CODES[operation];
   target[1] = settings.scaleA ?? 1;
   target[2] = settings.offsetA ?? 0;
   target[3] = settings.scaleB ?? 1;

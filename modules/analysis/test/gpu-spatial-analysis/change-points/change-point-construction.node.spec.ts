@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
 import {
   computePettittTestOnCPU,
   CPUPettittTestOperation
@@ -195,4 +195,30 @@ it('W2-15 CPU Pettitt dimensions retain the caller ID', () => {
       layout: 'cell-major'
     })
   ).toThrow(/^my-pettitt.*values.*2.*1/);
+});
+
+it('captures Pettitt destinations while omitting metadata outside the change-point selection', () => {
+  const props = {
+    values: 'values',
+    layout: 'cell-major' as const,
+    cellCount: 1,
+    sliceCount: 2,
+    output: {
+      statistic: 'statistic',
+      changeSlice: 'change-slice',
+      pValues: 'p-values',
+      note: 'extra'
+    }
+  };
+  const snapshot = snapshotChangePointProps(props);
+  expectTypeOf<keyof typeof snapshot.output>().toEqualTypeOf<
+    'statistic' | 'changeSlice' | 'pValues'
+  >();
+  const operation = new GPUPettittTestOperation(props);
+
+  props.cellCount = 2;
+  props.output.pValues = 'changed';
+
+  expect(snapshot.output.pValues).toBe('p-values');
+  expect(operation.outputs['pValues']).toMatchObject({value: 'p-values', length: 1});
 });

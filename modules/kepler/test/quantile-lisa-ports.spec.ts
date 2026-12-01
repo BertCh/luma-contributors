@@ -85,11 +85,21 @@ test.each([
     const analysisCount = session.output('analysis-count', 'uint32', 1);
     const pseudoPValues = session.output('p-values', 'float32', 6);
     const overflow = session.output('overflow', 'uint32', 1);
+    const weightsOverflow = session.output('permutation-weights-overflow', 'uint32', 1);
+    const candidateOverflow = session.output('permutation-candidate-overflow', 'uint32', 1);
+    const invalidInput = session.output('permutation-invalid-input', 'uint32', 1);
+    const complete = session.output('permutation-complete', 'uint32', 1);
     const outputs = {
       tested: tested.view,
       analysisCount: analysisCount.view,
       pseudoPValues: pseudoPValues.view,
-      status: {overflow: overflow.view}
+      status: {
+        overflow: overflow.view,
+        weightsOverflow: weightsOverflow.view,
+        candidateOverflow: candidateOverflow.view,
+        invalidInput: invalidInput.view,
+        complete: complete.view
+      }
     };
     const values = session.input('values', Float32Array.of(1, 2, 3, 4, 5, 6), 'float32');
     result = recipe
@@ -126,7 +136,11 @@ test.each([
     expect(Array.from(await session.readUint32(tested))).toEqual(
       candidateLoss ? [0, 0, 0, 0, 0, 0] : [0, 0, 0, 0, 1, 1]
     );
-    expect(await session.readScalar(overflow)).toBe(Number(candidateLoss));
+    expect(await session.readScalar(overflow)).toBe(0);
+    expect(await session.readScalar(weightsOverflow)).toBe(0);
+    expect(await session.readScalar(candidateOverflow)).toBe(Number(candidateLoss));
+    expect(await session.readScalar(invalidInput)).toBe(0);
+    expect(await session.readScalar(complete)).toBe(0);
     const probabilities = await session.readFloat32(pseudoPValues);
     expect(probabilities).toHaveLength(6);
     for (const row of [0, 1, 2, 3]) expect(probabilities[row]).toBeNaN();
@@ -135,6 +149,145 @@ test.each([
       else expect(Number.isFinite(probabilities[row])).toBe(true);
     }
     if (!candidateLoss) expect(await session.readScalar(analysisCount)).toBe(6);
+  } finally {
+    await session.dispose();
+    result?.destroyParameters();
+  }
+});
+
+test('point Quantile LISA publishes the inference certificate on every submission', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const session = new CatalogGpuSession(device, 'quantile-lisa-complete');
+  let result: ReturnType<typeof addKeplerPointQuantileLISA> | undefined;
+  try {
+    const source = {datasetId: 'quantile-weights-certificates', revision: 1};
+    const weightsSettings = {
+      kind: 'knn',
+      longitudeColumn: 'longitude',
+      latitudeColumn: 'latitude',
+      k: 1,
+      coordinateSpace: 'longitude-latitude',
+      metric: 'great-circle',
+      units: 'meters'
+    } as const;
+    const mask = session.input('mask', new Uint32Array(6).fill(1), 'uint32');
+    const rootCertificate = session.output('root-certificate', 'uint32', 1);
+    const childCertificate = session.output('child-certificate', 'uint32', 1);
+    const rootOverflow = session.output('root-overflow', 'uint32', 1);
+    const pointWeights: KeplerPointWeightsBinding = {
+      source,
+      settings: weightsSettings,
+      coordinateMask: mask,
+      status: {
+        overflow: rootOverflow.view,
+        requiredCount: session.input('weights-required', Uint32Array.of(9), 'uint32'),
+        invalidCount: session.input('weights-invalid', Uint32Array.of(0), 'uint32')
+      },
+      weights: {
+        rowCount: 6,
+        status: {complete: rootCertificate.view},
+        spatialContext: getKeplerPointWeightSpatialContext(weightsSettings),
+        information: {
+          rowCount: 6,
+          transform: 'binary',
+          hasSelfWeights: true,
+          symmetric: false,
+          provenance: {source: 'GPUNeighborSearch', criterion: 'knn', k: 1}
+        },
+        chunks: [
+          {
+            rowStart: 0,
+            rowCount: 3,
+            weights: {
+              offsets: session.input('island-offsets', Uint32Array.of(0, 1, 2, 3), 'uint32'),
+              neighbors: session.input('island-neighbors', Uint32Array.of(0, 1, 2), 'uint32'),
+              weights: session.input('island-weights', Float32Array.of(1, 1, 1), 'float32')
+            }
+          },
+          {
+            rowStart: 3,
+            rowCount: 3,
+            weights: {
+              offsets: session.input('cluster-offsets', Uint32Array.of(0, 2, 4, 6), 'uint32'),
+              neighbors: session.input(
+                'cluster-neighbors',
+                Uint32Array.of(3, 4, 4, 5, 3, 5),
+                'uint32'
+              ),
+              weights: session.input('cluster-weights', new Float32Array(6).fill(1), 'float32'),
+              status: {complete: childCertificate.view}
+            }
+          }
+        ]
+      }
+    };
+    const tested = session.output('tested', 'uint32', 6);
+    const analysisCount = session.output('analysis-count', 'uint32', 1);
+    const pseudoPValues = session.output('p-values', 'float32', 6);
+    const overflow = session.output('overflow', 'uint32', 1);
+    const candidateOverflow = session.output('candidate-overflow', 'uint32', 1);
+    const invalidInput = session.output('invalid-input', 'uint32', 1);
+    const complete = session.output('complete', 'uint32', 1);
+    const invalidQuantile = session.output('invalid-quantile', 'uint32', 1);
+    result = addKeplerPointQuantileLISA(session.graph, {
+      source,
+      population: 'all',
+      mask,
+      pointWeights,
+      values: session.input('values', Float32Array.of(1, 2, 3, 4, 5, 6), 'float32'),
+      settings: {
+        quantileCount: 2,
+        selectedQuantile: 2,
+        seed: 7,
+        permutationCount: 9,
+        significanceLevel: 0.05,
+        multipleTesting: 'none',
+        islands: 'exclude',
+        quantileMethod: 'type-5',
+        alternative: 'greater'
+      },
+      outputs: {
+        tested: tested.view,
+        analysisCount: analysisCount.view,
+        pseudoPValues: pseudoPValues.view,
+        invalidQuantile: invalidQuantile.view,
+        status: {
+          overflow: overflow.view,
+          weightsOverflow: rootOverflow.view,
+          candidateOverflow: candidateOverflow.view,
+          invalidInput: invalidInput.view,
+          complete: complete.view
+        }
+      }
+    });
+    expect(result.status.weightsOverflow).toBe(rootOverflow.view);
+    expect(result.status.complete).toBe(complete.view);
+    const stage = result.status.stages.find(({stage}) => stage === 'conditional-permutation');
+    expect(stage?.status).toHaveProperty('complete', complete.view);
+    for (const [rootComplete, childComplete] of [
+      [1, 1],
+      [0, 1],
+      [1, 1],
+      [1, 0],
+      [1, 1]
+    ]) {
+      rootCertificate.buffer.write(Uint32Array.of(rootComplete));
+      childCertificate.buffer.write(Uint32Array.of(childComplete));
+      session.run();
+      const publishable = rootComplete === 1 && childComplete === 1;
+      expect(await session.readScalar(complete)).toBe(Number(publishable));
+      expect(await session.readScalar(analysisCount)).toBe(publishable ? 3 : 0);
+      for (const word of [overflow, rootOverflow, candidateOverflow, invalidInput, invalidQuantile])
+        expect(await session.readScalar(word)).toBe(0);
+      expect(Array.from(await session.readUint32(tested))).toEqual(
+        publishable ? [0, 0, 0, 1, 1, 1] : [0, 0, 0, 0, 0, 0]
+      );
+      const probabilities = await session.readFloat32(pseudoPValues);
+      expect(probabilities.slice(0, 3).every(Number.isNaN)).toBe(true);
+      expect(probabilities.slice(3).every(publishable ? Number.isFinite : Number.isNaN)).toBe(true);
+      await session.waitForCompletion();
+    }
   } finally {
     await session.dispose();
     result?.destroyParameters();

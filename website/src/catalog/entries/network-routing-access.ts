@@ -344,8 +344,7 @@ graph.add(new GPUNetworkIsochrones({
       {
         name: 'topology',
         type: 'GPUNetworkTopology',
-        required: true,
-        description: 'CSR network: offsets, neighbors, per-edge cost.'
+        description: 'Exact-size CSR or nodedTopology with a sourceComplete destination.'
       },
       {
         name: 'startNodes',
@@ -379,7 +378,7 @@ graph.add(new GPUNetworkIsochrones({
         name: 'output',
         type: 'GPUNetworkCostMatrixOutput',
         required: true,
-        description: 'costs plus optional converged status.'
+        description: 'Costs and optional status. Noded input requires status.sourceComplete.'
       }
     ],
     outputs: [
@@ -391,18 +390,25 @@ graph.add(new GPUNetworkIsochrones({
       {
         name: 'status.converged',
         type: "GraphDataView<'uint32'>",
-        description: '1 when every search finished.'
+        description: '1 when every routing search converged.'
+      },
+      {
+        name: 'status.sourceComplete',
+        type: "GraphDataView<'uint32'>",
+        description: 'Certifies the source network build. Required for nodedTopology.'
       }
     ],
     example: `import {GPUNetworkCostMatrix} from '@luma-contributors/analysis/gpu-network';
 
+// Allocate separate one-word uint32 views for converged and sourceComplete.
+// With exact-size CSR, pass topology and use status: {converged}.
 graph.add(new GPUNetworkCostMatrix({
-  topology,
+  nodedTopology: noding.outputTopology,
   startNodes: origins.importToGraph(graph),
   costLimit: costLimit.importToGraph(graph),
   targetNodes: destinations.importToGraph(graph),
   maximumIterations: 64,
-  output: {costs, status: {converged}}
+  output: {costs, status: {converged, sourceComplete}}
 }));`,
     preview: {
       kind: 'network',
@@ -1259,9 +1265,10 @@ const recipe = addFacilityScenarioRecipe(graph, {
     params: [
       {
         name: 'search',
-        type: 'Omit<GPUNetworkCostMatrixProps, "id" | "output">',
+        type: 'GPUNetworkDisruptionRecipeProps["search"]',
         required: true,
-        description: 'Cost-matrix settings: topology, starts, limits.'
+        description:
+          'Cost-matrix settings: one of topology or nodedTopology, plus starts and limits.'
       },
       {name: 'rowCount', type: 'number', required: true, description: 'Number of origin rows.'},
       {
@@ -1896,7 +1903,11 @@ graph.add(new GPUNetworkPathExtraction({
         description: 'Node ids along each route.'
       },
       {name: 'edges', type: "GraphDataView<'uint32'>", description: 'Edge ids along each route.'},
-      {name: 'lengths', type: "GraphDataView<'uint32'>", description: 'Hop count per route.'},
+      {
+        name: 'lengths',
+        type: "GraphDataView<'uint32'>",
+        description: 'Vertex count per route, zero for missing routes.'
+      },
       {name: 'costs', type: "GraphDataView<'float32'>", description: 'Total cost per route.'},
       {name: 'counts', type: "GraphDataView<'uint32'>", description: 'Routes found per query.'},
       {
@@ -1922,7 +1933,7 @@ graph.add(new GPUAlternativeRoutes({
     },
     related: ['network-path-extraction', 'network-point-routing'],
     lensScenario: 'gpu-network.alternative-routes',
-    reference: 'api/gpu-network/expansion',
+    reference: 'api/gpu-network/alternative-routes',
     maturity: 'stable'
   },
   {

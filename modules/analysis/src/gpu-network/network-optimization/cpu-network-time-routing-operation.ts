@@ -8,22 +8,15 @@ import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
-import {
-  getNetworkTimeRoutingOperationDescriptors,
-  type NetworkTimeRoutingOperationProps
-} from './gpu-network-time-routing-operation';
+import type {NetworkTimeRoutingOperationProps} from './gpu-network-time-routing-operation';
+import {getNetworkTimeRoutingOperationPorts} from './network-time-routing-operation-ports';
 
 import {
   getNetworkOptimizationCPUStatus,
   type NetworkOptimizationCPUStatus
 } from './network-optimization-status';
 
-import {
-  validateNetworkTimeRoutingOptions,
-  snapshotNetworkTimeRoutingOperationProps
-} from './network-time-routing-parameters';
-
-import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {validateNetworkTimeRoutingOptions} from './network-time-routing-parameters';
 
 const NONE = 0xffffffff;
 
@@ -259,22 +252,16 @@ export function computeNetworkTimeRoutingOnCPU(
 
 /** CPU twin, preferred for exact reference routing. GPU shape caps are dropped; budgets bind. */
 export class CPUNetworkTimeRoutingOperation extends GPUCPUOperation {
-  constructor(originalProps: NetworkTimeRoutingOperationProps) {
-    const props = snapshotNetworkTimeRoutingOperationProps(originalProps);
+  constructor(inputProps: NetworkTimeRoutingOperationProps) {
+    const plan = getNetworkTimeRoutingOperationPorts(inputProps);
+    const {props} = plan;
     const id = props.id ?? 'network-time-routing';
     validateNetworkTimeRoutingOperationProps(id, props);
-    // Validate graph names and output aliases independently of the GPU routing limits.
-    const operation = new GPUContributorOperation({
-      ...getNetworkTimeRoutingOperationDescriptors(props),
-      createContributor: () => {
-        throw new Error(`${id}: CPU descriptors do not lower a contributor`);
-      }
-    });
     super({
       id,
-      inputs: operation.inputs,
+      inputs: plan.inputs,
       outputs: Object.fromEntries(
-        Object.values(operation.outputs).map(output => [
+        Object.values(plan.outputs).map(output => [
           output.value,
           gpuGraph.vector(output.format, {length: output.length})
         ])
@@ -300,7 +287,7 @@ export class CPUNetworkTimeRoutingOperation extends GPUCPUOperation {
         const {status, ...primaryRows} = result;
         const outputRows = {...primaryRows, ...status};
         return Object.fromEntries<GPUCPUResult>(
-          Object.entries(operation.outputs).map(([port, output]) => {
+          Object.entries(plan.outputs).map(([port, output]) => {
             const rows = outputRows[port as keyof typeof outputRows];
             if (rows === undefined) {
               throw new Error(`${id} output.${port} has no CPU result`);

@@ -189,7 +189,7 @@ const EXTRA_BINDING_SPECS: readonly ExtraCpuBinding[] = [
     domain: 'geometry',
     summary:
       'Rounds line coordinates to a number of decimals and removes repeated consecutive vertices.',
-    capabilityIds: ['coverage-geometry-refinement'],
+    capabilityIds: ['geometry-normalization-and-refinement'],
     contributorNames: ['GPULinePrecisionReduction'],
     engine: 'cpu-reference',
     inputs: [LINES_INPUT],

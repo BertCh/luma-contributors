@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {readFileSync} from 'node:fs';
 import {Buffer} from '@luma.gl/core';
 import {expect, it, vi} from 'vitest';
-import {GPUNetworkSnapping} from '../../../src/gpu-network/network-accessibility/gpu-network-snapping';
+import {
+  getGPUNetworkSnappingMaximumCandidateEdgeCount,
+  GPUNetworkSnapping
+} from '../../../src/gpu-network/network-accessibility/gpu-network-snapping';
 import {
   createKernelAuditContext,
   getDeclaredNodes
@@ -16,11 +20,12 @@ function createFixture(
   points: number,
   edges: number,
   candidateCapacity: number,
-  greatCircle = false
+  greatCircle = false,
+  bindingLimit = 512
 ) {
   const context = createKernelAuditContext('snapping-preflight');
   const {view, device} = context;
-  Object.assign(device.limits, {maxStorageBufferBindingSize: 512});
+  Object.assign(device.limits, {maxStorageBufferBindingSize: bindingLimit});
   const contributor = new GPUNetworkSnapping({
     positions: view('float32x2', points),
     topology: {
@@ -38,6 +43,20 @@ function createFixture(
   return {context, contributor};
 }
 
+it('snapping imports nearest-feature search without loading the spatial-join barrel', () => {
+  const source = readFileSync(
+    new URL(
+      '../../../src/gpu-network/network-accessibility/gpu-network-snapping.ts',
+      import.meta.url
+    ),
+    'utf8'
+  );
+  expect(source).toMatch(
+    /import\s*\{[^}]*\bGPUNearestFeatureJoin\b[^}]*\}\s*from\s*'[^']*\/gpu-nearest-feature-join'/
+  );
+  expect(source).not.toMatch(/from\s*'[^']*\/spatial-join(?:\/index)?'/);
+});
+
 it('snapping treats candidateCapacity as total pairs, independently of the point count', () => {
   const {context, contributor} = createFixture(33, 4, 32);
   try {
@@ -51,15 +70,38 @@ it('snapping treats candidateCapacity as total pairs, independently of the point
   }
 });
 
-for (const [name, points, edges, capacity, greatCircle, expected] of [
-  ['candidate geometry', 33, 4, 65, false, /candidates needs 520 bytes/],
-  ['rounded BVH', 2, 30, 4, false, /boundsAndChildren needs 504 bytes/],
-  ['great-circle node table', 50, 4, 4, true, /nodeTable needs 540 bytes/]
+it.each([
+  [500, 16],
+  [768, 32],
+  [1016, 64]
+])('snapping declares the advertised planar BVH maximum at %i binding bytes', (limit, expected) => {
+  const accepted = createFixture(2, expected, 4, false, limit);
+  const rejected = createFixture(2, expected + 1, 4, false, limit);
+  try {
+    expect(getGPUNetworkSnappingMaximumCandidateEdgeCount(accepted.context.device)).toBe(expected);
+    expect(() => accepted.context.graph.add(accepted.contributor)).not.toThrow();
+    expect(() => rejected.context.graph.add(rejected.contributor)).toThrow(
+      `topology edges with candidateCapacity must be at most ${expected}`
+    );
+  } finally {
+    rejected.context.device.destroy();
+    accepted.context.device.destroy();
+  }
+});
+
+for (const [name, points, edges, capacity, greatCircle, bindingLimit, expected] of [
+  ['candidate geometry', 33, 4, 65, false, 512, /candidates needs 520 bytes/],
+  ['rounded BVH', 2, 30, 4, false, 500, /topology edges with candidateCapacity must be at most 16/],
+  ['great-circle node table', 50, 4, 4, true, 512, /nodeTable needs 540 bytes/]
 ] as const) {
   it(`snapping checks ${name} scratch before any graph mutation`, () => {
-    const {context, contributor} = createFixture(points, edges, capacity, greatCircle);
-    if (name === 'rounded BVH')
-      Object.assign(context.device.limits, {maxStorageBufferBindingSize: 500});
+    const {context, contributor} = createFixture(
+      points,
+      edges,
+      capacity,
+      greatCircle,
+      bindingLimit
+    );
     const create = vi.spyOn(context.graph, 'createTransientBuffer');
     try {
       expect(() => context.graph.add(contributor)).toThrow(expected);

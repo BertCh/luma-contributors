@@ -704,7 +704,7 @@ export const CURATED_KRIGING_WITH_DIAGNOSTICS_BINDING: CatalogOperationBinding =
   domain: 'interpolation',
   summary:
     'Fits a variogram to the measured values, predicts the value and the kriging variance on a grid by ordinary kriging, and predicts every measurement from the others to report the root mean square error, the mean error and the mean standardised error.',
-  capabilityIds: ['density-and-interpolation', 'coverage-local-prediction'],
+  capabilityIds: ['density-and-interpolation', 'local-prediction-and-simulation'],
   contributorNames: ['GPUKriging'],
   gpuContributorNames: ['GPUKriging'],
   engine: 'gpu-or-cpu',

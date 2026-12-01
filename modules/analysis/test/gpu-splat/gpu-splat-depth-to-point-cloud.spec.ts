@@ -542,7 +542,6 @@ function addDepth(
     splatDepth === 'ray-maximum' ? {...props, splatDepth, scene} : {...props, splatDepth}
   );
   const depthRaster = contributor.port.expected;
-  if (!depthRaster) throw new Error('Expected depth descriptor');
   fixture.graph.add(contributor);
   return {depthRaster, depth, validity, loss};
 }
@@ -615,6 +614,7 @@ it.each([
       fixture.graph.add(new GPUSplatDepthToPointCloud({...raw, output: points.output}));
     }
     const fusionLoss = scalar(fixture);
+    const fusionComplete = scalar(fixture);
     const fusionCount = scalar(fixture);
     if (route === 'raw') {
       fixture.graph.add(
@@ -629,7 +629,9 @@ it.each([
             status: {
               count: fusionCount.view,
               nonfiniteDepthCount: scalar(fixture).view,
-              candidateOverflow: fusionLoss.view
+              candidateOverflow: fusionLoss.view,
+              invalidParameters: scalar(fixture).view,
+              complete: fusionComplete.view
             }
           }
         })
@@ -656,7 +658,12 @@ it.each([
       expect(await readIntegers(points.validity.buffer)).toEqual(Array(width * width).fill(1));
       expectColumn(await readFloats(points.positions.buffer), expectedPositions, 'retained points');
       if (route === 'raw') {
-        expect(await readIntegers(fusionLoss.buffer), 'fusion loss').toEqual([expectedLoss]);
+        expect(await readIntegers(fusionLoss.buffer), 'fusion capacity loss').toEqual([
+          didOverflow
+        ]);
+        expect(await readIntegers(fusionComplete.buffer), 'fusion submission certificate').toEqual([
+          1 - expectedLoss
+        ]);
         expect(await readIntegers(fusionCount.buffer), 'voxels updated').toEqual([
           1 - expectedLoss
         ]);

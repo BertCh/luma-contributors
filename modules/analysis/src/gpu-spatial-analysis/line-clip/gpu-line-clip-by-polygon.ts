@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {
   snapshotLineFeatureGeometry,
-  createLineFeatureProvenanceNode,
   createLinePieceMetadataNodes,
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
@@ -213,7 +212,6 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
     const outputSnapshot = snapshotConstructionFields(snapshot.output, ['pieces', 'status']);
     const piecesSnapshot = snapshotConstructionFields(outputSnapshot.pieces, [
       'geometry',
-      'sourceIds',
       'sourceFeatureIds',
       'sourcePartRows',
       'sourceFeatureRows',
@@ -345,7 +343,16 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
     this.keepInside = props.mode !== 'outside';
     this.vertexCount = lines.positions.length;
     this.lineCount = lines.lineOffsets.length - 1;
-    validateSinglePackedView(pieces.sourceIds, ['uint32'], `${id} output.pieces.sourceIds`);
+    validateRequirement(
+      id,
+      pieces.sourceFeatureRows !== undefined,
+      'output.pieces.sourceFeatureRows is required'
+    );
+    validateSinglePackedView(
+      pieces.sourceFeatureRows,
+      ['uint32'],
+      `${id} output.pieces.sourceFeatureRows`
+    );
     validateSinglePackedView(
       pieces.geometry.lineOffsets,
       ['uint32'],
@@ -356,16 +363,16 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
       ['float32x2'],
       `${id} output.pieces.geometry.positions`
     );
-    this.pieceCapacity = pieces.sourceIds.length;
+    this.pieceCapacity = pieces.sourceFeatureRows.length;
     validateGraphOutputsDisjointFromInputs(
       id,
-      [pieces.sourcePartRows, pieces.sourceFeatureRows],
+      [pieces.sourcePartRows],
       [
         lines.positions,
         lines.lineOffsets,
         lines.featureOffsets,
         lines.sourceIds,
-        pieces.sourceIds,
+        pieces.sourceFeatureRows,
         pieces.sourceFeatureIds,
         pieces.geometry.positions,
         pieces.geometry.lineOffsets,
@@ -375,25 +382,16 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
         ...Object.values(pieces.status)
       ]
     );
-    validateGraphOutputsDisjointFromInputs(
-      id,
-      {sourcePartRows: pieces.sourcePartRows},
-      {sourceFeatureRows: pieces.sourceFeatureRows}
-    );
-    for (const [name, view] of [
-      ['sourcePartRows', pieces.sourcePartRows],
-      ['sourceFeatureRows', pieces.sourceFeatureRows]
-    ] as const)
-      if (view) {
-        validateSinglePackedView(view, ['uint32'], `${id} pieces.${name}`);
-        validateCapacity(
-          id,
-          `pieces.${name}.length`,
-          view.length,
-          this.pieceCapacity,
-          this.pieceCapacity
-        );
-      }
+    if (pieces.sourcePartRows) {
+      validateSinglePackedView(pieces.sourcePartRows, ['uint32'], `${id} pieces.sourcePartRows`);
+      validateCapacity(
+        id,
+        'pieces.sourcePartRows.length',
+        pieces.sourcePartRows.length,
+        this.pieceCapacity,
+        this.pieceCapacity
+      );
+    }
     validateGraphOutputsDisjointFromInputs(
       id,
       [
@@ -402,7 +400,6 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
         pieces.geometry.featureOffsets,
         pieces.sourcePartRows,
         pieces.sourceFeatureRows,
-        pieces.sourceIds,
         pieces.sourceFeatureIds,
         pieces.vertexSourceEdges,
         ...Object.values(pieces.status),
@@ -424,7 +421,7 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
       validateGraphOutputsDisjointFromInputs(
         id,
         [pieces.geometry.featureOffsets],
-        [pieces.sourceIds, pieces.sourceFeatureIds, pieces.status.count]
+        [pieces.sourceFeatureRows, pieces.sourceFeatureIds, pieces.status.count]
       );
     this.vertexCapacity = pieces.geometry.positions.length;
     if (pieces.sourceFeatureIds) {
@@ -435,11 +432,6 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
       );
       if (pieces.sourceFeatureIds.length !== this.pieceCapacity)
         throw new Error(`${id} pieces.sourceFeatureIds length must equal piece capacity`);
-      if (lines.sourceIds) {
-        validateSinglePackedView(lines.sourceIds, ['uint32'], `${id} lines.sourceIds`);
-        if (lines.sourceIds.length !== (lines.featureOffsets ?? lines.lineOffsets).length - 1)
-          throw new Error(`${id} lines.sourceIds length must equal logical feature count`);
-      }
     }
     if (pieces.geometry.featureOffsets) {
       validateSinglePackedView(
@@ -464,7 +456,7 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
         throw new Error(`${id} pieces.vertexSourceEdges length must equal vertex capacity`);
     }
     if (this.pieceCapacity < 1 || pieces.geometry.lineOffsets.length !== this.pieceCapacity + 1) {
-      throw new Error(`${id} output.pieces lineOffsets needs sourceIds.length + 1 rows`);
+      throw new Error(`${id} output.pieces lineOffsets needs sourceFeatureRows.length + 1 rows`);
     }
     if (this.vertexCapacity < 1) {
       throw new Error(`${id} output.pieces.geometry.positions must be non-empty`);
@@ -494,6 +486,7 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
     const {id, props, vertexCount, lineCount, pieceCapacity, vertexCapacity, keepInside} = this;
     const {lines, polygons} = props;
     const {pieces} = props.output;
+    const piecePartRows = pieces.sourceFeatureIds ?? pieces.sourceFeatureRows;
     validateGraphViewsBelongToGraph(id, graph, [
       lines.positions,
       lines.lineOffsets,
@@ -508,7 +501,6 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
       polygons.featureOffsets,
       polygons.polygonOffsets,
       polygons.ringOffsets,
-      pieces.sourceIds,
       pieces.geometry.lineOffsets,
       pieces.geometry.positions,
       pieces.status.count,
@@ -1169,7 +1161,7 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`,
         bindings: [
           {name: 'state', view: state, type: 'u32', access: 'read'},
           {name: 'runTable', view: runTable, type: 'u32', access: 'read'},
-          {name: 'lineIds', view: pieces.sourceIds, type: 'u32', access: 'read_write'},
+          {name: 'lineIds', view: piecePartRows, type: 'u32', access: 'read_write'},
           {name: 'offsets', view: pieces.geometry.lineOffsets, type: 'u32', access: 'read_write'}
         ],
         invocationCount: pieceCapacity + 1,
@@ -1263,16 +1255,6 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`,
           .join('\n  ')
       })
     );
-    if (pieces.sourceFeatureIds)
-      nodes.push(
-        createLineFeatureProvenanceNode(graph, {
-          id: `${id}-feature-identities`,
-          geometry: lines,
-          partRows: pieces.sourceIds,
-          featureIds: pieces.sourceFeatureIds,
-          count: pieces.status.count
-        })
-      );
     if (pieces.geometry.featureOffsets)
       nodes.push(
         createWGSLKernelNode(graph, {
@@ -1280,7 +1262,7 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`,
           operation: OPERATION,
           invocationCount: pieces.geometry.featureOffsets.length,
           bindings: [
-            {name: 'parts', view: pieces.sourceIds, type: 'u32', access: 'read'},
+            {name: 'parts', view: piecePartRows, type: 'u32', access: 'read'},
             {name: 'count', view: pieces.status.count, type: 'u32', access: 'read'},
             ...(lines.featureOffsets
               ? [
@@ -1306,7 +1288,7 @@ const VERTEX_CAPACITY: u32 = ${vertexCapacity}u;`,
       ...createLinePieceMetadataNodes(graph, {
         id,
         geometry: lines,
-        sourceIds: pieces.sourceIds,
+        sourceFeatureIds: pieces.sourceFeatureIds,
         sourcePartRows: pieces.sourcePartRows,
         sourceFeatureRows: pieces.sourceFeatureRows,
         count: pieces.status.count

@@ -320,7 +320,7 @@ export type PieceOutputBuffers = {
       positions: GraphDataView<'float32x2'>;
       lineOffsets: GraphDataView<'uint32'>;
     };
-    sourceIds: GraphDataView<'uint32'>;
+    sourceFeatureRows: GraphDataView<'uint32'>;
     status: {
       count: GraphDataView<'uint32'>;
       overflow: GraphDataView<'uint32'>;
@@ -340,7 +340,7 @@ export function allocatePieceOutput(
 ): PieceOutputBuffers {
   const positions = builder.allocate(`${prefix}-positions`, 'float32x2', vertexCapacity);
   const offsets = builder.allocate(`${prefix}-offsets`, 'uint32', pieceCapacity + 1);
-  const sourceIds = builder.allocate(`${prefix}-sources`, 'uint32', pieceCapacity);
+  const sourceFeatureRows = builder.allocate(`${prefix}-sources`, 'uint32', pieceCapacity);
   const scalar = (name: string) => builder.allocate(`${prefix}-${name}`, 'uint32', 1);
   const count = scalar('count');
   return {
@@ -349,7 +349,7 @@ export function allocatePieceOutput(
     count,
     pieces: {
       geometry: {kind: 'lines', positions: positions.view, lineOffsets: offsets.view},
-      sourceIds: sourceIds.view,
+      sourceFeatureRows: sourceFeatureRows.view,
       status: {
         count: count.view,
         overflow: scalar('overflow').view,

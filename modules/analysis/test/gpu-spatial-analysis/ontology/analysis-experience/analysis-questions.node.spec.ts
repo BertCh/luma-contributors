@@ -757,6 +757,7 @@ function makeSyntheticOperator(
     semantics: 'unspecified',
     deterministic: 'unspecified',
     status: [],
+    cpuTwin: 'none',
     readback: 'none',
     evidence: {status: 'opportunity', tests: '', documentation: '', contract: ''},
     ...overrides
@@ -1100,12 +1101,14 @@ describe('robustness', () => {
   it('tolerates an operator without tags, inputs or semantics', () => {
     const bare = {
       exportName: 'GPUBare',
-      primaryCapability: 'movement-analysis'
+      primaryCapability: 'movement-analysis',
+      cpuTwin: 'none'
     } as unknown as GPUAnalysisOperator;
     expect(getGPUAnalysisOperatorQuestions(bare)).toEqual(['how-it-moves']);
     const unknownFamily = {
       exportName: 'GPUBare',
-      primaryCapability: 'nothing'
+      primaryCapability: 'nothing',
+      cpuTwin: 'none'
     } as unknown as GPUAnalysisOperator;
     expect(getGPUAnalysisOperatorQuestions(unknownFamily)).toEqual(['prepare-data']);
   });

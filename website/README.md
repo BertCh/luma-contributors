@@ -82,6 +82,11 @@ for page in building-blocks contract iteration upstream-first; do   # other how-
 done
 ```
 
+Inventory rows attach graph classes to their operator by qualified export identity. The
+extractor follows class inheritance through the public GPU and CPU operation bases. An
+operator row has `cpuTwin` and includes `graphOperation` when it has a GPU graph class.
+The website TypeScript project includes the extractor.
+
 Full lens view-model generation also rewrites `summary.json` and the lenses page's
 `lenses-data.json` after its models are written successfully. Run it without scenario arguments
 to refresh aggregate byte totals. File sizes count UTF-8 bytes, including non-ASCII text;

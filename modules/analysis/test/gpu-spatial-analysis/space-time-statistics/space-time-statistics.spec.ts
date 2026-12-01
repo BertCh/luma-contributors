@@ -70,6 +70,7 @@ it('analytic and permutation Moran suppress the same incomplete CSR and recover 
       observed = rig.output('float32', 4),
       pseudo = rig.output('float32', 4);
     const completeness = rig.output('uint32', 1);
+    const inferenceOverflow = rig.output('uint32', 1);
     rig.graph.add(
       new GPULocalMoran({
         weights,
@@ -101,7 +102,7 @@ it('analytic and permutation Moran suppress the same incomplete CSR and recover 
           exceedances: rig.output('uint32', 4).view,
           observed: observed.view,
           pseudoPValues: pseudo.view,
-          status: {overflow: completeness.view}
+          status: {overflow: inferenceOverflow.view, complete: completeness.view}
         }
       })
     );
@@ -116,8 +117,9 @@ it('analytic and permutation Moran suppress the same incomplete CSR and recover 
       candidateOverflow.write(Uint32Array.of(candidateLoss));
       submitGraph(device, compiled, undefined);
       expect(await readUint32(completeness.buffer, 1)).toEqual([
-        finalLoss || candidateLoss ? 1 : 0
+        finalLoss || candidateLoss ? 0 : 1
       ]);
+      expect(await readUint32(inferenceOverflow.buffer, 1)).toEqual([0]);
       const results = await Promise.all([
         readFloat32(analytic.buffer, 4),
         readFloat32(observed.buffer, 4),

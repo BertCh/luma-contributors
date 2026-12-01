@@ -81,7 +81,6 @@ export default defineOperationRun({
     });
     builder.graph.add(depth);
     const depthRaster = depth.port.firstSurface;
-    if (!depthRaster) throw new Error('splat-depth-to-point-cloud: expected a first-surface port');
 
     const positions = builder.allocate('cloud-positions', 'float32x3', sampledCount);
     const validity = builder.allocate('cloud-validity', 'uint32', sampledCount);
@@ -120,7 +119,7 @@ bands[bandsOffset + index] = select(0xffffffffu, band, abs(elevation) < 1.0e20);
       update: current => {
         frame.writeCamera(getSplatOrbitCamera(data, size, orbit));
         depthSettings.write(
-          getGPUSplatDepthParameterValues({firstSurfaceOpacity: current.firstSurfaceOpacity})
+          getGPUSplatDepthParameterValues({firstSurfaceOpacity: current['firstSurfaceOpacity']})
         );
       }
     };

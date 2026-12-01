@@ -220,7 +220,7 @@ export type GPUSplatOutlierDetectionProps = GPUSplatOutlierDetectionSettings & {
   scene: GPUSplatScene;
   /** Linear planar/native spatial context, defaulting to the local native frame. */
   spatialContext?: GPUSpatialContext;
-  /** Scene-row-aligned radius lists. Sparse and oversized require squaredDistances. */
+  /** Scene-row-aligned lists, including an identity-order neighborhood result. Sparse and oversized require squaredDistances. */
   neighbors: GPUSplatNeighborsPort;
   /** Compile-time criterion switches. */
   criteria: GPUSplatOutlierDetectionCriteria;
@@ -340,6 +340,7 @@ export class GPUSplatOutlierDetection implements GPUCommandNodeProducer {
       );
     }
     const neighbors = snapshotSplatNeighborsPort(id, fields.neighbors, rowCount, {
+      scenePositions: scene.positions,
       squaredDistances: criteria.sparse || criteria.oversized
     });
     validateRequirement(

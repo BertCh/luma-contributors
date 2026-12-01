@@ -23,7 +23,7 @@ it('split pins exact X edge rows and bow-tie self-contact bits with isolated opt
         expect(await harness.read(fixture.lineOffsets)).toEqual(
           selfContact ? [0, 2, 6, 8, 8] : [0, 2, 4, 6, 8]
         );
-        expect(await harness.read(fixture.sourceIds)).toEqual(
+        expect(await harness.read(fixture.sourceFeatureRows)).toEqual(
           selfContact ? [0, 0, 0, 0xffffffff] : [0, 0, 1, 1]
         );
         expect(await harness.read(fixture.positions)).toEqual([
@@ -75,7 +75,7 @@ it('split counts one uncertifiable pair and propagates incomplete output when th
               positions: view('float32x2', 4),
               lineOffsets: view('uint32', 3)
             },
-            sourceIds: view('uint32', 2),
+            sourceFeatureRows: view('uint32', 2),
             status: {count, overflow}
           },
           status: {uncertainCount}

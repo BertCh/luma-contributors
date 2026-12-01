@@ -2,7 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {getGPUGeometryCleanupParameterValues} from '../../../src/gpu-spatial-analysis/geometry-edit';
+import {
+  getGPUAffineTransformParameterValues,
+  getGPUGeometryCleanupParameterValues
+} from '../../../src/gpu-spatial-analysis/geometry-edit';
 import {getGPULineSimplificationParameterValues} from '../../../src/gpu-spatial-analysis/line-simplification/line-simplification-parameters';
 import {getGPURectangleClipParameterValues} from '../../../src/gpu-spatial-analysis/rectangle-clip';
 
@@ -40,4 +43,29 @@ it('UGE-08 rejects float32 overflow and positive disable-switch underflow before
   expect(
     Array.from(getGPURectangleClipParameterValues({minX: 0, minY: 0, maxX: 0, maxY: 0}))
   ).toEqual([0, 0, 0, 0]);
+});
+
+it.each([
+  {settings: {translate: [1e40, 0]}, field: 'translate[0]'},
+  {settings: {origin: [0, -1e40]}, field: 'origin[1]'},
+  {settings: {scale: [2e38, 1], skew: [0, 75]}, field: 'matrix[2]'},
+  {settings: {scale: 1e308, skew: [0, 75]}, field: 'matrix[0]'}
+] as const)('rejects nonfinite affine word $field before writing any parameters', ({
+  settings,
+  field
+}) => {
+  const target = new Float32Array(12).fill(7);
+  expect(() => getGPUAffineTransformParameterValues(settings, target)).toThrow(
+    `GPUAffineTransform ${field} must be a finite number`
+  );
+  expect(target).toEqual(new Float32Array(12).fill(7));
+  expect(
+    getGPUAffineTransformParameterValues(
+      {scale: [2, 3], translate: [-0, 5.5], origin: [1.25, -2]},
+      target
+    )
+  ).toBe(target);
+  expect(new Uint32Array(target.buffer)).toEqual(
+    new Uint32Array(Float32Array.of(2, 0, 0, 3, -0, 5.5, 1.25, -2, 0, 0, 0, 0).buffer)
+  );
 });

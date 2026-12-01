@@ -202,7 +202,7 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
         viewType: 'data',
         formats: ['uint32']
       },
-      'output.polygons.sourceIds': {required: false, viewType: 'data', formats: ['uint32']}
+      'output.polygons.shellGroups': {required: false, viewType: 'data', formats: ['uint32']}
     });
     if (props.values && 'storage' in props.values) {
       validateGraphPorts(id, props, {
@@ -298,7 +298,7 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
             'ringOffsets',
             'polygonOffsets',
             'featureOffsets',
-            'sourceIds'
+            'shellGroups'
           ])
       })
     });

@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {getGPUAnalysisOperator} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
 import {expect, test} from 'vitest';
 import {
   KEPLER_CATALOG_BINDINGS,
   getCatalogBinding,
+  listCatalogEntries,
   runCatalogOperation,
   type CatalogRunResult
 } from '../src/analysis/catalog-bindings';
@@ -339,6 +341,31 @@ test('delaunay triangulation of a square with a center point', () => {
     ])
   });
   expect(collinear.tables[0].rowCount).toBe(0);
+});
+
+test('qualified discovery associates the concave hull binding only with the ratio hull', () => {
+  const packageName = '@luma-contributors/analysis/gpu-spatial-analysis';
+  const ratioHull = getGPUAnalysisOperator({
+    package: packageName,
+    exportName: 'GPURatioConcaveHull'
+  });
+  expect(ratioHull).toBeDefined();
+  expect(getCatalogBinding('concave-hull')?.capabilityIds).toEqual([ratioHull!.primaryCapability]);
+
+  const spatialEntries = listCatalogEntries({lensScenarios: []}).filter(
+    entry => entry.identity.package === packageName
+  );
+  expect(
+    spatialEntries.find(entry => entry.identity.exportName === 'GPURatioConcaveHull')
+  ).toMatchObject({
+    bindingIds: expect.arrayContaining(['concave-hull']),
+    runnable: 'catalog-binding'
+  });
+  for (const exportName of ['GPUConcaveHull', 'GPUGroupConcaveHull']) {
+    const alphaHull = spatialEntries.find(entry => entry.identity.exportName === exportName);
+    expect(alphaHull, exportName).toBeDefined();
+    expect(alphaHull?.bindingIds, exportName).not.toContain('concave-hull');
+  }
 });
 
 test('concave hull trims a U shape and equals the convex hull at ratio 1', () => {

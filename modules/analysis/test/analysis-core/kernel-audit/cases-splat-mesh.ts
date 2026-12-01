@@ -44,7 +44,10 @@ export function createSplatMeshAuditProps({view}: KernelAuditContext): GPUSplatT
         count: view('uint32', 1),
         requiredCount: view('uint32', 1),
         overflow: view('uint32', 1),
-        candidateOverflow: view('uint32', 1)
+        candidateOverflow: view('uint32', 1),
+        approximation: view('uint32', 1),
+        unresolvedCount: view('uint32', 1),
+        complete: view('uint32', 1)
       }
     }
   };

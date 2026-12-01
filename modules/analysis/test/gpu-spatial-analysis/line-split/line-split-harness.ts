@@ -103,7 +103,7 @@ export async function runLineSplit(
             positions: positions.view,
             lineOffsets: offsets.view
           },
-          sourceIds: lineIds.view,
+          sourceFeatureRows: lineIds.view,
           status: {
             count: count.view,
             overflow: overflow.view,

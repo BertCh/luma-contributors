@@ -18,8 +18,8 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {getGPUVectorFormatInfo, type GPUVectorFormat} from '@luma.gl/graph/gpu-data';
 import type {GPUCompactOutput} from './gpu-contributor-types';
-import {getCoreDefaultBuffer} from '../contracts/network-topology';
 import type {GPUSpatialParameterArray} from '../contracts/parameter-schema';
+import {getGraphViewBufferIdentity} from '../graph-support/buffer-identity';
 
 import {
   AnalysisValidationError,
@@ -385,22 +385,20 @@ export function validateGraphOutputsDisjointFromInputs(
     | readonly (GraphDataView | GraphVectorView | undefined)[]
     | Readonly<Record<string, GraphDataView | GraphVectorView | undefined>>
 ): void {
-  const getBufferIdentity = (view: GraphDataView) =>
-    view.buffer.defaultBuffer ? getCoreDefaultBuffer(view.buffer.defaultBuffer) : view.buffer;
   const inputBuffers = new Map<unknown, string>();
   for (const [name, view] of Object.entries(inputs)) {
     if (!view) continue;
     const port = Array.isArray(inputs) ? `inputs[${name}]` : name;
     for (const chunk of getGraphViewChunks(view)) {
-      if (!inputBuffers.has(getBufferIdentity(chunk)))
-        inputBuffers.set(getBufferIdentity(chunk), port);
+      const buffer = getGraphViewBufferIdentity(chunk);
+      if (!inputBuffers.has(buffer)) inputBuffers.set(buffer, port);
     }
   }
   for (const [name, view] of Object.entries(outputs)) {
     if (!view) continue;
     const port = Array.isArray(outputs) ? `outputs[${name}]` : name;
     for (const chunk of getGraphViewChunks(view)) {
-      const inputPort = inputBuffers.get(getBufferIdentity(chunk));
+      const inputPort = inputBuffers.get(getGraphViewBufferIdentity(chunk));
       if (inputPort !== undefined) {
         throw new Error(
           `${id} outputs must not share buffers with inputs: ${port} conflicts with ${inputPort}`
@@ -504,10 +502,19 @@ export function validateSinglePackedView<Format extends GPUVectorFormat>(
   try {
     validatePackedGraphView(view, formats, label);
   } catch {
+    const {format} = view;
+    const received = formats.some(acceptedFormat => acceptedFormat === format)
+      ? {
+          format,
+          byteOffset: view.byteOffset,
+          byteStride: view.byteStride,
+          rowByteLength: view.rowByteLength
+        }
+      : format;
     fail(
       'VIEW_FORMAT',
-      `must be packed, uint32-aligned ${formats.join(' or ')} GPU data; received ${view.format}`,
-      view.format,
+      `must be packed, uint32-aligned ${formats.join(' or ')} GPU data; received ${format}`,
+      received,
       {formats, packed: true, byteAlignment: 4}
     );
   }

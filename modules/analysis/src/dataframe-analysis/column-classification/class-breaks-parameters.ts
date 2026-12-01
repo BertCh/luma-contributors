@@ -4,6 +4,7 @@
 
 import {
   validateCapacity,
+  validateFiniteNumber,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 
@@ -86,7 +87,7 @@ export type GPUClassBreaksSettings = {
  * @param maximumClassCount Compile-time class capacity of the contributor.
  * @param target Optional destination of at least `getGPUClassBreaksParameterLength(maximumClassCount)` elements.
  * @throws If the class count is out of range, custom edges do not fit or one is NaN, or a method
- * setting (interval, ratio, hinge) is not finite.
+ * setting (interval, ratio, hinge) is not finite when encoded as float32.
  */
 export function getGPUClassBreaksParameterValues(
   settings: GPUClassBreaksSettings,
@@ -117,13 +118,14 @@ export function getGPUClassBreaksParameterValues(
     classCount = edgeCount - 1;
   }
   validateCapacity('GPUClassBreaks', 'classCount', classCount, 1, maximumClassCount);
+  const {standardDeviationInterval, headTailRatio, boxPlotHinge} = settings;
   for (const [name, value] of [
-    ['standardDeviationInterval', settings.standardDeviationInterval],
-    ['headTailRatio', settings.headTailRatio],
-    ['boxPlotHinge', settings.boxPlotHinge]
+    ['standardDeviationInterval', standardDeviationInterval],
+    ['headTailRatio', headTailRatio],
+    ['boxPlotHinge', boxPlotHinge]
   ] as const) {
-    if (value !== undefined && !Number.isFinite(value)) {
-      throw new Error(`GPUClassBreaks ${name} must be finite`);
+    if (value !== undefined) {
+      validateFiniteNumber('GPUClassBreaks', name, value);
     }
   }
   if (method === 'custom' && customEdges.some(Number.isNaN)) {
@@ -142,9 +144,9 @@ export function getGPUClassBreaksParameterValues(
   target.fill(NaN, 0, length);
   target[0] = methodCode;
   target[1] = classCount;
-  target[2] = settings.standardDeviationInterval ?? 1;
-  target[3] = settings.headTailRatio ?? 0.4;
-  target[4] = settings.boxPlotHinge ?? 1.5;
+  target[2] = standardDeviationInterval ?? 1;
+  target[3] = headTailRatio ?? 0.4;
+  target[4] = boxPlotHinge ?? 1.5;
   target[5] = 0;
   target[6] = 0;
   target[7] = 0;

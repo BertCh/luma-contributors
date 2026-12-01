@@ -34,7 +34,7 @@ export async function runExample(_device: Device, input: NetworkNodingExampleInp
         positions: view('pieceVertices', 'float32x2', 2048),
         lineOffsets: view('pieceOffsets', 'uint32', 513)
       },
-      sourceIds: view('pieceSourceIds', 'uint32', 512),
+      sourceFeatureRows: view('pieceSourceIds', 'uint32', 512),
       status: {count: view('pieceCount', 'uint32', 1), overflow: view('pieceOverflow', 'uint32', 1)}
     },
     nodes: {

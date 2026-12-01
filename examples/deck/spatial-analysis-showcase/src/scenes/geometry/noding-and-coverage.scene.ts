@@ -676,7 +676,7 @@ graph.add(new GPULineSplit({
   intersectionCapacity: ${state.nodingCapacity}, spatialSort: ${state.nodingSpatialSort},
   output: {
     pieces: {
-      geometry: {kind: 'lines', positions: pieces, lineOffsets: offsets}, sourceIds: lineIds,
+      geometry: {kind: 'lines', positions: pieces, lineOffsets: offsets}, sourceFeatureRows: lineIds,
       status: {count, overflow, vertexCount}
     },
     status: {uncertainCount}
@@ -734,7 +734,7 @@ graph.add(new GPUCoverageDissolve({
   output: {
     ringOffsets: dissolvedRingOffsets, positions: dissolvedPositions, ringIsHole,
     polygons: {positions: polygonPositions, ringOffsets: polygonRingOffsets,
-      polygonOffsets: outputPolygonOffsets, featureOffsets: outputFeatureOffsets, sourceIds},
+      polygonOffsets: outputPolygonOffsets, featureOffsets: outputFeatureOffsets, shellGroups},
     status: {count, requiredCount, overflow, openSegmentCount, touchingSegmentCount, boundarySegmentCount}
   }
 }));

@@ -674,7 +674,7 @@ export const contoursMode: SpatialAnalysisModeDefinition = {
                 'uint32',
                 RING_CAPACITY + 1
               ),
-              sourceIds: importGraphBuffer(
+              shellGroups: importGraphBuffer(
                 graph,
                 'polygon-source-ids',
                 polygonSourceIdsBuffer,

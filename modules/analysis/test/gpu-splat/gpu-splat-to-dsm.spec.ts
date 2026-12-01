@@ -126,7 +126,10 @@ function makeFixture(
   function addDSM(
     id: string,
     settings: GPUSplatToDSMSettings = {},
-    props: Pick<GPUSplatToDSMProps, 'surface' | 'splatDepth' | 'maximumTileSplats'> = {},
+    props: Pick<
+      GPUSplatToDSMProps,
+      'surface' | 'splatDepth' | 'maximumTileSplats' | 'elevationRaster'
+    > = {},
     parameterMode: 'buffer' | 'literal' = 'buffer'
   ) {
     const parameters = view('float32', getGPUSplatToDSMParameterValues(settings), 4);
@@ -136,27 +139,33 @@ function makeFixture(
     const heightRange = view('float32', new Float32Array(pixels).fill(73), 12);
     const validCount = view('uint32', Uint32Array.of(9), 4);
     const candidateOverflow = view('uint32', Uint32Array.of(9), 4);
-    graph.add(
-      new GPUSplatToDSM({
-        ...settings,
-        ...props,
-        id,
-        ...(props.splatDepth === 'center'
-          ? {splatDepth: 'center' as const}
-          : {splatDepth: props.splatDepth, scene: sceneViews}),
-        frame: frame.port,
-        parameters: parameterMode === 'buffer' ? parameters.view : undefined,
-        output: {
-          elevations: elevations.view,
-          validity: validity.view,
-          opacity: opacity.view,
-          heightRange: heightRange.view,
-          status: {validCount: validCount.view, candidateOverflow: candidateOverflow.view}
-        }
-      })
-    );
+    const dsm = new GPUSplatToDSM({
+      ...settings,
+      ...props,
+      id,
+      ...(props.splatDepth === 'center'
+        ? {splatDepth: 'center' as const}
+        : {splatDepth: props.splatDepth, scene: sceneViews}),
+      frame: frame.port,
+      parameters: parameterMode === 'buffer' ? parameters.view : undefined,
+      output: {
+        elevations: elevations.view,
+        validity: validity.view,
+        opacity: opacity.view,
+        heightRange: heightRange.view,
+        status: {validCount: validCount.view, candidateOverflow: candidateOverflow.view}
+      }
+    });
+    graph.add(dsm);
     return {
       parameters: parameters.buffer,
+      elevation: dsm.outputElevation,
+      views: {
+        elevations: elevations.view,
+        validity: validity.view,
+        validCount: validCount.view,
+        candidateOverflow: candidateOverflow.view
+      },
       async read() {
         const [elevationsOut, validityOut, opacityOut, heightRangeOut, validCountOut, overflowOut] =
           await Promise.all([
@@ -185,15 +194,17 @@ function makeFixture(
   ) {
     const depth = view('float32', new Float32Array(pixels));
     const validity = view('uint32', new Uint32Array(pixels));
+    // The computed product key always supplies one raster.
+    const output = {
+      [product]: {depth: depth.view, validity: validity.view},
+      status: {candidateOverflow: view('uint32', Uint32Array.of(9)).view}
+    } as GPUSplatDepthOutput;
     graph.add(
       new GPUSplatDepth({
         id: `depth-${product}`,
         frame: frame.port,
         ...settings,
-        output: {
-          [product]: {depth: depth.view, validity: validity.view},
-          status: {candidateOverflow: view('uint32', Uint32Array.of(9)).view}
-        }
+        output
       })
     );
     return {
@@ -1224,10 +1235,26 @@ it.each([
     options.pairCapacity
   );
   try {
-    const result = fixture.addDSM('bounded', {}, {maximumTileSplats: options.maximumTileSplats});
+    const result = fixture.addDSM(
+      'bounded',
+      {},
+      {
+        maximumTileSplats: options.maximumTileSplats,
+        elevationRaster: {grid: singleCell, verticalDatum: 'EPSG:5773'}
+      }
+    );
+    const elevation = result.elevation;
+    expect(elevation?.grid.affine).toEqual([1, 0, 0, 0, -1, 1]);
+    expect(elevation?.verticalDatum).toBe('EPSG:5773');
+    expect(elevation?.band.verticalDatum).toBe('EPSG:5773');
+    expect(elevation?.band.storage.values).toBe(result.views.elevations);
+    expect(elevation?.band.validity).toBe(result.views.validity);
+    expect(elevation?.status.validCount).toBe(result.views.validCount);
+    expect(elevation?.status.candidateOverflow).toBe(result.views.candidateOverflow);
     await fixture.run();
     expect(await readIntegers(fixture.frameOverflowBuffer, 4)).toEqual([options.frameOverflow]);
     const truncated = await result.read();
+    expect(truncated.validity).toEqual([1]);
     expect(truncated.candidateOverflow).toBe(1);
     expect(truncated.validCount).toBe(1);
     expectNear(truncated.elevations[0], 12, ELEVATION_TOLERANCE, 'truncated foreground');

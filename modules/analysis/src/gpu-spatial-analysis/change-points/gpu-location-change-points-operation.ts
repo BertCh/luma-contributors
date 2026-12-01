@@ -35,8 +35,8 @@ export type LocationChangePointsOperationProps = {
 
 /** Vector operation; enforces GPU slice/change capacities at construction. */
 export class GPULocationChangePointsOperation extends GPUContributorOperation {
-  constructor(props: LocationChangePointsOperationProps) {
-    props = snapshotChangePointProps(props);
+  constructor(inputProps: LocationChangePointsOperationProps) {
+    const props = snapshotChangePointProps(inputProps);
     const id = props.id ?? 'location-change-points';
     validateLocationChangeShape(id, props);
     validateLocationChangeOperationPorts(id, props);

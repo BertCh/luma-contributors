@@ -10,11 +10,16 @@ import {
   type GPUCommandGraph,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {GPUParameterBuffer, validateRequirement} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUParameterBuffer,
+  validateDisjointWritableViews,
+  validateRequirement
+} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUQuantileLISA,
   isGPUChunkedSpatialWeights,
   getGPUPermutationParameterValues,
+  getGPUSpatialWeightsOrChunksViews,
   GPU_PERMUTATION_PARAMETER_LENGTH,
   type GPUQuantileLISAOutput
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
@@ -27,15 +32,18 @@ import type {KeplerAnalysisProvenance} from './analysis-bindings';
 import {copyPointStatus} from './point-hotspots';
 import {
   getKeplerPointWeightsRowCount,
-  getKeplerPointWeightsViews,
   type KeplerPointWeightsStorage
 } from './point-weights-chunked';
 
 export type WeightedQuantileLISAOutputs = Partial<Omit<GPUQuantileLISAOutput, 'status'>> & {
   status?: {
-    /** Inference capacity/parameter failure, distinct from invalidQuantile. */
+    /** Active degree exceeded the permutation neighbor limit. */
     overflow?: GraphDataView<'uint32'>;
     weightsOverflow?: GraphDataView<'uint32'>;
+    candidateOverflow?: GraphDataView<'uint32'>;
+    invalidInput?: GraphDataView<'uint32'>;
+    /** One when every row of the nonempty conditional-permutation analysis was tested. */
+    complete?: GraphDataView<'uint32'>;
     weightsRequiredCount?: GraphDataView<'uint32'>;
     weightsInvalidCount?: GraphDataView<'uint32'>;
   };
@@ -77,9 +85,11 @@ export type WeightedQuantileLISAProps = KeplerAnalysisProvenance & {
  * The greater and two-sided alternatives include ties and return 1 when all draws tie.
  * The resolved alternative is forwarded unchanged and retained in settings and inference provenance.
  *
- * Read invalidQuantile and status.overflow before publishing results. Caller owns submission,
- * input/output lifetimes, and destruction of this adapter's two parameter buffers after GPU
- * completion. Omitted outputs and scratch belong to the compiled graph.
+ * Require invalidQuantile === 0 and conditional-permutation status.complete === 1 to publish
+ * inference for the full analysis population. To publish individual rows, supply output.tested
+ * and select the rows where tested === 1. Caller owns submission, input/output lifetimes, and
+ * destruction of the two parameter buffers after GPU completion. Omitted outputs and scratch
+ * belong to the compiled graph.
  */
 export function addWeightedQuantileLISA<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -123,6 +133,14 @@ export function addWeightedQuantileLISA<Parameters>(
   const weightsOverflow =
     provided.status?.weightsOverflow ??
     createTransientView(graph, `${id}-weights-overflow-output`, 'uint32', 1);
+  const candidateOverflow =
+    provided.status?.candidateOverflow ??
+    createTransientView(graph, `${id}-candidate-overflow-output`, 'uint32', 1);
+  const invalidInput =
+    provided.status?.invalidInput ??
+    createTransientView(graph, `${id}-invalid-input-output`, 'uint32', 1);
+  const complete =
+    provided.status?.complete ?? createTransientView(graph, `${id}-complete-output`, 'uint32', 1);
   const weightsRequiredCount =
     provided.status?.weightsRequiredCount ??
     createTransientView(graph, `${id}-weights-required-output`, 'uint32', 1);
@@ -161,6 +179,19 @@ export function addWeightedQuantileLISA<Parameters>(
       ...(provided.analysisCount ? {analysisCount: provided.analysisCount} : {})
     };
     const weights = {...topology.weights, status: {...topology.weights.status, ...topology.status}};
+    const permutationWeightsOverflow = createTransientView(
+      graph,
+      `${id}-permutation-weights-overflow`,
+      'uint32',
+      1
+    );
+    const permutationStatus = {
+      overflow,
+      weightsOverflow: permutationWeightsOverflow,
+      candidateOverflow,
+      invalidInput,
+      complete
+    };
     const contributor = new GPUQuantileLISA({
       id,
       alternative,
@@ -171,7 +202,7 @@ export function addWeightedQuantileLISA<Parameters>(
       parameters: parameters.importToGraph(graph),
       maximumPermutations: settings.permutationCount,
       maximumNeighbors: topology.maximumNeighbors,
-      output: {...outputs, status: {overflow}}
+      output: {...outputs, status: permutationStatus}
     });
     graph.add(
       new GPUMask({
@@ -181,12 +212,18 @@ export function addWeightedQuantileLISA<Parameters>(
       })
     );
     graph.add(contributor);
-    copyPointStatus(
-      graph,
-      `${id}-copy-weights-overflow`,
-      topology.status.overflow,
-      weightsOverflow
-    );
+    // Both views are one-row uint32 scalars, so they share storage exactly when they start at
+    // the same byte of the same graph buffer.
+    const borrowsRootOverflow =
+      weightsOverflow.buffer === topology.status.overflow.buffer &&
+      weightsOverflow.byteOffset === topology.status.overflow.byteOffset;
+    if (!borrowsRootOverflow)
+      copyPointStatus(
+        graph,
+        `${id}-copy-weights-overflow`,
+        permutationWeightsOverflow,
+        weightsOverflow
+      );
     copyPointStatus(
       graph,
       `${id}-copy-weights-required`,
@@ -235,14 +272,20 @@ export function addWeightedQuantileLISA<Parameters>(
       ...outputs,
       outputs,
       status: {
-        overflow,
+        ...permutationStatus,
         weightsOverflow,
         weightsRequiredCount,
         weightsInvalidCount,
         stages: [
           {stage: 'weights', status: weights.status},
           {stage: 'quantile-membership', status: {invalidQuantile}},
-          {stage: 'conditional-permutation', status: {overflow}}
+          {
+            stage: 'conditional-permutation',
+            status: {
+              ...permutationStatus,
+              weightsOverflow: borrowsRootOverflow ? permutationWeightsOverflow : weightsOverflow
+            }
+          }
         ]
       },
       parameterByteLength: parameters.buffer.byteLength + quantileParameters.buffer.byteLength,
@@ -351,33 +394,48 @@ function validateInputs<Parameters>(
     if (view.length !== 1) throw new Error('Weights status must be scalar');
   }
   const provided = props.outputs ?? {};
-  const outputViews = [
-    provided.membership,
-    provided.observed,
-    provided.exceedances,
-    provided.pseudoPValues,
-    provided.significant,
-    provided.classes,
-    provided.boundaries,
-    provided.validCount,
-    provided.islandCount,
-    provided.invalidQuantile,
-    provided.tested,
-    provided.analysisCount,
-    ...Object.values(provided.status ?? {})
-  ];
+  const status = provided.status;
+  const diagnostics = {
+    ...status,
+    overflow: status?.overflow,
+    weightsOverflow: status?.weightsOverflow,
+    candidateOverflow: status?.candidateOverflow,
+    invalidInput: status?.invalidInput,
+    complete: status?.complete,
+    weightsRequiredCount: status?.weightsRequiredCount,
+    weightsInvalidCount: status?.weightsInvalidCount
+  };
+  const outputViews = {
+    membership: provided.membership,
+    observed: provided.observed,
+    exceedances: provided.exceedances,
+    pseudoPValues: provided.pseudoPValues,
+    significant: provided.significant,
+    classes: provided.classes,
+    boundaries: provided.boundaries,
+    validCount: provided.validCount,
+    islandCount: provided.islandCount,
+    invalidQuantile: provided.invalidQuantile,
+    tested: provided.tested,
+    analysisCount: provided.analysisCount,
+    ...Object.fromEntries(
+      Object.entries(diagnostics).map(([name, view]) => [`status.${name}`, view])
+    )
+  };
   for (const view of [
     values,
     mask,
     topology.mask,
-    ...getKeplerPointWeightsViews(topology.weights),
+    ...getGPUSpatialWeightsOrChunksViews(topology.weights, true),
     ...Object.values(topology.status),
-    ...outputViews
+    ...Object.values(outputViews)
   ])
     if (view && view.buffer.graph !== graph)
       throw new Error('Quantile LISA views must belong to the consumer graph');
-  for (const view of Object.values(provided.status ?? {})) {
+  for (const view of Object.values(diagnostics)) {
+    if (!view) continue;
     validatePackedView(view, ['uint32'], 'Quantile LISA status');
     if (view.length !== 1) throw new Error('Quantile LISA status must be scalar');
   }
+  validateDisjointWritableViews(id, outputViews, {separateDispatches: true});
 }

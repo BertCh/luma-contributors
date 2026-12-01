@@ -71,12 +71,12 @@ export function validateNetworkCostTableIterations(
 
 /** Caller-owned outputs of {@link GPUNetworkCostTable}. */
 export type GPUNetworkCostTableOutput = {
+  /** One-row captured cutoff. Retain it with the CSR as `routeTable.builtCostLimit`. */
+  builtCostLimit?: GraphDataView<'float32'>;
   /**
    * `nodeCount + 1` exclusive row offsets into `targets` and `costs`, clamped to the capacity so
    * the CSR is always consistent (possibly truncated).
    */
-  /** One-row captured cutoff. Retain this with the CSR and bind as routeTable.costLimit. Rebuild after topology, edge-length or increased certified-limit changes. */
-  builtCostLimit?: GraphDataView<'float32'>;
   offsets: GraphDataView<'uint32'>;
   /**
    * Target node per entry, ascending within each row. Its length is the entry capacity. Row `u`
@@ -106,6 +106,17 @@ export type GPUNetworkCostTableOutput = {
      */
     iterationLimitReached?: GraphDataView<'uint32'>;
   };
+};
+
+/** Borrowed CSR views and build evidence of a bounded cost table. */
+export type GPUNetworkCostTableResult = Pick<
+  GPUNetworkCostTableOutput,
+  'offsets' | 'targets' | 'costs'
+> & {
+  /** Captured cost bound, in the same units as costs. Rebuild after topology or edge-cost changes or to cover a larger bound. */
+  builtCostLimit: GraphDataView<'float32'>;
+  /** The table covers this bound when complete is nonzero. */
+  status: Readonly<{complete: GraphDataView<'uint32'>}>;
 };
 
 /**
@@ -192,6 +203,22 @@ export class GPUNetworkCostTable implements GPUCommandNodeProducer {
    * rounds. Checked against the shared command node budget at construction.
    */
   readonly estimatedCommandNodeCount: number;
+
+  /** Readable table for the build graph, available when both evidence destinations were supplied. */
+  get outputTable(): Readonly<GPUNetworkCostTableResult> | undefined {
+    const {offsets, targets, costs, builtCostLimit, status} = this.props.output;
+    const complete = status?.complete;
+    if (builtCostLimit && complete) {
+      return Object.freeze({
+        offsets,
+        targets,
+        costs,
+        builtCostLimit,
+        status: Object.freeze({complete})
+      });
+    }
+    return undefined;
+  }
 
   /**
    * Validates the topology, `costLimit` and output layout.

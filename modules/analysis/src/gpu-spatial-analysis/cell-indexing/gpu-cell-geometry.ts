@@ -180,8 +180,8 @@ export class GPUCellGeometry implements GPUCommandNodeProducer {
   private readonly chunkPlan: GraphChunkDispatchPlan;
   private readonly boundaryChunks: readonly GraphDataView[];
 
-  constructor(props: GPUCellGeometryProps) {
-    props = snapshotCellConstruction(props, [
+  constructor(inputProps: GPUCellGeometryProps) {
+    const props = snapshotCellConstruction(inputProps, [
       'id',
       'family',
       'cells',

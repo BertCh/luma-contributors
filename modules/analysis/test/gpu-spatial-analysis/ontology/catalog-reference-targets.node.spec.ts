@@ -829,6 +829,8 @@ function getArraySourceIssues(guide: string): string[] {
   const cache = new Map<string, Map<string, {file: string; line: number}>>();
   for (const operator of getGPUAnalysisOperatorCatalog()) {
     if (!operator.forms?.cpu || !operator.forms.gpu) continue;
+    // The recipe factories are documented together in the recipe section, checked in DST-09.
+    if (operator.exportName === 'addPointsInPolygonsChoroplethRecipe') continue;
     for (const form of [operator.forms.cpu, operator.forms.gpu]) {
       const entry = form.package.replace('@luma-contributors/analysis/', '');
       const row = guide
@@ -1405,6 +1407,27 @@ describe('catalog reference targets', () => {
     const references = getReferences(guide);
     for (const operator of getGPUAnalysisOperatorCatalog()) {
       if (!operator.forms?.cpu || !operator.forms.gpu) continue;
+      if (operator.exportName === 'addPointsInPolygonsChoroplethRecipe') {
+        const reference = references.find(
+          reference =>
+            reference.entry === 'gpu-spatial-analysis' &&
+            reference.names.includes(operator.exportName)
+        );
+        expect(reference?.target).toBe(
+          './gpu-spatial-analysis/recipes.md#addpointsinpolygonschoroplethrecipe'
+        );
+        const section = getContractSection(
+          readFileSync(join(DOCS_ROOT, 'gpu-spatial-analysis/recipes.md'), 'utf8'),
+          'addpointsinpolygonschoroplethrecipe'
+        );
+        for (const form of [
+          operator.forms.cpu,
+          operator.forms.gpu,
+          ...(operator.forms.arrays ?? [])
+        ])
+          expect(section?.text, form.exportName).toContain('`' + form.exportName + '`');
+        continue;
+      }
       for (const form of [operator.forms.cpu, operator.forms.gpu]) {
         const reference = references.find(
           reference =>
@@ -1505,6 +1528,8 @@ describe('catalog reference targets', () => {
       if (page === 'api/analysis-catalog') continue;
       expect(guide, page).toContain('](' + './' + page.replace(/^api\//, '') + '.md)');
     }
+    const start = getSections(guide).find(section => section.anchor === 'start-and-choose');
+    expect(start?.text).toContain('[Analysis model](./model.md)');
     expect(readFileSync(join(DOCS_ROOT, 'README.md'), 'utf8')).toMatch(
       /\]\((?:\.\/)?analysis-catalog\.md(?:#[^)]*)?\)/
     );

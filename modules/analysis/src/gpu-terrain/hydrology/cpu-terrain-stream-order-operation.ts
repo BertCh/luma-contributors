@@ -17,6 +17,7 @@ import {
   validateTerrainDrainageOptions
 } from './cpu-terrain-drainage-utils';
 import {
+  captureTerrainStreamOrderOperationProps,
   GPUTerrainStreamOrderOperation,
   type TerrainStreamOrderOperationProps
 } from './gpu-terrain-stream-order-operation';
@@ -144,14 +145,15 @@ export function computeTerrainStreamOrderOnCPU(
 /** Exact CPU stream-order twin, with the GPU tour's unresolved-cell semantics. */
 export class CPUTerrainStreamOrderOperation extends GPUCPUOperation {
   constructor(props: TerrainStreamOrderOperationProps) {
-    const operation = new GPUTerrainStreamOrderOperation(props);
+    const captured = captureTerrainStreamOrderOperationProps(props);
+    const operation = new GPUTerrainStreamOrderOperation(captured);
     const {id} = operation;
-    validateTerrainDrainageOptions(id, props.grid, props.directionEncoding);
-    if (props.maximumIterations !== undefined)
+    validateTerrainDrainageOptions(id, captured.grid, captured.directionEncoding);
+    if (captured.maximumIterations !== undefined)
       validateCapacity(
         id,
         'maximumIterations',
-        props.maximumIterations,
+        captured.maximumIterations,
         1,
         Number.MAX_SAFE_INTEGER
       );
@@ -168,7 +170,7 @@ export class CPUTerrainStreamOrderOperation extends GPUCPUOperation {
         const result = computeTerrainStreamOrderOnCPU(
           getCPUOperationUint32Rows(id, inputs, 'flowDirections'),
           getCPUOperationUint32Rows(id, inputs, 'streams'),
-          props
+          captured
         );
         return Object.fromEntries(
           Object.entries(operation.outputs).map(([port, output]) => [

@@ -10,6 +10,7 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {GPURaster} from '@luma.gl/graph/gpu-raster';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {
   resolveGPUSpatialContext,
@@ -28,6 +29,11 @@ import {
   validateSinglePackedView,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import {
+  makeGPURasterBand,
+  type GPUElevationRaster
+} from '../../analysis-core/contracts/raster-band';
+import {getRasterGridAffineFromSplatGrid, type GPUSplatRasterGrid} from './splat-camera';
 import {
   getSplatCompositeNodes,
   prepareSplatComposite,
@@ -132,6 +138,15 @@ export type GPUSplatToDSMProps = GPUSplatToDSMSettings & {
   id?: string;
   /** Frame built with the orthographic camera from getSplatNadirCamera. */
   frame: GPUSplatFramePort;
+  /** Describe the fixed nadir grid to publish the borrowed elevation raster. */
+  elevationRaster?: {
+    /** The grid used to build the nadir camera on every replay. */
+    grid: GPUSplatRasterGrid;
+    /** Optional identifier for the band. Defaults to the contributor ID with an elevation suffix. */
+    bandId?: string;
+    /** Optional datum of scene elevations. */
+    verticalDatum?: string;
+  };
   /** Compile-time declaration of planar scene coordinates with a native linear metric. */
   spatialContext?: GPUSpatialContext;
   /** Surface to measure. Defaults to first-surface. */
@@ -184,7 +199,8 @@ export type GPUSplatToDSMProps = GPUSplatToDSMSettings & {
  * Per-frame: frame, scene and output view contents, including the nadir camera and its elevation
  * range; all thresholds in parameters. Without parameters, the four literal settings are fixed
  * at construction. Compile-time: id, frame kind and shape, scene and output view shapes and
- * identities, optional raster selection, spatialContext, surface, splatDepth and maximumTileSplats.
+ * identities, optional raster selection, elevationRaster metadata, spatialContext, surface,
+ * splatDepth and maximumTileSplats.
  *
  * GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS (8192) bounds addressing and keeps pixel centres
  * representable in float32. GPU_SPLAT_MAXIMUM_TILE_SIZE (64) bounds the tile edge.
@@ -214,6 +230,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
   private readonly frame: GPUSplatFramePort;
   private readonly scene?: GPUSplatScene;
   private readonly output: GPUSplatToDSMOutput;
+  private readonly elevationRaster?: GPUElevationRaster<GPUSplatToDSMStatus>;
   private readonly parameters?: GraphDataView<'float32'>;
   private readonly literalSettings?: Float32Array;
   private readonly maximumTileSplats: number;
@@ -225,6 +242,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
     props = snapshotConstructionFields(props, [
       'id',
       'frame',
+      'elevationRaster',
       'scene',
       'spatialContext',
       'surface',
@@ -371,6 +389,50 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
       buffers.set(buffer, name);
     }
 
+    if (props.elevationRaster) {
+      const {grid, bandId, verticalDatum} = snapshotConstructionFields(props.elevationRaster, [
+        'grid',
+        'bandId',
+        'verticalDatum'
+      ]);
+      validateRequirement(id, grid != null, 'elevationRaster.grid must be given');
+      const elevationBandId = bandId ?? `${id}-elevation`;
+      validateRequirement(
+        id,
+        typeof elevationBandId === 'string' && elevationBandId.length > 0,
+        'elevationRaster.bandId must be a non-empty string'
+      );
+      const capturedGrid = snapshotConstructionFields(grid, [
+        'width',
+        'height',
+        'cellSize',
+        'westEdge',
+        'northEdge'
+      ]);
+      validateRequirement(
+        id,
+        capturedGrid.width === frame.width && capturedGrid.height === frame.height,
+        `elevationRaster.grid dimensions must match frame.width and frame.height (${frame.width} x ${frame.height})`
+      );
+      const rasterGrid = getRasterGridAffineFromSplatGrid(capturedGrid);
+      const band = makeGPURasterBand(output.elevations, rasterGrid, {
+        id: elevationBandId,
+        validity: output.validity,
+        verticalDatum
+      });
+      const raster = new GPURaster({
+        id: `${id} elevationRaster`,
+        metadata: rasterGrid,
+        bands: [band]
+      });
+      this.elevationRaster = Object.freeze({
+        grid: Object.freeze(raster.metadata),
+        band: Object.freeze(band),
+        ...(verticalDatum !== undefined ? {verticalDatum} : {}),
+        status: this.output.status
+      });
+    }
+
     const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
     this.hooks = getSplatToDSMHooks(surface, Boolean(scene && hasCandidates), this.output);
     this.validCountReduction = new GPUReduction({
@@ -386,6 +448,11 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
       Number(Boolean(this.literalSettings)) +
       REDUCTION_NODE_ALLOWANCE;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+  }
+
+  /** Borrowed raster when configured. Valid cells can still be affected by candidate overflow. */
+  get outputElevation(): GPUElevationRaster<GPUSplatToDSMStatus> | undefined {
+    return this.elevationRaster;
   }
 
   /** Declares ray coefficients, one shared compositing pass, publication and count reduction. */

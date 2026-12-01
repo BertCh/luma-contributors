@@ -29,7 +29,7 @@ function getAllowance(file: string, label: string): Allowance {
 it('invalidates the actual allowances on host-cap changes, including powers and aliases (CORE-118)', () => {
   // Execute the checker's own bound resolver over the real source trees, without editing sources
   // or running its CLI. Host-only mutations leave every baselined shader/site identity untouched.
-  let source = readFileSync('scripts/check-contributor-contract.mjs', 'utf8');
+  let source = readFileSync('scripts/contributor-contract-rules.mjs', 'utf8');
   source = source.slice(0, source.indexOf('  for (const file of checkedFiles) {'));
   source = source.replace(
     /from '(\.[^']+)'/g,
@@ -248,7 +248,7 @@ it('invalidates the actual allowances on host-cap changes, including powers and 
     }
     process.stdout.write(JSON.stringify(results));
   }
-  runContributorContract();`;
+  runContributorContract({});`;
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', probe], {
     encoding: 'utf8',
     timeout: 30000,

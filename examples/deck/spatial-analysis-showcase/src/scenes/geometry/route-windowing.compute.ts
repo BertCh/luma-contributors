@@ -476,7 +476,7 @@ export async function createRouteWindowing(
               ),
               lineOffsets: imp(`${mode}-offsets`, output.offsets, 'uint32', CLIP_PIECE_CAPACITY + 1)
             },
-            sourceIds: imp(
+            sourceFeatureRows: imp(
               `${mode}-source-ids`,
               resources.createBuffer(`${mode}-source-ids`, CLIP_PIECE_CAPACITY * 4),
               'uint32',

@@ -695,7 +695,7 @@ const KRIGING_BINDING: CatalogOperationBinding = {
   domain: 'interpolation',
   summary:
     'Ordinary kriging of a numeric point property with a stated variogram, producing value and kriging variance per grid cell.',
-  capabilityIds: ['density-and-interpolation', 'coverage-local-prediction'],
+  capabilityIds: ['density-and-interpolation', 'local-prediction-and-simulation'],
   contributorNames: ['GPUKriging'],
   gpuContributorNames: [],
   engine: 'cpu-reference',
@@ -1432,7 +1432,7 @@ const OPTICS_BINDING: CatalogOperationBinding = {
   domain: 'clustering',
   summary:
     'OPTICS ordering with reachability and core distances and a DBSCAN-style cluster extraction.',
-  capabilityIds: ['coverage-point-processes'],
+  capabilityIds: ['point-process-inference-and-sampling'],
   contributorNames: ['GPUOPTICS'],
   gpuContributorNames: [],
   engine: 'cpu-reference',

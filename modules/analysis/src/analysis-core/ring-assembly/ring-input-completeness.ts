@@ -127,7 +127,7 @@ export function getRingInputCompletenessNodes<Parameters>(
     for (const [index, mapping] of [
       output.segmentRings,
       output.segmentVertices,
-      output.polygons?.sourceIds
+      output.polygons?.shellGroups
     ].entries()) {
       if (!mapping) continue;
       nodes.push(

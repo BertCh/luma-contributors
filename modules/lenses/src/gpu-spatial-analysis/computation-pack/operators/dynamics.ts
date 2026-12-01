@@ -303,7 +303,7 @@ export const DYNAMICS_OPERATORS: SpatialFamilyOperators = {
       {stage: 'inference', name: 'permutationCount', label: 'permutations P', sweepable: true},
       {stage: 'inference', name: 'seed', sweepable: false}
     ],
-    // gpu-mantel-test.ts `reduce` kernel (r from centred sums) and getSpaceTimeSummaryBodyWGSL (pGreater, one-sided).
+    // Pearson r comes from the reduce kernel. The usable-inference kernel publishes pGreater.
     formula: {
       id: 'gpu-spatial-analysis.mantel-test',
       tex: String.raw`\begin{aligned}

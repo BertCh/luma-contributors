@@ -111,7 +111,7 @@ it.each([
   expect(() => new CPUInequalityOperation({...operationProps, output})).toThrow(
     name === 'weightedGini'
       ? /inequality-names output\.weightedGini.*host.*output\.gini/
-      : /inequality-names output\.unrecognizedOutput.*supported/
+      : /inequality-names output\.unrecognizedOutput is not an output of this operation/
   );
 });
 

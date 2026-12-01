@@ -34,7 +34,7 @@ it('reuses noding outputs for intersecting lines then one smaller live road', as
       positions: harness.output('float32x2', 32),
       lineOffsets: harness.output('uint32', 9)
     },
-    sourceIds: harness.output('uint32', pieceCapacity),
+    sourceFeatureIds: harness.output('uint32', pieceCapacity),
     sourcePartRows: harness.output('uint32', pieceCapacity),
     sourceFeatureRows: harness.output('uint32', pieceCapacity),
     status: {count: harness.output('uint32', 1), overflow: harness.output('uint32', 1)}
@@ -72,7 +72,7 @@ it('reuses noding outputs for intersecting lines then one smaller live road', as
     read => {
       // The two length-4 roads cross at (2,0): four length-2 pieces, five distinct nodes.
       expect(read(pieces.status.count)).toEqual([4]);
-      expect(read(pieces.sourceIds)).toEqual([
+      expect(read(pieces.sourceFeatureIds)).toEqual([
         101,
         101,
         909,
@@ -98,7 +98,7 @@ it('reuses noding outputs for intersecting lines then one smaller live road', as
   expect(read(pieces.status.count)).toEqual([1]);
   expect(read(pieces.status.overflow)).toEqual([0]);
   expect(read(overflow)).toEqual([0]);
-  expect(read(pieces.sourceIds)).toEqual([101, ...new Array(7).fill(0xffffffff)]);
+  expect(read(pieces.sourceFeatureIds)).toEqual([101, ...new Array(7).fill(0xffffffff)]);
   expect(read(pieces.sourcePartRows)).toEqual([0, ...new Array(7).fill(0xffffffff)]);
   expect(read(pieces.sourceFeatureRows)).toEqual([0, ...new Array(7).fill(0xffffffff)]);
   expect(read(pieces.geometry.lineOffsets)).toEqual([0, ...new Array(8).fill(2)]);
@@ -199,7 +199,7 @@ async function runNoding(
             positions: piecePositions.view,
             lineOffsets: pieceOffsets.view
           },
-          sourceIds: pieceLines.view,
+          sourceFeatureRows: pieceLines.view,
           status: {count: pieceCount.view, overflow: pieceOverflow.view}
         },
         nodes: {

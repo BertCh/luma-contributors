@@ -6,6 +6,7 @@ import {addPreparedRecipe} from './prepared-recipe';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {snapshotRasterBand} from '../../raster-analysis/raster-band-utils';
+import type {GPUVerticalDatumMetadata} from '../../analysis-core/contracts/vertical-datum';
 
 import {getRecipeView as getOrCreateView} from './recipe-utils';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -28,7 +29,10 @@ import {addRecipeCountNodes, RecipeBuilder} from './recipe-utils';
 
 export type GPUDrainageNetworkRecipeProps = {
   id?: string;
-  flow: Omit<GPUTerrainFlowProps, 'id' | 'output' | 'flowRouting'>;
+  flow: Omit<GPUTerrainFlowProps, 'id' | 'output' | 'flowRouting' | 'elevation'> & {
+    /** Elevation band, including any declared vertical datum. */
+    elevation: GPUTerrainFlowProps['elevation'] & GPUVerticalDatumMetadata;
+  };
   pourPoints?: GraphDataView<'uint32'>;
   maximumSteps?: number;
   /** Capacities default to cellCount reaches and twice cellCount vertices. */

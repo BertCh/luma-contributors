@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  captureEnsembleScoreOutputs,
   resolveEnsembleScoresEstimator,
   type EnsembleScoresEstimatorOptions,
   type EnsembleScore
@@ -18,10 +17,8 @@ import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
-import {
-  GPUEnsembleScoresOperation,
-  type EnsembleScoresOperationProps
-} from './gpu-ensemble-scores-operation';
+import {getEnsembleScoresOperationPorts} from './ensemble-scores-operation-ports';
+import type {EnsembleScoresOperationProps} from './gpu-ensemble-scores-operation';
 
 export type CPUEnsembleScoresInput = {
   ensemble: Float32Array;
@@ -281,42 +278,25 @@ export type CPUEnsembleScoresOperationProps = EnsembleScoresOperationProps;
 
 /** CPU twin; removes GPU invocation limits and computes only the requested scores. */
 export class CPUEnsembleScoresOperation extends GPUCPUOperation {
-  constructor(props: EnsembleScoresOperationProps) {
+  constructor(inputProps: EnsembleScoresOperationProps) {
+    const {props, inputs, outputs} = getEnsembleScoresOperationPorts(inputProps);
     const id = props.id ?? 'ensemble-scores';
-    const scoreDestinations = captureEnsembleScoreOutputs(id, props.output);
-    const scores = scoreDestinations.map(([score]) => score);
-    const {variogramPairs, variogramWeights} = props;
+    const scores = Object.keys(outputs) as EnsembleScore[];
     const options = {
       memberCount: props.memberCount,
       dimension: props.dimension,
-      estimator: resolveEnsembleScoresEstimator(id, props),
+      estimator: props.estimator,
       variogramOrder: props.variogramOrder,
       scores
     };
     validateScoreOptions(id, options);
-    validateRequirement(
-      id,
-      (props.output.variogramScore !== undefined) === (props.variogramPairs !== undefined),
-      'output.variogramScore and variogramPairs must go together'
-    );
-    validateRequirement(
-      id,
-      props.variogramWeights === undefined || props.variogramPairs !== undefined,
-      'variogramWeights requires variogramPairs'
-    );
-    new GPUEnsembleScoresOperation(props);
     super({
       id,
-      inputs: {
-        ensemble: props.ensemble,
-        observations: props.observations,
-        ...(props.variogramPairs !== undefined ? {variogramPairs: props.variogramPairs} : {}),
-        ...(props.variogramWeights !== undefined ? {variogramWeights: props.variogramWeights} : {})
-      },
+      inputs,
       outputs: Object.fromEntries(
-        scoreDestinations.map(([score, destination]) => [
-          destination,
-          gpuGraph.vector('float32', {length: score === 'crps' ? props.dimension : 1})
+        Object.values(outputs).map(({value, format, length}) => [
+          value,
+          gpuGraph.vector(format, {length})
         ])
       ),
       execute({inputs}) {
@@ -325,19 +305,17 @@ export class CPUEnsembleScoresOperation extends GPUCPUOperation {
             ensemble: getCPUOperationFloat32Rows(id, inputs, 'ensemble'),
             observations: getCPUOperationFloat32Rows(id, inputs, 'observations'),
             variogramPairs:
-              variogramPairs !== undefined
+              props.variogramPairs !== undefined
                 ? getCPUOperationUint32Rows(id, inputs, 'variogramPairs', 'uint32x2')
                 : undefined,
             variogramWeights:
-              variogramWeights !== undefined
+              props.variogramWeights !== undefined
                 ? getCPUOperationFloat32Rows(id, inputs, 'variogramWeights')
                 : undefined
           },
           options
         );
-        return Object.fromEntries(
-          scoreDestinations.map(([score, destination]) => [destination, result[score]!])
-        );
+        return Object.fromEntries(scores.map(score => [outputs[score].value, result[score]!]));
       }
     });
   }

@@ -97,30 +97,32 @@ export default defineOperationRun({
       'float32',
       GPU_SPLAT_TSDF_FUSION_PARAMETER_LENGTH
     );
-    const overflow = cameras.map((camera, index) => {
+    const observations = cameras.map((camera, index) => {
       const id = `tsdf-view-${index}`;
       const depthRaster = addTSDFObservation(builder, `${id}-depth`, scene, size, camera);
       const status = allocateSplatStatus(builder, id, [
         'count',
         'nonfiniteDepthCount',
-        'candidateOverflow'
+        'candidateOverflow',
+        'invalidParameters',
+        'complete'
       ]);
       builder.graph.add(
         new GPUSplatTSDFFusion({
           id,
           depthRaster,
           grid,
-          truncation: values.truncation,
-          maximumWeight: values.maximumWeight,
+          truncation: values['truncation'],
+          maximumWeight: values['maximumWeight'],
           parameters: settings.view,
           reset: index === 0,
           output: {distances: distances.view, weights: weights.view, status: status.views}
         })
       );
-      return status.buffers.candidateOverflow;
+      return status.buffers;
     });
     return {
-      outputs: {...addTSDFSections(builder, grid, section.width, distances, weights), overflow},
+      outputs: {...addTSDFSections(builder, grid, section.width, distances, weights), observations},
       update: ({truncation, maximumWeight}) =>
         settings.write(getGPUSplatTSDFFusionParameterValues({truncation, maximumWeight}, grid))
     };
@@ -153,7 +155,24 @@ export default defineOperationRun({
       const column = Math.min(pixel.column, columns - 1);
       const voxelIndex = column + columns * (sliceIndex + sliceCount * elevationRow);
       const distance = peek(outputs.maskedField)?.[voxelIndex];
-      const hasOverflow = outputs.overflow.map(buffer => peek(buffer)?.[0]).some(Boolean);
+      const diagnostics = outputs.observations.map(status => ({
+        capacityLoss: peek(status.candidateOverflow)?.[0],
+        invalidParameters: peek(status.invalidParameters)?.[0],
+        nonfiniteDepthCount: peek(status.nonfiniteDepthCount)?.[0],
+        complete: peek(status.complete)?.[0]
+      }));
+      const issues = [
+        diagnostics.some(status => status.capacityLoss) && 'raster capacity loss',
+        diagnostics.some(status => status.invalidParameters) && 'invalid fusion settings',
+        diagnostics.some(status => status.nonfiniteDepthCount) && 'nonfinite depth',
+        diagnostics.some(
+          status =>
+            status.complete === 0 &&
+            !status.capacityLoss &&
+            !status.invalidParameters &&
+            !status.nonfiniteDepthCount
+        ) && 'incomplete observation'
+      ].filter(Boolean);
       const sample =
         distance === undefined ? '…' : Number.isFinite(distance) ? distance.toFixed(2) : 'blank';
       return {
@@ -167,7 +186,7 @@ export default defineOperationRun({
           },
           {shape: 'dot', at: [trackX, world.height * getSectionTrackPosition(sliceIndex)]}
         ],
-        readout: `N ${northing} m · TSDF ${sample}${hasOverflow ? ' (overflow)' : ''}`
+        readout: [`N ${northing} m · TSDF ${sample}`, ...issues].join(' · ')
       };
     }
   },

@@ -116,7 +116,7 @@ export type GPUNetworkNodingEdges = {
 export type GPUNetworkNodingTopology = {
   /** Row offsets with `nodes.positions.length + 1` entries. Rows of unused nodes are empty. */
   offsets: GraphDataView<'uint32'>;
-  /** Neighbor node per entry. Capacity `2 * pieces.sourceIds.length`. */
+  /** Neighbor node per entry. Capacity `2 * pieces.sourceFeatureRows.length`. */
   neighbors: GraphDataView<'uint32'>;
   /**
    * Edge length per entry in the context's length unit. NaN beyond the last valid entry (a
@@ -265,7 +265,6 @@ export class GPUNetworkNoding implements GPUCommandNodeProducer {
     ]);
     const pieceSnapshot = snapshotConstructionFields(outputSnapshot.pieces, [
       'geometry',
-      'sourceIds',
       'sourceFeatureIds',
       'sourcePartRows',
       'sourceFeatureRows',
@@ -333,7 +332,7 @@ export class GPUNetworkNoding implements GPUCommandNodeProducer {
     validateRequirement(
       id,
       (props.output.pieces.geometry as GPULineSplitPieces['geometry']).sourceIds === undefined,
-      'output.pieces.geometry.sourceIds is input identity metadata, not a written piece output; use output.pieces.sourceIds or sourceFeatureIds for caller identities and sourcePartRows for input line rows'
+      'output.pieces.geometry.sourceIds is input identity metadata, not a written piece output; use output.pieces.sourceFeatureIds for caller identities and sourcePartRows for input line rows'
     );
     const unsupportedStatus = (
       [
@@ -419,14 +418,19 @@ export class GPUNetworkNoding implements GPUCommandNodeProducer {
       }
     }
     this.nodeCapacity = nodes.positions.length;
-    this.edgeCapacity = pieces.sourceIds.length;
+    validateRequirement(
+      id,
+      pieces.sourceFeatureRows !== undefined,
+      'output.pieces.sourceFeatureRows is required'
+    );
+    this.edgeCapacity = pieces.sourceFeatureRows.length;
     if (this.nodeCapacity < 1) {
       throw new Error(`${id} output.nodes.positions must be non-empty`);
     }
     // The endpoint kernels index the last endpoint, so an empty piece capacity would compile to
     // an out-of-range constant (review B-25).
     if (this.edgeCapacity < 1) {
-      throw new Error(`${id} output.pieces.sourceIds must be non-empty`);
+      throw new Error(`${id} output.pieces.sourceFeatureRows must be non-empty`);
     }
     if (csr.offsets.length !== this.nodeCapacity + 1) {
       throw new Error(
@@ -454,7 +458,7 @@ export class GPUNetworkNoding implements GPUCommandNodeProducer {
       ['output.edges.lengths', edges.lengths]
     ] as const) {
       if (view.length !== this.edgeCapacity) {
-        throw new Error(`${id} ${name} length must equal output.pieces.sourceIds.length`);
+        throw new Error(`${id} ${name} length must equal output.pieces.sourceFeatureRows.length`);
       }
     }
     this.splitCandidateOverflow =
@@ -511,7 +515,7 @@ export class GPUNetworkNoding implements GPUCommandNodeProducer {
       props.lines.lineOffsets,
       pieces.geometry.positions,
       pieces.geometry.lineOffsets,
-      pieces.sourceIds,
+      pieces.sourceFeatureIds,
       pieces.sourcePartRows,
       pieces.sourceFeatureRows,
       pieces.status.count,

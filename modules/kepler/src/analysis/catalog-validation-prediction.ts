@@ -56,7 +56,7 @@ const AREA_BINDING = makeValidationBinding({
   domain: 'analysis',
   summary:
     'Standardizes predictors against training rows and measures query dissimilarity and applicability.',
-  capabilityIds: ['coverage-local-prediction'],
+  capabilityIds: ['local-prediction-and-simulation'],
   contributorNames: ['GPUAreaOfApplicability'],
   inputs: ['training', 'queries'].map(name =>
     makeInputSpec(
@@ -186,7 +186,7 @@ const CONFORMAL_BINDINGS = [false, true].map(geographic => {
     domain: 'analysis',
     summary:
       'Builds prediction intervals from explicitly held-out calibration observations and predictions.',
-    capabilityIds: ['coverage-local-prediction'],
+    capabilityIds: ['local-prediction-and-simulation'],
     contributorNames: [contributor],
     inputs: ['calibration', 'queries'].map(name =>
       makeInputSpec(

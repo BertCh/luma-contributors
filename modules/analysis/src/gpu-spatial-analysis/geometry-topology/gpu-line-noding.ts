@@ -260,7 +260,7 @@ export class GPULineNoding implements GPUCommandNodeProducer {
           status: {uncertainCount: output.status.uncertainCount},
           pieces: {
             geometry: {kind: 'lines', positions: piecePositions, lineOffsets: pieceOffsets},
-            sourceIds: createTransientView(
+            sourceFeatureRows: createTransientView(
               graph,
               `${id}-piece-identities`,
               'uint32',

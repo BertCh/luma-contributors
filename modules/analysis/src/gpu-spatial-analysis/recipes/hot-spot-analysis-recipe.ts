@@ -59,7 +59,10 @@ import {
   GPU_PERMUTATION_PARAMETER_LENGTH,
   GPULocalPermutationTest
 } from '../permutation-inference/index';
-import type {GPULocalPermutationStatistic} from '../permutation-inference/index';
+import type {
+  GPULocalPermutationStatistic,
+  GPULocalPermutationTestOutput
+} from '../permutation-inference/index';
 import {
   getGPUSpatialAutocorrelationParameterValues,
   GPUHotSpotAnalysis,
@@ -219,6 +222,13 @@ export type GPUHotSpotLatticeSource = {
   neighborCapacity: number;
 };
 
+type GPUHotSpotPermutationStatus = Required<
+  Pick<
+    GPULocalPermutationTestOutput['status'],
+    'overflow' | 'weightsOverflow' | 'candidateOverflow' | 'invalidInput' | 'invalidCount'
+  >
+>;
+
 /** Optional pseudo p-value confirmation of the Gi* hot spots. */
 export type GPUHotSpotPermutationOptions = {
   /**
@@ -312,7 +322,7 @@ export type GPUHotSpotAnalysisRecipeProps = GPURecipeOverrides<
        * `output.observed`, esda scaling). Written only when given.
        */
       observed?: GraphDataView<'float32'>;
-      status?: {overflow?: GPUStatusScalar};
+      status?: Partial<GPUHotSpotPermutationStatus>;
     };
     color?: {
       breaks?: GraphDataView<'float32'>;
@@ -453,7 +463,7 @@ type GPUHotSpotAnalysisRecipeViews = {
     significant: GraphDataView<'uint32'>;
     /** Present when `output.permutation.observed` was given. */
     observed?: GraphDataView<'float32'>;
-    status: {overflow: GPUStatusScalar};
+    status: GPUHotSpotPermutationStatus;
   };
   /** Status words next to the per-stage `stages`. */
   status: {
@@ -475,7 +485,8 @@ type GPUHotSpotAnalysisRecipeViews = {
       stage: string;
       code?: GPUStatusScalar;
       status: GPURecipeStatusPort['stages'][number]['status'] &
-        Pick<GPUCellTable['status'], 'sumOverflow'>;
+        Pick<GPUCellTable['status'], 'sumOverflow'> &
+        Partial<Pick<GPUHotSpotPermutationStatus, 'weightsOverflow' | 'invalidInput'>>;
     }[];
   };
   /** Present when `color` was requested. */
@@ -1516,6 +1527,34 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
           'uint32',
           1,
           provided.status?.overflow
+        ),
+        weightsOverflow: getOrCreateView(
+          graph,
+          `${id}-permutation-weights-overflow`,
+          'uint32',
+          1,
+          provided.status?.weightsOverflow
+        ),
+        candidateOverflow: getOrCreateView(
+          graph,
+          `${id}-permutation-candidate-overflow`,
+          'uint32',
+          1,
+          provided.status?.candidateOverflow
+        ),
+        invalidInput: getOrCreateView(
+          graph,
+          `${id}-permutation-invalid-input`,
+          'uint32',
+          1,
+          provided.status?.invalidInput
+        ),
+        invalidCount: getOrCreateView(
+          graph,
+          `${id}-permutation-invalid-count`,
+          'uint32',
+          1,
+          provided.status?.invalidCount
         )
       }
     };

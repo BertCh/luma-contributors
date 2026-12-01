@@ -358,7 +358,21 @@ it.each([
     expect(record.inventories.node.selected).toEqual([nodeFile]);
     expect(record.inventories.headless.selected).toEqual(['modules/analysis/test/value.spec.ts']);
     expect(record.executedSteps).toHaveLength(10);
+    const contractCommand = record.commands.find(
+      (command: {label: string}) => command.label === 'check-contributor-contract'
+    );
+    expect(contractCommand.arguments).toEqual(['check-contributor-contract', '--no-cache']);
     expect(policy.isFullQualificationReceipt(record, record.startedIdentity)).toBe(true);
+    for (const arguments_ of [
+      ['check-contributor-contract'],
+      [...contractCommand.arguments, '--all']
+    ]) {
+      const invalid = structuredClone(record);
+      invalid.commands.find(
+        (command: {label: string}) => command.label === 'check-contributor-contract'
+      ).arguments = arguments_;
+      expect(policy.isFullQualificationReceipt(invalid, record.startedIdentity)).toBe(false);
+    }
     const association = policy.associateReleaseQualification(record, record.startedIdentity, {
       sha256: 'abc',
       byteLength: 13

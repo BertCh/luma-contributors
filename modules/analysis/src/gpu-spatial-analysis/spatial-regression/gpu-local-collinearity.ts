@@ -24,7 +24,7 @@ import {
   validateGPUSpatialWeightsOrChunks,
   type GPUChunkedSpatialWeights
 } from '../spatial-weights/gpu-chunked-spatial-weights';
-import {wrapWeightsChunkRowBodyWGSL} from './chunked-weights-kernels';
+import {getWeightsRowBodyWGSL} from './chunked-weights-kernels';
 import {snapshotRegressionConstructionProps} from './regression-construction-snapshot';
 import {validateGWRBindings, validateGWROutputs} from './gwr-scalability-utils';
 import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
@@ -236,15 +236,16 @@ fn included(row: u32) -> bool {
   }
   return true;
 }`,
-          body: wrapWeightsChunkRowBodyWGSL(
+          body: getWeightsRowBodyWGSL(
+            id,
             dispatch,
-            `status[statusOffset + index] = 1u;
+            getRowOffset => `status[statusOffset + index] = 1u;
 condition[conditionOffset + index] = getNaN();
 for (var column = 0u; column < ${columns}u; column++) {
   inflation[inflationOffset + index * ${columns}u + column] = getNaN();
 }
-let slotBegin = offsets[offsetsOffset + index];
-let slotEnd = offsets[offsetsOffset + index + 1u];
+let slotBegin = ${getRowOffset('index')};
+let slotEnd = ${getRowOffset('index', 1)};
 var means: array<f32, ${columns}>;
 var anchors: array<f32, ${columns}>;
 let runtimeZero = offsets[offsetsOffset];
@@ -362,15 +363,16 @@ fn getDesignRow(neighbor: u32, values: ptr<function, array<f32, ${size}>>) -> bo
   }
   return true;
 }`,
-            body: wrapWeightsChunkRowBodyWGSL(
+            body: getWeightsRowBodyWGSL(
+              id,
               dispatch,
-              `condition[conditionOffset + index] = getNaN();
+              getRowOffset => `condition[conditionOffset + index] = getNaN();
 for (var column = 0u; column < ${size}u; column++) {
   proportions[proportionsOffset + index * ${size}u + column] = getNaN();
 }
 if (status[statusOffset + index] != 0u) { return; }
-let slotBegin = offsets[offsetsOffset + index];
-let slotEnd = offsets[offsetsOffset + index + 1u];
+let slotBegin = ${getRowOffset('index')};
+let slotEnd = ${getRowOffset('index', 1)};
 // mgwr weights each design row by w (not sqrt(w)); columns are scaled to unit norm.
 var scale: array<f32, ${size}>;
 for (var slot = slotBegin; slot < slotEnd; slot++) {

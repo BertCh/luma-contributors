@@ -58,7 +58,7 @@ export default defineOperationRun({
       getGPUSplatClusteringParameterValues()
     );
     const labels = builder.allocate('labels', 'uint32', data.count);
-    const compactLabels = builder.allocate('compact-labels', 'uint32', data.count);
+    const denseLabels = builder.allocate('dense-labels', 'uint32', data.count);
     const clusterSizes = builder.allocate('cluster-sizes', 'uint32', data.count);
     const rowStatus = builder.allocate('row-status', 'uint32', data.count);
     const status = allocateSplatStatus(builder, 'clustering', [
@@ -76,7 +76,7 @@ export default defineOperationRun({
         parameters: settings.view,
         output: {
           labels: labels.view,
-          compactLabels: compactLabels.view,
+          denseLabels: denseLabels.view,
           clusterSizes: clusterSizes.view,
           rowStatus: rowStatus.view,
           status: status.views
@@ -87,7 +87,7 @@ export default defineOperationRun({
     const points = addSplatMapPoints(builder, 'survey', data, uploaded.positions);
     const highlight = builder.allocate('cluster-highlight', 'float32x2', data.count);
     return {
-      outputs: {...points, compactLabels, clusterSizes, highlight, ...status.buffers},
+      outputs: {...points, denseLabels, clusterSizes, highlight, ...status.buffers},
       update: values => settings.write(getGPUSplatClusteringParameterValues(values))
     };
   },
@@ -98,7 +98,7 @@ export default defineOperationRun({
       return toUnit(getWorldOfMap(data, ...data.forests[3]));
     },
     resolve(pointer, {inputs, outputs, build, pixelSize, peek}) {
-      const labels = peek(outputs.compactLabels);
+      const labels = peek(outputs.denseLabels);
       const positions = peek(outputs.positions);
       const sizes = peek(outputs.clusterSizes);
       const clusterCount = peek(outputs.clusterCount)?.[0];
@@ -168,7 +168,7 @@ export default defineOperationRun({
     {
       layer: 'dots',
       positions: outputs.positions,
-      values: outputs.compactLabels,
+      values: outputs.denseLabels,
       range: [0, 15],
       fade: true,
       radius: 3.5

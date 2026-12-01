@@ -661,7 +661,7 @@ const MAP_MATCHING_CASES: KernelAuditCase[] = [
               offsets: view('uint32', NODES + 1),
               targets: view('uint32', 4096),
               costs: view('float32', 4096),
-              costLimit: view('float32', 1),
+              builtCostLimit: view('float32', 1),
               status: {complete: view('uint32', 1)}
             },
             output: mapMatchingOutput(context, 1000, 20)
@@ -1674,7 +1674,7 @@ function ringOutput(
       ringOffsets: view('uint32', capacity + 1),
       polygonOffsets: view('uint32', capacity + 1),
       featureOffsets: view('uint32', capacity + 1),
-      ...(withGroups ? {sourceIds: view('uint32', capacity)} : {})
+      ...(withGroups ? {shellGroups: view('uint32', capacity)} : {})
     },
     status: {
       count: view('uint32', 1),
@@ -2400,7 +2400,7 @@ function nodingOutput({view}: KernelAuditContext, pieces: number) {
         positions: view('float32x2', 2 * pieces),
         lineOffsets: view('uint32', pieces + 1)
       },
-      sourceIds: view('uint32', pieces),
+      sourceFeatureRows: view('uint32', pieces),
       status: {
         count: view('uint32', 1),
         overflow: view('uint32', 1),
@@ -2492,7 +2492,7 @@ const NETWORK_NODING_CASES: KernelAuditCase[] = [
                 positions: view('float32x2', 2 * pieces),
                 lineOffsets: view('uint32', pieces + 1)
               },
-              sourceIds: view('uint32', pieces),
+              sourceFeatureRows: view('uint32', pieces),
               status: {count: view('uint32', 1), overflow: view('uint32', 1)}
             },
             nodes: {

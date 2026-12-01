@@ -7,6 +7,7 @@ import {defineLensScenario, FORMULA_LENS_RUNGS} from '../../define-lens-scenario
 import {S2_DATASETS} from './s2-datasets';
 import type {S2CaptureSpec} from './s2-lens-run';
 import type {GPUComputationKeySpace} from '@luma-contributors/analysis/computation-record';
+import {createTransientView} from '@luma.gl/graph/gpu-core';
 
 defineLensScenario({
   id: 'gpu-spatial-analysis.spatial-predicate-join',
@@ -82,7 +83,14 @@ defineLensScenario({
               ),
               status: {
                 count: uploads.view('pairCount', new Uint32Array(1), 'uint32'),
-                overflow: uploads.view('pairOverflow', new Uint32Array(1), 'uint32')
+                overflow: uploads.view('pairOverflow', new Uint32Array(1), 'uint32'),
+                // Preserve the archived resource ID across independent declarations.
+                candidateOverflow: createTransientView(
+                  graph,
+                  'spatial-predicate-join-pairs-candidate-overflow-1',
+                  'uint32',
+                  1
+                )
               }
             };
             const result = await runExample(graph, {

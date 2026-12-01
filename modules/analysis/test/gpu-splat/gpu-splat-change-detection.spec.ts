@@ -859,7 +859,6 @@ it('rejects different depth statistics from the same two-layer producer', async 
       }
     });
     fixture.graph.add(depth);
-    if (!depth.port.firstSurface || !depth.port.expected) throw new Error('Depth products missing');
     const {ports} = elevationOutput(fixture, 1);
     const {changedCount, gainCount, lossCount, nonfinitePixelCount} = ports.status;
     const props = {
@@ -917,7 +916,6 @@ it('uses the real typed Depth raster with the variance of its opposed ray peaks'
         }
       });
       fixture.graph.add(depth);
-      if (!depth.port.firstSurface) throw new Error('first-surface depth port is missing');
       return {
         depthRaster: depth.port.firstSurface,
         varianceRaster: addSurveyVariance(fixture, id, source, 'ray-maximum').port
@@ -1035,7 +1033,6 @@ it('rejects a real off-axis perspective range raster paired with z variance', as
       }
     });
     fixture.graph.add(depth);
-    if (!depth.port.firstSurface) throw new Error('first-surface depth port is missing');
     const epoch = {
       depthRaster: depth.port.firstSurface,
       varianceRaster: addSurveyVariance(fixture, 'range', source, 'center').port

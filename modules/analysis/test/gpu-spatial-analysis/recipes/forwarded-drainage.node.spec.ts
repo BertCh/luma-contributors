@@ -15,7 +15,12 @@ it('captures inherited drainage flow settings and reads getters once', () => {
     let reads = 0;
     const flow = Object.create({
       grid: {width: 2, height: 2, affine: [1, 0, 0, 0, 1, 0], pixelInterpretation: 'area'},
-      elevation: {id: 'elevation', format: 'float32', storage: {kind: 'buffer', values}},
+      elevation: {
+        id: 'elevation',
+        format: 'float32',
+        storage: {kind: 'buffer', values},
+        verticalDatum: 'EPSG:5773'
+      },
       parameters: createTransientView(graph, 'parameters', 'float32', 8),
       get fillDepressions() {
         reads++;
@@ -46,6 +51,7 @@ it('captures inherited drainage flow settings and reads getters once', () => {
     );
     expect(contributor.props.fillDepressions).toBe(true);
     expect(contributor.props.maximumFillIterations).toBe(1);
+    expect(contributor.props.elevation).toHaveProperty('verticalDatum', 'EPSG:5773');
     prototype.maximumFillIterations = 1024;
     prototype.grid.affine[0] = 99;
     expect(contributor.props.maximumFillIterations).toBe(1);

@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Link} from '@tanstack/react-router';
+import {Fragment} from 'react';
 import {getGPUAnalysisCautionText} from '../../../../modules/analysis/src/gpu-spatial-analysis/ontology/index';
 import {getFacet, getNextSteps, getPreviousSteps, resolveRelated} from '../../catalog/index';
+import {getCatalogOperationFormRows} from '../../catalog/analysis-metadata';
 import type {CatalogEntry} from '../../catalog/schema';
 import {LensGraphPanel} from '../meta/lens-graph-panel';
 import {Chip} from '../ui/chip';
@@ -64,9 +66,10 @@ export function FunctionPage({
   const shownIds = new Set([...nextIds, ...previousSteps.map(step => step.id)]);
   const related = resolveRelated(entry).filter(step => !shownIds.has(step.id));
   const primaryDataType =
-    entry.dataTypes.input.find(id => id !== 'table') ?? entry.dataTypes.input[0] ?? 'table';
+    entry.dataTypes.input.find(id => id !== 'table') ?? entry.dataTypes.input[0];
   const importLine = `import {${entry.symbol}} from '${entry.importPath}';`;
   const hasImport = entry.example.includes(entry.importPath);
+  const operationFormRows = getCatalogOperationFormRows(entry);
   // Generic scenes per preview kind are stand-ins; demos, runs and bespoke previews run the function.
   const illustrativeNote =
     hasOwnPicture(entry) || BESPOKE_PREVIEW_KINDS.has(entry.preview.kind)
@@ -82,10 +85,14 @@ export function FunctionPage({
       <nav className="eyebrow" aria-label="Breadcrumb">
         <Link to="/explore">Explore</Link>
         <span className="crumb-separator">/</span>
-        <Link to="/explore/data/$id" params={{id: primaryDataType}}>
-          {getFacet('data', primaryDataType)?.label ?? primaryDataType}
-        </Link>
-        <span className="crumb-separator">/</span>
+        {primaryDataType ? (
+          <>
+            <Link to="/explore/data/$id" params={{id: primaryDataType}}>
+              {getFacet('data', primaryDataType)?.label ?? primaryDataType}
+            </Link>
+            <span className="crumb-separator">/</span>
+          </>
+        ) : null}
         <Link to="/explore/use/$id" params={{id: entry.useCases[0]}}>
           {getFacet('use', entry.useCases[0])?.label ?? entry.useCases[0]}
         </Link>
@@ -198,6 +205,17 @@ export function FunctionPage({
         {hasImport ? null : <CodeBlock code={importLine} language="typescript" />}
         <CodeBlock code={entry.example} language="typescript" html={exampleHtml ?? undefined} />
       </Section>
+
+      {operationFormRows.length > 0 ? (
+        <Section title="Operation forms">
+          {operationFormRows.map(({description, code}) => (
+            <Fragment key={description}>
+              <p>{description}</p>
+              <CodeBlock code={code} language="typescript" />
+            </Fragment>
+          ))}
+        </Section>
+      ) : null}
 
       {previousSteps.length > 0 ? (
         <Section title="Before">

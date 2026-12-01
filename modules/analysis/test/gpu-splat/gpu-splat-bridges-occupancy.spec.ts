@@ -203,6 +203,7 @@ it('preserves voxel footprint loss separately from mesh capacity on replay', asy
     const requiredCount = bridgeUint(fixture);
     const meshOverflow = bridgeUint(fixture);
     const meshLoss = bridgeUint(fixture);
+    const meshComplete = bridgeUint(fixture);
     fixture.graph.add(
       new GPUSplatToMesh({
         grid,
@@ -215,7 +216,10 @@ it('preserves voxel footprint loss separately from mesh capacity on replay', asy
             count: triangleCount.view,
             requiredCount: requiredCount.view,
             overflow: meshOverflow.view,
-            candidateOverflow: meshLoss.view
+            candidateOverflow: meshLoss.view,
+            approximation: bridgeUint(fixture).view,
+            unresolvedCount: bridgeUint(fixture).view,
+            complete: meshComplete.view
           }
         }
       })
@@ -225,6 +229,7 @@ it('preserves voxel footprint loss separately from mesh capacity on replay', asy
       await fixture.run();
       expect(await readIntegers(voxelLoss.buffer), 'voxel footprint loss').toEqual([loss]);
       expect(await readIntegers(complete.buffer), 'voxel certificate').toEqual([1 - loss]);
+      expect(await readIntegers(meshComplete.buffer), 'mesh certificate').toEqual([1 - loss]);
       expect(await readIntegers(triangleCount.buffer), 'published triangles').toEqual([triangles]);
       expect(
         await readIntegers(requiredCount.buffer),

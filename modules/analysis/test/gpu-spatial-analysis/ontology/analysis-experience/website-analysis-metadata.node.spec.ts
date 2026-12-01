@@ -270,6 +270,60 @@ describe('shared website analysis metadata', () => {
     expect(getPreviousSteps(consumer, catalog.length)).toContainEqual(measures);
   });
 
+  it('uses audited splat ports for next steps even when a volume has no display data type', () => {
+    const fusion = catalog.find(entry => entry.symbol === 'GPUSplatTSDFFusion')!;
+    const coverage = catalog.find(entry => entry.symbol === 'GPUSplatCoverage')!;
+    const mesh = catalog.find(entry => entry.symbol === 'GPUSplatToMesh')!;
+
+    expect(getCatalogDataTypes(fusion).output).toEqual([]);
+    expect(getCatalogDataTypes(mesh)).toEqual({input: [], output: []});
+    expect(getNextSteps(fusion)).toMatchObject([
+      {
+        id: mesh.id,
+        portMatches: [
+          {
+            producerPort: {name: 'output.distances'},
+            consumerPort: {name: 'field'},
+            requiredCompanions: [
+              {name: 'grid'},
+              {name: 'weights', producerPortName: 'output.weights'},
+              {name: 'fieldStatus', producerPortName: 'output.status'}
+            ]
+          },
+          {
+            producerPort: {name: 'output.weights'},
+            consumerPort: {name: 'weights'},
+            requiredCompanions: [
+              {name: 'field'},
+              {name: 'grid'},
+              {name: 'fieldStatus', producerPortName: 'output.status'}
+            ]
+          }
+        ]
+      }
+    ]);
+    expect(getNextSteps(coverage)).toMatchObject([
+      {
+        id: fusion.id,
+        portMatches: [
+          {
+            producerPort: {name: 'output.opacity'},
+            consumerPort: {name: 'pixelWeights'},
+            requiredCompanions: [
+              {name: 'depthRaster'},
+              {name: 'grid'},
+              {name: 'truncation'},
+              {name: 'maximumWeight'},
+              {name: 'weightStatus', producerPortName: 'output.status'}
+            ]
+          }
+        ]
+      }
+    ]);
+    expect(getNextSteps(fusion, 0)).toEqual([]);
+    expect(getNextSteps(mesh)).toEqual([]);
+  });
+
   it('does not advertise network assignment and cost tables as polygon producers', () => {
     for (const symbol of [
       'GPUNetworkServiceAreas',

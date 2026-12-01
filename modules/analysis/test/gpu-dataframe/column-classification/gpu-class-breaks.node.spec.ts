@@ -174,6 +174,35 @@ it('getGPUClassBreaksParameterValues packs the header and method data', () => {
   ).toThrow(/must hold/);
 });
 
+it.each([
+  ['standard-deviation', 'standardDeviationInterval'],
+  ['head-tail', 'headTailRatio'],
+  ['box-plot', 'boxPlotHinge']
+] as const)('rejects class breaks float32 overflow for %s before writing', (method, field) => {
+  const maximumClassCount = 6;
+  const length = getGPUClassBreaksParameterLength(maximumClassCount);
+  const target = new Float32Array(length).fill(7);
+  expect(() =>
+    getGPUClassBreaksParameterValues({method, [field]: 1e39}, maximumClassCount, target)
+  ).toThrow(`GPUClassBreaks ${field} must be a finite number`);
+  expect(target).toEqual(new Float32Array(length).fill(7));
+  expect(
+    getGPUClassBreaksParameterValues(
+      {
+        method: 'standard-deviation',
+        standardDeviationInterval: 1.25,
+        headTailRatio: 0.45,
+        boxPlotHinge: 2
+      },
+      maximumClassCount,
+      target
+    )
+  ).toBe(target);
+  expect(new Uint32Array(target.buffer, 0, 8)).toEqual(
+    new Uint32Array(Float32Array.of(2, 5, 1.25, 0.45, 2, 0, 0, 0).buffer)
+  );
+});
+
 it('GPUClassBreaks validates its views and options', () => {
   /** Builds the contributor on a fresh graph with overrides derived from that graph. */
   const build = (

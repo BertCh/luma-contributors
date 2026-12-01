@@ -25,7 +25,7 @@ export async function runExample(graph: GPUCommandGraph<undefined>, input: LineS
       positions: createTransientView(graph, 'piecePositions', 'float32x2', vertexCapacity, usage),
       lineOffsets: createTransientView(graph, 'pieceOffsets', 'uint32', pieceCapacity + 1, usage)
     },
-    sourceIds: createTransientView(graph, 'sourceIds', 'uint32', pieceCapacity, usage),
+    sourceFeatureRows: createTransientView(graph, 'sourceIds', 'uint32', pieceCapacity, usage),
     status: {
       count: createTransientView(graph, 'count', 'uint32', 1, usage),
       overflow: createTransientView(graph, 'overflow', 'uint32', 1, usage),

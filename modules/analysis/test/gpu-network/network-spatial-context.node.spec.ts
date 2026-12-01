@@ -94,7 +94,7 @@ function createNodingProps(graph: GPUCommandGraph): GPUNetworkNodingProps {
           positions: createView(graph, 'float32x2', 32),
           lineOffsets: createView(graph, 'uint32', pieceCapacity + 1)
         },
-        sourceIds: createView(graph, 'uint32', pieceCapacity),
+        sourceFeatureRows: createView(graph, 'uint32', pieceCapacity),
         status: {count: createView(graph, 'uint32', 1), overflow: createView(graph, 'uint32', 1)}
       },
       nodes: {

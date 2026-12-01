@@ -108,7 +108,7 @@ it('GPULocalPermutationTest rejects negative data for local G and G* instead of 
     const result = await harness.run();
     harness.destroy();
     expect(result.invalidCount, statistic).toBe(3);
-    expect(result.overflow, statistic).toBe(1);
+    expect(result.overflow, statistic).toBe(0);
     for (let row = 0; row < ROWS; row++) {
       expect(result.exceedances[row], `${statistic} row ${row}`).toBe(
         GPU_LOCAL_PERMUTATION_NOT_TESTED

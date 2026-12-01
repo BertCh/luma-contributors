@@ -6,6 +6,7 @@ import {GPU_SPATIAL_ANALYSIS_CAPABILITIES} from '../spatial-analysis-catalog';
 import {GPU_SPATIAL_ANALYSIS_OPERATOR_DESCRIPTORS} from '../spatial-analysis-operators';
 import type {
   GPUAnalysisOperator,
+  GPUAnalysisFormContract,
   GPUAnalysisOperatorIdentity,
   GPUAnalysisCapability,
   GPUAnalysisOperatorQuery,
@@ -14,11 +15,15 @@ import type {
 import {FITTING_KERNEL_CAPABILITY, FITTING_KERNEL_OPERATORS} from '../fitting-kernel-catalog';
 import {ENTRY_POINT_CAPABILITIES} from './entry-point-capabilities';
 import {ENTRY_POINT_OPERATOR_DETAILS} from './entry-point-operator-details';
-import {resolveOperatorDescriptor} from './resolve-operator-descriptor';
+import {
+  getGPUAnalysisOperatorKindRecord,
+  resolveOperatorDescriptor
+} from './resolve-operator-descriptor';
 import type {OperatorDescriptor} from './resolve-operator-descriptor';
 import {SPATIOTEMPORAL_REVIEW_OPERATORS} from '../spatiotemporal-review-catalog';
 
 import {GPU_ANALYSIS_OPERATOR_KIND_RECORDS} from '../analysis-experience/analysis-operator-kind-records';
+import {OPERATOR_QUESTION_OVERRIDES} from '../analysis-experience/analysis-operator-question-overrides';
 
 import {REUSED_ANALYSIS_OPERATORS} from '../reused-analysis-catalog';
 import {freezeCatalog} from '../freeze-catalog';
@@ -34,6 +39,7 @@ import {
 } from './operator-form-relationships';
 import {RECIPE_OPERATION_FORMS} from './recipe-operation-forms';
 import {OPERATION_FORM_CONTRACTS} from './operation-form-contracts';
+import {OPERATOR_ANNOTATIONS} from './operator-annotations';
 import {getGPUAnalysisOperatorQuestions} from '../analysis-experience/analysis-operator-questions';
 import type {GPUAnalysisQuestion} from '../analysis-experience/analysis-experience-types';
 import {GPU_ANALYSIS_QUESTIONS} from '../analysis-experience/analysis-experience-types';
@@ -52,7 +58,7 @@ function makeEntryPointOperator(
 ): OperatorDescriptor {
   const detail = ENTRY_POINT_OPERATOR_DETAILS[exportName];
   if (!detail) throw new Error(`${exportName} has no entry in ENTRY_POINT_OPERATOR_DETAILS`);
-  const kinds = GPU_ANALYSIS_OPERATOR_KIND_RECORDS[exportName];
+  const kinds = getGPUAnalysisOperatorKindRecord({package: detail.package, exportName});
   if (!kinds) throw new Error(`${exportName} has no per-operator kind record`);
   return {
     exportName,
@@ -65,7 +71,7 @@ function makeEntryPointOperator(
     dimensionality: detail.dimensionality ?? 'unspecified',
     coordinateModels: capability.coordinateModels,
     topology: 'unspecified',
-    cardinality: capability.outputBound,
+    cardinality: detail.cardinality ?? 'unspecified',
     semantics: 'unspecified',
     deterministic: 'unspecified',
     status: detail.status,
@@ -89,6 +95,63 @@ const CAPABILITY_FAMILIES: readonly GPUSpatialAnalysisCapability[] = [
   ...ENTRY_POINT_CAPABILITIES,
   FITTING_KERNEL_CAPABILITY
 ];
+
+/** Relationships declared by a form owner and the invocation contract for that identity. */
+export type GPUAnalysisOperatorFormDetails = NonNullable<GPUAnalysisOperator['forms']> &
+  Readonly<{contract?: GPUAnalysisFormContract}>;
+
+const FORM_TABLES = [
+  SPATIAL_OPERATION_FORMS,
+  OPERATOR_FORM_RELATIONSHIPS,
+  PREPARED_TILED_FORM_RELATIONSHIPS,
+  RECIPE_OPERATION_FORMS
+];
+const FORMS_BY_OWNER = new Map<string, NonNullable<GPUAnalysisOperator['forms']>>();
+const FORM_IDENTITIES = new Set(Object.keys(OPERATION_FORM_CONTRACTS));
+for (const key of new Set(FORM_TABLES.flatMap(table => Object.keys(table)))) {
+  const baseForms = SPATIAL_OPERATION_FORMS[key];
+  const relationships = PREPARED_TILED_FORM_RELATIONSHIPS[key] ?? OPERATOR_FORM_RELATIONSHIPS[key];
+  const declaredForms = {...baseForms, ...relationships, ...RECIPE_OPERATION_FORMS[key]};
+  const withContract = <Form extends GPUAnalysisOperatorIdentity>(form: Form) => {
+    const identity = `${form.package}:${form.exportName}`;
+    FORM_IDENTITIES.add(identity);
+    return {...form, contract: OPERATION_FORM_CONTRACTS[identity]};
+  };
+  FORM_IDENTITIES.add(key);
+  for (const stage of declaredForms.recipeStages ?? []) {
+    FORM_IDENTITIES.add(`${stage.package}:${stage.exportName}`);
+  }
+  FORMS_BY_OWNER.set(
+    key,
+    freezeCatalog({
+      ...declaredForms,
+      ...(declaredForms.cpu ? {cpu: withContract(declaredForms.cpu)} : {}),
+      ...(declaredForms.gpu ? {gpu: withContract(declaredForms.gpu)} : {}),
+      ...(declaredForms.arrays ? {arrays: declaredForms.arrays.map(withContract)} : {}),
+      ...(declaredForms.variants ? {variants: declaredForms.variants.map(withContract)} : {})
+    })
+  );
+}
+
+const FORM_DETAILS_BY_IDENTITY = new Map<string, GPUAnalysisOperatorFormDetails>();
+for (const key of FORM_IDENTITIES) {
+  const contract = OPERATION_FORM_CONTRACTS[key];
+  const forms = FORMS_BY_OWNER.get(key);
+  FORM_DETAILS_BY_IDENTITY.set(
+    key,
+    contract ? freezeCatalog({...forms, contract}) : (forms ?? freezeCatalog({}))
+  );
+}
+
+/**
+ * Looks up recorded forms, recipe stages or invocation details by qualified export identity.
+ * A known form target can have an empty record when no further relationships or contract are authored.
+ */
+export function getGPUAnalysisOperatorForms(
+  identity: GPUAnalysisOperatorIdentity
+): GPUAnalysisOperatorFormDetails | undefined {
+  return FORM_DETAILS_BY_IDENTITY.get(`${identity.package}:${identity.exportName}`);
+}
 
 const ALL_OPERATORS: readonly GPUAnalysisOperator[] = freezeCatalog(
   (
@@ -137,34 +200,20 @@ const ALL_OPERATORS: readonly GPUAnalysisOperator[] = freezeCatalog(
   ).map(descriptor => {
     const operator = resolveOperatorDescriptor(descriptor);
     const key = `${operator.package}:${operator.exportName}`;
-    const baseForms = SPATIAL_OPERATION_FORMS[key];
-    const relationships =
-      PREPARED_TILED_FORM_RELATIONSHIPS[key] ?? OPERATOR_FORM_RELATIONSHIPS[key];
-    const recipeForms = RECIPE_OPERATION_FORMS[key];
-    const declaredForms =
-      baseForms || relationships || recipeForms
-        ? {...baseForms, ...relationships, ...recipeForms}
-        : undefined;
-    const withContract = <Form extends GPUAnalysisOperatorIdentity>(form: Form) => ({
-      ...form,
-      contract: OPERATION_FORM_CONTRACTS[`${form.package}:${form.exportName}`]
-    });
-    const forms = declaredForms
-      ? {
-          ...declaredForms,
-          ...(declaredForms.cpu ? {cpu: withContract(declaredForms.cpu)} : {}),
-          ...(declaredForms.gpu ? {gpu: withContract(declaredForms.gpu)} : {}),
-          ...(declaredForms.arrays ? {arrays: declaredForms.arrays.map(withContract)} : {}),
-          ...(declaredForms.variants ? {variants: declaredForms.variants.map(withContract)} : {})
-        }
-      : undefined;
+    // The contributor-contract checker reads authored table membership when registering identities.
+    const hasForms =
+      SPATIAL_OPERATION_FORMS[key] ||
+      PREPARED_TILED_FORM_RELATIONSHIPS[key] ||
+      OPERATOR_FORM_RELATIONSHIPS[key] ||
+      RECIPE_OPERATION_FORMS[key];
+    const forms = FORMS_BY_OWNER.get(key);
     const outputDeclarations = OPERATOR_OUTPUT_MODES[`${operator.package}:${operator.exportName}`];
     const routeDetails = OPERATOR_ROUTE_DETAILS[key];
     const routes =
       OPERATOR_ROUTES[key] || routeDetails
         ? [...(OPERATOR_ROUTES[key] ?? []), ...(routeDetails ?? [])]
         : undefined;
-    return forms || outputDeclarations || ROUTED_OPERATOR_IDENTITIES.includes(key)
+    return hasForms || outputDeclarations || ROUTED_OPERATOR_IDENTITIES.includes(key)
       ? {
           ...operator,
           ...(forms ? {forms} : {}),
@@ -200,6 +249,21 @@ for (const operator of ALL_OPERATORS) {
   const named = OPERATORS_BY_NAME.get(operator.exportName) ?? [];
   named.push(operator);
   OPERATORS_BY_NAME.set(operator.exportName, named);
+}
+
+for (const [table, keys] of [
+  ['operator annotations', Object.keys(OPERATOR_ANNOTATIONS)],
+  ['operator kinds', Object.keys(GPU_ANALYSIS_OPERATOR_KIND_RECORDS)],
+  ['operator question overrides', OPERATOR_QUESTION_OVERRIDES.keys()]
+] as const) {
+  for (const key of keys) {
+    const named = OPERATORS_BY_NAME.get(key);
+    if (named && named.length > 1) {
+      throw new Error(
+        `Ambiguous bare key "${key}" in ${table}; specify a qualified identity (${named.map(operator => operator.package).join(', ')})`
+      );
+    }
+  }
 }
 
 /**

@@ -535,3 +535,111 @@ it('Height snapshots getter-backed interpolation settings once before mutation',
   };
   expect(lower(true)).toEqual(lower(false));
 });
+
+it('Neighborhoods can lower a grid search without status but cannot expose it as a readable result', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const {declarations} = createDeclarations(graph);
+    const props = declarations.GPUPointCloudNeighborhoods;
+    const output = {...props.output, status: undefined};
+    const contributor = new GPUPointCloudNeighborhoods({
+      ...props,
+      grid: {origin: [0, 0, 0], cellSize: 1, dimensions: [1, 1, 1]},
+      output
+    });
+    expect(() => contributor.outputNeighbors).toThrow(
+      /^gpu-pointcloud-neighborhoods outputNeighbors requires output\.status/
+    );
+    expectWriters(contributor.getCommandNodes(graph), getOutputViews(output));
+  } finally {
+    device.destroy();
+  }
+});
+
+it('Neighborhoods captures the nested grid and support certificate before lowering', () => {
+  const lower = (mutate: boolean) => {
+    const graph = new GPUCommandGraph(createNullWebGPUDevice());
+    const {declarations} = createDeclarations(graph);
+    const props = declarations.GPUPointCloudNeighborhoods;
+    const origin: [number, number, number] = [-2, -2, -2];
+    const dimensions: [number, number, number] = [4, 4, 4];
+    const minimum: [number, number, number] = [-1, -1, -1];
+    const maximum: [number, number, number] = [1, 1, 1];
+    let originReads = 0;
+    let minimumReads = 0;
+    const grid = Object.assign(
+      Object.create({
+        get origin() {
+          originReads++;
+          return origin;
+        }
+      }),
+      {cellSize: 1, dimensions}
+    );
+    const supportBounds = Object.assign(
+      Object.create({
+        get minimum() {
+          minimumReads++;
+          return minimum;
+        }
+      }),
+      {maximum}
+    );
+    const contributor = new GPUPointCloudNeighborhoods({
+      ...props,
+      grid,
+      supportBounds,
+      capacity: undefined
+    });
+    if (mutate) {
+      origin[0] = 100;
+      dimensions[0] = 1;
+      grid.cellSize = 25;
+      minimum[0] = 0;
+      maximum[0] = 100;
+      supportBounds.maximum = [4, 4, 4];
+    }
+    const result = contributor.outputNeighbors;
+    expect(result.positions).toBe(props.positions);
+    expect(result.indices).toBe(props.output.indices);
+    expect(result.counts).toBe(props.output.counts);
+    expect(result.squaredDistances).toBe(props.output.squaredDistances);
+    expect(result.status).toBe(props.output.status);
+    expect(result.capacity).toBe(3);
+    expect(result.radius).toBe(1);
+    expect(result.queryOrder).toEqual({kind: 'identity'});
+    const nodes = contributor.getCommandNodes(graph);
+    expectWriters(nodes, getOutputViews(props.output));
+    expect(originReads).toBe(1);
+    expect(minimumReads).toBe(1);
+    return getGPUCommandNodeKernelSources(nodes).map(kernel => kernel.source);
+  };
+  expect(lower(true)).toEqual(lower(false));
+});
+
+it('Features captures a getter-backed viewpoint before lowering', () => {
+  const lower = (mutate: boolean) => {
+    const graph = new GPUCommandGraph(createNullWebGPUDevice());
+    const {declarations, view} = createDeclarations(graph);
+    const viewpoint: [number, number, number] = [1, 2, 3];
+    const props = declarations.GPUPointCloudFeatures;
+    let positionsReads = 0;
+    const contributor = new GPUPointCloudFeatures({
+      ...props,
+      get positions() {
+        positionsReads++;
+        return positionsReads === 1 ? props.positions : view('float32x3');
+      },
+      viewpoint
+    });
+    if (mutate) viewpoint[2] = -3;
+    expect(contributor.props.positions).toBe(props.positions);
+    const nodes = contributor.getCommandNodes(graph);
+    expect(positionsReads).toBe(1);
+    const sources = getGPUCommandNodeKernelSources(nodes).map(kernel => kernel.source);
+    expect(sources.some(source => source.includes('vec3f(1,2,3) - (origin+mean)'))).toBe(true);
+    return sources;
+  };
+  expect(lower(true)).toEqual(lower(false));
+});

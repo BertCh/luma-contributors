@@ -90,7 +90,7 @@ const scenario: NetworkElementScenario = {
         lineOffsets,
         pieceVertices: pieces.geometry.positions,
         pieceOffsets: pieces.geometry.lineOffsets,
-        pieceSourceIds: pieces.sourceIds,
+        pieceSourceIds: pieces.sourceFeatureRows,
         pieceCount: pieces.status.count,
         pieceOverflow: pieces.status.overflow!,
         nodingPositions: nodes.positions,

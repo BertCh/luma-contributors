@@ -40,6 +40,12 @@ export type GPUComputationRecordedNode = GPUComputationNodeAnnotation & {
   dependsOn?: readonly string[];
 };
 
+type PreparedNodeRecord = {
+  id: string;
+  annotation: GPUComputationRecordedNode;
+  resources: [string, GPUComputationRecordedResource][];
+};
+
 // Weak links avoid retaining the compiled GPU resources or wrapping a builder twice.
 const RECORDED_COMPILATIONS = new WeakMap<object, WeakSet<object>>();
 
@@ -174,28 +180,19 @@ export class GPUComputationRecorder {
     node: Node,
     annotation: GPUComputationNodeAnnotation = {}
   ): Node {
-    this.state.nodes.set(node.id, this.mergeScopes(node, annotation));
-    for (const use of node.resources ?? []) {
-      if ('buffer' in use) {
-        const handle = 'buffer' in use.buffer ? use.buffer.buffer : use.buffer;
-        this.state.resources.set(handle.id, handle);
-      } else if ('texture' in use) {
-        const handle = 'texture' in use.texture ? use.texture.texture : use.texture;
-        this.state.resources.set(handle.id, handle);
-      } else {
-        this.state.resources.set(use.externalTexture.id, use.externalTexture);
-      }
-    }
+    this.commitNodeRecord(this.prepareNodeRecord(node, annotation));
     return node;
   }
 
-  /** Records a node and adds it to the graph through the public `add` method. */
+  /** Prepares the record, adds the node through the public `add` method, then commits the record. */
   addNode<Parameters>(
     graph: GPUCommandGraph<Parameters>,
     node: GPUCommandNode<Parameters>,
-    annotation?: GPUComputationNodeAnnotation
+    annotation: GPUComputationNodeAnnotation = {}
   ): void {
-    graph.add(this.recordNode(node, annotation));
+    const record = this.prepareNodeRecord(node, annotation);
+    graph.add(node);
+    this.commitNodeRecord(record);
   }
 
   /** Returns the merged annotation for a node id, when it was recorded. */
@@ -206,6 +203,36 @@ export class GPUComputationRecorder {
   /** Returns the handle of a resource used by a recorded node. */
   getResource(resourceId: string): GPUComputationRecordedResource | undefined {
     return this.state.resources.get(resourceId);
+  }
+
+  private prepareNodeRecord(
+    node: GPUCommandNode<any>,
+    annotation: GPUComputationNodeAnnotation
+  ): PreparedNodeRecord {
+    const id = node.id;
+    const mergedAnnotation = this.mergeScopes(node, annotation);
+    const resources: PreparedNodeRecord['resources'] = [];
+    for (const use of node.resources ?? []) {
+      let handle: GPUComputationRecordedResource;
+      if ('buffer' in use) {
+        const {buffer} = use;
+        handle = 'buffer' in buffer ? buffer.buffer : buffer;
+      } else if ('texture' in use) {
+        const {texture} = use;
+        handle = 'texture' in texture ? texture.texture : texture;
+      } else {
+        handle = use.externalTexture;
+      }
+      resources.push([handle.id, handle]);
+    }
+    return {id, annotation: mergedAnnotation, resources};
+  }
+
+  private commitNodeRecord(record: PreparedNodeRecord): void {
+    this.state.nodes.set(record.id, record.annotation);
+    for (const [id, handle] of record.resources) {
+      this.state.resources.set(id, handle);
+    }
   }
 
   private snapshotScope(scope: GPUComputationRecordScope): GPUComputationRecordScope {

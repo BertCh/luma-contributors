@@ -4,6 +4,7 @@
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {POPULATION_SUPPORT_ALIGNMENT_CODES} from './gpu-population-support-alignment';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement
@@ -103,9 +104,18 @@ export function computePopulationSupportAlignmentOnCPU(
 /** CPU support alignment stage for mixed GPUGraph programs; same ports as the GPU operation. */
 export class CPUPopulationSupportAlignmentOperation extends GPUCPUOperation {
   constructor(props: PopulationSupportAlignmentOperationProps) {
-    const id = props.id ?? 'population-support-alignment';
-    validateCapacity(id, 'targetCount', props.targetCount, 1);
-    const operation = new GPUPopulationSupportAlignmentOperation(props);
+    const captured = captureConstructionFields(props, [
+      'id',
+      'populations',
+      'sourceIds',
+      'targetIds',
+      'targetCount',
+      'output'
+    ]);
+    const {targetCount} = captured;
+    const id = captured.id ?? 'population-support-alignment';
+    validateCapacity(id, 'targetCount', targetCount, 1);
+    const operation = new GPUPopulationSupportAlignmentOperation(captured);
     super({
       id,
       inputs: operation.inputs,
@@ -119,7 +129,7 @@ export class CPUPopulationSupportAlignmentOperation extends GPUCPUOperation {
         const targetIds = getCPUOperationUint32Rows(id, inputs, 'targetIds');
         validateRequirement(
           id,
-          targetIds.length === props.targetCount,
+          targetIds.length === targetCount,
           'targetIds must have targetCount rows'
         );
         const result = computePopulationSupportAlignmentOnCPU({

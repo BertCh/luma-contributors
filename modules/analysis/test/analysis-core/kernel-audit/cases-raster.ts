@@ -1113,7 +1113,7 @@ function addIsobandRings(
           ringOffsets: view('uint32', ringCapacity + 1),
           polygonOffsets: view('uint32', ringCapacity + 1),
           featureOffsets: view('uint32', ringCapacity + 1),
-          sourceIds: view('uint32', ringCapacity)
+          shellGroups: view('uint32', ringCapacity)
         },
         status: {
           count: view('uint32', 1),

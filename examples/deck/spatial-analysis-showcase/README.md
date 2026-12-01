@@ -28,6 +28,10 @@ The checks validate bundled dataset assets, cartography metadata, color scales, 
 WGSL identifiers. A scene that cannot load fails the checks. Keep unfinished scene metadata under
 a `.scene.ts.wip` filename until its implementation compiles and passes review.
 
+`node examples/deck/spatial-analysis-showcase/scripts/check-snippet-imports.mjs` checks the
+imports shown in Showcase and Explorer snippets. Analysis imports must use an entry listed in
+the package's `exports` map.
+
 The coverage report records executable call sites separately from scene metadata and lens imports.
 Add `--functionality` to inspect public methods and option variants. This is a static inventory;
 GPU execution and numerical correctness require separate browser and reference checks.

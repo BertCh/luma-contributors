@@ -267,7 +267,6 @@ function addObservation(context: LabGraphContext) {
     }
   } satisfies Partial<Record<LabLensId, LabRaster>>;
   const depthPort = depthContributor.port.expected;
-  if (!depthPort) throw new Error('Expected depth was not declared.');
   return {
     frame,
     images,

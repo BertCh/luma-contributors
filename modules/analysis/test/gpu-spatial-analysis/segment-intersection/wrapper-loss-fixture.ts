@@ -44,7 +44,7 @@ export function createLateCrossingFixture(leafCapacity: number, view: WrapperVie
           positions: view('float32x2', 64),
           lineOffsets: view('uint32', 33)
         },
-        sourceIds: view('uint32', 32),
+        sourceFeatureRows: view('uint32', 32),
         status: {count: pieceCount, overflow: pieceOverflow, candidateOverflow}
       }
     }
@@ -110,7 +110,7 @@ export function createCapacityBoundaryFixture(
   const status = {count, overflow, candidateOverflow};
   const pieces = {
     geometry: {kind: 'lines' as const, positions, lineOffsets: offsets},
-    sourceIds: view('uint32', 2),
+    sourceFeatureRows: view('uint32', 2),
     status
   };
   const contributor =
@@ -171,7 +171,7 @@ export function createWrapperLossFixture(
       positions: view('float32x2', 256),
       lineOffsets: view('uint32', 65)
     },
-    sourceIds: view('uint32', 64),
+    sourceFeatureRows: view('uint32', 64),
     status
   };
   const common = {leafCapacity, intersectionCapacity: 64};
@@ -201,7 +201,7 @@ export function createWrapperLossFixture(
                 runs: {
                   positions: pieces.geometry.positions,
                   offsets: pieces.geometry.lineOffsets,
-                  leftSourceIds: pieces.sourceIds,
+                  leftSourceIds: pieces.sourceFeatureRows,
                   rightSourceIds: view('uint32', 64),
                   forward: view('uint32', 64)
                 },

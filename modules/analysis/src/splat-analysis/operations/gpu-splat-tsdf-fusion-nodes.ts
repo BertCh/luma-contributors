@@ -51,11 +51,21 @@ fn readFusionRotation() -> mat3x3f {
   return mat3x3f(readFusionVector(0u), readFusionVector(4u), readFusionVector(8u));
 }`;
 
-const FUSION_CELL_SIZE_WGSL = /* wgsl */ `
-fn hasValidFusionCellSize() -> bool {
-  let word = bitcast<u32>(settings[settingsOffset + ${CELL_SIZE_WORD - GPU_SPLAT_CAMERA_PARAMETER_LENGTH}u]);
+const FUSION_SETTINGS_WGSL = /* wgsl */ `
+fn isPositiveNormalFusionSetting(offset: u32) -> bool {
+  let word = bitcast<u32>(settings[settingsOffset + offset]);
   return word >= 0x00800000u && word < 0x7f800000u;
+}
+fn hasValidFusionSettings(origin: vec3f) -> bool {
+  let originWords = bitcast<vec3u>(origin) & vec3u(0x7fffffffu);
+  return all(originWords < vec3u(0x7f800000u)) &&
+    isPositiveNormalFusionSetting(${TRUNCATION_WORD - GPU_SPLAT_CAMERA_PARAMETER_LENGTH}u) &&
+    isPositiveNormalFusionSetting(${MAXIMUM_WEIGHT_WORD - GPU_SPLAT_CAMERA_PARAMETER_LENGTH}u) &&
+    isPositiveNormalFusionSetting(${CELL_SIZE_WORD - GPU_SPLAT_CAMERA_PARAMETER_LENGTH}u);
 }`;
+
+// The prepared gate word holds 1 for upstream loss and adds 2 for invalid live settings.
+const INVALID_SETTINGS_GATE = '2.0';
 
 const FUSION_EXACT_CENTRE_WGSL = /* wgsl */ `
 fn isExactFusionCentre(origin: f32, coordinate: f32, cellSize: f32, centre: f32) -> bool {
@@ -83,14 +93,14 @@ export type SplatTSDFFusionNodeProps = Pick<
   depth: GraphDataView<'float32'>;
   validity: GraphDataView<'uint32'>;
   cameraSource: GraphDataView<'float32'> | Float32Array;
-  observationStatus: readonly {view: GraphDataView<'uint32'>; lossWhenZero: boolean}[];
+  observationStatus: readonly {view: GraphDataView<'uint32'>; capacityLoss: boolean}[];
   cameraKind: 'perspective' | 'orthographic';
   dimensions: GPUSplatVoxelGrid['dimensions'];
   cellCount: number;
   initialValues: Float32Array;
 };
 
-/** Declares parameter preparation, optional reset, voxel integration and two reductions. @internal */
+/** Declares parameter preparation, optional reset, voxel integration and status. @internal */
 export function getSplatTSDFFusionNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: SplatTSDFFusionNodeProps
@@ -127,13 +137,12 @@ export function getSplatTSDFFusionNodes<Parameters>(
   const lossBindings = observationStatus.map(({view}, index) =>
     getWGSLKernelBinding(`upstreamStatus${index}`, view)
   );
-  const loss = lossBindings
-    .map(
-      ({name}, index) =>
-        `${name}[${name}Offset] ${observationStatus[index].lossWhenZero ? '==' : '!='} 0u`
-    )
-    .concat(props.parameters ? ['!hasValidFusionCellSize()'] : [])
-    .join(' || ');
+  const capacityLoss = lossBindings.flatMap(({name}, index) =>
+    observationStatus[index].capacityLoss ? [`${name}[${name}Offset] != 0u`] : []
+  );
+  const incomplete = lossBindings.flatMap(({name}, index) =>
+    observationStatus[index].capacityLoss ? [] : [`${name}[${name}Offset] == 0u`]
+  );
   nodes.push(
     ...settingsNodes,
     createWGSLKernelNode(graph, {
@@ -142,11 +151,14 @@ export function getSplatTSDFFusionNodes<Parameters>(
       invocationCount: 1,
       bindings: [
         ...lossBindings,
-        ...(props.parameters ? [getWGSLKernelBinding('settings', settings)] : []),
-        getWGSLKernelBinding('candidateOverflow', status.candidateOverflow, 'read_write')
+        getWGSLKernelBinding('candidateOverflow', status.candidateOverflow, 'read_write'),
+        getWGSLKernelBinding('preparedParameters', integrationParameters, 'read_write')
       ],
-      declarations: props.parameters ? FUSION_CELL_SIZE_WGSL : undefined,
-      body: `candidateOverflow[candidateOverflowOffset] = ${loss ? `select(0u, 1u, ${loss})` : '0u'};`
+      body: /* wgsl */ `
+let capacityLoss = ${capacityLoss.join(' || ') || 'false'};
+candidateOverflow[candidateOverflowOffset] = select(0u, 1u, capacityLoss);
+preparedParameters[preparedParametersOffset + ${OBSERVATION_LOSS_WORD}u] =
+  select(0.0, 1.0, ${['capacityLoss', ...incomplete].join(' || ')});`
     })
   );
   // Publish the translated origin in a separate dispatch. Metal can reassociate the
@@ -160,10 +172,11 @@ export function getSplatTSDFFusionNodes<Parameters>(
         getWGSLKernelBinding('parameters', camera),
         getWGSLKernelBinding('settings', settings),
         getWGSLKernelBinding('preparedParameters', integrationParameters, 'read_write'),
-        getWGSLKernelBinding('candidateOverflow', status.candidateOverflow)
+        getWGSLKernelBinding('invalidParameters', status.invalidParameters, 'read_write')
       ],
       declarations: `${SPLAT_FRAME_CAMERA_WGSL}
-${FUSION_PARAMETER_WGSL}`,
+${FUSION_PARAMETER_WGSL}
+${props.parameters ? FUSION_SETTINGS_WGSL : ''}`,
       body: /* wgsl */ `
 if (index < ${GPU_SPLAT_CAMERA_PARAMETER_LENGTH}u) {
   preparedParameters[preparedParametersOffset + index] = parameters[parametersOffset + index];
@@ -176,15 +189,19 @@ if (index < ${PACKED_PARAMETER_WORDS}u) {
 }
 let originIndex = settingsOffset + ${ORIGIN_WORD - GPU_SPLAT_CAMERA_PARAMETER_LENGTH}u;
 let origin = vec3f(settings[originIndex], settings[originIndex + 1u], settings[originIndex + 2u]);
+let invalid = ${props.parameters ? '!hasValidFusionSettings(origin)' : 'false'};
+invalidParameters[invalidParametersOffset] = select(0u, 1u, invalid);
+if (invalid) {
+  preparedParameters[preparedParametersOffset + ${OBSERVATION_LOSS_WORD}u] += ${INVALID_SETTINGS_GATE};
+  return;
+}
 let rotation = readFusionRotation();
 let rotatedOrigin = rotation * origin;
 let cameraOrigin = getSplatCameraSpacePoint(origin, rotation, readFusionVector(${TRANSLATION_WORD}u));
 preparedParameters[preparedParametersOffset + ${CAMERA_ORIGIN_WORD}u] = cameraOrigin.x;
 preparedParameters[preparedParametersOffset + ${CAMERA_ORIGIN_WORD + 1}u] = cameraOrigin.y;
 preparedParameters[preparedParametersOffset + ${CAMERA_ORIGIN_WORD + 2}u] = cameraOrigin.z;
-preparedParameters[preparedParametersOffset + ${ROTATED_ORIGIN_DEPTH_WORD}u] = rotatedOrigin.z;
-preparedParameters[preparedParametersOffset + ${OBSERVATION_LOSS_WORD}u] =
-  f32(candidateOverflow[candidateOverflowOffset]);`
+preparedParameters[preparedParametersOffset + ${ROTATED_ORIGIN_DEPTH_WORD}u] = rotatedOrigin.z;`
     })
   );
   const updated = createTransientView(graph, `${id}-updated`, 'uint32', cellCount);
@@ -202,11 +219,13 @@ preparedParameters[preparedParametersOffset + ${OBSERVATION_LOSS_WORD}u] =
               operation: OPERATION,
               invocationCount: cellCount,
               bindings: [
-                getWGSLKernelBinding('settings', settings),
+                getWGSLKernelBinding('parameters', integrationParameters),
                 getWGSLKernelBinding('fillTarget', view, 'read_write')
               ],
-              declarations: FUSION_CELL_SIZE_WGSL,
-              body: `if (hasValidFusionCellSize()) { fillTarget[fillTargetOffset + index] = ${value}; }`
+              body: /* wgsl */ `
+if (parameters[parametersOffset + ${OBSERVATION_LOSS_WORD}u] < ${INVALID_SETTINGS_GATE}) {
+  fillTarget[fillTargetOffset + index] = ${value};
+}`
             })
           : createFillNode(graph, {id: resetId, operation: OPERATION, view, type: 'f32', value})
       );
@@ -378,7 +397,21 @@ updated[updatedOffset + index] = 1u;
       input: invalid,
       output: status.nonfiniteDepthCount,
       operation: 'sum'
-    }).getCommandNodes(graph)
+    }).getCommandNodes(graph),
+    createWGSLKernelNode(graph, {
+      id: `${id}-complete`,
+      operation: OPERATION,
+      invocationCount: 1,
+      bindings: [
+        getWGSLKernelBinding('parameters', integrationParameters),
+        getWGSLKernelBinding('nonfiniteDepthCount', status.nonfiniteDepthCount),
+        getWGSLKernelBinding('complete', status.complete, 'read_write')
+      ],
+      body: /* wgsl */ `
+complete[completeOffset] = select(0u, 1u,
+  parameters[parametersOffset + ${OBSERVATION_LOSS_WORD}u] == 0.0 &&
+  nonfiniteDepthCount[nonfiniteDepthCountOffset] == 0u);`
+    })
   );
   return nodes;
 }

@@ -15,7 +15,7 @@ export function createRecipeCellReviewProps(
 ): GPUDriveTimeCatchmentRecipeProps {
   const rings = createOracleRingOutput(harness, 'all', 8, 10);
   delete rings.ringGroups;
-  delete rings.polygons!.sourceIds;
+  delete rings.polygons!.shellGroups;
   return {
     id: 'review-cell-recipe',
     topology: {

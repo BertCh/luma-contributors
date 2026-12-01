@@ -182,33 +182,32 @@ export function createLineFeatureProvenanceNode<Parameters>(
   });
 }
 
-/** @internal Publish explicit row columns before converting the legacy identity buffer to IDs. */
+/** @internal Publish row and identity columns after the piece writer has emitted part indices. */
 export function createLinePieceMetadataNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: {
     id: string;
     geometry: GPULineFeatureGeometry;
-    sourceIds: GraphDataView<'uint32'>;
+    sourceFeatureIds?: GraphDataView<'uint32'>;
     sourcePartRows?: GraphDataView<'uint32'>;
-    sourceFeatureRows?: GraphDataView<'uint32'>;
+    sourceFeatureRows: GraphDataView<'uint32'>;
     count: GraphDataView<'uint32'>;
   }
 ): GPUCommandNode<Parameters>[] {
-  const {id, geometry, sourceIds, sourcePartRows, sourceFeatureRows, count} = props;
+  const {id, geometry, sourceFeatureIds, sourcePartRows, sourceFeatureRows, count} = props;
+  // The primary piece writer uses this destination for part rows until metadata publication.
+  const piecePartRows = sourceFeatureIds ?? sourceFeatureRows;
+  const identities = sourceFeatureIds ? geometry.sourceIds : undefined;
   const nodes: GPUCommandNode<Parameters>[] = [];
   if (sourcePartRows) {
-    validateGraphOutputsDisjointFromInputs(
-      id,
-      [sourcePartRows],
-      [sourceIds, count, sourceFeatureRows]
-    );
+    validateGraphOutputsDisjointFromInputs(id, [sourcePartRows], [piecePartRows, count]);
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-part-rows`,
         operation: 'LinePieceMetadata',
-        invocationCount: sourceIds.length,
+        invocationCount: piecePartRows.length,
         bindings: [
-          {name: 'input', view: sourceIds, type: 'u32', access: 'read'},
+          {name: 'input', view: piecePartRows, type: 'u32', access: 'read'},
           {name: 'count', view: count, type: 'u32', access: 'read'},
           {name: 'output', view: sourcePartRows, type: 'u32', access: 'read_write'}
         ],
@@ -216,24 +215,24 @@ export function createLinePieceMetadataNodes<Parameters>(
       })
     );
   }
-  if (sourceFeatureRows)
+  if (sourceFeatureIds)
     nodes.push(
       createLineFeatureProvenanceNode(graph, {
         id: `${id}-feature-rows`,
         geometry: {...geometry, sourceIds: undefined},
-        partRows: sourceIds,
+        partRows: piecePartRows,
         featureIds: sourceFeatureRows,
         count
       })
     );
-  if (geometry.featureOffsets || geometry.sourceIds)
+  if (geometry.featureOffsets || identities)
     nodes.push(
       createWGSLKernelNode(graph, {
         id: `${id}-source-identities`,
         operation: 'LinePieceMetadata',
-        invocationCount: sourceIds.length,
+        invocationCount: piecePartRows.length,
         bindings: [
-          {name: 'output', view: sourceIds, type: 'u32', access: 'read_write'},
+          {name: 'output', view: piecePartRows, type: 'u32', access: 'read_write'},
           {name: 'count', view: count, type: 'u32', access: 'read'},
           ...(geometry.featureOffsets
             ? [
@@ -245,12 +244,12 @@ export function createLinePieceMetadataNodes<Parameters>(
                 } as const
               ]
             : []),
-          ...(geometry.sourceIds
-            ? [{name: 'identities', view: geometry.sourceIds, type: 'u32', access: 'read'} as const]
+          ...(identities
+            ? [{name: 'identities', view: identities, type: 'u32', access: 'read'} as const]
             : [])
         ],
         declarations: getLineFeatureLookupWGSL(geometry),
-        body: `if(index>=count[countOffset]){output[outputOffset+index]=0xffffffffu;return;}let feature=lineFeature(output[outputOffset+index]);output[outputOffset+index]=${geometry.sourceIds ? 'identities[identitiesOffset+feature]' : 'feature'};`
+        body: `if(index>=count[countOffset]){output[outputOffset+index]=0xffffffffu;return;}let feature=lineFeature(output[outputOffset+index]);output[outputOffset+index]=${identities ? 'identities[identitiesOffset+feature]' : 'feature'};`
       })
     );
   return nodes;

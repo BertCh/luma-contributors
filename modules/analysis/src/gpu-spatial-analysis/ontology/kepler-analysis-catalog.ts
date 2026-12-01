@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {
-  GPUSpatialAnalysisCapability,
-  GPUSpatialAnalysisOperator
+import {
+  LOCAL_PERMUTATION_STATUS,
+  type GPUSpatialAnalysisCapability,
+  type GPUSpatialAnalysisOperator
 } from './spatial-analysis-ontology';
 import {
   freezeCatalog,
@@ -109,7 +110,7 @@ export const KEPLER_ANALYSIS_OPERATOR_OVERRIDES: Readonly<Record<string, Operato
     cardinality: 'source-sized',
     dimensionality: 'topology',
     coordinateModels: ['topological'],
-    status: ['invalidCount', 'overflow'],
+    status: LOCAL_PERMUTATION_STATUS,
     evidence: 'partial',
     tests: `${TEST_ROOT}/recipes/quantile-lisa.spec.ts`,
     documentation: 'docs/api/gpu-spatial-analysis/quantile-lisa.md',

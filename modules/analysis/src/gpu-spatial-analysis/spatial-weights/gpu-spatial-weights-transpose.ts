@@ -84,6 +84,8 @@ export type GPUSpatialWeightsTransposeProps = {
  * Other states are unchanged. Input loss status (for example `overflow` of a
  * truncated `W`) is carried over, because a truncated `W` gives a truncated `W'`. Input `count`
  * and `requiredCount` are omitted because columns may be dropped; read the terminal output offset.
+ * Downstream weights algebra combines the forwarded views into its own status.
+ * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
  * Destination status ports are refused, as are distances without source distances.
  */
 export class GPUSpatialWeightsTranspose implements GPUCommandNodeProducer {

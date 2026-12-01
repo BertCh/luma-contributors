@@ -276,3 +276,16 @@ it('packs a distinct nadir scene cutoff when adjacent elevations share one packe
   expect([...parameters.slice(20, 24)]).toEqual([0, 900, 1, 100]);
   expect(belowBottom).toBeLessThan(parameters[23]);
 });
+
+it('packs asymmetric scales, principal point, clipping and nadir cutoff in raw word order', () => {
+  const parameters = getGPUSplatCameraParameterValues({
+    kind: 'orthographic',
+    viewMatrix: [1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 3, 4, 20, 1],
+    pixelSize: [0.125, 0.25],
+    principalPoint: [2.5, 6.5],
+    near: 0,
+    far: 27,
+    nadirBottomElevation: -7
+  });
+  expect([...parameters.slice(16)]).toEqual([8, 4, 2.5, 6.5, 0, 27, 1, -7]);
+});

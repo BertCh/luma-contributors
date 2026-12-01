@@ -298,8 +298,9 @@ export type WGSLKernelProps<Parameters> = {
   /** Number of linear invocations. Each invocation sees `index` in `[0, invocationCount)`. */
   invocationCount: number;
   /**
-   * Power-of-two workgroup size. Guarded kernels choose 32, 64, 128, or 256 from the invocation
-   * count. Cooperative kernels (`guardIndex: false`) retain 256 unless this is specified.
+   * Power-of-two workgroup size, bounded by the device's reported X dimension and invocation limits.
+   * Guarded kernels choose 32, 64, 128, or 256 from the invocation count. Cooperative kernels
+   * (`guardIndex: false`) retain 256 unless this is specified.
    */
   workgroupSize?: number;
   /** Module-scope WGSL declarations such as constants and helper functions. */
@@ -375,7 +376,39 @@ export function createWGSLKernelNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: WGSLKernelProps<Parameters>
 ): GPUCommandNode<Parameters> {
-  return createPreflightedWGSLKernelNode(graph, props, preflightWGSLKernelNode(graph, props));
+  const description = captureWGSLKernelDescription(props);
+  return buildWGSLKernelNode(graph, description, preflightWGSLKernelNode(graph, description));
+}
+
+function captureWGSLKernelDescription<Parameters>(
+  props: WGSLKernelProps<Parameters>
+): Readonly<WGSLKernelProps<Parameters>> {
+  const {bindings, textures, constants, modules, defines, extraResources} = props;
+  return Object.freeze({
+    id: props.id,
+    operation: props.operation,
+    variant: props.variant,
+    bindings: Object.freeze(
+      bindings.map(({name, view, type, access}) => Object.freeze({name, view, type, access}))
+    ),
+    textures:
+      textures &&
+      Object.freeze(
+        textures.map(({name, texture, sampleType}) => Object.freeze({name, texture, sampleType}))
+      ),
+    invocationCount: props.invocationCount,
+    workgroupSize: props.workgroupSize,
+    guardIndex: props.guardIndex,
+    declarations: props.declarations,
+    constants: constants && Object.freeze({...constants}),
+    body: props.body,
+    condition: props.condition,
+    modules: modules && Object.freeze([...modules]),
+    defines: defines && Object.freeze({...defines}),
+    extraResources:
+      extraResources &&
+      Object.freeze(extraResources.map(({buffer, usage}) => Object.freeze({buffer, usage})))
+  });
 }
 
 /** Checks the binding namespace and device limits without assembling a shader. @internal */
@@ -403,6 +436,23 @@ export function preflightWGSLKernelNode<Parameters>(
     (props.guardIndex === false
       ? DEFAULT_WORKGROUP_SIZE
       : getAutomaticWGSLKernelWorkgroupSize(props.invocationCount));
+  if (props.workgroupSize !== undefined) {
+    const {maxComputeWorkgroupSizeX, maxComputeInvocationsPerWorkgroup} = graph.device.limits;
+    validateMaximumCount(
+      props.id,
+      'workgroupSize',
+      workgroupSize,
+      maxComputeWorkgroupSizeX,
+      'maxComputeWorkgroupSizeX'
+    );
+    validateMaximumCount(
+      props.id,
+      'workgroupSize',
+      workgroupSize,
+      maxComputeInvocationsPerWorkgroup,
+      'maxComputeInvocationsPerWorkgroup'
+    );
+  }
   // Fail at declaration, naming the kernel, instead of at pipeline creation. WebGPU's default is
   // 8 storage buffers per stage; devices created with higher limits accept more.
   const storageBufferLimit = graph.device.limits.maxStorageBuffersPerShaderStage;
@@ -445,9 +495,24 @@ export function preflightWGSLKernelNode<Parameters>(
 export function createPreflightedWGSLKernelNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: WGSLKernelProps<Parameters>,
-  {textures, workgroupSize, layout}: ReturnType<typeof preflightWGSLKernelNode>
+  {workgroupSize, layout}: ReturnType<typeof preflightWGSLKernelNode>
 ): GPUCommandNode<Parameters> {
-  const storageDeclarations = props.bindings
+  return buildWGSLKernelNode(graph, captureWGSLKernelDescription(props), {
+    workgroupSize,
+    layout: Object.freeze({...layout})
+  });
+}
+
+function buildWGSLKernelNode<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  description: Readonly<WGSLKernelProps<Parameters>>,
+  {
+    workgroupSize,
+    layout
+  }: Pick<ReturnType<typeof preflightWGSLKernelNode>, 'workgroupSize' | 'layout'>
+): GPUCommandNode<Parameters> {
+  const textures = description.textures ?? [];
+  const storageDeclarations = description.bindings
     .map(
       (
         binding,
@@ -458,7 +523,7 @@ export function createPreflightedWGSLKernelNode<Parameters>(
     .join('\n');
   const textureDeclarations = textures.map(
     (binding, textureIndex) =>
-      `@group(0) @binding(${props.bindings.length + textureIndex}) var ${binding.name}: ${getWGSLTextureType(binding)};`
+      `@group(0) @binding(${description.bindings.length + textureIndex}) var ${binding.name}: ${getWGSLTextureType(binding)};`
   );
   const declarations = [storageDeclarations, ...textureDeclarations].join('\n');
   // WebGPU `layout: 'auto'` only lists bindings the entry point statically uses, and a bind group
@@ -466,7 +531,7 @@ export function createPreflightedWGSLKernelNode<Parameters>(
   // static use with no memory access, so every declared binding stays in the layout.
   // Handle-space texture variables have no address, so they are phony-assigned by value.
   const bindingReferences = [
-    ...props.bindings.map(binding => `_ = &${binding.name};`),
+    ...description.bindings.map(binding => `_ = &${binding.name};`),
     ...textures.map(binding => `_ = ${binding.name};`)
   ].join('\n  ');
   // The invocation count and the bounded dispatch shape are pipeline-overridable constants, so the
@@ -478,7 +543,7 @@ override INVOCATION_COUNT: u32;
 override WGSL_KERNEL_DISPATCH_X: u32;
 override WGSL_KERNEL_DISPATCH_Y: u32;
 ${declarations}
-${props.declarations ?? ''}
+${description.declarations ?? ''}
 
 @compute @workgroup_size(${workgroupSize})
 fn main(
@@ -492,26 +557,52 @@ fn main(
     workgroupId.x;
   if (workgroupIndex >= ${maximumLinearWorkgroupCount}u) { return; }
   let index = workgroupIndex * ${workgroupSize}u + localInvocationIndex;
-  ${props.guardIndex === false ? '' : 'if (index >= INVOCATION_COUNT) {\n    return;\n  }'}
-  ${props.body}
+  ${description.guardIndex === false ? '' : 'if (index >= INVOCATION_COUNT) {\n    return;\n  }'}
+  ${description.body}
 }`;
-  const kernelSource = props.modules?.length
-    ? assembleWGSLKernelSource(graph, props, source)
+  const kernelSource = description.modules?.length
+    ? assembleWGSLKernelSource(graph, description, source)
     : source;
-  if (props.defines && !props.modules?.length) {
-    throw new Error(`${props.id} defines need modules: without modules nothing is assembled`);
+  if (description.defines && !description.modules?.length) {
+    throw new Error(`${description.id} defines need modules: without modules nothing is assembled`);
   }
-  const resources: GraphResourceUse[] = props.bindings.map(binding => ({
+  const shaderBindings: BindingDeclaration[] = [
+    ...description.bindings.map((binding, location) =>
+      Object.freeze({
+        name: binding.name,
+        type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const),
+        group: 0,
+        location
+      })
+    ),
+    ...textures.map((binding, textureIndex) =>
+      Object.freeze({
+        name: binding.name,
+        type: 'texture' as const,
+        group: 0,
+        location: description.bindings.length + textureIndex,
+        viewDimension: binding.texture.dimension as '1d' | '2d' | '2d-array' | '3d',
+        sampleType: binding.sampleType
+      })
+    )
+  ];
+  const kernelDescription = Object.freeze({
+    entryPoint: 'main',
+    workgroupSize: Object.freeze([workgroupSize, 1, 1] as const),
+    bindings: Object.freeze(shaderBindings),
+    source: kernelSource
+  });
+  const resources: GraphResourceUse[] = description.bindings.map(binding => ({
     buffer: binding.view,
     usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
   }));
   resources.push(
     ...textures.map(binding => ({texture: binding.texture, usage: 'sampled' as const}))
   );
-  resources.push(...(props.extraResources ?? []));
+  resources.push(...(description.extraResources ?? []).map(resource => ({...resource})));
   let readByteLength = 0;
   let writeByteLength = 0;
-  for (const binding of props.bindings) {
+  for (const binding of description.bindings) {
     const byteLength = binding.view.length * binding.view.rowByteLength;
     if (binding.access === 'read') {
       readByteLength += byteLength;
@@ -520,58 +611,37 @@ fn main(
     }
   }
   const recordEntry: WGSLKernelNodeRecordEntry = {
-    props,
+    props: description,
     source: kernelSource,
     workgroupSize,
     layout
   };
   const node = createGPUComputeCommandNode<Parameters>({
-    id: props.id,
+    id: description.id,
     resources,
-    condition: props.condition,
+    condition: description.condition,
+    kernel: kernelDescription,
     workload: {
-      operation: props.operation,
+      operation: description.operation,
       // GPUCommandGraph rejects a present-but-undefined variant.
-      ...(props.variant ? {variant: props.variant} : {}),
+      ...(description.variant ? {variant: description.variant} : {}),
       commandCount: 1,
       maximumWorkgroupCount: layout.x * layout.y * layout.z,
-      maximumInvocationCount: props.invocationCount,
+      maximumInvocationCount: description.invocationCount,
       readByteLength,
       writeByteLength
     },
     compile: function compileRecordedKernel({device}) {
       const kernel = new Kernel(device, {
-        id: props.id,
+        id: description.id,
         source: kernelSource,
         constants: {
-          ...props.constants,
-          INVOCATION_COUNT: props.invocationCount,
+          ...description.constants,
+          INVOCATION_COUNT: description.invocationCount,
           WGSL_KERNEL_DISPATCH_X: layout.x,
           WGSL_KERNEL_DISPATCH_Y: layout.y
         },
-        shaderLayout: {
-          bindings: [
-            ...props.bindings.map(
-              (binding, location): BindingDeclaration => ({
-                name: binding.name,
-                type:
-                  binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const),
-                group: 0,
-                location
-              })
-            ),
-            ...textures.map(
-              (binding, textureIndex): BindingDeclaration => ({
-                name: binding.name,
-                type: 'texture' as const,
-                group: 0,
-                location: props.bindings.length + textureIndex,
-                viewDimension: binding.texture.dimension as '1d' | '2d' | '2d-array' | '3d',
-                sampleType: binding.sampleType
-              })
-            )
-          ]
-        }
+        shaderLayout: {bindings: [...kernelDescription.bindings]}
       });
       if (isRecordingWGSLKernelNodes(graph)) {
         registerCompiledWGSLKernelNodeRecord(
@@ -590,7 +660,7 @@ fn main(
       let resolvedBindings: Record<string, Binding> = {};
       return {
         encode: ({computePass, getBuffer, getTextureView}) => {
-          const nextBuffers = props.bindings.map(binding => getBuffer(binding.view));
+          const nextBuffers = description.bindings.map(binding => getBuffer(binding.view));
           const nextTextureViews = textures.map(binding => getTextureView(binding.texture));
           const bindingsChanged =
             nextBuffers.some((buffer, index) => buffer !== resolvedBuffers[index]) ||
@@ -603,7 +673,7 @@ fn main(
             resolvedBuffers = nextBuffers;
             resolvedTextureViews = nextTextureViews;
             resolvedBindings = {};
-            for (const [index, binding] of props.bindings.entries()) {
+            for (const [index, binding] of description.bindings.entries()) {
               const buffer = nextBuffers[index]!;
               resolvedBindings[binding.name] = getViewBinding(binding.view, () => buffer);
             }
@@ -624,7 +694,7 @@ fn main(
   });
   // One WeakMap lookup when the graph records nothing. When it does, the entry references only
   // values the node's compile and encode closures already hold.
-  WGSL_KERNEL_NODE_RECORDS.get(graph)?.set(props.id, recordEntry);
+  WGSL_KERNEL_NODE_RECORDS.get(graph)?.set(description.id, recordEntry);
   return node;
 }
 
@@ -753,7 +823,7 @@ export type WGSLKernelNodeRecord = {
 };
 
 type WGSLKernelNodeRecordEntry = {
-  props: WGSLKernelProps<any>;
+  props: Readonly<WGSLKernelProps<any>>;
   source: string;
   workgroupSize: number;
   layout: {x: number; y: number; z: number};
@@ -897,7 +967,13 @@ export function getWGSLKernelNodeRecord(
   nodeId: string
 ): WGSLKernelNodeRecord | undefined {
   const entry = WGSL_KERNEL_NODE_RECORDS.get(graph)?.get(nodeId);
-  return entry && resolveWGSLKernelNodeRecord(entry);
+  if (!entry || !('props' in entry)) return entry;
+  const record = resolveWGSLKernelNodeRecord(entry);
+  return {
+    ...record,
+    bindings: record.bindings.map(binding => ({...binding})),
+    textures: record.textures.map(texture => ({...texture}))
+  };
 }
 
 function resolveWGSLKernelNodeRecord(

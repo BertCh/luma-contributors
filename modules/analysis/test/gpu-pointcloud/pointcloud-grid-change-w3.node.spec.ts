@@ -6,6 +6,7 @@ import {GPUPointCloudCoverageValidity} from '../../src/pointcloud-analysis/opera
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {
   getRasterMetadataFromPointCloudGrid,
+  GPUPointCloudSurfaces,
   validatePointCloudGrid
 } from '../../src/pointcloud-analysis/operations/gpu-pointcloud-surfaces';
 import {
@@ -22,6 +23,58 @@ import {
 } from '../../src/pointcloud-analysis/operations/gpu-pointcloud-normal-scale';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
+import {GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH} from '../../src/pointcloud-analysis/operations/pointcloud-grid-parameters';
+
+it('requires a fixed grid and a non-empty band identifier for borrowed point-cloud elevation', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const floatView = (name: string, length = 1) =>
+      createTransientView(graph, name, 'float32', length);
+    const integerView = (name: string) => createTransientView(graph, name, 'uint32', 1);
+    const props = {
+      positions: createTransientView(graph, 'positions', 'float32x3', 1),
+      classifications: integerView('classifications'),
+      grid: {origin: [0, 0] as const, width: 1, height: 1, cellSize: 1},
+      gridParameters: floatView('grid-parameters', GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH),
+      output: {
+        terrain: floatView('terrain'),
+        surface: floatView('surface'),
+        canopy: floatView('canopy'),
+        coverage: integerView('coverage')
+      }
+    };
+    const elevationRaster = {
+      coverageValidity: {
+        output: {
+          terrainValidity: integerView('terrain-validity'),
+          surfaceValidity: integerView('surface-validity'),
+          canopyValidity: integerView('canopy-validity')
+        }
+      }
+    };
+    expect(new GPUPointCloudSurfaces(props).outputElevation).toBeUndefined();
+    expect(
+      () =>
+        new GPUPointCloudSurfaces({
+          ...props,
+          elevationRaster
+        })
+    ).toThrow(
+      /^gpu-pointcloud-surfaces elevationRaster requires a fixed grid without gridParameters/
+    );
+    expect(
+      () =>
+        new GPUPointCloudSurfaces({
+          ...props,
+          gridParameters: undefined,
+          elevationRaster: {...elevationRaster, bandId: ''}
+        })
+    ).toThrow(/^gpu-pointcloud-surfaces elevationRaster\.bandId must be a non-empty string/);
+  } finally {
+    device.destroy();
+  }
+});
 
 it('UNI-04: aligns arrays to the lower-left grid footprint in both row directions', () => {
   const grid = {origin: [100, 200] as const, width: 2, height: 2, cellSize: 10};

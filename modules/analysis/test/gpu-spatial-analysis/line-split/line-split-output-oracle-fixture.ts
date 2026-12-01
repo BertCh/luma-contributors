@@ -11,7 +11,7 @@ export function createSplitOracleFixture(
 ) {
   const positions = view('float32x2', 8);
   const lineOffsets = view('uint32', 5);
-  const sourceIds = view('uint32', 4);
+  const sourceFeatureRows = view('uint32', 4);
   const count = view('uint32', 1);
   const overflow = view('uint32', 1);
   const vertexSourceEdges = optional === 'edges' ? view('uint32', 8) : undefined;
@@ -28,7 +28,7 @@ export function createSplitOracleFixture(
     output: {
       pieces: {
         geometry: {kind: 'lines', positions, lineOffsets},
-        sourceIds,
+        sourceFeatureRows,
         vertexSourceEdges,
         status: {count, overflow}
       },
@@ -39,7 +39,7 @@ export function createSplitOracleFixture(
     contributor,
     positions,
     lineOffsets,
-    sourceIds,
+    sourceFeatureRows,
     count,
     overflow,
     vertexSourceEdges,

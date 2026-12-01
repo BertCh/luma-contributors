@@ -385,10 +385,6 @@ describe('wave three staged writer registrations', () => {
     expect(source).toContain('count[countOffset] = offsets[offsetsOffset +');
     expect(source).toContain('[...inherited.overflow, ...inherited.candidateOverflow]');
     expect(source).toContain('createWeightsLossNodes(');
-    const lossWriter = readFileSync(
-      `${SOURCE_ROOT}/gpu-spatial-analysis/spatial-weights/spatial-weights-loss.ts`,
-      'utf8'
-    );
     // Empty loss inputs still execute the first batch and initialize the destination to zero.
     const device = createNullWebGPUDevice();
     try {
@@ -402,11 +398,27 @@ describe('wave three staged writer registrations', () => {
       // With no inherited flags, the hand-derived OR identity is zero, still written once.
       expect(record?.body).toContain('var flag = 0u;');
       expect(record?.body).toContain('loss[lossOffset] = flag;');
+
+      const inputs = Array.from({length: 8}, (_, index) =>
+        createTransientView(graph, `loss-input-${index}`, 'uint32', 1)
+      );
+      expect(
+        createWeightsLossNodes(graph, 'batched-loss-writer', inputs, destination)
+      ).toHaveLength(2);
+      expect(getWGSLKernelNodeRecord(graph, 'batched-loss-writer-0')?.body).toContain(
+        'var flag = 0u;'
+      );
+      const mergedBody = [
+        'var flag = u32(loss[lossOffset] != 0u);',
+        'flag |= u32(lossInput0[lossInput0Offset] != 0u);',
+        'loss[lossOffset] = flag;'
+      ].join('\n');
+      expect(getWGSLKernelNodeRecord(graph, 'batched-loss-writer-1')?.body).toBe(mergedBody);
+      createWeightsLossNodes(graph, 'merge-loss-writer', inputs.slice(0, 1), destination, true);
+      expect(getWGSLKernelNodeRecord(graph, 'merge-loss-writer-0')?.body).toBe(mergedBody);
     } finally {
       device.destroy();
     }
-    expect(lossWriter).toContain("${merge || first > 0 ? 'u32(loss[lossOffset] != 0u)' : '0u'}");
-    expect(lossWriter).toContain('loss[lossOffset] = flag;');
     expect(getGPUAnalysisOperator('GPUIslandAttachment')?.summary).toContain(
       'optional count is the emitted link count'
     );

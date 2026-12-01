@@ -4,12 +4,14 @@
 
 import type {GPURasterHaloStage, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {validateRasterGrid} from '../raster-band-utils';
+import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import type {
   GraphDataView,
   GPUCommandGraph,
   GPUCommandNode,
   GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
+import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral
@@ -86,15 +88,36 @@ function divideRoundingUp(numerator: bigint, divisor: bigint): bigint {
 export class GPURasterTexture implements GPUCommandNodeProducer, GPURasterHaloStage {
   readonly id: string;
   readonly requiredHalo: number;
+  readonly props: GPURasterTextureProps;
   private readonly binBoundaries: readonly number[];
-  constructor(readonly props: GPURasterTextureProps) {
-    validateGraphPorts(props.id ?? 'raster-texture', props, {
+  constructor(input: GPURasterTextureProps) {
+    const captured = snapshotConstructionFields(input, [
+      'id',
+      'grid',
+      'values',
+      'mask',
+      'levels',
+      'range',
+      'radius',
+      'offset',
+      'symmetric',
+      'features',
+      'pairCount'
+    ]);
+    this.id = captured.id ?? 'raster-texture';
+    validateGraphPorts(this.id, captured, {
       values: {required: true, viewType: 'data', formats: ['float32']},
       mask: {required: false, viewType: 'data', formats: ['uint32']},
       features: {required: true, viewType: 'data', formats: ['float32']},
       pairCount: {required: true, viewType: 'data', formats: ['uint32']}
     });
-    this.id = props.id ?? 'raster-texture';
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      range: Object.freeze([...captured.range] as const),
+      offset: Object.freeze([...captured.offset] as const)
+    });
+    this.props = props;
     const rangeMinimum = Math.fround(props.range[0]);
     const rangeMaximum = Math.fround(props.range[1]);
     const rangeWidth = Math.fround(rangeMaximum - rangeMinimum);

@@ -50,6 +50,7 @@ import {validateGraphChunkGroupKernelSupport} from '../../analysis-core/kernels/
 import {createSpatialStatisticsRowNode} from '../spatial-weights/spatial-statistics-row-dispatch';
 import {
   getWeightsLossSources,
+  validateWeightsOverflowEvidence,
   validateWeightsLossSources
 } from '../spatial-weights/spatial-weights-loss';
 import {getPermutationWeightsLossChecks} from './permutation-weights-loss';
@@ -177,6 +178,7 @@ export function validatePermutationInputs(props: PermutationInputProps): number 
     validatePackedUint32View(props.islandCount, `${id} output.islandCount`);
     validateCapacity(id, 'output.islandCount length', props.islandCount.length);
   }
+  validateWeightsOverflowEvidence(id, props.weights);
   validateWeightsLossSources(id, [props.weights], true);
   for (const complete of getWeightsLossSources([props.weights], id, true).complete)
     validateCapacity(id, 'weights.status.complete length', complete.length, 1, 1);

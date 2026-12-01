@@ -6,13 +6,18 @@ import {
   GPU_ANALYSIS_WEBSITE_HELPER_KINDS,
   getGPUAnalysisOperatorCatalog,
   getGPUAnalysisOperatorQuestions,
+  getGPUAnalysisPortSuccessors,
   getGPUAnalysisWebsiteDataTypes,
   resolveGPUAnalysisOperatorKinds,
+  type GPUAnalysisOperator,
+  type GPUAnalysisOperatorIdentity,
   type GPUAnalysisInterpretationSpec,
   type GPUAnalysisQuestion,
   type GPUSpatialAnalysisDataKind
 } from '../../../modules/analysis/src/gpu-spatial-analysis/ontology/index';
 import type {CatalogEntry} from './schema';
+
+export type {GPUAnalysisPortSuccessor} from '../../../modules/analysis/src/gpu-spatial-analysis/ontology/index';
 
 export type CatalogAnalysisMetadata = {
   questions: readonly GPUAnalysisQuestion[];
@@ -36,6 +41,58 @@ function findCatalogOperator(symbol: string, importPath?: string) {
   if (matches.length > 1)
     throw new Error(`website-catalog ambiguous symbol "${symbol}"; specify importPath`);
   return matches[0];
+}
+
+export type CatalogOperationForms = {
+  graphOperation?: GPUAnalysisOperatorIdentity;
+  cpuTwin: GPUAnalysisOperator['cpuTwin'];
+};
+
+/** Share the form projection between inventory extraction and function pages. */
+export function projectCatalogOperationForms(operator: GPUAnalysisOperator): CatalogOperationForms {
+  const gpu = operator.forms?.gpu;
+  return {
+    ...(gpu && {graphOperation: {package: gpu.package, exportName: gpu.exportName}}),
+    cpuTwin: operator.cpuTwin
+  };
+}
+
+export function getCatalogOperationForms(
+  entry: Pick<CatalogEntry, 'symbol' | 'importPath'>
+): CatalogOperationForms | undefined {
+  const operator = findCatalogOperator(entry.symbol, entry.importPath);
+  return operator && projectCatalogOperationForms(operator);
+}
+
+/** Build the import examples for the function page's operation forms section. */
+export function getCatalogOperationFormRows(
+  entry: Pick<CatalogEntry, 'symbol' | 'importPath'>
+): {description: string; code: string}[] {
+  const forms = getCatalogOperationForms(entry);
+  const rows = [];
+  const formatImport = (form: GPUAnalysisOperatorIdentity) =>
+    `import {${form.exportName}} from '${form.package}';`;
+  if (forms?.graphOperation) {
+    rows.push({
+      description: 'Also available as a graph operation.',
+      code: formatImport(forms.graphOperation)
+    });
+  }
+  if (forms && forms.cpuTwin !== 'none') {
+    rows.push({
+      description: 'CPU twin and standalone computation.',
+      code: [forms.cpuTwin.operation, forms.cpuTwin.compute].map(formatImport).join('\n')
+    });
+  }
+  return rows;
+}
+
+/** Resolve the website entry to its qualified ontology identity before querying successors. */
+export function getCatalogPortSuccessors(entry: Pick<CatalogEntry, 'symbol' | 'importPath'>) {
+  const operator = findCatalogOperator(entry.symbol, entry.importPath);
+  return operator?.package === entry.importPath
+    ? getGPUAnalysisPortSuccessors(operator)
+    : undefined;
 }
 
 // These public factories are inventory entries, but not ontology operators. Their kinds
@@ -95,8 +152,8 @@ export function getCatalogDataTypes(
   const kinds =
     entry.dataKinds ?? getCatalogAnalysisMetadata(entry.symbol, entry.importPath).dataKinds;
   const operatorPackage = findCatalogOperator(entry.symbol, entry.importPath)?.package;
-  // Every operation of the splat family starts from a splat scene, also the ones whose own inputs
-  // are a depth raster or a voxel field made from it, so the family is found under one data type.
+  // The splat family uses a supplemental splat facet for derived scene products.
+  // Voxel-to-mesh uses its own ports.
   const isSplatFamily = operatorPackage === SPLAT_ANALYSIS_PACKAGE;
   const isPointCloud =
     operatorPackage === '@luma-contributors/analysis/pointcloud-analysis' ||
@@ -113,7 +170,10 @@ export function getCatalogDataTypes(
   ];
   const input = projectKinds(kinds.input);
   return {
-    input: isSplatFamily && !input.includes('splats') ? ['splats', ...input] : input,
+    input:
+      isSplatFamily && entry.symbol !== 'GPUSplatToMesh' && !input.includes('splats')
+        ? ['splats', ...input]
+        : input,
     output: projectKinds(kinds.output)
   };
 }

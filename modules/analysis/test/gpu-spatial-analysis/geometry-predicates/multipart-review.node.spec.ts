@@ -188,7 +188,7 @@ function createReviewConstructionProps(graph: GPUCommandGraph) {
           positions: createTransientView(graph, 'construction-output', 'float32x2', 2),
           lineOffsets: view('construction-output-offsets', 2)
         },
-        sourceIds: view('construction-ids'),
+        sourceFeatureRows: view('construction-ids'),
         status: {count: view('construction-count'), overflow: view('construction-overflow')}
       },
       status: {uncertainCount: view('construction-uncertainty')}
@@ -207,7 +207,7 @@ it.each([
     const geometry = Object.defineProperty({...base.output.pieces.geometry}, 'sourceIds', {
       get() {
         reads.sourceIds++;
-        return reads.sourceIds === 1 ? undefined : base.output.pieces.sourceIds;
+        return reads.sourceIds === 1 ? undefined : base.output.pieces.sourceFeatureRows;
       }
     });
     const pieces = Object.defineProperties(
@@ -218,7 +218,7 @@ it.each([
             reads.geometry++;
             return reads.geometry === 1
               ? geometry
-              : {...base.output.pieces.geometry, sourceIds: base.output.pieces.sourceIds};
+              : {...base.output.pieces.geometry, sourceIds: base.output.pieces.sourceFeatureRows};
           }
         },
         status: {
@@ -255,7 +255,10 @@ it.each([
               ...base.output,
               pieces: {
                 ...base.output.pieces,
-                geometry: {...base.output.pieces.geometry, sourceIds: base.output.pieces.sourceIds}
+                geometry: {
+                  ...base.output.pieces.geometry,
+                  sourceIds: base.output.pieces.sourceFeatureRows
+                }
               }
             };
       }
@@ -291,7 +294,7 @@ it.each([
       Object.defineProperty(target, field, {
         get() {
           reads++;
-          return reads === 1 ? base.output.pieces.sourceIds : undefined;
+          return reads === 1 ? base.output.pieces.sourceFeatureRows : undefined;
         }
       });
       expect(() => new Contributor(base)).toThrow(field);
@@ -379,9 +382,8 @@ it.each(
         positions: createTransientView(graph, 'alias-output-positions', 'float32x2', 2),
         lineOffsets: view('alias-output-offsets', capacity + 1)
       },
-      sourceIds: view('alias-output-ids', capacity),
       sourcePartRows: shared,
-      sourceFeatureRows: port === 'featureRow' ? shared : undefined,
+      sourceFeatureRows: port === 'featureRow' ? shared : view('alias-output-rows', capacity),
       vertexSourceEdges: port === 'vertex' ? shared : undefined,
       status: {count: view('alias-count'), overflow: view('alias-overflow')}
     };
@@ -431,7 +433,8 @@ it('review2 R10 network split provenance distinguishes caller IDs and part rows'
         positions: allocate('network-pieces', 'float32x2', 8),
         lineOffsets: allocate('network-offsets', 'uint32', 5)
       },
-      sourceIds: allocate('network-ids', 'uint32', 4),
+      sourceFeatureIds: allocate('network-ids', 'uint32', 4),
+      sourceFeatureRows: allocate('network-feature-rows', 'uint32', 4),
       sourcePartRows: allocate('network-rows', 'uint32', 4),
       status: {
         count: allocate('network-count', 'uint32', 1),
@@ -451,7 +454,7 @@ it('review2 R10 network split provenance distinguishes caller IDs and part rows'
       }).getCommandNodes(graph),
       memory
     );
-    expect(Array.from(memory.readUint32(pieces.sourceIds))).toEqual([91, 91, 17, 17]);
+    expect(Array.from(memory.readUint32(pieces.sourceFeatureIds))).toEqual([91, 91, 17, 17]);
     expect(Array.from(memory.readUint32(pieces.sourcePartRows))).toEqual([0, 0, 1, 1]);
   } finally {
     device.destroy();

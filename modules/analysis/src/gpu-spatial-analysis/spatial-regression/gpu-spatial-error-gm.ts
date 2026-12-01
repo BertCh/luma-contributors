@@ -45,9 +45,10 @@ import {
 } from '../spatial-weights/index';
 import {
   getGPUSpatialWeightsTilePlan,
-  rewriteWeightsChunkTileBodyWGSL,
-  shiftWeightsChunkOffsetsWGSL,
-  wrapWeightsChunkRowBodyWGSL
+  getWeightsTileAccessors,
+  type WeightsTileAccessors,
+  type GetWeightsRowOffsetWGSL,
+  getWeightsRowBodyWGSL
 } from './chunked-weights-kernels';
 import {GPUOrdinaryLeastSquares} from './gpu-ordinary-least-squares';
 import {getParameterSearchWGSL} from './spatial-maximum-likelihood-wgsl';
@@ -124,15 +125,21 @@ fn getPreciseLag(row: u32) -> vec2f {
   return vec2f(lag[lagOffset + 2u * row], lag[lagOffset + 2u * row + 1u]);
 }`;
 
-const PRECISE_KP_TILE_BODY = /* wgsl */ `
-let firstRow = index * TILE_ROWS;
-let lastRow = min(firstRow + TILE_ROWS, ROWS);
+function getPreciseKelejianPruchaTileBodyWGSL({
+  getRowOffset,
+  firstRow,
+  lastRow,
+  partialTile
+}: WeightsTileAccessors): string {
+  return /* wgsl */ `
+let firstRow = ${firstRow};
+let lastRow = ${lastRow};
 var sums: array<vec2f, ${MOMENT_SUM_COUNT}>;
 for (var row = firstRow; row < lastRow; row++) {
   let u = residual[residualOffset + row];
   let wu = getPreciseLag(row);
   var wwu = vec2f(0.0);
-  for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+  for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
     let neighbor = neighbors[neighborsOffset + slot];
     if (neighbor >= ROWS) { continue; }
     let weight = weights[weightsOffset + slot];
@@ -147,10 +154,11 @@ for (var row = firstRow; row < lastRow; row++) {
   sums[5] = addRegressionPairs(sums[5], multiplyRegressionPairs(wwu, wwu));
 }
 for (var slot = 0u; slot < ${MOMENT_SUM_COUNT}u; slot++) {
-  let destination = partialOffset + (index * ${MOMENT_SUM_COUNT}u + slot) * 2u;
+  let destination = partialOffset + (${partialTile} * ${MOMENT_SUM_COUNT}u + slot) * 2u;
   partial[destination] = sums[slot].x;
   partial[destination + 1u] = sums[slot].y;
 }`;
+}
 
 /** Caller-owned outputs of {@link GPUSpatialErrorGM}. */
 export type GPUSpatialErrorGMOutput = {
@@ -626,21 +634,24 @@ const W_AFFINE_REJECTED: u32 = ${boundSlot + 16}u;`;
     const tileKernel = (
       name: string,
       getBindings: (chunkWeights: GPUSpatialWeights) => WGSLKernelBinding[],
-      declarations: string,
-      body: string
+      declarations: string | ((getRowOffset: GetWeightsRowOffsetWGSL) => string),
+      getBody: (accessors: WeightsTileAccessors) => string
     ) =>
-      tilePlan.dispatches.map(dispatch =>
-        kernel(
+      tilePlan.dispatches.map(dispatch => {
+        const accessors = getWeightsTileAccessors(id, dispatch);
+        const kernelDeclarations =
+          typeof declarations === 'function' ? declarations(accessors.getRowOffset) : declarations;
+        return kernel(
           `${name}${dispatch.idSuffix}`,
           getBindings(dispatch.weights),
           dispatch.chunkTileCount,
-          `${shiftWeightsChunkOffsetsWGSL(dispatch, declarations)}${dispatch.tileConstantsWGSL ? `\n${dispatch.tileConstantsWGSL}` : ''}`,
-          rewriteWeightsChunkTileBodyWGSL(dispatch, body),
+          `${kernelDeclarations}${dispatch.tileConstantsWGSL ? `\n${dispatch.tileConstantsWGSL}` : ''}`,
+          accessors.wrapBody(getBody(accessors)),
           TILE_WORKGROUP_SIZE
-        )
-      );
-    const filteredDeclarations = `${constants}
-${getFilteredRowWGSL()}`;
+        );
+      });
+    const getFilteredDeclarations = (getRowOffset: GetWeightsRowOffsetWGSL) => `${constants}
+${getFilteredRowWGSL(getRowOffset)}`;
     const finiteDeclarations = `${GET_NAN_WGSL}
 
 ${IS_FINITE_VALUE_WGSL}`;
@@ -664,16 +675,16 @@ ${getCholeskyWGSL(q)}`;
         ],
         preciseMoments ? `${constants}\n${PRECISE_KP_ACCUMULATION_WGSL}` : constants,
         preciseMoments
-          ? PRECISE_KP_TILE_BODY
-          : `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+          ? getPreciseKelejianPruchaTileBodyWGSL
+          : ({getRowOffset, firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var sums: array<f32, ${MOMENT_SUM_COUNT}>;
   for (var row = firstRow; row < lastRow; row++) {
     let u = residual[residualOffset + row];
     let wu = lag[lagOffset + row];
     var wwu = 0.0;
     var squareSum = 0.0;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       let neighbor = neighbors[neighborsOffset + slot];
       if (neighbor >= ROWS) {
         continue;
@@ -691,7 +702,7 @@ ${getCholeskyWGSL(q)}`;
     sums[6] += squareSum;
   }
   for (var slot = 0u; slot < ${MOMENT_SUM_COUNT}u; slot++) {
-    partial[partialOffset + index * ${MOMENT_SUM_COUNT}u + slot] = sums[slot];
+    partial[partialOffset + ${partialTile} * ${MOMENT_SUM_COUNT}u + slot] = sums[slot];
   }`
       );
     const residualLag = (suffix: string, residual: GraphDataView, lag: GraphDataView) =>
@@ -705,11 +716,10 @@ ${getCholeskyWGSL(q)}`;
           ],
           dispatch.rowCount,
           `${constants}${dispatch.constantsWGSL ? `\n${dispatch.constantsWGSL}` : ''}${preciseMoments ? `\n${LOCAL_REGRESSION_PAIRS_WGSL}` : ''}`,
-          wrapWeightsChunkRowBodyWGSL(
-            dispatch,
+          getWeightsRowBodyWGSL(id, dispatch, getRowOffset =>
             preciseMoments
               ? `var sum = vec2f(0.0);
-  for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
+  for (var slot = ${getRowOffset('index')}; slot < ${getRowOffset('index', 1)}; slot++) {
     let neighbor = neighbors[neighborsOffset + slot];
     if (neighbor >= ROWS) { continue; }
     sum = addRegressionPairs(sum, multiplyRegressionPair(vec2f(residual[residualOffset + neighbor], 0.0), weights[weightsOffset + slot]));
@@ -717,7 +727,7 @@ ${getCholeskyWGSL(q)}`;
   lag[lagOffset + 2u * index] = sum.x;
   lag[lagOffset + 2u * index + 1u] = sum.y;`
               : `var sum = 0.0;
-  for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + index + 1u]; slot++) {
+  for (var slot = ${getRowOffset('index')}; slot < ${getRowOffset('index', 1)}; slot++) {
     let neighbor = neighbors[neighborsOffset + slot];
     if (neighbor >= ROWS) {
       continue;
@@ -732,14 +742,18 @@ ${getCholeskyWGSL(q)}`;
       tileKernel(
         `filtered-moments-tiles${suffix}`,
         chunkWeights => [...getRowBindings(chunkWeights), f32('partial', partial, 'read_write')],
-        filteredDeclarations,
-        `let lambda = workspace[workspaceOffset + ${lambdaSlot}];
-  let base = partialOffset + index * ${filteredMomentCount}u;
+        getFilteredDeclarations,
+        ({
+          firstRow,
+          lastRow,
+          partialTile
+        }) => `let lambda = workspace[workspaceOffset + ${lambdaSlot}];
+  let base = partialOffset + ${partialTile} * ${filteredMomentCount}u;
   for (var slot = 0u; slot < ${filteredMomentCount}u; slot++) {
     partial[base + slot] = 0.0;
   }
-  let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+  let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   for (var row = firstRow; row < lastRow; row++) {
     var f: array<f32, ${q}>;
     var ys = 0.0;
@@ -773,8 +787,8 @@ ${getCholeskyWGSL(q)}`;
           f32('partial', partialMeans, 'read_write')
         ],
         constants,
-        `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+        ({firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var sums: array<f32, ${meanCount}>;
   for (var row = firstRow; row < lastRow; row++) {
     for (var column = 0u; column < K; column++) {
@@ -783,7 +797,7 @@ ${getCholeskyWGSL(q)}`;
     sums[K] = sums[K] + response[responseOffset + row];
   }
   for (var slot = 0u; slot < ${meanCount}u; slot++) {
-    partial[partialOffset + index * ${meanCount}u + slot] = sums[slot];
+    partial[partialOffset + ${partialTile} * ${meanCount}u + slot] = sums[slot];
   }`
       ),
       ...mergeKernel(
@@ -806,19 +820,19 @@ ${getCholeskyWGSL(q)}`;
           f32('partial', partialNorm, 'read_write')
         ],
         constants,
-        `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+        ({getRowOffset, firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var largest = 0.0;
   for (var row = firstRow; row < lastRow; row++) {
     var rowSum = 0.0;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       if (neighbors[neighborsOffset + slot] < ROWS) {
         rowSum += abs(weights[weightsOffset + slot]);
       }
     }
     largest = max(largest, rowSum);
   }
-  partial[partialOffset + index] = largest;`
+  partial[partialOffset + ${partialTile}] = largest;`
       ),
       ...mergeKernel(
         'weights-norm-merge',
@@ -970,11 +984,11 @@ ${getSolveWGSL(q, 'filteredMoments', 'solveFiltered', false)}`,
           f32('residualsOut', residualView, 'read_write'),
           f32('partial', partialResiduals, 'read_write')
         ],
-        filteredDeclarations,
-        `let lambda = workspace[workspaceOffset + W_LAMBDA];
+        getFilteredDeclarations,
+        ({firstRow, lastRow, partialTile}) => `let lambda = workspace[workspaceOffset + W_LAMBDA];
   let runtimeZero = bitcast<u32>(workspace[workspaceOffset + W_RUNTIME_ZERO]);
-  let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+  let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var sums: array<f32, ${RESIDUAL_SUM_COUNT}>;
   for (var row = firstRow; row < lastRow; row++) {
     var f: array<f32, ${q}>;
@@ -1002,7 +1016,7 @@ ${getSolveWGSL(q, 'filteredMoments', 'solveFiltered', false)}`,
     sums[4] += centeredResponse * centeredResponse;
   }
   for (var slot = 0u; slot < ${RESIDUAL_SUM_COUNT}u; slot++) {
-    partial[partialOffset + index * ${RESIDUAL_SUM_COUNT}u + slot] = sums[slot];
+    partial[partialOffset + ${partialTile} * ${RESIDUAL_SUM_COUNT}u + slot] = sums[slot];
   }`
       ),
       ...mergeKernel(
@@ -1040,9 +1054,13 @@ ${getSolveWGSL(q, 'filteredMoments', 'solveFiltered', false)}`,
             f32('partial', partial, 'read_write')
           ],
           constants,
-          `let lambda = workspace[workspaceOffset + ${lambdaSlot}];
-  let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+          ({
+            firstRow,
+            lastRow,
+            partialTile
+          }) => `let lambda = workspace[workspaceOffset + ${lambdaSlot}];
+  let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var sums: array<f32, ${POWER_SUM_COUNT}>;
   for (var row = firstRow; row < lastRow; row++) {
     let filtered = residual[residualOffset + row] - lambda * lag[lagOffset + row];
@@ -1052,7 +1070,7 @@ ${getSolveWGSL(q, 'filteredMoments', 'solveFiltered', false)}`,
     sums[2] += square * square;
   }
   for (var slot = 0u; slot < ${POWER_SUM_COUNT}u; slot++) {
-    partial[partialOffset + index * ${POWER_SUM_COUNT}u + slot] = sums[slot];
+    partial[partialOffset + ${partialTile} * ${POWER_SUM_COUNT}u + slot] = sums[slot];
   }`
         );
       nodes.push(
@@ -1158,7 +1176,7 @@ ${getFinishWGSL(k, homoskedastic)}`,
  * `ys` of one row at `lambda`. Kernels that include it bind `offsets`, `neighbors`, `weights`,
  * `design`, `response` and `workspace` (means).
  */
-function getFilteredRowWGSL(): string {
+function getFilteredRowWGSL(getRowOffset: GetWeightsRowOffsetWGSL): string {
   return /* wgsl */ `
 ${ROUNDED_DIFFERENCE_WGSL}
 // Every difference of a value and its mean goes through getRoundedDifference: the shader
@@ -1170,7 +1188,7 @@ fn getFilteredRow(row: u32, lambda: f32, f: ptr<function, array<f32, Q>>, ys: pt
   var rowSum = 0.0;
   var lagResponse = 0.0;
   var lagged: array<f32, K>;
-  for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+  for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
     let neighbor = neighbors[neighborsOffset + slot];
     if (neighbor >= ROWS) {
       continue;

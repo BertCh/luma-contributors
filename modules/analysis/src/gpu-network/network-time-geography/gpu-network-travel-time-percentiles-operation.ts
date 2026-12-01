@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  GPUContributorOperation,
-  type GPUContributorOperationProps,
-  type GPUContributorOperationOutput
-} from '../../analysis-core/operations/gpu-contributor-operation';
+import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import type {NetworkTimeRoutingOperationProps} from '../network-optimization/gpu-network-time-routing-operation';
 import {
   validateCapacity,
@@ -21,7 +17,7 @@ import {
   GPU_NETWORK_TRAVEL_TIME_PERCENTILES_MAXIMUM_DEPARTURE_COUNT,
   GPU_NETWORK_TRAVEL_TIME_PERCENTILES_MAXIMUM_PERCENTILE_COUNT
 } from './gpu-network-travel-time-percentiles';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {getNetworkTravelTimePercentilesOperationPorts} from './network-travel-time-percentiles-operation-ports';
 
 /** Shared graph-value names and compile-time shape for travel-time percentile twins. */
 export type NetworkTravelTimePercentilesOperationProps = Omit<
@@ -45,48 +41,6 @@ export type NetworkTravelTimePercentilesOperationProps = Omit<
   };
 };
 
-/** Shared descriptors without GPU-only limits. @internal */
-export function getNetworkTravelTimePercentilesOperationDescriptors(
-  props: NetworkTravelTimePercentilesOperationProps
-): Pick<GPUContributorOperationProps, 'id' | 'inputs' | 'outputs'> {
-  const outputs: Record<string, GPUContributorOperationOutput> = {
-    travelTimes: {
-      value: props.output.travelTimes,
-      format: 'float32',
-      length: props.vertexCount * props.percentiles.length
-    }
-  };
-  if (props.output.unrepresentable !== undefined)
-    outputs['unrepresentable'] = {
-      value: props.output.unrepresentable,
-      format: 'uint32',
-      length: props.vertexCount * props.percentiles.length
-    };
-  if (props.output.reachedCounts !== undefined)
-    outputs['reachedCounts'] = {
-      value: props.output.reachedCounts,
-      format: 'uint32',
-      length: props.vertexCount
-    };
-  if (props.output.status !== undefined)
-    outputs['status'] = {
-      value: props.output.status,
-      format: 'uint32',
-      length: props.departureCount * 2
-    };
-  return {
-    id: props.id ?? 'network-travel-time-percentiles',
-    inputs: {
-      stateVertices: props.stateVertices,
-      transitions: props.transitions,
-      costs: props.costs,
-      initialState: props.initialState,
-      window: props.window
-    },
-    outputs
-  };
-}
-
 /**
  * GPU operation form. Graph contents are per-frame; all properties are compile-time.
  * Declarations require positive vertexCount, 1–60 departures and 1–16 ascending finite
@@ -95,35 +49,8 @@ export function getNetworkTravelTimePercentilesOperationDescriptors(
  * rows must match declarations before the contributor is constructed.
  */
 export class GPUNetworkTravelTimePercentilesOperation extends GPUContributorOperation {
-  constructor(originalProps: NetworkTravelTimePercentilesOperationProps) {
-    const settings = snapshotConstructionFields(originalProps, [
-      'id',
-      'stateCount',
-      'transitionCount',
-      'stateVertices',
-      'transitions',
-      'costs',
-      'initialState',
-      'window',
-      'vertexCount',
-      'departureCount',
-      'percentiles',
-      'costModel',
-      'maximumRelaxations',
-      'samplesPerTransition',
-      'waitingPolicy',
-      'output'
-    ]);
-    const props = {
-      ...settings,
-      percentiles: Object.freeze(Array.from(settings.percentiles)),
-      output: snapshotConstructionFields(settings.output, [
-        'travelTimes',
-        'reachedCounts',
-        'status',
-        'unrepresentable'
-      ])
-    };
+  constructor(inputProps: NetworkTravelTimePercentilesOperationProps) {
+    const {props, inputs, outputs} = getNetworkTravelTimePercentilesOperationPorts(inputProps);
     const id = props.id ?? 'network-travel-time-percentiles';
     validateGPUNetworkTimeRoutingDeclarations(id, props);
     validateRequirement(
@@ -158,10 +85,12 @@ export class GPUNetworkTravelTimePercentilesOperation extends GPUContributorOper
       'percentiles must be ascending numbers in (0, 100]'
     );
     super({
-      ...getNetworkTravelTimePercentilesOperationDescriptors(props),
+      id,
+      inputs,
+      outputs,
       createContributor: getView => {
-        const stateVertices = getView<'uint32'>('stateVertices');
-        const transitions = getView<'uint32x2'>('transitions');
+        const stateVertices = getView('stateVertices', 'uint32');
+        const transitions = getView('transitions', 'uint32x2');
         validateNetworkTimeRoutingResolvedRows(id, props, stateVertices.length, transitions.length);
         return new GPUNetworkTravelTimePercentiles({
           id: props.id,
@@ -174,16 +103,16 @@ export class GPUNetworkTravelTimePercentilesOperation extends GPUContributorOper
           maximumRelaxations: props.maximumRelaxations,
           stateVertices,
           transitions,
-          costs: getView<'float32x2'>('costs'),
-          initialState: getView<'uint32'>('initialState'),
-          window: getView<'float32'>('window'),
+          costs: getView('costs', 'float32x2'),
+          initialState: getView('initialState', 'uint32'),
+          window: getView('window', 'float32'),
           output: {
-            travelTimes: getView<'float32'>('travelTimes'),
+            travelTimes: getView('travelTimes', 'float32'),
             reachedCounts:
               props.output.reachedCounts === undefined
                 ? undefined
-                : getView<'uint32'>('reachedCounts'),
-            status: props.output.status === undefined ? undefined : getView<'uint32'>('status')
+                : getView('reachedCounts', 'uint32'),
+            status: props.output.status === undefined ? undefined : getView('status', 'uint32')
           }
         });
       }

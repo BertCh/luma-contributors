@@ -804,10 +804,10 @@ it('accepts the real Depth z port, propagates its loss and certificates, and ref
     fixture.graph.add(range);
     const result = makeOutput(fixture, 4);
     const common = {method: 'depth', space: 'camera', output: result.output} as const;
-    expect(() => new GPUSplatNormals({...common, depthRaster: range.port.expected!})).toThrow(
+    expect(() => new GPUSplatNormals({...common, depthRaster: range.port.expected})).toThrow(
       /^gpu-splat-normals depthKind must be 'z' for depth normals$/
     );
-    const raster = cameraZ.port.expected!;
+    const raster = cameraZ.port.expected;
     const completeView = fixture.view('uint32', Uint32Array.of(1), 4);
     const overflowView = fixture.view('uint32', Uint32Array.of(0), 8);
     fixture.graph.add(
@@ -866,7 +866,7 @@ it('rewrites raw depth loss when upstream overflow alone changes', async () => {
     const producer = new GPUSplatDepth({frame: source.frame, output: depthOutput.output});
     fixture.graph.add(producer);
     const {depth, validity, width, height, cameraKind, cameraParameters, depthKind, status} =
-      producer.port.expected!;
+      producer.port.expected;
     const overflow = fixture.view('uint32', Uint32Array.of(1), 4);
     const result = makeOutput(fixture, 1);
     fixture.graph.add(
@@ -931,7 +931,7 @@ it('rejects zero and negative perspective peaks from the Depth port', async () =
       new GPUSplatNormals({
         method: 'depth',
         space: 'camera',
-        depthRaster: producer.port.expected!,
+        depthRaster: producer.port.expected,
         output: result.output
       })
     );
@@ -996,7 +996,7 @@ it.each([
       new GPUSplatNormals({
         method: 'depth',
         space: 'camera',
-        depthRaster: producer.port.expected!,
+        depthRaster: producer.port.expected,
         output: result.output
       })
     );

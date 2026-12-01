@@ -17,6 +17,7 @@ export class AnalysisQuantileLisaOutputs {
   readonly classes: GPUVector<'uint32'>;
   readonly exceedances: GPUVector<'uint32'>;
   readonly significant: GPUVector<'uint32'>;
+  readonly tested: GPUVector<'uint32'>;
   readonly palette: Buffer;
   readonly diagnostics: readonly Buffer[];
   private readonly buffers = new Map<string, Buffer>();
@@ -25,7 +26,7 @@ export class AnalysisQuantileLisaOutputs {
   constructor(session: KeplerComputeSession, chunkLengths: readonly number[]) {
     const rowCount = chunkLengths.reduce((total, length) => total + length, 0);
     this.reservation = session.registry.reserveMemory(
-      Math.max(1, rowCount) * 20 + 40,
+      Math.max(1, rowCount) * 24 + 56,
       'gpu',
       'output'
     );
@@ -54,12 +55,17 @@ export class AnalysisQuantileLisaOutputs {
       this.classes = vector('classes', 'uint32');
       this.exceedances = vector('exceedances', 'uint32');
       this.significant = vector('significant', 'uint32');
+      this.tested = vector('tested', 'uint32');
       this.diagnostics = [
         allocate('boundaries', 2),
         allocate('valid-count', 1),
         allocate('island-count', 1),
         allocate('invalid-quantile', 1),
-        allocate('overflow', 1)
+        allocate('overflow', 1),
+        allocate('weights-overflow', 1),
+        allocate('candidate-overflow', 1),
+        allocate('invalid-input', 1),
+        allocate('complete', 1)
       ];
       this.palette = allocate('palette', 4);
       this.palette.write(
@@ -103,11 +109,18 @@ export class AnalysisQuantileLisaOutputs {
       classes: view('classes', 'uint32', length),
       exceedances: view('exceedances', 'uint32', length),
       significant: view('significant', 'uint32', length),
+      tested: view('tested', 'uint32', length),
       boundaries: view('boundaries', 'float32', 2),
       validCount: view('valid-count', 'uint32', 1),
       islandCount: view('island-count', 'uint32', 1),
       invalidQuantile: view('invalid-quantile', 'uint32', 1),
-      status: {overflow: view('overflow', 'uint32', 1)}
+      status: {
+        overflow: view('overflow', 'uint32', 1),
+        weightsOverflow: view('weights-overflow', 'uint32', 1),
+        candidateOverflow: view('candidate-overflow', 'uint32', 1),
+        invalidInput: view('invalid-input', 'uint32', 1),
+        complete: view('complete', 'uint32', 1)
+      }
     };
   }
 
@@ -117,7 +130,8 @@ export class AnalysisQuantileLisaOutputs {
       this.membership,
       this.classes,
       this.exceedances,
-      this.significant
+      this.significant,
+      this.tested
     ])
       vector.destroy();
     for (const buffer of this.buffers.values()) buffer.destroy();

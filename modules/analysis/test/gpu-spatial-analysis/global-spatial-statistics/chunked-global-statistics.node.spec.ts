@@ -52,12 +52,16 @@ function createChunked(
 function createNodes(
   graph: GPUCommandGraph,
   weights: GPUChunkedSpatialWeights,
-  overrides: {values?: number; symmetryStrategy?: 'transpose' | 'pairwise'} = {}
+  overrides: {
+    values?: number;
+    symmetryStrategy?: 'transpose' | 'pairwise';
+    mode?: 'tiled' | 'reference';
+  } = {}
 ) {
   const rows = overrides.values ?? weights.rowCount;
   const suffix = serial++;
   return new GPUGlobalSpatialStatistics({
-    mode: 'reference',
+    mode: overrides.mode ?? 'reference',
     weights,
     symmetryStrategy: overrides.symmetryStrategy ?? 'pairwise',
     values: createTransientView(graph, `values-${suffix}`, 'float32', rows),
@@ -74,6 +78,57 @@ function createNodes(
     }
   });
 }
+
+it('uses the selected route’s corrected mean and black-count expressions in the finalizer', () => {
+  const graph = createGraph();
+  try {
+    const weights = createChunked(graph, [5, 3]);
+    const reference = getGPUCommandNodeKernelSources(
+      createNodes(graph, weights).getCommandNodes(graph)
+    ).find(kernel => kernel.id === 'global-spatial-statistics-finalize');
+    expect(reference?.source).toContain(
+      'let mean = divideBySpatialCount(readTotal(COLUMN_X), count) * inverseScaleX + divideBySpatialCount(readTotal(COLUMN_DEVIATION_X), count);'
+    );
+    expect(reference?.source).toContain('let p = divide(blackCount, n);');
+    expect(reference?.source).toContain('blackCount * (blackCount - 1.0)');
+  } finally {
+    graph.device.destroy();
+  }
+
+  const tiledGraph = createGraph();
+  try {
+    const weights = createChunked(tiledGraph, [5, 3]);
+    const tiled = getGPUCommandNodeKernelSources(
+      createNodes(tiledGraph, weights, {mode: 'tiled'}).getCommandNodes(tiledGraph)
+    ).find(kernel => kernel.id === 'global-spatial-statistics-finalize-tiled');
+    expect(tiled?.source).toContain('let mean = readControlFloat(13u) + readControlFloat(14u);');
+    expect(tiled?.source).toContain(
+      'let p = divideSpatialCounts(counters[countersOffset + 10u], count);'
+    );
+    expect(tiled?.source).toContain(
+      'blackCount * f32(counters[countersOffset + 10u] - min(counters[countersOffset + 10u], 1u))'
+    );
+  } finally {
+    tiledGraph.device.destroy();
+  }
+});
+
+it('counts included rows in workgroup storage and flushes to the tiled global counter', () => {
+  const graph = createGraph();
+  try {
+    const weights = createChunked(graph, [5, 3]);
+    const kernels = getGPUCommandNodeKernelSources(
+      createNodes(graph, weights, {mode: 'tiled'}).getCommandNodes(graph)
+    );
+    const islands = kernels.find(kernel => kernel.id === 'global-spatial-statistics-islands-1');
+    expect(islands?.source).toContain('atomicAdd(&groupCounts[0u], 1u);');
+    expect(islands?.source).toContain(
+      'atomicAdd(&counters[countersOffset + 0u], atomicLoad(&groupCounts[0u]));'
+    );
+  } finally {
+    graph.device.destroy();
+  }
+});
 
 function getKernelIds(chunkRowCounts: number[], transform: 'binary' | 'row' = 'binary') {
   const graph = createGraph();

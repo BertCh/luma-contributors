@@ -15,6 +15,7 @@ import {
 import type {GPULocalFrame} from '../../analysis-core/contracts/local-frame';
 import type {ProjectionBounds} from '@luma.gl/graph/gpu-project';
 import {
+  captureLocalFrameProjectionOperationProps,
   GPULocalFrameProjectionOperation,
   type LocalFrameProjectionOperationProps
 } from './gpu-local-frame-projection-operation';
@@ -93,19 +94,13 @@ export function computeLocalFrameProjectionOnCPU(
 /** CPU twin; no polynomial compilation or patch-count limit. */
 export class CPULocalFrameProjectionOperation extends GPUCPUOperation {
   constructor(props: LocalFrameProjectionOperationProps) {
+    props = captureLocalFrameProjectionOperationProps(props);
     const operation = new GPULocalFrameProjectionOperation(props);
     const {id} = operation;
     validateCapacity(id, 'rowCount', props.rowCount, 1);
     validateProjectionBounds(id, props.bounds);
     validateFiniteNumber(id, 'tolerance', props.tolerance ?? 0.01);
     validateRequirement(id, (props.tolerance ?? 0.01) > 0, 'tolerance must be greater than 0');
-    validateRequirement(
-      id,
-      props.positionsFormat === undefined ||
-        props.positionsFormat === 'float32x2' ||
-        props.positionsFormat === 'uint32x4',
-      'positionsFormat must be float32x2 or uint32x4'
-    );
     super({
       id,
       inputs: operation.inputs,

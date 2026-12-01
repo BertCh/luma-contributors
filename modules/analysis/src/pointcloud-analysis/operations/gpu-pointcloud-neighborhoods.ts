@@ -8,6 +8,16 @@ import {
   POINT_CLOUD_NORM_FP64_MODULE
 } from './pointcloud-norm-comparison-wgsl';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  GPU_NEIGHBORHOOD_RADIUS_PARAMETER_WORD,
+  GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT,
+  GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY,
+  GPU_NEIGHBORHOOD_STATUS_TRUNCATED,
+  GPU_NEIGHBORHOOD_STATUS_UNSUPPORTED,
+  type GPUFixedStrideNeighbors,
+  type GPUNeighborhoodQueryOrder,
+  type GPUNeighborhoodResult
+} from '../../analysis-core/contracts/neighborhoods';
 
 import {createTransientView} from '@luma.gl/graph/gpu-core';
 import type {
@@ -47,6 +57,14 @@ import {
 import {validatePointCloudGridParameters} from './pointcloud-grid-parameters';
 import {inferPointCloudNeighborCapacity} from './pointcloud-neighbor-capacity';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+
+export {
+  GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY as GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY,
+  GPU_NEIGHBORHOOD_STATUS_TRUNCATED as GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_TRUNCATED,
+  GPU_NEIGHBORHOOD_STATUS_UNSUPPORTED as GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_UNSUPPORTED,
+  type GPUNeighborhoodQueryOrder,
+  type GPUNeighborhoodResult
+} from '../../analysis-core/contracts/neighborhoods';
 
 // Radius and its float32 square, six support bounds and a support-bounds-enabled flag.
 export const GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH = 9;
@@ -94,22 +112,12 @@ function validatePointCloudNeighborhoodsSettings(
     );
 }
 
-export type GPUPointCloudNeighborhoodsOutput = {
-  /** Query-major fixed-stride source-row indices into positions; missing slots contain 0xffffffff. */
-  indices: GraphDataView<'uint32'>;
-  /** Query-major squared Euclidean distances in squared coordinate units. Read min(counts[query], capacity) slots; missing slots hold float32 bits 0x7f7fffff. */
+export type GPUPointCloudNeighborhoodsOutput = Pick<
+  GPUFixedStrideNeighbors,
+  'indices' | 'counts' | 'status'
+> & {
+  /** Squared Euclidean distances in squared coordinate units. Missing slots hold float32 bits 0x7f7fffff. */
   squaredDistances: GraphDataView<'float32'>;
-  /** Actual radius support, including candidates omitted by capacity. */
-  counts: GraphDataView<'uint32'>;
-  /**
-   * Optional per-query bit set, zero when clean. Bit 1 (`GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY`):
-   * the query row is out of range, not finite, or outside `grid`; its list is empty. Bit 2
-   * (`..._TRUNCATED`): more than `capacity` points lie within `radius`; the nearest `capacity` are
-   * kept and `counts` holds the true support. Bit 4 (`..._UNSUPPORTED`): only with `supportBounds`,
-   * the query's search sphere reaches outside the certified bounds, so the support may be
-   * incomplete. Bits above 4 are zero.
-   */
-  status?: GraphDataView<'uint32'>;
 };
 
 export type GPUPointCloudNeighborhoodsProps = {
@@ -142,16 +150,9 @@ export type GPUPointCloudNeighborhoodsProps = {
     cellSize: number;
     dimensions: readonly [number, number, number];
   };
-  /** Caller-owned result views; their contents are written by the graph. */
+  /** Caller-owned result views written by the graph. `outputNeighbors` requires `output.status`. */
   output: GPUPointCloudNeighborhoodsOutput;
 };
-
-/** `GPUPointCloudNeighborhoods` status bit 1: invalid, out-of-range or outside-grid query. */
-export const GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY = 1;
-/** `GPUPointCloudNeighborhoods` status bit 2: more points within radius than `capacity`. */
-export const GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_TRUNCATED = 2;
-/** `GPUPointCloudNeighborhoods` status bit 4: the search radius exceeds `supportBounds`. */
-export const GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_UNSUPPORTED = 4;
 
 /** Decode one query's neighborhood status; pass a one-word subview for a later query. */
 export function decodeGPUPointCloudNeighborhoodsStatus(
@@ -170,10 +171,12 @@ export function decodeGPUPointCloudNeighborhoodsStatus(
     1
   )(0);
   return {
-    invalidInput: (flags & GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY) !== 0,
-    truncated: (flags & GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_TRUNCATED) !== 0,
-    incompleteSupport: (flags & GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_UNSUPPORTED) !== 0,
-    complete: (flags & 7) === 0
+    invalidInput: (flags & GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY) !== 0,
+    truncated: (flags & GPU_NEIGHBORHOOD_STATUS_TRUNCATED) !== 0,
+    incompleteSupport: (flags & GPU_NEIGHBORHOOD_STATUS_UNSUPPORTED) !== 0,
+    complete:
+      (flags & (GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT | GPU_NEIGHBORHOOD_STATUS_TRUNCATED)) ===
+      0
   };
 }
 
@@ -188,6 +191,8 @@ export function decodeGPUPointCloudNeighborhoodsStatus(
 export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUPointCloudNeighborhoodsProps & {capacity: number};
+  private readonly neighbors?: GPUNeighborhoodResult;
+
   constructor(props: GPUPointCloudNeighborhoodsProps) {
     props = snapshotConstructionFields(props, [
       'gridParameters',
@@ -202,6 +207,35 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
       'grid',
       'output'
     ]);
+    const grid =
+      props.grid && snapshotConstructionFields(props.grid, ['origin', 'cellSize', 'dimensions']);
+    const supportBounds =
+      props.supportBounds &&
+      snapshotConstructionFields(props.supportBounds, ['minimum', 'maximum']);
+    props = Object.freeze({
+      ...props,
+      ...(grid && {
+        grid: Object.freeze({
+          ...grid,
+          origin: Object.freeze([...grid.origin] as const),
+          dimensions: Object.freeze([...grid.dimensions] as const)
+        })
+      }),
+      ...(supportBounds && {
+        supportBounds: Object.freeze({
+          minimum: Object.freeze([...supportBounds.minimum] as const),
+          maximum: Object.freeze([...supportBounds.maximum] as const)
+        })
+      }),
+      ...(props.output && {
+        output: snapshotConstructionFields(props.output, [
+          'indices',
+          'squaredDistances',
+          'counts',
+          'status'
+        ])
+      })
+    });
     this.id = props.id ?? 'gpu-pointcloud-neighborhoods';
     validateGraphPorts(this.id, props, {
       positions: {required: true, viewType: 'data', formats: ['float32x3']},
@@ -220,17 +254,7 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
     const capacity =
       props.capacity ??
       inferPointCloudNeighborCapacity(this.id, queryCount, props.output.indices.length);
-    this.props = Object.freeze({
-      ...props,
-      capacity,
-      output: snapshotConstructionFields(props.output, [
-        'indices',
-        'squaredDistances',
-        'counts',
-        'status'
-      ])
-    });
-    props = this.props;
+    this.props = Object.freeze({...props, capacity});
     validatePointCloudGridParameters(this.id, props.gridParameters);
     validateRequirement(
       this.id,
@@ -348,7 +372,32 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
         `queries x positions is ${queryCount * props.positions.length}, above the ${GPU_POINT_CLOUD_MAXIMUM_UNINDEXED_WORK} limit of a search without an index; pass grid`
       );
     }
+    const {status} = props.output;
+    if (status) {
+      const queryOrder: GPUNeighborhoodQueryOrder = props.queryRows
+        ? Object.freeze({kind: 'explicit', queryRows: props.queryRows})
+        : Object.freeze({kind: 'identity'});
+      this.neighbors = Object.freeze({
+        ...props.output,
+        status,
+        positions: props.positions,
+        capacity,
+        radius: props.parameters ?? props.radius,
+        queryOrder
+      });
+    }
   }
+
+  /** Readable neighbor lists in the producer's query and source row domains. Requires `output.status`. */
+  get outputNeighbors(): GPUNeighborhoodResult {
+    validateRequirement(
+      this.id,
+      this.neighbors !== undefined,
+      'outputNeighbors requires output.status'
+    );
+    return this.neighbors;
+  }
+
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
@@ -384,7 +433,9 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
       validatePointCloudScratchBindings(graph, this.id, {
         'runtime-grid neighborhood scratch': counts.length * (2 * capacity + 1) * 4
       });
-    const radiusValue = parameters ? 'readParameters(0u)' : getWGSLFloatLiteral(radius);
+    const radiusValue = parameters
+      ? `readParameters(${GPU_NEIGHBORHOOD_RADIUS_PARAMETER_WORD}u)`
+      : getWGSLFloatLiteral(radius);
     const radiusSquared = parameters ? 'readParameters(1u)' : getWGSLFloatLiteral(radius * radius);
     const nodes: GPUCommandNode<Parameters>[] = [];
     const packedNeighbors = gridParameters
@@ -570,8 +621,8 @@ count = supportCounts[0];
 writeCounts(index, count);
 ${
   !deferredStatus && status
-    ? `if (queryRow >= ${positions.length}u) { writeStatus(index, ${GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY}u); }
-else { writeStatus(index,select(${GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY}u,0u,validQuery)|select(0u,${GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_TRUNCATED}u,count>${capacity}u)${this.props.supportBounds ? `|select(${GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_UNSUPPORTED}u,0u,pointCloudSupportContainsSphere(position, vec3f(${this.props.supportBounds.minimum.map(getWGSLFloatLiteral).join(',')}), vec3f(${this.props.supportBounds.maximum.map(getWGSLFloatLiteral).join(',')}), ${radiusValue}))` : ''}); }`
+    ? `if (queryRow >= ${positions.length}u) { writeStatus(index, ${GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY}u); }
+else { writeStatus(index,select(${GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY}u,0u,validQuery)|select(0u,${GPU_NEIGHBORHOOD_STATUS_TRUNCATED}u,count>${capacity}u)${this.props.supportBounds ? `|select(${GPU_NEIGHBORHOOD_STATUS_UNSUPPORTED}u,0u,pointCloudSupportContainsSphere(position, vec3f(${this.props.supportBounds.minimum.map(getWGSLFloatLiteral).join(',')}), vec3f(${this.props.supportBounds.maximum.map(getWGSLFloatLiteral).join(',')}), ${radiusValue}))` : ''}); }`
     : ''
 }
 for (var slot = 0u; slot < ${capacity}u; slot++) {
@@ -614,7 +665,7 @@ for (var slot = 0u; slot < ${capacity}u; slot++) {
 let position = readPositions(min(queryRow,${Math.max(positions.length - 1, 0)}u));
 ${querySetup}
 let validQuery = queryRow < ${positions.length}u && (${validQuery});
-if (queryRow >= ${positions.length}u) { writeStatus(index, ${GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY}u); return; }
+if (queryRow >= ${positions.length}u) { writeStatus(index, ${GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY}u); return; }
 ${
   parameters
     ? `let lower = vec3f(readParameters(2u), readParameters(3u), readParameters(4u));
@@ -622,7 +673,7 @@ let upper = vec3f(readParameters(5u), readParameters(6u), readParameters(7u));
 let supported = readParameters(8u) == 0.0 || pointCloudSupportContainsSphere(position, lower, upper, ${radiusValue});`
     : `let supported = ${this.props.supportBounds ? `pointCloudSupportContainsSphere(position, vec3f(${this.props.supportBounds.minimum.map(getWGSLFloatLiteral).join(',')}), vec3f(${this.props.supportBounds.maximum.map(getWGSLFloatLiteral).join(',')}), ${radiusValue})` : 'true'};`
 }
-writeStatus(index, select(${GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_INVALID_QUERY}u, 0u, validQuery) | select(0u, ${GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_TRUNCATED}u, readCounts(index) > ${capacity}u) | select(${GPU_POINT_CLOUD_NEIGHBORHOODS_STATUS_UNSUPPORTED}u, 0u, supported));`
+writeStatus(index, select(${GPU_NEIGHBORHOOD_STATUS_INVALID_QUERY}u, 0u, validQuery) | select(0u, ${GPU_NEIGHBORHOOD_STATUS_TRUNCATED}u, readCounts(index) > ${capacity}u) | select(${GPU_NEIGHBORHOOD_STATUS_UNSUPPORTED}u, 0u, supported));`
         })
       );
     }

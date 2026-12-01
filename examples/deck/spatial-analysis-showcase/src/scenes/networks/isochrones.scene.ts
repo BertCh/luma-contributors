@@ -273,18 +273,23 @@ export default defineScene<IsochronesOptions>({
     {
       id: 'servedBands',
       label: 'Residents within each band',
-      help: 'Cumulative share of residents whose nearest street edge is within the band time of a facility, from the network-space band table.'
+      help: 'Cumulative share of residents whose nearest street edge is within the band time of a facility. If the search exhausts its iteration budget, the readout shows “Incomplete search.”'
     },
-    {id: 'bandPopulation', label: 'Residents by drive-time band', kind: 'chart'},
+    {
+      id: 'bandPopulation',
+      label: 'Residents by drive-time band',
+      kind: 'chart',
+      help: 'The chart appears once the service-area search converges.'
+    },
     {
       id: 'servedWithin',
       label: 'Residents within the budget',
-      help: 'People in tracts whose centroid is reached within the full time budget.'
+      help: 'People in tracts whose centroid is reached within the full time budget. If the service-area search exhausts its iteration budget, the readout shows “Incomplete search.”'
     },
     {
       id: 'unreachedTracts',
       label: 'Tracts beyond the budget',
-      help: 'Tract centroids with no band.'
+      help: 'Tract centroids with no band after convergence. If the search exhausts its iteration budget, the readout shows “Incomplete search.”'
     },
     {
       id: 'straightServed',
@@ -436,14 +441,14 @@ await graph.compileAsync(); await straight.compileAsync();  // once; moving a fa
       id: 'nearest-time',
       headline: 'Who falls inside each band?',
       textAlternative:
-        'Chicago fire-station drive-time bands use fixed 2, 4, 6 and 8 minute colours, with centroid demand dots and a band-population chart.',
+        'Chicago fire-station drive-time bands use fixed 2, 4, 6 and 8 minute colours with centroid demand dots. The population chart appears after convergence.',
       optionsMode: 'fresh',
       controls: ['facilityType', 'trafficSlowdown'],
       readouts: ['servedBands', 'bandPopulation', 'servedWithin'],
       title: 'Who falls inside each band?',
-      body: 'These are analytical breaks at 2, 4, 6 and 8 minutes, not a compliance finding. Demand dots use the same fixed classes; hollow plum rings are tract centroids beyond eight minutes.',
+      body: 'The model groups demand dots into fixed bands at 2, 4, 6 and 8 minutes for screening. Hollow plum rings mark tract centroids without an assigned band.',
       evidence:
-        'The fixed bands contain **{{servedBands}}** people respectively; **{{servedWithin}}** fall within the eight-minute modeled threshold.',
+        'Cumulative band coverage · **{{servedBands}}**. Eight-minute coverage · **{{servedWithin}}**.',
       caveat:
         'The demand unit is a tract centroid, so a whole tract changes class when its representative point crosses a band.',
       camera: {longitude: -87.68, latitude: 41.84, zoom: 10.0, transitionMs: 1200},
@@ -487,7 +492,7 @@ await graph.compileAsync(); await straight.compileAsync();  // once; moving a fa
       title: 'A network band is not a circle',
       body: 'The dashed true-radius ring and the isochrone now use one selected facility, so this is a like-for-like comparison. The network footprint follows directed streets; the circle is only a geometric reference.',
       evidence:
-        'The selected network catchment serves **{{servedWithin}}** within eight minutes; the dashed circle reveals where straight-line proximity overstates or understates that reach.',
+        'The network’s eight-minute coverage is reported as **{{servedWithin}}**. The dashed circle shows how straight-line proximity differs from road access.',
       caveat:
         'Both shapes are model products: one uses class-default road speeds, the other ignores the street network entirely.',
       camera: {longitude: -87.64, latitude: 41.82, zoom: 11.6, transitionMs: 1400},
@@ -504,14 +509,14 @@ await graph.compileAsync(); await straight.compileAsync();  // once; moving a fa
       id: 'people',
       headline: 'A tract centroid is a useful but imperfect proxy',
       textAlternative:
-        'Census tract centroid dots are coloured by fixed drive-time class; unserved centroids are hollow plum rings.',
+        'Census tract centroid dots are coloured by fixed drive-time class. Centroids without an assigned band are hollow plum rings.',
       optionsMode: 'fresh',
       controls: ['facilityType', 'showDemand'],
       readouts: ['servedBands', 'bandPopulation', 'servedWithin'],
       title: 'Counting the people in each band',
       body: 'Each tract is represented by its centroid, snapped to its nearest street edge and classed in network space. Population totals are live, but a centroid cannot describe variation inside a tract.',
       evidence:
-        'The population chart keeps the class totals adjacent to the spatial pattern: **{{servedBands}}**, with **{{servedWithin}}** inside eight minutes.',
+        'The chart shows the population by drive-time band once the search converges. Cumulative band coverage · **{{servedBands}}**. Eight-minute coverage · **{{servedWithin}}**.',
       caveat:
         'Centroid assignment can place residents on the wrong side of a catchment edge; this is a screening analysis, not address-level coverage.',
       camera: {longitude: -87.68, latitude: 41.84, zoom: 10.0, transitionMs: 1400},
@@ -547,7 +552,7 @@ await graph.compileAsync(); await straight.compileAsync();  // once; moving a fa
       title: 'The data ends at the edge',
       body: 'The dashed data frame marks the road-graph extent: outside it, this model makes no service claim. Times are free-flow with fixed intersection delay; raster, cell, distance and sum variants are engineering choices, not observed travel.',
       evidence:
-        'The active raster reports **{{raster}}** while the displayed coverage remains **{{servedWithin}}** inside the modeled threshold.',
+        'The active raster reports **{{raster}}**. The eight-minute coverage readout shows **{{servedWithin}}**.',
       caveat:
         'No result beyond the dashed graph boundary is evidence of missing network coverage, not evidence of slow service.',
       camera: {longitude: -87.68, latitude: 41.84, zoom: 10.0, transitionMs: 1200},

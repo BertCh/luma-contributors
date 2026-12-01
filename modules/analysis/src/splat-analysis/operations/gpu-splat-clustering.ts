@@ -152,8 +152,8 @@ export type GPUSplatClusteringOutput = {
   labels: GraphDataView<'uint32'>;
   /** Number of rows sharing this label. Zero for noise. */
   clusterSizes: GraphDataView<'uint32'>;
-  /** Optional dense labels in ascending canonical-label order. Noise remains 0xffffffff. */
-  compactLabels?: GraphDataView<'uint32'>;
+  /** Optional dense ranks in ascending canonical-label order, one per scene row. Noise is 0xffffffff. */
+  denseLabels?: GraphDataView<'uint32'>;
   /** Per-row bits: 1 invalid splat, 2 masked, 4 truncated list, 8 incomplete neighborhood. */
   rowStatus: GraphDataView<'uint32'>;
   /** Retained group count, iteration progress, invalid rows and neighborhood loss. */
@@ -300,7 +300,9 @@ export class GPUSplatClustering implements GPUCommandNodeProducer {
     );
     this.rowCount = rowCount;
 
-    const neighbors = snapshotSplatNeighborsPort(id, fields.neighbors, rowCount);
+    const neighbors = snapshotSplatNeighborsPort(id, fields.neighbors, rowCount, {
+      scenePositions: scene.positions
+    });
     if (overlaps !== undefined) {
       validateRequirement(id, useOverlap, 'overlaps requires useOverlap');
       validateSinglePackedView(overlaps, ['float32'], `${id} overlaps`);
@@ -326,7 +328,7 @@ export class GPUSplatClustering implements GPUCommandNodeProducer {
     const outputFields = snapshotConstructionFields(fields.output, [
       'labels',
       'clusterSizes',
-      'compactLabels',
+      'denseLabels',
       'rowStatus',
       'status'
     ]);
@@ -334,9 +336,9 @@ export class GPUSplatClustering implements GPUCommandNodeProducer {
     const status = snapshotConstructionFields(outputFields.status, STATUS_FIELDS);
     const output = {...outputFields, status};
     const outputs: Record<string, GraphDataView> = {};
-    for (const name of ['labels', 'clusterSizes', 'compactLabels', 'rowStatus'] as const) {
+    for (const name of ['labels', 'clusterSizes', 'denseLabels', 'rowStatus'] as const) {
       const view = output[name];
-      if (name === 'compactLabels' && view === undefined) continue;
+      if (name === 'denseLabels' && view === undefined) continue;
       validateRequirement(id, view !== undefined, `output.${name} must be given`);
       validateSinglePackedView(view, ['uint32'], `${id} output.${name}`);
       validateViewLength(id, `output.${name}`, view, rowCount);
@@ -374,7 +376,7 @@ export class GPUSplatClustering implements GPUCommandNodeProducer {
     this.estimatedCommandNodeCount = getSplatClusteringNodeBudget(
       rowCount,
       maximumIterations,
-      Boolean(output.compactLabels)
+      Boolean(output.denseLabels)
     );
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     this.props = {...fields, scene, neighbors, output, distanceMode, useOverlap, maximumIterations};

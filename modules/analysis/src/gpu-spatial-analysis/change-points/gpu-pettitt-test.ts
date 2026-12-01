@@ -72,8 +72,8 @@ export class GPUPettittTest implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPUPettittTestProps;
 
-  constructor(props: GPUPettittTestProps) {
-    props = snapshotChangePointProps(props);
+  constructor(inputProps: GPUPettittTestProps) {
+    const props = snapshotChangePointProps(inputProps);
     const id = props.id ?? 'pettitt-test';
     validatePettittShape(id, props);
     this.id = id;

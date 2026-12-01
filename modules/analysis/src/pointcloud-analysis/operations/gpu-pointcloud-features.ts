@@ -4,6 +4,10 @@
 
 import {getPointCloudReadbackLaneReader} from './pointcloud-readback';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT,
+  GPU_NEIGHBORHOOD_STATUS_TRUNCATED
+} from '../../analysis-core/contracts/neighborhoods';
 
 import type {
   GPUCommandGraph,
@@ -159,6 +163,30 @@ export class GPUPointCloudFeatures implements GPUCommandNodeProducer {
   readonly props: GPUPointCloudFeaturesProps & {capacity: number};
   private readonly chunkPlan: GraphChunkDispatchPlan;
   constructor(props: GPUPointCloudFeaturesProps) {
+    props = snapshotConstructionFields(props, [
+      'parameters',
+      'id',
+      'positions',
+      'indices',
+      'counts',
+      'neighborhoodStatus',
+      'capacity',
+      'viewpoint',
+      'output'
+    ]);
+    props = Object.freeze({
+      ...props,
+      ...(props.viewpoint && {viewpoint: Object.freeze([...props.viewpoint] as const)}),
+      ...(props.output && {
+        output: snapshotConstructionFields(props.output, [
+          'normals',
+          'eigenvalues',
+          'covariance',
+          'shapes',
+          'status'
+        ])
+      })
+    });
     this.id = props.id ?? 'gpu-pointcloud-features';
     validateGraphPorts(this.id, props, {
       positions: {required: true, viewType: 'data', formats: ['float32x3']},
@@ -172,17 +200,6 @@ export class GPUPointCloudFeatures implements GPUCommandNodeProducer {
       'output.covariance': {required: false, viewType: 'either', formats: ['float32']},
       'output.status': {required: true, viewType: 'either', formats: ['uint32']}
     });
-    props = snapshotConstructionFields(props, [
-      'parameters',
-      'id',
-      'positions',
-      'indices',
-      'counts',
-      'neighborhoodStatus',
-      'capacity',
-      'viewpoint',
-      'output'
-    ]);
     validateRequirement(
       this.id,
       props.output !== undefined && props.output !== null,
@@ -191,18 +208,7 @@ export class GPUPointCloudFeatures implements GPUCommandNodeProducer {
     const capacity =
       props.capacity ??
       inferPointCloudNeighborCapacity(this.id, props.counts.length, props.indices.length);
-    this.props = Object.freeze({
-      ...props,
-      capacity,
-      output: snapshotConstructionFields(props.output, [
-        'normals',
-        'eigenvalues',
-        'covariance',
-        'shapes',
-        'status'
-      ])
-    });
-    props = this.props;
+    this.props = Object.freeze({...props, capacity});
     validateCapacity(this.id, 'capacity', capacity, 1, GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY);
     validateViewLength(this.id, 'indices', props.indices, props.counts.length * capacity);
     if (props.neighborhoodStatus)
@@ -408,8 +414,8 @@ writeNormals(index, normal);`
           outputs: {status: rowViews['status'] as GraphDataView<'uint32'>},
           body: `let upstream = readNeighborhoodStatus(index);
 var flags = readStatus(index);
-if ((upstream & 5u) != 0u) { flags |= ${GPU_POINT_CLOUD_FEATURES_STATUS_INCOMPLETE_SUPPORT}u; }
-if ((upstream & 2u) != 0u) { flags |= ${GPU_POINT_CLOUD_FEATURES_STATUS_TRUNCATED}u; }
+if ((upstream & ${GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT}u) != 0u) { flags |= ${GPU_POINT_CLOUD_FEATURES_STATUS_INCOMPLETE_SUPPORT}u; }
+if ((upstream & ${GPU_NEIGHBORHOOD_STATUS_TRUNCATED}u) != 0u) { flags |= ${GPU_POINT_CLOUD_FEATURES_STATUS_TRUNCATED}u; }
 writeStatus(index, flags);`
         })
       );

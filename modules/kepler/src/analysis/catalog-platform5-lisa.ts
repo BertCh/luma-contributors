@@ -245,13 +245,13 @@ async function runLocalLisaVariants(
         })
       );
       session.run();
-      // G and G* are defined for non-negative data; the test then tests no row and also sets overflow.
+      // G and G* reject the population if any analyzed row has a negative value.
       if ((await session.readScalar(invalidCount)) !== 0)
         throw new CatalogGpuUnsupportedError(
           'Getis-Ord local G requires non-negative values (the value property has negative values)'
         );
       if ((await session.readScalar(overflow)) !== 0)
-        throw new CatalogGpuUnsupportedError('Permutation test incomplete');
+        throw new CatalogGpuUnsupportedError('Permutation test capacity exceeded');
       return {
         observed: await session.readFloat32(observed),
         pValues: await session.readFloat32(pseudo),

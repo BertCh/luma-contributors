@@ -61,6 +61,23 @@ it('matches exhaustive path-cut minimization and applies two independent moves i
   expect(input.initialLabels).toEqual(before);
 });
 
+it('publishes iteration count, convergence, exhaustion and invalid count in raw word order', () => {
+  const input = createAZPInput();
+  const options = createAZPProps();
+  const invalidValues = input.values.slice();
+  invalidValues[0] = NaN;
+  invalidValues[2] = Infinity;
+  expect([
+    [...computeAZPRegionsOnCPU(input, {...options, maximumIterations: 1}).status],
+    [...computeAZPRegionsOnCPU(input, options).status],
+    [...computeAZPRegionsOnCPU({...input, values: invalidValues}, options).status]
+  ]).toEqual([
+    [1, 0, 1, 0],
+    [1, 1, 0, 0],
+    [0, 0, 0, 2]
+  ]);
+});
+
 it('honours nonuniform extensive values, inclusive thresholds and minimum region sizes', () => {
   const input = createAZPInput();
   const options = createAZPProps();

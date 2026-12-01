@@ -49,7 +49,7 @@ it.each([
             positions: fixture.output('float32x2', 4).view,
             lineOffsets: fixture.output('uint32', pieceCapacity + 1).view
           },
-          sourceIds: fixture.output('uint32', pieceCapacity).view,
+          sourceFeatureRows: fixture.output('uint32', pieceCapacity).view,
           status: {
             count: count.view,
             requiredCount: requiredCount.view,

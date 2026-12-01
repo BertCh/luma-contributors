@@ -7,7 +7,12 @@
 
 import catalogSummaries from 'virtual:catalog-summaries';
 import type {CatalogEntry} from './schema';
-import {attachCatalogAnalysisMetadata, getCatalogDataTypes} from './analysis-metadata';
+import {
+  attachCatalogAnalysisMetadata,
+  getCatalogDataTypes,
+  getCatalogPortSuccessors,
+  type GPUAnalysisPortSuccessor
+} from './analysis-metadata';
 import {
   QUESTIONS,
   DATA_TYPES,
@@ -207,8 +212,26 @@ function sharesDomain(entry: CatalogEntryReference, other: CatalogEntryReference
   return other.domains.some(domain => entry.domains.includes(domain));
 }
 
-/** What to do next: entries whose inputs match this entry's outputs, best match first. */
-export function getNextSteps(entry: CatalogEntryReference, limit = 6): CatalogSummary[] {
+export type CatalogNextStep = CatalogSummary & {
+  /** Named matches when the producer's ports have been audited. */
+  portMatches?: readonly GPUAnalysisPortSuccessor[];
+};
+
+/** Audited port matches when available, with display-type matching for other producers. */
+export function getNextSteps(entry: CatalogEntryReference, limit = 6): CatalogNextStep[] {
+  const successors = getCatalogPortSuccessors(entry);
+  if (successors?.status === 'audited') {
+    return catalog
+      .flatMap(other => {
+        if (other.id === entry.id) return [];
+        const portMatches = successors.candidates.filter(
+          ({consumer}) =>
+            consumer.package === other.importPath && consumer.exportName === other.symbol
+        );
+        return portMatches.length > 0 ? [{...other, portMatches}] : [];
+      })
+      .slice(0, limit);
+  }
   return catalog
     .filter(other => other.id !== entry.id && sharesDomain(entry, other))
     .map(other => ({

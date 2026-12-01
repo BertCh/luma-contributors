@@ -6,6 +6,7 @@ import {
   GPUContributorOperation,
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUSpatialWeightsInformation} from '../spatial-weights/spatial-weights';
 import {
   GPUNeighborhoodSummary,
@@ -24,6 +25,7 @@ const AGGREGATE_LOSS_FIELDS = [
   ...NEIGHBORHOOD_CAPACITY_LOSS_FIELDS,
   ...NEIGHBORHOOD_STOPPING_FIELDS
 ];
+const VALUES_FORMATS = ['float32', 'uint32'] as const;
 
 /** Graph-value properties shared by both neighborhood operations. */
 export type NeighborhoodSummaryOperationProps = {
@@ -51,6 +53,7 @@ export type NeighborhoodSummaryOperationProps = {
     };
   };
   values?: string;
+  /** Assert the graph values format. When omitted, use the bound float32 or uint32 format. */
   valuesFormat?: 'float32' | 'uint32';
   categories?: string;
   mask?: string;
@@ -94,6 +97,12 @@ export class GPUNeighborhoodSummaryOperation extends GPUContributorOperation {
   constructor(props: NeighborhoodSummaryOperationProps) {
     props = snapshotNeighborhoodSummaryOperationProps(props);
     const id = props.id ?? 'neighborhood-summary';
+    validateRequirement(
+      id,
+      props.valuesFormat === undefined || VALUES_FORMATS.includes(props.valuesFormat),
+      'valuesFormat must be float32 or uint32'
+    );
+    const valuesFormats = props.valuesFormat === undefined ? VALUES_FORMATS : [props.valuesFormat];
     const outputs: Record<string, GPUContributorOperationOutput> = {};
     for (const port of ['table', 'modes', 'entropy'] as const) {
       const value = props.output[port];
@@ -155,7 +164,7 @@ export class GPUNeighborhoodSummaryOperation extends GPUContributorOperation {
                   }
                 : undefined
           },
-          values: props.values !== undefined ? getView<'float32' | 'uint32'>('values') : undefined,
+          values: props.values !== undefined ? getView('values', valuesFormats) : undefined,
           categories: props.categories !== undefined ? getView<'uint32'>('categories') : undefined,
           mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
           includeFocal: props.includeFocal,

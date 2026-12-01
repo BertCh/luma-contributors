@@ -9,6 +9,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUSplatDepthOutput} from './gpu-splat-depth';
+import {SPLAT_CAMERA_LAYOUT} from './splat-camera-layout';
 
 const OPERATION = 'GPUSplatDepth';
 
@@ -147,8 +148,8 @@ ${products
 
 function getRayInitialization(perspective: boolean, rayMaximum: boolean, range: boolean): string {
   return /* wgsl */ `
-let pixelsPerUnit = vec2f(readDepthCamera(16u), readDepthCamera(17u));
-let principalPoint = vec2f(readDepthCamera(18u), readDepthCamera(19u));
+let pixelsPerUnit = vec2f(readDepthCamera(${SPLAT_CAMERA_LAYOUT.scaleX}u), readDepthCamera(${SPLAT_CAMERA_LAYOUT.scaleY}u));
+let principalPoint = vec2f(readDepthCamera(${SPLAT_CAMERA_LAYOUT.principalPointX}u), readDepthCamera(${SPLAT_CAMERA_LAYOUT.principalPointY}u));
 var rayUsable: bool = all(pixelsPerUnit >= vec2f(0x1p-126f))
   && isSplatFinite(pixelsPerUnit.x) && isSplatFinite(pixelsPerUnit.y);
 var pixelRay = vec2f(0.0);

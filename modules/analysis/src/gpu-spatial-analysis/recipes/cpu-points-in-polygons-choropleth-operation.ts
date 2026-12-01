@@ -1,8 +1,8 @@
-import {resolveChoroplethOptions} from './choropleth-options';
-import {snapshotRecipeGeometryRows} from './recipe-utils';
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {resolveChoroplethOptions} from './choropleth-options';
+import {snapshotRecipeGeometryRows} from './recipe-utils';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
@@ -165,7 +165,7 @@ export function createCPUPointsInPolygonsChoroplethOperation(
     polygons,
     values,
     ...options,
-    output: Object.freeze({...input.output})
+    output: input.output
   });
   return createPointJoinCPUOperation(operation, inputs =>
     computePointsInPolygonsChoroplethOnCPU(

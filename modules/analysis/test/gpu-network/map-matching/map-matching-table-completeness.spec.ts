@@ -68,7 +68,7 @@ it('network:F1 does not count a turn across an unrecovered hop and clears incomp
       offsets: harness.input('uint32', fixture.routeTable.offsets),
       targets: harness.input('uint32', fixture.routeTable.targets),
       costs: harness.input('float32', fixture.routeTable.costs),
-      costLimit: harness.input('float32', fixture.routeTable.costLimit),
+      builtCostLimit: harness.input('float32', fixture.routeTable.builtCostLimit),
       status: {complete: harness.input('uint32', fixture.routeTable.complete)}
     },
     cellSize: 1,
@@ -138,7 +138,7 @@ it('network:F6 both operation backends honor the fallback budget when completene
     tableOffsets: {format: 'uint32' as const, values: fixture.routeTable.offsets},
     tableTargets: {format: 'uint32' as const, values: fixture.routeTable.targets},
     tableCosts: {format: 'float32' as const, values: fixture.routeTable.costs},
-    cutoff: {format: 'float32' as const, values: fixture.routeTable.costLimit},
+    cutoff: {format: 'float32' as const, values: fixture.routeTable.builtCostLimit},
     complete: {format: 'uint32' as const, values: fixture.routeTable.complete}
   };
   const props: MapMatchingOperationProps = {
@@ -222,6 +222,7 @@ for (const mode of ['astar', 'exhausted', 'complete', 'overflow'] as const) {
       offsets: harness.output('uint32', 10),
       targets: harness.output('uint32', mode === 'overflow' ? 3 : 81),
       costs: harness.output('float32', mode === 'overflow' ? 3 : 81),
+      builtCostLimit: harness.output('float32', 1),
       // No separate converged output: complete must track convergence itself.
       status: {complete: harness.output('uint32', 1), requiredCount: harness.output('uint32', 1)}
     };
@@ -247,7 +248,7 @@ for (const mode of ['astar', 'exhausted', 'complete', 'overflow'] as const) {
       candidateCount: 1,
       cellSize: 1,
       bounds: BOUNDS,
-      routeTable: mode === 'astar' ? undefined : {...tableOutput, costLimit},
+      routeTable: mode === 'astar' ? undefined : table.outputTable,
       output
     });
     const read = await harness.run({
@@ -403,7 +404,7 @@ it('uses a complete table past the A* budget and reports fallback drops when com
       offsets: harness.input('uint32', table.offsets),
       targets: harness.input('uint32', table.targets),
       costs: harness.input('float32', table.costs),
-      costLimit: harness.input('float32', costLimit),
+      builtCostLimit: harness.input('float32', table.builtCostLimit),
       status: {complete}
     },
     output

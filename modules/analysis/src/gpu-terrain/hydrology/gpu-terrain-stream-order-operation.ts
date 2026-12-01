@@ -2,9 +2,28 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
+import {
+  GPUContributorOperation,
+  type GPUContributorOperationOutput
+} from '../../analysis-core/operations/gpu-contributor-operation';
+import {
+  captureConstructionFields,
+  snapshotConstructionFields
+} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {GPUTerrainStreamOrder, type GPUTerrainStreamOrderProps} from './gpu-terrain-stream-order';
 import type {TerrainDrainageOperationStatus} from './cpu-terrain-drainage-utils';
+
+const OUTPUT_PORTS: readonly (keyof TerrainStreamOrderOperationProps['output'])[] = [
+  'streamOrder',
+  'status'
+];
+const STATUS_PORTS: readonly (keyof TerrainDrainageOperationStatus)[] = [
+  'converged',
+  'iterationLimitReached',
+  'iterationCount'
+];
 
 /** Graph names shared by both stream-order operations; grid dimensions size the output. */
 export type TerrainStreamOrderOperationProps = Omit<
@@ -19,28 +38,75 @@ export type TerrainStreamOrderOperationProps = Omit<
   output: {streamOrder: string; status?: TerrainDrainageOperationStatus};
 };
 
+/** @internal Capture stream-order graph props, retaining the caller's status port order. */
+export function captureTerrainStreamOrderOperationProps(props: TerrainStreamOrderOperationProps) {
+  const {output, id: providedId} = props;
+  const id = providedId ?? 'terrain-stream-order';
+  for (const key of Object.keys(output)) {
+    if (!OUTPUT_PORTS.some(port => port === key)) {
+      validateRequirement(
+        id,
+        false,
+        `output.${key} is not an output of this operation (known: ${OUTPUT_PORTS.join(', ')})`
+      );
+    }
+  }
+  const status = output.status;
+  const statusPorts = Object.keys(status ?? {}).filter(
+    (key): key is keyof TerrainDrainageOperationStatus => {
+      const known = STATUS_PORTS.some(port => port === key);
+      if (!known) {
+        validateRequirement(
+          id,
+          false,
+          `output.status.${key} is not an output of this operation (known: ${STATUS_PORTS.join(', ')})`
+        );
+      }
+      return known;
+    }
+  );
+  statusPorts.push(...STATUS_PORTS.filter(port => !statusPorts.includes(port)));
+  const captured = captureConstructionFields(props, [
+    'grid',
+    'flowDirections',
+    'streams',
+    'directionEncoding',
+    'maximumIterations'
+  ]);
+  return {
+    ...captured,
+    id: providedId,
+    grid: snapshotRasterGrid(captured.grid),
+    output: {
+      streamOrder: output.streamOrder,
+      status: status && snapshotConstructionFields(status, statusPorts)
+    }
+  };
+}
+
 /** Vector operation form. Input rows are per-frame; all other props are compile-time. */
 export class GPUTerrainStreamOrderOperation extends GPUContributorOperation {
   constructor(props: TerrainStreamOrderOperationProps) {
-    const id = props.id ?? 'terrain-stream-order';
+    const captured = captureTerrainStreamOrderOperationProps(props);
+    const id = captured.id ?? 'terrain-stream-order';
+    const statusOutputs: Record<string, GPUContributorOperationOutput> = {};
+    for (const [port, value] of Object.entries(captured.output.status ?? {})) {
+      if (value !== undefined) statusOutputs[port] = {value, format: 'uint32', length: 1};
+    }
     super({
       id,
-      inputs: {flowDirections: props.flowDirections, streams: props.streams},
+      inputs: {flowDirections: captured.flowDirections, streams: captured.streams},
       outputs: {
         streamOrder: {
-          value: props.output.streamOrder,
+          value: captured.output.streamOrder,
           format: 'uint32',
-          length: props.grid.width * props.grid.height
+          length: captured.grid.width * captured.grid.height
         },
-        ...Object.fromEntries(
-          Object.entries(props.output.status ?? {})
-            .filter(([, value]) => value !== undefined)
-            .map(([name, value]) => [name, {value: value!, format: 'uint32' as const, length: 1}])
-        )
+        ...statusOutputs
       },
       createContributor: getView =>
         new GPUTerrainStreamOrder({
-          ...props,
+          ...captured,
           id,
           flowDirections: getView<'uint32'>('flowDirections'),
           streams: getView<'uint32'>('streams'),
@@ -48,15 +114,15 @@ export class GPUTerrainStreamOrderOperation extends GPUContributorOperation {
             streamOrder: getView<'uint32'>('streamOrder'),
             status: {
               converged:
-                props.output.status?.converged !== undefined
+                captured.output.status?.converged !== undefined
                   ? getView<'uint32'>('converged')
                   : undefined,
               iterationLimitReached:
-                props.output.status?.iterationLimitReached !== undefined
+                captured.output.status?.iterationLimitReached !== undefined
                   ? getView<'uint32'>('iterationLimitReached')
                   : undefined,
               iterationCount:
-                props.output.status?.iterationCount !== undefined
+                captured.output.status?.iterationCount !== undefined
                   ? getView<'uint32'>('iterationCount')
                   : undefined
             }

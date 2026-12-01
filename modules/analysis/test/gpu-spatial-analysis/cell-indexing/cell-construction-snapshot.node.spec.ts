@@ -8,7 +8,9 @@ import {
   GraphVectorView,
   type GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
+import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
+import {snapshotCellConstruction} from '../../../src/gpu-spatial-analysis/cell-indexing/cell-construction-snapshot';
 import {GPUPointToCell} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-point-to-cell';
 import {GPUCellGeometry} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-geometry';
 import {GPUCellMeasures} from '../../../src/gpu-spatial-analysis/cell-indexing/gpu-cell-measures';
@@ -26,6 +28,63 @@ import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
+
+it('exposes only the copied spatial context and preserves its optionality', () => {
+  const context = {
+    coordinateSpace: 'planar',
+    metric: 'native',
+    frame: {id: 'local', kind: 'local-azimuthal-equidistant', origin: [1, 2]},
+    callerTag: 'chosen'
+  } satisfies GPUSpatialContext & {callerTag: string};
+  const props: {spatialContext?: typeof context} = {spatialContext: context};
+  const snapshot = snapshotCellConstruction(props, ['spatialContext']);
+
+  expectTypeOf(snapshot).toEqualTypeOf<Readonly<{spatialContext?: GPUSpatialContext}>>();
+  const frame = snapshot.spatialContext?.frame;
+  expect(frame?.id).toBe('local');
+  expect(frame?.origin).toEqual([1, 2]);
+  expect(frame?.origin).not.toBe(context.frame.origin);
+  // @ts-expect-error The context copier does not select callerTag.
+  expect(snapshot.spatialContext?.callerTag).toBeUndefined();
+});
+
+it('rejects repeated parent keys in nested cell selections', () => {
+  const props = {output: {first: 1, second: 2}};
+
+  expect(() =>
+    snapshotCellConstruction(props, [
+      ['output', ['first']],
+      ['output', ['second']]
+    ])
+  ).toThrow('duplicate selection for "output"');
+});
+
+it('keeps selected cell output identities when the caller changes the output map', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const cells = createTransientView(graph, 'cells', 'uint32x2', 1);
+    const centers = createTransientView(graph, 'centers', 'float32x2', 1);
+    const props = {
+      family: 'quadbin' as const,
+      cells,
+      output: {centers, validity: createTransientView(graph, 'validity', 'uint32', 1)}
+    };
+    const snapshot = snapshotCellConstruction(props, ['cells', ['output', ['centers']]]);
+    expectTypeOf<keyof typeof snapshot>().toEqualTypeOf<'cells' | 'output'>();
+    expectTypeOf<keyof typeof snapshot.output>().toEqualTypeOf<'centers'>();
+    const contributor = new GPUCellGeometry(props);
+
+    props.output.centers = createTransientView(graph, 'other-centers', 'float32x2', 1);
+
+    expect(snapshot.output.centers).toBe(centers);
+    expect(contributor.props.cells).toBe(cells);
+    expect(contributor.props.output.centers).toBe(centers);
+    expect(Object.isFrozen(contributor.props.output)).toBe(true);
+  } finally {
+    device.destroy();
+  }
+});
 
 it('captures all thirteen owned late-reading cell constructors while retaining live view identities (DGGS-115)', () => {
   const device = createNullWebGPUDevice();

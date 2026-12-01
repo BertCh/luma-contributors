@@ -24,6 +24,7 @@ import {
 } from '../../analysis-core/operations/cpu-operation-rows';
 import {
   GPUSpatialWeightsAlgebraOperation,
+  isBinaryWeightsAlgebraOperation,
   validateSpatialWeightsOperationInformation,
   type SpatialWeightsAlgebraOperationProps
 } from './gpu-spatial-weights-algebra-operation';
@@ -80,7 +81,7 @@ export type CPUSpatialWeightsAlgebraResult = Pick<
 
 function validateOptions(id: string, options: CPUSpatialWeightsAlgebraOptions): void {
   validateCapacity(id, 'capacity', options.capacity);
-  if ('weightRule' in options)
+  if (isBinaryWeightsAlgebraOperation(options))
     validateRequirement(
       id,
       ['left', 'right', 'sum', 'min', 'max', 'product', 'binary'].includes(
@@ -246,12 +247,10 @@ export function computeSpatialWeightsAlgebraOnCPU(
 ): CPUSpatialWeightsAlgebraResult {
   options = validateAndSnapshotWeightsAlgebraProps(options);
   validateOptions('spatial-weights-algebra', options);
-  const left =
-    'weightRule' in options ||
-    ['union', 'intersection', 'difference', 'symmetric-difference'].includes(options.operation)
-      ? validateRows('left', input.left)
-      : undefined;
-  const right = left ? validateRows('right', input.right) : undefined;
+  const binaryOptions = isBinaryWeightsAlgebraOperation(options) ? options : undefined;
+  const left = binaryOptions ? validateRows('left', input.left) : undefined;
+  const right = binaryOptions ? validateRows('right', input.right) : undefined;
+  const rule = binaryOptions?.weightRule ?? 'left';
   const source =
     !left && options.operation !== 'block' ? validateRows('weights', input.weights) : undefined;
   const baseRowCount = left
@@ -324,7 +323,6 @@ export function computeSpatialWeightsAlgebraOnCPU(
           (options.operation === 'symmetric-difference' && Boolean(first) === Boolean(second))
         )
           continue;
-        const rule = 'weightRule' in options ? (options.weightRule ?? 'left') : 'left';
         let weight = (first ?? second)!.weight;
         if (first && second) {
           switch (rule) {
@@ -451,7 +449,10 @@ export function computeSpatialWeightsAlgebraOnCPU(
   return result;
 }
 
-/** CPU twin honoring explicit frontier budgets, without GPU lag-count or order limits. */
+/**
+ * CPU twin honoring explicit frontier budgets, without GPU lag-count or order limits.
+ * The shared graph input declaration validates operand status before projecting graph names.
+ */
 export class CPUSpatialWeightsAlgebraOperation extends GPUCPUOperation {
   constructor(props: SpatialWeightsAlgebraOperationProps) {
     props = validateAndSnapshotWeightsAlgebraProps(props);
@@ -467,7 +468,7 @@ export class CPUSpatialWeightsAlgebraOperation extends GPUCPUOperation {
     validateOptions(id, options);
     validateCapacity(id, 'rowCount', props.rowCount);
     if (props.output.distances !== undefined) {
-      if ('left' in props) {
+      if (isBinaryWeightsAlgebraOperation(props)) {
         validateRequirement(
           id,
           props.left.distances !== undefined,
@@ -479,7 +480,7 @@ export class CPUSpatialWeightsAlgebraOperation extends GPUCPUOperation {
             props.right.distances !== undefined,
             'output.distances requires right.distances'
           );
-      } else if ('weights' in props)
+      } else if (props.operation !== 'block')
         validateRequirement(
           id,
           props.weights.distances !== undefined,
@@ -492,7 +493,7 @@ export class CPUSpatialWeightsAlgebraOperation extends GPUCPUOperation {
         props.rowCount % props.periodCount === 0,
         'rowCount must be a multiple of periodCount'
       );
-    if ('left' in props) {
+    if (isBinaryWeightsAlgebraOperation(props)) {
       if (props.left.spatialContext && props.right.spatialContext) {
         assertCompatibleGPUSpatialContexts(
           id,
@@ -513,7 +514,7 @@ export class CPUSpatialWeightsAlgebraOperation extends GPUCPUOperation {
         props.right.information,
         props.rowCount
       );
-    } else if ('weights' in props) {
+    } else if (props.operation !== 'block') {
       validateSpatialWeightsOperationInformation(
         id,
         'weights',
@@ -551,9 +552,9 @@ export class CPUSpatialWeightsAlgebraOperation extends GPUCPUOperation {
         });
         const result = computeSpatialWeightsAlgebraOnCPU(
           {
-            ...('left' in props
+            ...(isBinaryWeightsAlgebraOperation(props)
               ? {left: readWeights('left'), right: readWeights('right')}
-              : 'weights' in props
+              : props.operation !== 'block'
                 ? {weights: readWeights('source')}
                 : {}),
             mask:

@@ -752,7 +752,10 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   // splat-analysis/operations/gpu-splat-depth-to-point-cloud.ts: depth and optional attribute rasters.
   GPUSplatDepthToPointCloud: {inputs: ['surface', 'parameters'], outputs: ['points', 'attributes']},
   // splat-analysis/operations/gpu-splat-depth-variance.ts
-  GPUSplatDepthVariance: {inputs: ['splat-frame', 'parameters'], outputs: ['surface']},
+  GPUSplatDepthVariance: {
+    inputs: ['splat-frame', 'splat-scene', 'parameters'],
+    outputs: ['surface']
+  },
   // splat-analysis/operations/gpu-splat-elevation-profile.ts
   GPUSplatElevationProfile: {
     inputs: ['splat-frame', 'splat-scene', 'points', 'parameters'],

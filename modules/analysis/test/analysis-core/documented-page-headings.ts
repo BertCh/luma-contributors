@@ -635,6 +635,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUTextureShading'
   ],
   'gpu-terrain/terrain-processing.md': [],
+  'model.md': [],
   'operation-forms-and-cpu-twins.md': [],
   'pointcloud-analysis.md': [
     'GPUPointCloudChange',

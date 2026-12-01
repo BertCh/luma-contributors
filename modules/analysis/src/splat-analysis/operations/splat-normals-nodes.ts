@@ -22,6 +22,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUSplatNormalsProps} from './gpu-splat-normals';
 import {SPLAT_SHAPE_FACING_WGSL} from './gpu-splat-shape-statistics-numerics';
+import {SPLAT_CAMERA_LAYOUT} from './splat-camera-layout';
 import {getSplatCompositeNodes, prepareSplatComposite} from './splat-composite-nodes';
 import {SPLAT_COVARIANCE_WGSL} from './splat-covariance-wgsl';
 import {SPLAT_FRAME_CAMERA_WGSL} from './splat-frame-projection-wgsl';
@@ -291,7 +292,7 @@ fn sampleDepth(pixel: vec2i, centreDepth: f32, threshold: f32, scale: vec2f) -> 
   ${
     perspective
       ? /* wgsl */ `
-  let principalPoint = vec2f(camera[cameraOffset + 18u], camera[cameraOffset + 19u]);
+  let principalPoint = vec2f(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.principalPointX}u], camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.principalPointY}u]);
   let displacement = vec2f(pixel) + vec2f(0.5) - principalPoint;
   if (!isSplatFinite(displacement.x) || !isSplatFinite(displacement.y)) { return missing; }
   let point = vec3f(
@@ -305,7 +306,7 @@ fn sampleDepth(pixel: vec2i, centreDepth: f32, threshold: f32, scale: vec2f) -> 
 }
 
 fn getDepthNormal(pixel: vec2i, threshold: f32) -> vec3f {
-  let scale = vec2f(camera[cameraOffset + 16u], camera[cameraOffset + 17u]);
+  let scale = vec2f(camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.scaleX}u], camera[cameraOffset + ${SPLAT_CAMERA_LAYOUT.scaleY}u]);
   let words = bitcast<vec2u>(scale);
   if (any(words == vec2u(0u)) || any(words >= vec2u(0x7f800000u))) { return vec3f(0.0); }
   let centre = sampleDepth(pixel, 0.0, -1.0, scale);

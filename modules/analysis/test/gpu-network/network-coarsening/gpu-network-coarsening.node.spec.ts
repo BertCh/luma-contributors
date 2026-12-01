@@ -693,3 +693,41 @@ it('coarsening retains optional partition provenance beside the incumbent quotie
     device.destroy();
   }
 });
+
+it('coarsening captures the output map and its partition provenance in one read', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const {importView, props} = createContext(device);
+    const labelsComplete = importView('source-complete', 'uint32', 1);
+    const published = importView('published-complete', 'uint32', 1);
+    const replacement = importView('other-complete', 'uint32', 1);
+    const input = props({labelsComplete, output: {labelsComplete: published}});
+    const output = input.output;
+    const groupNodeCount = output.groupNodeCount;
+    const otherGroupNodeCount = importView('other-group-counts', 'uint32', GROUP_CAPACITY);
+    let reads = 0;
+    Object.defineProperty(input, 'output', {
+      get: () =>
+        ++reads === 1
+          ? output
+          : {...output, groupNodeCount: otherGroupNodeCount, labelsComplete: replacement}
+    });
+    const contributor = new GPUNetworkCoarsening(input);
+
+    input.labelsComplete = replacement;
+    output.labelsComplete = replacement;
+
+    expect(reads).toBe(1);
+    expect(contributor.props.labelsComplete).toBe(labelsComplete);
+    expect(contributor.props.output.groupNodeCount).toBe(groupNodeCount);
+    expect(contributor.props.output.labelsComplete).toBe(published);
+    expect(contributor.partitionProvenance.labelsComplete).toBe(published);
+    const withUndefinedOutput = new GPUNetworkCoarsening(
+      props({output: {labelsComplete: undefined}})
+    );
+    expect(Object.hasOwn(withUndefinedOutput.props, 'labelsComplete')).toBe(false);
+    expect(Object.hasOwn(withUndefinedOutput.props.output, 'labelsComplete')).toBe(true);
+  } finally {
+    device.destroy();
+  }
+});

@@ -12,6 +12,12 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {
+  GPU_NEIGHBORHOOD_RADIUS_PARAMETER_WORD,
+  GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT,
+  GPU_NEIGHBORHOOD_STATUS_TRUNCATED,
+  type GPUNeighborhoodResult
+} from '../../analysis-core/contracts/neighborhoods';
+import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
@@ -36,6 +42,7 @@ import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels
 import {
   createFillNode,
   createWGSLKernelNode,
+  getWGSLFloatLiteral,
   getWGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {SPLAT_COVARIANCE_WGSL} from './splat-covariance-wgsl';
@@ -65,9 +72,6 @@ const RESULT_FIELDS = [
   'eligibleNeighborDensities'
 ] as const;
 const STATUS_FIELDS = ['candidateOverflow', 'invalidCount'] as const;
-// GPUPointCloudNeighborhoods per-query ABI. The splat source does not import that family.
-const NEIGHBOR_TRUNCATED = 2;
-const NEIGHBOR_COVERAGE_BITS = 1 | 4;
 const MAXIMUM_REDUCTION_NODES = 4;
 
 /** Largest scene, keeping each 64-slot neighbor binding at or below 128 MiB. */
@@ -109,9 +113,12 @@ export type GPUSplatDensitySettings = {
   includeSelf?: boolean;
 };
 
-/** Packs density settings for a GPUParameterBuffer, validating k against the neighbor capacity. */
+/** Packs density settings for a GPUParameterBuffer, validating k against the neighbor capacity.
+ * Use `radius: 'neighbors'` when passing a producer's `outputNeighbors` to density. The reserved
+ * radius word is zero and the producer's radius is used on every execution.
+ */
 export function getGPUSplatDensityParameterValues(
-  settings: GPUSplatDensitySettings,
+  settings: Omit<GPUSplatDensitySettings, 'radius'> & {radius: number | 'neighbors'},
   capacity: number
 ): Float32Array {
   validateCapacity(
@@ -122,19 +129,28 @@ export function getGPUSplatDensityParameterValues(
     GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY,
     'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY'
   );
-  return packDensityParameters(DENSITY_ID, settings, capacity);
+  const {radius} = settings;
+  const encodedRadius = radius === 'neighbors' ? 0 : getDensityRadius(DENSITY_ID, radius);
+  return packDensityParameters(DENSITY_ID, settings, capacity, encodedRadius);
 }
 
 function packDensityParameters(
   id: string,
   {
-    radius,
     k = 1,
     minimumAlpha = GPU_SPLAT_DEFAULT_MINIMUM_ALPHA,
     includeSelf = false
-  }: GPUSplatDensitySettings,
-  capacity: number
+  }: Omit<GPUSplatDensitySettings, 'radius'>,
+  capacity: number,
+  encodedRadius: number
 ): Float32Array {
+  validateCapacity(id, 'k', k, 1, capacity, 'neighbors.capacity');
+  validateFiniteNumber(id, 'minimumAlpha', minimumAlpha, 0, 1);
+  validateRequirement(id, typeof includeSelf === 'boolean', 'includeSelf must be a boolean');
+  return new Float32Array([encodedRadius, k, minimumAlpha, Number(includeSelf)]);
+}
+
+function getDensityRadius(id: string, radius: number): number {
   validateFiniteNumber(id, 'radius', radius);
   const encodedRadius = Math.fround(radius);
   const squaredRadius = Math.fround(encodedRadius ** 2);
@@ -143,10 +159,7 @@ function packDensityParameters(
     encodedRadius > 0 && squaredRadius > 0 && Number.isFinite(squaredRadius),
     'radius must be positive with a finite nonzero float32 square'
   );
-  validateCapacity(id, 'k', k, 1, capacity, 'neighbors.capacity');
-  validateFiniteNumber(id, 'minimumAlpha', minimumAlpha, 0, 1);
-  validateRequirement(id, typeof includeSelf === 'boolean', 'includeSelf must be a boolean');
-  return new Float32Array([encodedRadius, k, minimumAlpha, Number(includeSelf)]);
+  return encodedRadius;
 }
 
 /** Required one-row uint32 diagnostics, rewritten every run. */
@@ -203,6 +216,10 @@ export type GPUSplatDensityProps = {
 } & (
   | (GPUSplatDensitySettings & {parameters?: undefined})
   | (Partial<GPUSplatDensitySettings> & {
+      neighbors: GPUNeighborhoodResult;
+      parameters?: undefined;
+    })
+  | (Partial<GPUSplatDensitySettings> & {
       /** Packed per-frame parameters. Overrides any supplied literal settings. */
       parameters: GraphDataView<'float32'>;
     })
@@ -226,7 +243,8 @@ export type GPUSplatDensityProps = {
  * candidates are missing. The optional kth outputs
  * report d_k and k / (4π d_k^3 / 3), using the kth usable retained neighbor with a finite
  * nonnegative squared distance. The geometric list must use the supplied radius and be nearest
- * first. Masked and invalid neighbors make no field, support or kth contribution.
+ * first. When passing a producer's `outputNeighbors`, its radius takes precedence over density
+ * settings, including on replay. Masked and invalid neighbors make no field, support or kth contribution.
  *
  * Per-frame: contents of the scene and neighbor views, and radius, k, minimumAlpha and
  * includeSelf in parameters. Compile-time: id, spatialContext, port shapes, optional views,
@@ -271,6 +289,7 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
   private readonly rowCount: number;
   private readonly parameters?: GraphDataView<'float32'>;
   private readonly literalParameters?: Float32Array;
+  private readonly neighborhoodRadius?: GPUNeighborhoodResult['radius'];
   private readonly useKth: boolean;
 
   /** Snapshots and validates the scene, neighbor and result layouts. */
@@ -313,23 +332,41 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
     });
     this.useKth = Boolean(output.kthDistances || output.kthDensities);
     this.neighbors = snapshotSplatNeighborsPort(id, fields.neighbors, this.rowCount, {
+      scenePositions: this.scene.positions,
       squaredDistances: this.useKth
     });
+    const searchRadius = this.neighbors.radius;
+    const radiusView = typeof searchRadius === 'object' ? searchRadius : undefined;
     this.parameters = fields.parameters;
     if (this.parameters) {
       validateSinglePackedView(this.parameters, ['float32'], `${id} parameters`);
       validateViewLength(id, 'parameters', this.parameters, GPU_SPLAT_DENSITY_PARAMETER_LENGTH);
+      if (typeof searchRadius === 'number') {
+        this.neighborhoodRadius = getDensityRadius(id, searchRadius);
+      }
     } else {
-      validateRequirement(
-        id,
-        fields.radius !== undefined,
-        'radius must be given without parameters'
-      );
+      let encodedRadius = 0;
+      if (!radiusView) {
+        const radius = typeof searchRadius === 'number' ? searchRadius : fields.radius;
+        validateRequirement(id, radius !== undefined, 'radius must be given without parameters');
+        encodedRadius = getDensityRadius(id, radius);
+      }
       this.literalParameters = packDensityParameters(
         id,
-        {...fields, radius: fields.radius},
-        this.neighbors.capacity
+        fields,
+        this.neighbors.capacity,
+        encodedRadius
       );
+    }
+    if (radiusView) {
+      validateSinglePackedView(radiusView, ['float32'], `${id} neighbors.radius`);
+      validateCapacity(
+        id,
+        'neighbors.radius.length',
+        radiusView.length,
+        GPU_NEIGHBORHOOD_RADIUS_PARAMETER_WORD + 1
+      );
+      this.neighborhoodRadius = radiusView;
     }
 
     const outputViews = this.getOutputViews();
@@ -365,7 +402,10 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
     });
     // 524288 rows need at most three 256-way reduction levels and a final publish.
     this.estimatedCommandNodeCount = this.rowCount
-      ? 3 + 2 * MAXIMUM_REDUCTION_NODES + Number(!this.parameters)
+      ? 3 +
+        2 * MAXIMUM_REDUCTION_NODES +
+        Number(!this.parameters) +
+        Number(this.neighborhoodRadius !== undefined)
       : 2;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
@@ -422,7 +462,7 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
         'use a smaller packed scene'
       );
     }
-    if (!this.parameters) {
+    if (!this.parameters || this.neighborhoodRadius !== undefined) {
       validateGPUStorageBindingByteLength(
         graph.device,
         id,
@@ -431,11 +471,41 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
         'use a device with a storage binding for density parameters'
       );
     }
-    const {parameters, nodes: parameterNodes} = createSpatialStatisticsParameterNodes(
-      graph,
-      `${id}-initial-parameters`,
-      this.parameters ?? this.literalParameters!
-    );
+    const {parameters: densityParameters, nodes: parameterNodes} =
+      createSpatialStatisticsParameterNodes(
+        graph,
+        `${id}-initial-parameters`,
+        this.parameters ?? this.literalParameters!
+      );
+    let parameters = densityParameters;
+    if (this.neighborhoodRadius !== undefined) {
+      // Resolve radius before the walk, which can already use eight storage bindings.
+      parameters = createTransientView(
+        graph,
+        `${id}-resolved-parameters`,
+        'float32',
+        GPU_SPLAT_DENSITY_PARAMETER_LENGTH
+      );
+      const radiusView =
+        typeof this.neighborhoodRadius === 'number' ? undefined : this.neighborhoodRadius;
+      const radius =
+        typeof this.neighborhoodRadius === 'number'
+          ? getWGSLFloatLiteral(this.neighborhoodRadius)
+          : `neighborhood[neighborhoodOffset + ${GPU_NEIGHBORHOOD_RADIUS_PARAMETER_WORD}u]`;
+      parameterNodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-resolve-radius`,
+          operation: id,
+          invocationCount: GPU_SPLAT_DENSITY_PARAMETER_LENGTH,
+          bindings: [
+            getWGSLKernelBinding('settings', densityParameters),
+            ...(radiusView ? [getWGSLKernelBinding('neighborhood', radiusView)] : []),
+            getWGSLKernelBinding('resolved', parameters, 'read_write')
+          ],
+          body: `resolved[resolvedOffset + index] = select(settings[settingsOffset + index], ${radius}, index == 0u);`
+        })
+      );
+    }
     const packedScene = createTransientView(
       graph,
       `${id}-packed-scene`,
@@ -493,8 +563,8 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
           let base = packedSceneOffset + ${SCENE_WORDS}u * index;
           packedScene[base] = select(0u, ${flags.INVALID}u, invalid) |
             select(0u, ${flags.MASKED}u, masked) |
-            select(0u, ${flags.TRUNCATED}u, (neighborhood & ${NEIGHBOR_TRUNCATED}u) != 0u) |
-            select(0u, ${flags.NEIGHBORHOOD_INCOMPLETE}u, (neighborhood & ${NEIGHBOR_COVERAGE_BITS}u) != 0u);
+            select(0u, ${flags.TRUNCATED}u, (neighborhood & ${GPU_NEIGHBORHOOD_STATUS_TRUNCATED}u) != 0u) |
+            select(0u, ${flags.NEIGHBORHOOD_INCOMPLETE}u, (neighborhood & ${GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT}u) != 0u);
           packedScene[base + 1u] = bitcast<u32>(position.x);
           packedScene[base + 2u] = bitcast<u32>(position.y);
           packedScene[base + 3u] = bitcast<u32>(position.z);
@@ -663,7 +733,7 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
   }
 
   private getInputViews() {
-    const {scene, neighbors, parameters} = this;
+    const {scene, neighbors, parameters, neighborhoodRadius} = this;
     return {
       'scene.positions': scene.positions,
       'scene.scales': scene.scales,
@@ -674,6 +744,7 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
       'neighbors.counts': neighbors.counts,
       'neighbors.squaredDistances': neighbors.squaredDistances,
       'neighbors.status': neighbors.status,
+      'neighbors.radius': typeof neighborhoodRadius === 'number' ? undefined : neighborhoodRadius,
       parameters
     };
   }

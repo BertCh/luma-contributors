@@ -26,8 +26,8 @@ export type CellMeasuresOperationProps = Pick<
 
 /** GPU cell measures as a graph operation. */
 export class GPUCellMeasuresOperation extends GPUContributorOperation {
-  constructor(props: CellMeasuresOperationProps) {
-    props = snapshotCellConstruction(props, [
+  constructor(inputProps: CellMeasuresOperationProps) {
+    const props = snapshotCellConstruction(inputProps, [
       'id',
       'family',
       'cells',

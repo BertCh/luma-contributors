@@ -597,7 +597,7 @@ it('constructs the printed vertical section with colour and semantic outputs', (
 });
 
 it('constructs the printed cleanup neighbourhood above the unindexed work limit', () => {
-  const snippet = getPrintedSplatSnippet('const neighbors = {...neighborhoodOutput, capacity}');
+  const snippet = getPrintedSplatSnippet('const neighbors = neighborhood.outputNeighbors;');
   const neighborhoodStage = snippet.slice(
     0,
     snippet.indexOf('graph.add(new GPUSplatShapeStatistics')
@@ -614,9 +614,14 @@ it('constructs the printed cleanup neighbourhood above the unindexed work limit'
     counts: createTransientView(graph, 'counts', 'uint32', rowCount),
     status: createTransientView(graph, 'search-status', 'uint32', rowCount)
   };
-  expect(() =>
-    runPrintedSplatSnippet(neighborhoodStage, {graph, scene, searchGrid, neighborhoodOutput})
-  ).not.toThrow();
+  const neighbors = runPrintedSplatSnippet(`${neighborhoodStage}\nreturn neighbors;`, {
+    graph,
+    scene,
+    searchGrid,
+    neighborhoodOutput
+  }) as GPUPointCloudNeighborhoods['outputNeighbors'];
+  expect(neighbors).toMatchObject({capacity: 16, radius: 0.75, queryOrder: {kind: 'identity'}});
+  expect(neighbors.status).toBe(neighborhoodOutput.status);
 });
 
 it('the printed splat significance predicate excludes comparable changes below detection', () => {

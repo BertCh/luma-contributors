@@ -135,8 +135,11 @@ export class GPULocalCategoryDependence implements GPUCommandNodeProducer {
   /** Rows of the weights graph. */
   readonly rowCount: number;
 
-  constructor(props: GPULocalCategoryDependenceProps) {
-    props = snapshotCategoricalAssociationProps(props, ['statistics', 'categoryRowCounts']);
+  constructor(inputProps: GPULocalCategoryDependenceProps) {
+    const props = snapshotCategoricalAssociationProps(inputProps, [
+      'statistics',
+      'categoryRowCounts'
+    ]);
     const id = props.id ?? 'local-category-dependence';
     this.id = id;
     this.props = props;

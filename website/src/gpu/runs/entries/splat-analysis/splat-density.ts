@@ -72,7 +72,7 @@ export default defineOperationRun<ReturnType<typeof createInputs>, Outputs>({
     const settings = builder.upload(
       'density-settings',
       'float32',
-      getGPUSplatDensityParameterValues({radius: DEFAULT_DENSITY_RADIUS}, neighbors.capacity)
+      getGPUSplatDensityParameterValues({radius: 'neighbors'}, neighbors.capacity)
     );
     const field = builder.allocate('field-densities', 'float32', data.count);
     const status = allocateSplatStatus(builder, 'density', ['candidateOverflow', 'invalidCount']);
@@ -106,10 +106,10 @@ export default defineOperationRun<ReturnType<typeof createInputs>, Outputs>({
     return {
       outputs: {positions, field, ...status.buffers},
       update: current => {
-        writeRadius(current.radius);
+        writeRadius(current['radius']);
         settings.write(
           getGPUSplatDensityParameterValues(
-            {radius: current.radius, includeSelf: current.includeSelf === 1},
+            {radius: 'neighbors', includeSelf: current['includeSelf'] === 1},
             neighbors.capacity
           )
         );
@@ -129,11 +129,11 @@ export default defineOperationRun<ReturnType<typeof createInputs>, Outputs>({
       const invalidRows = invalid ? ` · ${invalid} invalid` : '';
       return {
         glyphs: inputs.marker
-          ? [{shape: 'ring', at: inputs.marker, radius: values.radius * inputs.markerScale}]
+          ? [{shape: 'ring', at: inputs.marker, radius: values['radius'] * inputs.markerScale}]
           : [],
         readout:
-          `radius ${values.radius} m${loss} · fieldDensities ${field?.toFixed(2) ?? '…'}` +
-          ` · includeSelf ${values.includeSelf === 1}${invalidRows}`
+          `radius ${values['radius']} m${loss} · fieldDensities ${field?.toFixed(2) ?? '…'}` +
+          ` · includeSelf ${values['includeSelf'] === 1}${invalidRows}`
       };
     }
   }),

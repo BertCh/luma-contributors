@@ -5,6 +5,7 @@
 import {expect, it, vi} from 'vitest';
 import {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUPointCloudNeighborhoods} from '@luma-contributors/analysis/pointcloud-analysis';
 import {
   GPUSplatOutlierDetection,
   GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY,
@@ -192,6 +193,22 @@ it('refuses out-of-range shapes, incompatible views and aliased buffers at const
     reject(
       {spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}},
       /^gpu-splat-outlier-detection.*longitude-latitude/
+    );
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects producer lists from a different source scene', () => {
+  const {device, props, view} = makeFixture(2);
+  try {
+    const neighbors = new GPUPointCloudNeighborhoods({
+      positions: view('float32x3', 2),
+      radius: 1,
+      output: props.neighbors
+    }).outputNeighbors;
+    expect(() => new GPUSplatOutlierDetection({...props, neighbors})).toThrow(
+      /^gpu-splat-outlier-detection neighbors\.positions must match .*scene\.positions/
     );
   } finally {
     device.destroy();

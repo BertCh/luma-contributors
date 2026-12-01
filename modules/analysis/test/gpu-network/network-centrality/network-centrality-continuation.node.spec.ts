@@ -122,6 +122,40 @@ it('forwards planner reset words to continuation publication without replacing e
   }
 });
 
+it('destroys the command encoder when continuation encoding throws', async () => {
+  const configuration = build(4, 2, 4);
+  const {graph, device, props} = configuration;
+  const failure = new Error('injected continuation encode failure');
+  const compile = vi.spyOn(GPUCommandGraph.prototype, 'compile').mockReturnValue({
+    encode() {
+      throw failure;
+    },
+    destroy() {}
+  } as unknown as ReturnType<GPUCommandGraph['compile']>);
+  const encoder = device.createCommandEncoder();
+  const createEncoder = vi.spyOn(device, 'createCommandEncoder').mockReturnValueOnce(encoder);
+  const destroyEncoder = vi.spyOn(encoder, 'destroy');
+  const finish = vi.spyOn(encoder, 'finish');
+  const submit = vi.spyOn(device, 'submit');
+  let runner: ReturnType<typeof createNetworkCentralityContinuation> | undefined;
+  try {
+    runner = createNetworkCentralityContinuation(graph, props);
+    await expect(runner.runBatch()).rejects.toBe(failure);
+    expect(destroyEncoder).toHaveBeenCalledTimes(1);
+    expect(finish).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  } finally {
+    runner?.destroy();
+    submit.mockRestore();
+    finish.mockRestore();
+    destroyEncoder.mockRestore();
+    if (!encoder.destroyed) encoder.destroy();
+    createEncoder.mockRestore();
+    compile.mockRestore();
+    configuration.destroy();
+  }
+});
+
 it('continues closeness on a host with a five-command submission budget', async () => {
   const {graph, device, props, destroy} = build(4, 2, 4);
   const commandBudget = 5;

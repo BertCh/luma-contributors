@@ -67,6 +67,7 @@ async function runReplay(
     permutationCounts: createOutputBuffer(device, ROWS),
     pseudoPValues: createOutputBuffer(device, ROWS),
     overflow: createOutputBuffer(device, 1),
+    invalidCount: createOutputBuffer(device, 1),
     row: createInputBuffer(device, Uint32Array.of(options.row)),
     nullDistribution: createOutputBuffer(device, PERMUTATIONS),
     replayInfo: createOutputBuffer(device, 3)
@@ -99,7 +100,10 @@ async function runReplay(
           ? undefined
           : importView('permutation-counts', buffers.permutationCounts, 'uint32', ROWS),
       pseudoPValues: importView('pseudo-p', buffers.pseudoPValues, 'float32', ROWS),
-      status: {overflow: importView('overflow', buffers.overflow, 'uint32', 1)}
+      status: {
+        overflow: importView('overflow', buffers.overflow, 'uint32', 1),
+        invalidCount: importView('invalid-count', buffers.invalidCount, 'uint32', 1)
+      }
     }
   });
   const replay = createLocalPermutationReplay({
@@ -128,6 +132,7 @@ async function runReplay(
   const info = await readFloat32(buffers.replayInfo, 3);
   const pseudoPValues = await readFloat32(buffers.pseudoPValues, ROWS);
   const overflow = (await readUint32(buffers.overflow, 1))[0];
+  const invalidCount = (await readUint32(buffers.invalidCount, 1))[0];
   return {
     exceedances,
     permutationCounts,
@@ -136,7 +141,8 @@ async function runReplay(
     observed: info[0],
     count: info[1],
     pseudoPValues,
-    overflow
+    overflow,
+    invalidCount
   };
 }
 
@@ -265,7 +271,7 @@ for (const statistic of ['localG', 'localGStar'] as const) {
       expect(Number.isFinite(valid.pseudoPValues[row])).toBe(true);
       expect(valid.count).toBe(PERMUTATIONS);
       expect(Number.isFinite(valid.observed)).toBe(true);
-      // Negative data: the live test tests no row (NaN p-values, overflow 1), so the replay has no
+      // Negative data: the live test tests no row (NaN p-values, invalidCount 1), so the replay has no
       // distribution to show (count 0, NaN observed).
       const rejected = await runReplay(device, {
         statistic,
@@ -273,7 +279,8 @@ for (const statistic of ['localG', 'localGStar'] as const) {
         row,
         values: negative
       });
-      expect(rejected.overflow).toBe(1);
+      expect(rejected.overflow).toBe(0);
+      expect(rejected.invalidCount).toBe(1);
       expect(Number.isNaN(rejected.pseudoPValues[row])).toBe(true);
       expect(rejected.count).toBe(0);
       expect(Number.isNaN(rejected.observed)).toBe(true);

@@ -115,7 +115,7 @@ export const RING_PORTS = [
   'openSegmentCount',
   'touchingSegmentCount',
   'polygons',
-  'sourceIds'
+  'shellGroups'
 ] as const;
 export type RingSelection = 'all' | 'minimal' | (typeof RING_PORTS)[number];
 
@@ -140,7 +140,7 @@ export function createOracleRingOutput(
   vertexCapacity = 5
 ): GPUSegmentRingAssemblyOutput {
   const enabled = (name: RingSelection) => selection === 'all' || selection === name;
-  const polygons = enabled('polygons') || enabled('sourceIds');
+  const polygons = enabled('polygons') || enabled('shellGroups');
   return {
     ringOffsets: harness.output('ringOffsets', 'uint32', 3),
     positions: harness.output('ringPositions', 'float32x2', vertexCapacity),
@@ -165,7 +165,9 @@ export function createOracleRingOutput(
             ringOffsets: harness.output('polygonRingOffsets', 'uint32', 3),
             polygonOffsets: harness.output('polygonOffsets', 'uint32', 3),
             featureOffsets: harness.output('featureOffsets', 'uint32', 3),
-            ...(enabled('sourceIds') ? {sourceIds: harness.output('sourceIds', 'uint32', 2)} : {})
+            ...(enabled('shellGroups')
+              ? {shellGroups: harness.output('shellGroups', 'uint32', 2)}
+              : {})
           }
         }
       : {}),
@@ -265,6 +267,6 @@ export function expectOracleSquareRings(
     expectOracleValues(result['polygonRingOffsets'], [0, 4, 4]);
     expectOracleValues(result['polygonOffsets'], [0, 1, 1]);
     expectOracleValues(result['featureOffsets'], [0, 1, 1]);
-    if (result['sourceIds']) expectOracleValues(result['sourceIds'], [group, NONE]);
+    if (result['shellGroups']) expectOracleValues(result['shellGroups'], [group, NONE]);
   }
 }

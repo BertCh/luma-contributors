@@ -39,7 +39,9 @@ import {validateSplatVoxelGrid, type GPUSplatVoxelGrid} from './splat-voxel-grid
 
 const IDENTIFIER = 'gpu-splat-to-mesh';
 const VERTICES_PER_TRIANGLE = 3;
-const STATUS_FIELDS = ['count', 'requiredCount', 'overflow', 'candidateOverflow'] as const;
+const TRIANGLE_STATUS_FIELDS = ['count', 'requiredCount', 'overflow'] as const;
+const FIELD_CAUSE_OUTPUTS = ['candidateOverflow', 'approximation', 'unresolvedCount'] as const;
+const STATUS_FIELDS = [...TRIANGLE_STATUS_FIELDS, ...FIELD_CAUSE_OUTPUTS, 'complete'] as const;
 const FIELD_STATUS_FIELDS = [
   'overflow',
   'candidateOverflow',
@@ -70,12 +72,15 @@ export type GPUSplatToMeshSettings = {
 /**
  * One-row uint32 diagnostics, all rewritten on every submission. `count` is whole triangles
  * written, `requiredCount` is the unclamped triangle count on the supplied field, and `overflow`
- * reports triangle capacity loss. Supply `candidateOverflow` when passing `fieldStatus`.
+ * reports triangle capacity loss. The optional field diagnostics forward capacity loss
+ * as `candidateOverflow`, intentional approximation as `approximation` and the original
+ * unresolved work tally as `unresolvedCount`. Optional `complete` certifies this extraction
+ * against the supplied field evidence, live mesh settings and triangle capacity.
  */
 export type GPUSplatToMeshStatus = Required<
-  Pick<GPUBoundedResultStatusPort, 'count' | 'requiredCount' | 'overflow'>
+  Pick<GPUBoundedResultStatusPort, (typeof TRIANGLE_STATUS_FIELDS)[number]>
 > &
-  Pick<GPUBoundedResultStatusPort, 'candidateOverflow'>;
+  Pick<GPUBoundedResultStatusPort, (typeof FIELD_CAUSE_OUTPUTS)[number] | 'complete'>;
 
 /** Optional one-row uint32 evidence of field loss. A supplied zero complete means loss. */
 export type GPUSplatToMeshFieldStatus = Partial<
@@ -100,7 +105,7 @@ export type GPUSplatToMeshProps = GPUSplatToMeshSettings & {
   id?: string;
   /** Packed float32 field sampled at voxel centres, indexed x + nx * (y + ny * z). */
   field: GraphDataView<'float32'>;
-  /** Optional field producer status. Requires output.status.candidateOverflow when supplied. */
+  /** Optional field producer evidence. Each supplied cause or certificate needs its output view. */
   fieldStatus?: GPUSplatToMeshFieldStatus;
   /** Optional packed float32 weights, with the same length as the field. */
   weights?: GraphDataView<'float32'>;
@@ -182,9 +187,12 @@ function packMeshParameters(
  * Device storage/allocation limits also apply. One axis of length one gives zero extraction cells.
  *
  * Each run writes status.count (written triangles), status.requiredCount (before clamping) and
- * status.overflow (1 when triangles were dropped). If supplied, status.candidateOverflow is 1
- * when a supplied fieldStatus overflow, candidateOverflow, approximation or unresolvedCount
- * is nonzero, or a supplied complete is zero. Meshing still uses the supplied field.
+ * status.overflow (1 when triangles were dropped). A supplied fieldStatus overflow or
+ * candidateOverflow is forwarded as candidateOverflow because the field is an intermediate
+ * result. Approximation and unresolvedCount are forwarded separately. If requested, complete
+ * is zero for a reported field capacity loss, unresolved work, a zero field certificate,
+ * invalid live mesh settings on a grid with extraction cells, or triangle capacity loss.
+ * Approximation alone permits a complete extraction. Meshing still uses the supplied field.
  * Field loss can create or remove crossings, so requiredCount describes only that field.
  * Only the written prefix is defined. Classic
  * marching cubes can leave holes at ambiguous faces. A surface reaching an invalid cell or grid
@@ -316,9 +324,18 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
     }
     validateSplatWritableStatus(id, suppliedStatus, STATUS_FIELDS);
     const status = snapshotConstructionFields(suppliedStatus, STATUS_FIELDS);
+    const requiredStatus = {
+      count: true,
+      requiredCount: true,
+      overflow: true,
+      candidateOverflow: fieldStatusSnapshot.overflow || fieldStatusSnapshot.candidateOverflow,
+      approximation: fieldStatusSnapshot.approximation,
+      unresolvedCount: fieldStatusSnapshot.unresolvedCount,
+      complete: fieldStatusSnapshot.complete
+    };
     for (const name of STATUS_FIELDS) {
       const view = status[name];
-      if (name === 'candidateOverflow' && view === undefined && fieldStatus === undefined) continue;
+      if (view === undefined && !requiredStatus[name]) continue;
       validateRequirement(id, view != null, `output.status.${name} must be given`);
       validateSinglePackedView(view, ['uint32'], `${id} output.status.${name}`);
       validateViewLength(id, `output.status.${name}`, view, 1);
@@ -329,12 +346,9 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
       'output.normals': normals,
       'output.sourceCells': sourceCells
     };
-    const statusViews = {
-      'output.status.count': status.count,
-      'output.status.requiredCount': status.requiredCount,
-      'output.status.overflow': status.overflow,
-      'output.status.candidateOverflow': status.candidateOverflow
-    };
+    const statusViews = Object.fromEntries(
+      STATUS_FIELDS.map(name => [`output.status.${name}`, status[name]])
+    );
     const fieldStatusBindings = Object.fromEntries(
       FIELD_STATUS_FIELDS.map(name => [`fieldStatus.${name}`, fieldStatusSnapshot[name]])
     );
@@ -358,7 +372,8 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
 
     this.estimatedCommandNodeCount =
       1 +
-      Number(status.candidateOverflow !== undefined) +
+      Number(FIELD_CAUSE_OUTPUTS.some(name => status[name] !== undefined)) +
+      Number(status.complete !== undefined) +
       (hasCells
         ? MAXIMUM_SCAN_COMMAND_NODES + 1 + Number(!parameters) + Number(this.capacity > 0)
         : 0);

@@ -24,7 +24,7 @@ it('square with a hole and a second source has literal polygon offsets and stabl
     0, 0, 4, 0, 4, 0, 4, 4, 4, 4, 0, 4, 0, 4, 0, 0, 1, 1, 1, 3, 1, 3, 3, 3, 3, 3, 3, 1, 3, 1, 1, 1,
     8, 0, 10, 0, 10, 0, 10, 2, 10, 2, 8, 2, 8, 2, 8, 0
   ]);
-  for (const sourceIdsPresent of [true, false]) {
+  for (const shellGroupsPresent of [true, false]) {
     for (const ringGroupsPresent of [false, true]) {
       const buffers: Buffer[] = [];
       const graph = new GPUCommandGraph(device);
@@ -48,7 +48,7 @@ it('square with a hole and a second source has literal polygon offsets and stabl
       const polygonRings = unsigned('polygon-rings', 6);
       const polygonOffsets = unsigned('polygons', 6);
       const featureOffsets = unsigned('features', 6);
-      const sourceIds = unsigned('sources', 5);
+      const shellGroups = unsigned('sources', 5);
       const count = unsigned('count', 1);
       const overflow = unsigned('overflow', 1);
       graph.add(
@@ -65,7 +65,7 @@ it('square with a hole and a second source has literal polygon offsets and stabl
               ringOffsets: polygonRings.view,
               polygonOffsets: polygonOffsets.view,
               featureOffsets: featureOffsets.view,
-              sourceIds: sourceIdsPresent ? sourceIds.view : undefined
+              shellGroups: shellGroupsPresent ? shellGroups.view : undefined
             },
             status: {count: count.view, overflow: overflow.view}
           }
@@ -77,8 +77,8 @@ it('square with a hole and a second source has literal polygon offsets and stabl
         expect(await readUint32(polygonRings.buffer, 6)).toEqual([0, 4, 8, 12, 12, 12]);
         expect(await readUint32(polygonOffsets.buffer, 6)).toEqual([0, 2, 3, 3, 3, 3]);
         expect(await readUint32(featureOffsets.buffer, 6)).toEqual([0, 1, 2, 2, 2, 2]);
-        if (sourceIdsPresent)
-          expect(await readUint32(sourceIds.buffer, 5)).toEqual([
+        if (shellGroupsPresent)
+          expect(await readUint32(shellGroups.buffer, 5)).toEqual([
             7, 19, 0xffffffff, 0xffffffff, 0xffffffff
           ]);
         expect(await readUint32(ringOffsets.buffer, 6)).toEqual([0, 5, 10, 15, 15, 15]);

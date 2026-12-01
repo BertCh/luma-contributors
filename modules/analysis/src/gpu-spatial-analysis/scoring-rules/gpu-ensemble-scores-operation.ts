@@ -2,17 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  validateCapacity,
-  validateRequirement
-} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {
-  captureEnsembleScoreOutputs,
-  resolveEnsembleScoresEstimator,
-  type EnsembleScore,
-  type EnsembleScoresEstimatorOptions,
-  type EnsembleScoresOutputSelection
+import {getEnsembleScoresOperationPorts} from './ensemble-scores-operation-ports';
+import type {
+  EnsembleScore,
+  EnsembleScoresEstimatorOptions,
+  EnsembleScoresOutputSelection
 } from './ensemble-scores-options';
 import {GPUEnsembleScores} from './gpu-ensemble-scores';
 
@@ -77,67 +73,22 @@ export type EnsembleScoresOperationOutputs<Output extends EnsembleScoresOutputSe
 export class GPUEnsembleScoresOperation<
   const Output extends EnsembleScoresOutputSelection = EnsembleScoresOutputSelection
 > extends GPUContributorOperation<EnsembleScoresOperationOutputs<Output>> {
-  constructor(props: EnsembleScoresOperationProps<Output>) {
-    const {estimator: requestedEstimator} = props;
-    const estimator = resolveEnsembleScoresEstimator(
-      props.id ?? 'ensemble-scores',
-      'fair' in props ? props : {estimator: requestedEstimator}
-    );
-    props = {
-      id: props.id,
-      ensemble: props.ensemble,
-      observations: props.observations,
-      memberCount: props.memberCount,
-      dimension: props.dimension,
-      estimator: requestedEstimator,
-      variogramOrder: props.variogramOrder,
-      variogramPairs: props.variogramPairs,
-      variogramWeights: props.variogramWeights,
-      output: props.output
-    };
-    const selected = captureEnsembleScoreOutputs(props.id ?? 'ensemble-scores', props.output);
+  constructor(inputProps: EnsembleScoresOperationProps<Output>) {
+    const {props, inputs, outputs} = getEnsembleScoresOperationPorts(inputProps);
     const id = props.id ?? 'ensemble-scores';
-    validateCapacity(id, 'memberCount', props.memberCount, estimator === 'fair' ? 2 : 1);
+    validateCapacity(id, 'memberCount', props.memberCount, props.estimator === 'fair' ? 2 : 1);
     validateCapacity(id, 'dimension', props.dimension, 1);
-    validateRequirement(
-      id,
-      selected.some(([port]) => port === 'variogramScore') === (props.variogramPairs !== undefined),
-      'output.variogramScore and variogramPairs must go together'
-    );
-    validateRequirement(
-      id,
-      props.variogramWeights === undefined || props.variogramPairs !== undefined,
-      'variogramWeights requires variogramPairs'
-    );
-    const descriptors = selected.map(
-      ([port, value]) =>
-        [
-          port,
-          {
-            value,
-            format: 'float32' as const,
-            length: port === 'crps' ? props.dimension : 1
-          }
-        ] as const
-    );
-    // The validated selection establishes these keys; Object.fromEntries cannot preserve a
-    // generic map or literal destination names itself. The bridge freezes each descriptor.
-    const outputs = Object.fromEntries(descriptors) as EnsembleScoresOperationOutputs<Output>;
     super({
-      id: props.id ?? 'ensemble-scores',
-      inputs: {
-        ensemble: props.ensemble,
-        observations: props.observations,
-        ...(props.variogramPairs !== undefined ? {variogramPairs: props.variogramPairs} : {}),
-        ...(props.variogramWeights !== undefined ? {variogramWeights: props.variogramWeights} : {})
-      },
-      outputs,
+      id,
+      inputs,
+      // The plan derives these keys and destinations from the same validated output selection.
+      outputs: outputs as EnsembleScoresOperationOutputs<Output>,
       createContributor: getView =>
         new GPUEnsembleScores({
           id: props.id,
           memberCount: props.memberCount,
           dimension: props.dimension,
-          estimator,
+          estimator: props.estimator,
           variogramOrder: props.variogramOrder,
           ensemble: getView('ensemble', 'float32'),
           observations: getView('observations', 'float32'),
@@ -148,7 +99,7 @@ export class GPUEnsembleScoresOperation<
               ? getView('variogramWeights', 'float32')
               : undefined,
           output: Object.fromEntries(
-            descriptors.map(([port, descriptor]) => [port, getView(port, descriptor.format)])
+            Object.keys(outputs).map(port => [port, getView(port, 'float32')])
           )
         })
     });

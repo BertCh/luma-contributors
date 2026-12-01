@@ -99,6 +99,7 @@ function createHarness(
     observed: output('observed', 'float32', 8),
     significant: output('significant', 'uint32', 8),
     overflow: output('overflow', 'uint32', 1),
+    invalidInput: output('invalid-input', 'uint32', 1),
     invalidCount: output('invalid-count', 'uint32', 1),
     islandCount: output('island-count', 'uint32', 1)
   };
@@ -131,7 +132,11 @@ function createHarness(
         observed: outputs.observed.view,
         significant: outputs.significant.view,
         islandCount: outputs.islandCount.view,
-        status: {overflow: outputs.overflow.view, invalidCount: outputs.invalidCount.view}
+        status: {
+          overflow: outputs.overflow.view,
+          invalidInput: outputs.invalidInput.view,
+          invalidCount: outputs.invalidCount.view
+        }
       }
     })
   );
@@ -173,6 +178,7 @@ function createHarness(
         observed,
         significant,
         overflow,
+        invalidInput,
         invalidCount,
         islandCount
       ] = await Promise.all([
@@ -186,6 +192,7 @@ function createHarness(
         readFloat32(outputs.observed.buffer, 8),
         readUint32(outputs.significant.buffer, 8),
         readUint32(outputs.overflow.buffer, 1),
+        readUint32(outputs.invalidInput.buffer, 1),
         readUint32(outputs.invalidCount.buffer, 1),
         readUint32(outputs.islandCount.buffer, 1)
       ]);
@@ -201,6 +208,7 @@ function createHarness(
         observed,
         significant,
         overflow: overflow[0],
+        invalidInput: invalidInput[0],
         invalidCount: invalidCount[0],
         islandCount: islandCount[0]
       };
@@ -366,7 +374,8 @@ it('quantile LISA omits missing rows, exposes islands, invalid settings and neig
         new Uint32Array(8).fill(1),
         permutationCount
       );
-      expect(invalid.overflow).toBe(1);
+      expect(invalid.overflow).toBe(0);
+      expect(invalid.invalidInput).toBe(1);
       expect(invalid.invalidQuantile).toBe(0);
       expect(invalid.pseudoPValues.every(Number.isNaN)).toBe(true);
     }
@@ -500,7 +509,8 @@ it('multivariate quantile LISA matches independent NumPy intersections and condi
         expect(await run()).toEqual(actual);
       }
       const invalidPermutation = await run(fixture.settings[0], additional, 0);
-      expect(invalidPermutation.overflow).toBe(1);
+      expect(invalidPermutation.overflow).toBe(0);
+      expect(invalidPermutation.invalidInput).toBe(1);
       expect(invalidPermutation.exceedances).toEqual(new Array(8).fill(0xffffffff));
     } finally {
       harness.destroy();

@@ -241,7 +241,7 @@ it('noding accepts adjacent node-position and CSR-offset outputs and atomically 
             positions: view('float32x2', 8),
             lineOffsets: view('uint32', 5)
           },
-          sourceIds: view('uint32', 4),
+          sourceFeatureRows: view('uint32', 4),
           status: {
             count: view('uint32', 1),
             overflow: view('uint32', 1),

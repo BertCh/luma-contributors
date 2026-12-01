@@ -287,7 +287,7 @@ export const LINES_OPERATORS: SpatialFamilyOperators = {
     descriptor: {scope: 'pairwise', scopeSecondary: 'global', reduction: 'scan-sort'},
     variables: {
       'pieces.geometry.positions': 'coordinate',
-      'pieces.sourceIds': 'category',
+      'pieces.sourceFeatureRows': 'category',
       'pieces.vertexSourceEdges': 'category'
     },
     stages: ['representation', 'operator'],
@@ -325,7 +325,7 @@ export const LINES_OPERATORS: SpatialFamilyOperators = {
   GPULineClipByPolygon: {
     family: 'lines',
     descriptor: {scope: 'pairwise', scopeSecondary: 'global', reduction: 'select'},
-    variables: {'pieces.geometry.positions': 'coordinate', 'pieces.sourceIds': 'category'},
+    variables: {'pieces.geometry.positions': 'coordinate', 'pieces.sourceFeatureRows': 'category'},
     stages: ['representation', 'operator'],
     datumKinds: [{kind: 'pair', label: 'Line and clip polygon', indexSpace: '2d'}],
     guards: [],
@@ -442,7 +442,7 @@ export const LINES_OPERATORS: SpatialFamilyOperators = {
       positions: 'coordinate',
       ringOffsets: 'rank',
       'polygons.positions': 'coordinate',
-      'polygons.sourceIds': 'category',
+      'polygons.shellGroups': 'category',
       'status.boundarySegmentCount': 'count'
     },
     stages: ['representation', 'operator'],

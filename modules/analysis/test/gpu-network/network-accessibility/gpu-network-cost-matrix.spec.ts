@@ -49,7 +49,7 @@ it('noded topology excludes spare start and target rows while ordinary CSR retai
             positions: output('pieces', 'float32x2', 2),
             lineOffsets: output('piece-offsets', 'uint32', 2)
           },
-          sourceIds: output('piece-ids', 'uint32'),
+          sourceFeatureRows: output('piece-ids', 'uint32'),
           status: {
             count: output('piece-count', 'uint32'),
             overflow: output('piece-overflow', 'uint32')
@@ -81,7 +81,6 @@ it('noded topology excludes spare start and target rows while ordinary CSR retai
     const sourceComplete = output('source-complete', 'uint32');
     graph.add(
       new GPUNetworkCostMatrix({
-        topology: noding.outputTopology.topology,
         nodedTopology: noding.outputTopology,
         startNodes: input('starts', 'uint32', [0, 2]),
         targetNodes: input('targets', 'uint32', [0, 1, 2]),
@@ -92,7 +91,6 @@ it('noded topology excludes spare start and target rows while ordinary CSR retai
     graph.add(
       new GPUNetworkCostMatrix({
         id: 'dense-matrix',
-        topology: noding.outputTopology.topology,
         nodedTopology: noding.outputTopology,
         startNodes: input('dense-starts', 'uint32', [0, 2]),
         output: {costs: dense, status: {sourceComplete: output('dense-source-complete', 'uint32')}}

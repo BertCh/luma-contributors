@@ -68,6 +68,39 @@ function makeDSM() {
   return {device, graph, props, floatView, integerView};
 }
 
+it('rejects a raster grid with dimensions different from the frame', () => {
+  const {device, props} = makeDSM();
+  try {
+    expect(
+      () =>
+        new GPUSplatToDSM({
+          ...props,
+          elevationRaster: {grid: {width: 4, height: 2, cellSize: 1, westEdge: 0, northEdge: 2}}
+        })
+    ).toThrow(/^gpu-splat-to-dsm elevationRaster.grid dimensions must match/);
+  } finally {
+    device.destroy();
+  }
+});
+
+it('rejects an empty elevation raster band identifier', () => {
+  const {device, props} = makeDSM();
+  try {
+    expect(
+      () =>
+        new GPUSplatToDSM({
+          ...props,
+          elevationRaster: {
+            grid: {width: 3, height: 2, cellSize: 1, westEdge: 0, northEdge: 2},
+            bandId: ''
+          }
+        })
+    ).toThrow(/^gpu-splat-to-dsm elevationRaster\.bandId must be a non-empty string/);
+  } finally {
+    device.destroy();
+  }
+});
+
 it('validates the named frame and walk capacities and refuses other projections', () => {
   const {props} = makeDSM();
   for (const axis of ['width', 'height'] as const) {

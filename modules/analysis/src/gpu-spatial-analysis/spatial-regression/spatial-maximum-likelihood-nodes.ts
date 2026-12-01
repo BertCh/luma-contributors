@@ -16,10 +16,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUChunkedSpatialWeights, GPUSpatialWeights} from '../spatial-weights/index';
-import {
-  getGPUSpatialWeightsTilePlan,
-  rewriteWeightsChunkTileBodyWGSL
-} from './chunked-weights-kernels';
+import {getGPUSpatialWeightsTilePlan, getWeightsProbeTileBodyWGSL} from './chunked-weights-kernels';
 import {
   getSpatialWeightsTracesProbeWGSL,
   GPU_SPATIAL_WEIGHTS_TRACES_SCRATCH_ELEMENT_LIMIT,
@@ -339,23 +336,31 @@ const PARAMETER_SLOT: u32 = ${props.parameterSlot}u;`;
             batchSize * dispatch.chunkTileCount,
             `${constants}${dispatch.tileConstantsWGSL ? `\n${dispatch.tileConstantsWGSL}` : ''}
 ${getSpatialWeightsTracesProbeWGSL(stochastic)}`,
-            rewriteWeightsChunkTileBodyWGSL(
+            getWeightsProbeTileBodyWGSL(
+              id,
               dispatch,
-              `let probe = index / TILE_COUNT;
+              ({
+                getRowOffset,
+                probe,
+                tile,
+                firstRow,
+                lastRow,
+                partialTile
+              }) => `let probe = ${probe};
   if (probe >= batchInformation[batchInformationOffset + 1u]) {
     return;
   }
   let rho = workspace[workspaceOffset + PARAMETER_SLOT];
-  let tile = index % TILE_COUNT;
+  let tile = ${tile};
   let globalProbe = batchInformation[batchInformationOffset] + probe;
   let probeSeed = batchInformation[batchInformationOffset + 2u];
   let base = probe * ROWS;
-  let firstRow = tile * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+  let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var squares = 0.0;
   for (var row = firstRow; row < lastRow; row++) {
     var sum = 0.0;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       let neighbor = neighbors[neighborsOffset + slot];
       if (neighbor >= ROWS) {
         continue;
@@ -368,7 +373,7 @@ ${
     : '    vectorOut[vectorOutOffset + base + row] = getProbeValue(probeSeed, globalProbe, row) + rho * sum;'
 }
   }
-${last ? '  partial[partialOffset + probe * TILE_COUNT + tile] = squares;' : '  _ = squares;'}`
+${last ? `  partial[partialOffset + probe * TILE_COUNT + ${partialTile}] = squares;` : '  _ = squares;'}`
             ),
             {workgroupSize: SPATIAL_MAXIMUM_LIKELIHOOD_TILE_WORKGROUP_SIZE}
           )

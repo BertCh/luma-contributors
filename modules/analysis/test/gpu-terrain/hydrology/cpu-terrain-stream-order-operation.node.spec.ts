@@ -3,6 +3,10 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
+import {createOperationTestViewGetter} from '../../utils/statistics-dynamics-operation-test-utils';
 import {
   computeTerrainStreamOrderOnCPU,
   CPUTerrainStreamOrderOperation
@@ -102,4 +106,159 @@ it('validates both declarations, CPU static options, and inconsistent arrays', (
   expect(() =>
     computeTerrainStreamOrderOnCPU(new Uint32Array(21), new Uint32Array(20), {grid: GRID})
   ).toThrow(/streams/);
+});
+
+it('rejects unknown stream-order output and status keys in both operation forms', () => {
+  const props = {
+    id: 'order-validation',
+    grid: GRID,
+    flowDirections: 'directions',
+    streams: 'streams',
+    output: {streamOrder: 'order', status: {converged: 'converged', audit: 'audit'}}
+  };
+  for (const Operation of [GPUTerrainStreamOrderOperation, CPUTerrainStreamOrderOperation]) {
+    expect(() => new Operation(props)).toThrow(
+      'order-validation output.status.audit is not an output of this operation (known: converged, iterationLimitReached, iterationCount)'
+    );
+    const status = {...props.output.status, audit: undefined};
+    expect(() => new Operation({...props, output: {...props.output, status}})).toThrow(
+      /order-validation output\.status\.audit/
+    );
+    for (const audit of ['audit', undefined]) {
+      const output = {streamOrder: 'order', status: {converged: 'converged'}, audit};
+      expect(() => new Operation({...props, output})).toThrow(
+        'order-validation output.audit is not an output of this operation (known: streamOrder, status)'
+      );
+    }
+  }
+});
+
+it('keeps the selected stream-order ports and grid after construction', async () => {
+  const datum = {name: 'Original datum'};
+  const grid = {
+    ...GRID,
+    width: 2,
+    height: 1,
+    coordinateReferenceSystem: {projectionJson: {datum}}
+  };
+  const props: TerrainStreamOrderOperationProps = {
+    grid,
+    flowDirections: 'directions',
+    streams: 'streams',
+    output: {
+      streamOrder: 'order',
+      status: {iterationCount: 'rounds', iterationLimitReached: undefined, converged: 'done'}
+    }
+  };
+  const gpu = new GPUTerrainStreamOrderOperation(props);
+  const cpu = new CPUTerrainStreamOrderOperation(props);
+  grid.width = 3;
+  datum.name = 'Edited datum';
+  props.output.status = {iterationLimitReached: 'limited'};
+  expect(Object.keys(gpu.outputs)).toEqual(['streamOrder', 'iterationCount', 'converged']);
+
+  const device = createNullWebGPUDevice();
+  try {
+    const getView = createOperationTestViewGetter(new GPUCommandGraph(device), {
+      flowDirections: {format: 'uint32', length: 2},
+      streams: {format: 'uint32', length: 2},
+      ...gpu.outputs
+    });
+    expect(gpu.createContributor(getView)).toMatchObject({
+      props: {
+        grid: {
+          width: 2,
+          height: 1,
+          coordinateReferenceSystem: {projectionJson: {datum: {name: 'Original datum'}}}
+        },
+        output: {
+          status: {converged: getView('converged'), iterationCount: getView('iterationCount')}
+        }
+      }
+    });
+    await expect(
+      runOperationGraph(device, {
+        inputs: {
+          directions: {format: 'uint32', values: Uint32Array.of(1, 0)},
+          streams: {format: 'uint32', values: Uint32Array.of(1, 1)}
+        },
+        operations: [cpu],
+        outputs: ['order', 'rounds', 'done']
+      })
+    ).resolves.toEqual({
+      order: Uint32Array.of(1, 1),
+      rounds: Uint32Array.of(0),
+      done: Uint32Array.of(1)
+    });
+  } finally {
+    gpu.destroy();
+    device.destroy();
+  }
+});
+
+it('captures all three getter-backed stream-order status destinations in both forms', async () => {
+  class StatusDestinations {
+    get converged() {
+      return 'done';
+    }
+
+    get iterationCount() {
+      return 'rounds';
+    }
+
+    get iterationLimitReached() {
+      return 'limited';
+    }
+  }
+
+  const props: TerrainStreamOrderOperationProps = {
+    grid: {...GRID, width: 1, height: 1},
+    flowDirections: 'directions',
+    streams: 'streams',
+    output: {streamOrder: 'order', status: new StatusDestinations()}
+  };
+  const gpu = new GPUTerrainStreamOrderOperation(props);
+  const cpu = new CPUTerrainStreamOrderOperation(props);
+  const device = createNullWebGPUDevice();
+  try {
+    expect(gpu.outputs).toMatchObject({
+      converged: {value: 'done'},
+      iterationCount: {value: 'rounds'},
+      iterationLimitReached: {value: 'limited'}
+    });
+    const getView = createOperationTestViewGetter(new GPUCommandGraph(device), {
+      flowDirections: {format: 'uint32', length: 1},
+      streams: {format: 'uint32', length: 1},
+      ...gpu.outputs
+    });
+    expect(gpu.createContributor(getView)).toMatchObject({
+      props: {
+        output: {
+          status: {
+            converged: getView('converged'),
+            iterationCount: getView('iterationCount'),
+            iterationLimitReached: getView('iterationLimitReached')
+          }
+        }
+      }
+    });
+    await expect(
+      runOperationGraph(device, {
+        inputs: {
+          directions: {format: 'uint32', values: Uint32Array.of(0)},
+          streams: {format: 'uint32', values: Uint32Array.of(1)}
+        },
+        operations: [cpu],
+        outputs: ['order', 'done', 'rounds', 'limited']
+      })
+    ).resolves.toEqual({
+      order: Uint32Array.of(1),
+      done: Uint32Array.of(1),
+      rounds: Uint32Array.of(0),
+      limited: Uint32Array.of(0)
+    });
+  } finally {
+    gpu.destroy();
+    device.destroy();
+  }
 });

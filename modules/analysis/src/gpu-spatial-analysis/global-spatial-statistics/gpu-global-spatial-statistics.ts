@@ -546,20 +546,14 @@ fn writeBlock(offset: u32, statisticBlock: array<f32, 8>, enabled: bool) {
 }`;
       const body = getFinalizeBody(
         props,
-        Boolean(weights.status?.overflow || weights.status?.candidateOverflow)
-      )
-        .replace(
-          'let mean = divideBySpatialCount(readTotal(COLUMN_X), count) * inverseScaleX + divideBySpatialCount(readTotal(COLUMN_DEVIATION_X), count);',
-          'let mean = readControlFloat(13u) + readControlFloat(14u);'
-        )
-        .replace(
-          'let p = divide(blackCount, n);',
-          'let p = divideSpatialCounts(counters[countersOffset + 10u], count);'
-        )
-        .replaceAll(
-          '(blackCount - 1.0)',
-          'f32(counters[countersOffset + 10u] - min(counters[countersOffset + 10u], 1u))'
-        );
+        Boolean(weights.status?.overflow || weights.status?.candidateOverflow),
+        {
+          correctedMean: 'readControlFloat(13u) + readControlFloat(14u)',
+          blackProportion: 'divideSpatialCounts(counters[countersOffset + 10u], count)',
+          blackPredecessorCount:
+            'f32(counters[countersOffset + 10u] - min(counters[countersOffset + 10u], 1u))'
+        }
+      );
       return getTiledGlobalSpatialStatisticsNodes(
         graph,
         props,
@@ -1583,7 +1577,12 @@ fn writeBlock(offset: u32, statisticBlock: array<f32, 8>, enabled: bool) {
     results[resultsOffset + offset + field] = select(getQuietNaN(field), statisticBlock[field], enabled);
   }
 }`,
-        body: getFinalizeBody(props, Boolean(overflow))
+        body: getFinalizeBody(props, Boolean(overflow), {
+          correctedMean:
+            'divideBySpatialCount(readTotal(COLUMN_X), count) * inverseScaleX + divideBySpatialCount(readTotal(COLUMN_DEVIATION_X), count)',
+          blackProportion: 'divide(blackCount, n)',
+          blackPredecessorCount: '(blackCount - 1.0)'
+        })
       })
     ];
     if (output.counts)
@@ -1765,7 +1764,11 @@ fn getPValue(z: f32) -> f32 {
 }
 
 /** Builds the finalize kernel body, writing only the requested blocks. */
-function getFinalizeBody(props: GPUGlobalSpatialStatisticsProps, hasOverflow: boolean): string {
+function getFinalizeBody(
+  props: GPUGlobalSpatialStatisticsProps,
+  hasOverflow: boolean,
+  expressions: {correctedMean: string; blackProportion: string; blackPredecessorCount: string}
+): string {
   // The GPU-folded weights loss flag suppresses every statistic; General G also needs non-negative data.
   const enabled = (statistic: GPUGlobalSpatialStatistic) =>
     props.statistics.includes(statistic)
@@ -1783,7 +1786,7 @@ function getFinalizeBody(props: GPUGlobalSpatialStatisticsProps, hasOverflow: bo
   let inverseScaleX = bitcast<f32>(counters[countersOffset + ${VALUE_SCALE.inverseX}u]);
   let scaleX = bitcast<f32>(counters[countersOffset + ${VALUE_SCALE.x}u]);
   // Mean with the second-pass correction sum(x - mean) / n.
-  let mean = divideBySpatialCount(readTotal(COLUMN_X), count) * inverseScaleX + divideBySpatialCount(readTotal(COLUMN_DEVIATION_X), count);
+  let mean = ${expressions.correctedMean};
   let sumSquares = readTotal(COLUMN_CENTERED_SQUARE);
   let sumCubes = readTotal(COLUMN_CENTERED_CUBE);
   let sumFourths = readTotal(COLUMN_CENTERED_FOURTH);
@@ -1884,7 +1887,7 @@ function getFinalizeBody(props: GPUGlobalSpatialStatisticsProps, hasOverflow: bo
     let b0 = readTotal(COLUMN_BINARY_OUT_DEGREE);
     let b1 = readTotal(COLUMN_BINARY_S1);
     let b2 = readTotal(COLUMN_BINARY_DEGREE_SQUARE);
-    let p = divide(blackCount, n);
+    let p = ${expressions.blackProportion};
     let q = 1.0 - p;
     let blackSquares = n * p * q;
     let blackCubes = blackSquares * (q - p);
@@ -1892,7 +1895,7 @@ function getFinalizeBody(props: GPUGlobalSpatialStatisticsProps, hasOverflow: bo
     let binaryValid = n >= 4.0 && b0 > 0.0;
     // A single colour makes every join count constant: zero variance.
     let oneColour = blackCount == 0.0 || blackCount == n;
-    let expectedBlackBlack = getFinite(0.5 * b0 * blackCount * (blackCount - 1.0) / (n * f32(count - min(count, 1u))));
+    let expectedBlackBlack = getFinite(0.5 * b0 * blackCount * ${expressions.blackPredecessorCount} / (n * f32(count - min(count, 1u))));
     let varianceBlackBlack = select(getQuietNaN(3u), getFinite(0.25 * getQuadraticFormVariance(count,
       b0, b1, b2, readTotal(COLUMN_BINARY_DEGREE_DEVIATION), p, blackSquares, blackCubes,
       blackFourths)), binaryValid);

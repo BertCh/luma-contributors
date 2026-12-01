@@ -842,7 +842,14 @@ const NODED_CAPACITY: u32 = ${props.capacity.nodedSegments}u;`,
           positions: ringPositions,
           ringOffsets,
           status: {count: ringCount, requiredCount: ringRequiredCount, overflow: ringOverflow},
-          polygons: output.geometry
+          polygons: {
+            kind: output.geometry.kind,
+            positions: output.geometry.positions,
+            featureOffsets: output.geometry.featureOffsets,
+            polygonOffsets: output.geometry.polygonOffsets,
+            ringOffsets: output.geometry.ringOffsets,
+            shellGroups: output.geometry.sourceIds
+          }
         }
       }).getCommandNodes(graph)
     );

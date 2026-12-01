@@ -107,6 +107,17 @@ it('distinguishes executor CPU snapshots from the row helper packing copy', () =
   expect(documentation).toContain('additional packed copy');
 });
 
+it('binds separate loss causes and a completeness certificate in the local inference example', () => {
+  const documentation = readRepositoryFile('docs/api/gpu-spatial-analysis-cross-reference.md');
+  const section = documentation.split('### Local inference and rate outputs')[1]?.split('\n## ')[0];
+  expect(section).toContain('overflow: permutationOverflow');
+  expect(section).toContain('weightsOverflow: permutationWeightsOverflow');
+  expect(section).toContain('candidateOverflow: permutationCandidateOverflow');
+  expect(section).toContain('invalidInput: permutationInvalidInput');
+  expect(section).toContain('complete: permutationComplete');
+  expect(section).toContain('permutationComplete = 1');
+});
+
 it('routes primary setup instructions to the landed typecheck runner and exclusion manifest', () => {
   const readme = readRepositoryFile('README.md');
   const agents = readRepositoryFile('AGENTS.md');

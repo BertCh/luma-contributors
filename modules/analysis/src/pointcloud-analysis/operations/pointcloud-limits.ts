@@ -7,12 +7,7 @@
  * so a refusal at construction can name the limit that failed.
  */
 
-/**
- * Largest retained neighbor count of neighborhoods, features and the statistical filter. Each
- * query lane holds `capacity` ids and distances in private arrays (512 bytes at 64), and the
- * cooperative strategy keeps one such list per lane in 16 KiB of workgroup memory.
- */
-export const GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY = 64;
+export {GPU_NEIGHBORHOOD_MAXIMUM_CAPACITY as GPU_POINT_CLOUD_MAXIMUM_NEIGHBOR_CAPACITY} from '../../analysis-core/contracts/neighborhoods';
 
 /** Largest ICP iteration count. Iterations are unrolled into graph nodes, a few per iteration. */
 export const GPU_POINT_CLOUD_MAXIMUM_ICP_ITERATIONS = 100;

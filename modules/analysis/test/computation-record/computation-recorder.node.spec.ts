@@ -175,6 +175,58 @@ describe('GPUComputationRecorder', () => {
     expect(recorder.getNodeRecord('async-getters')).toMatchObject(expected);
   });
 
+  test('preserves the first annotation and ignores resources from a rejected duplicate', () => {
+    const recorder = new GPUComputationRecorder();
+    const {device, graph} = createChain(recorder);
+    const firstRecord = recorder.getNodeRecord('first');
+    const unused = createTransientView(graph, 'unused', 'uint32', 1);
+    const duplicate = createGPUComputeCommandNode({
+      id: 'first',
+      resources: [{buffer: unused, usage: 'storage-write'}],
+      compile: () => ({encode: () => {}})
+    });
+    try {
+      expect(() => recorder.addNode(graph, duplicate, {label: 'Duplicate'})).toThrow(
+        /node id "first" is already in use/
+      );
+      expect(firstRecord?.label).toBe('First');
+      expect(recorder.getNodeRecord('first')).toBe(firstRecord);
+      expect(recorder.getResource('unused')).toBeUndefined();
+    } finally {
+      device.destroy();
+    }
+  });
+
+  test('allows a retry after a node annotation getter throws', () => {
+    const recorder = new GPUComputationRecorder();
+    const device = createDevice();
+    const graph = new GPUCommandGraph(device, {id: 'annotation-retry'});
+    const output = createTransientView(graph, 'output', 'uint32', 1);
+    const node = createGPUComputeCommandNode({
+      id: 'first',
+      resources: [{buffer: output, usage: 'storage-write'}],
+      compile: () => ({encode: () => {}})
+    });
+    const error = new Error('label unavailable');
+    try {
+      expect(() =>
+        recorder.addNode(graph, node, {
+          get label(): string {
+            throw error;
+          }
+        })
+      ).toThrow(error);
+      expect(recorder.getNodeRecord('first')).toBeUndefined();
+      expect(recorder.getResource('output')).toBeUndefined();
+
+      recorder.addNode(graph, node, {label: 'First'});
+      expect(recorder.getNodeRecord('first')?.label).toBe('First');
+      expect(recorder.getResource('output')).toBe(output.buffer);
+    } finally {
+      device.destroy();
+    }
+  });
+
   test('describes a compiled graph from published facts plus recorded annotations', () => {
     const recorder = new GPUComputationRecorder();
     const {device, graph} = createChain(recorder);

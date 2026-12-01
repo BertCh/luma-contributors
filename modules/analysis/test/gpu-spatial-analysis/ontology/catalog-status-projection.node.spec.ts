@@ -163,3 +163,130 @@ it('S3 resolves an unaudited reused declaration through both public access paths
     vi.resetModules();
   }
 });
+
+it.each([
+  ['all-entry-points/operator-annotations', 'operator annotations'],
+  ['analysis-experience/analysis-operator-kind-records', 'operator kinds'],
+  ['analysis-experience/analysis-operator-question-overrides', 'operator question overrides']
+])('rejects an ambiguous bare key in %s while assembling the catalog', async (path, table) => {
+  const exportName = 'addVisibilityGraphRecipe';
+  const modulePath = `${ONTOLOGY}/${path}`;
+  vi.resetModules();
+  vi.doMock(modulePath, async () => {
+    const actual = await vi.importActual<Record<string, unknown>>(modulePath);
+    if (table === 'operator annotations') {
+      return {
+        ...actual,
+        OPERATOR_ANNOTATIONS: {
+          ...(actual['OPERATOR_ANNOTATIONS'] as Record<string, unknown>),
+          [exportName]: {tier: 'scale'}
+        }
+      };
+    }
+    if (table === 'operator kinds') {
+      return {
+        ...actual,
+        GPU_ANALYSIS_OPERATOR_KIND_RECORDS: {
+          ...(actual['GPU_ANALYSIS_OPERATOR_KIND_RECORDS'] as Record<string, unknown>),
+          [exportName]: {inputs: ['points'], outputs: ['network']}
+        }
+      };
+    }
+    return {
+      ...actual,
+      OPERATOR_QUESTION_OVERRIDES: new Map([
+        ...(actual['OPERATOR_QUESTION_OVERRIDES'] as ReadonlyMap<string, readonly string[]>),
+        [exportName, ['prepare-data']]
+      ])
+    };
+  });
+  try {
+    await expect(
+      import(
+        '../../../src/gpu-spatial-analysis/ontology/all-entry-points/analysis-operator-catalog'
+      )
+    ).rejects.toThrow(
+      `Ambiguous bare key "${exportName}" in ${table}; specify a qualified identity`
+    );
+  } finally {
+    vi.doUnmock(modulePath);
+    vi.resetModules();
+  }
+});
+
+it('applies qualified question overrides to the matching visibility recipes', async () => {
+  const modulePath = `${ONTOLOGY}/analysis-experience/analysis-operator-question-overrides`;
+  const spatial = {
+    package: '@luma-contributors/analysis/gpu-spatial-analysis',
+    exportName: 'addVisibilityGraphRecipe'
+  } as const;
+  const network = {...spatial, package: '@luma-contributors/analysis/gpu-network'} as const;
+  vi.resetModules();
+  vi.doMock(modulePath, () => ({
+    OPERATOR_QUESTION_OVERRIDES: new Map([
+      [`${spatial.package}:${spatial.exportName}`, ['prepare-data']],
+      [`${network.package}:${network.exportName}`, ['how-related']]
+    ])
+  }));
+  try {
+    const {getGPUAnalysisOperator, getGPUAnalysisOperatorQuestions} = await import(
+      '../../../src/gpu-spatial-analysis/ontology/index'
+    );
+    expect(getGPUAnalysisOperatorQuestions(getGPUAnalysisOperator(spatial)!)).toEqual([
+      'prepare-data'
+    ]);
+    expect(getGPUAnalysisOperatorQuestions(getGPUAnalysisOperator(network)!)).toEqual([
+      'how-related'
+    ]);
+  } finally {
+    vi.doUnmock(modulePath);
+    vi.resetModules();
+  }
+});
+
+it('resolves distinct qualified kind supplements for the two visibility recipes', async () => {
+  const modulePath = `${ONTOLOGY}/analysis-experience/analysis-operator-kind-records`;
+  const exportName = 'addVisibilityGraphRecipe';
+  const spatialPackage = '@luma-contributors/analysis/gpu-spatial-analysis';
+  const networkPackage = '@luma-contributors/analysis/gpu-network';
+  const spatialKinds = {inputs: ['points'], outputs: ['lines']};
+  const networkKinds = {inputs: ['points'], outputs: ['network']};
+  vi.resetModules();
+  vi.doMock(modulePath, async () => {
+    const actual =
+      await vi.importActual<
+        typeof import('../../../src/gpu-spatial-analysis/ontology/analysis-experience/analysis-operator-kind-records')
+      >(modulePath);
+    return {
+      ...actual,
+      GPU_ANALYSIS_OPERATOR_KIND_RECORDS: {
+        ...actual.GPU_ANALYSIS_OPERATOR_KIND_RECORDS,
+        [`${spatialPackage}:${exportName}`]: spatialKinds,
+        [`${networkPackage}:${exportName}`]: networkKinds
+      }
+    };
+  });
+  try {
+    const {resolveGPUAnalysisOperatorKinds} = await import(
+      '../../../src/gpu-spatial-analysis/ontology/index'
+    );
+    const emptyRecord = {exportName, inputs: [], outputs: []};
+    expect(
+      resolveGPUAnalysisOperatorKinds({...emptyRecord, package: spatialPackage})
+    ).toMatchObject({...spatialKinds, source: 'supplement'});
+    expect(
+      resolveGPUAnalysisOperatorKinds({...emptyRecord, package: networkPackage})
+    ).toMatchObject({...networkKinds, source: 'supplement'});
+    expect(resolveGPUAnalysisOperatorKinds(emptyRecord).source).toBe('unknown');
+    expect(
+      resolveGPUAnalysisOperatorKinds({
+        ...emptyRecord,
+        package: spatialPackage,
+        exportName: 'GPUKriging'
+      }).source
+    ).toBe('supplement');
+  } finally {
+    vi.doUnmock(modulePath);
+    vi.resetModules();
+  }
+});

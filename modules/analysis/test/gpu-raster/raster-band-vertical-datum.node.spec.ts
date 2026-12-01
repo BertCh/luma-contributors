@@ -8,13 +8,10 @@ import {
   makeGPURasterBand,
   makeGPURasterMetadata
 } from '@luma-contributors/analysis/raster-analysis';
+import {resolveGPUElevationVerticalDatum} from '../../src/analysis-core/contracts/vertical-datum';
+import {snapshotRasterBand} from '../../src/raster-analysis/raster-band-utils';
 
-/** Reads the descriptive datum that `makeGPURasterBand` attaches beside the published band type. */
-function readVerticalDatum(band: object): string | undefined {
-  return 'verticalDatum' in band ? (band.verticalDatum as string) : undefined;
-}
-
-it('makeGPURasterBand preserves only explicitly declared vertical datums', () => {
+it('types and snapshots explicitly declared vertical datums', () => {
   const grid = makeGPURasterMetadata({width: 3, height: 2});
   const buffer = new GraphBufferHandle(
     {id: 'band-datum'},
@@ -28,11 +25,26 @@ it('makeGPURasterBand preserves only explicitly declared vertical datums', () =>
     byteStride: 4,
     rowByteLength: 4
   });
-  expect(readVerticalDatum(makeGPURasterBand(values, grid, {verticalDatum: 'EPSG:5773'}))).toBe(
-    'EPSG:5773'
-  );
+  const band = makeGPURasterBand(values, grid, {verticalDatum: 'EPSG:5773'});
+  expect(band.verticalDatum).toBe('EPSG:5773');
+  Object.defineProperty(band, 'verticalDatum', {enumerable: false});
+  const snapshot = snapshotRasterBand(band);
+  band.verticalDatum = 'ellipsoidal';
+  expect(snapshot.verticalDatum).toBe('EPSG:5773');
+  expect(snapshot.storage).toEqual({kind: 'buffer', values});
+  expect(snapshotRasterBand(makeGPURasterBand(values, grid))).not.toHaveProperty('verticalDatum');
   expect(makeGPURasterBand(values, grid)).not.toHaveProperty('verticalDatum');
   expect(makeGPURasterBand(values, grid, {verticalDatum: undefined})).not.toHaveProperty(
     'verticalDatum'
   );
+});
+
+it('resolves a datum forwarded through a proxy property read', () => {
+  const elevation = new Proxy(
+    {},
+    {
+      get: (_target, property) => (property === 'verticalDatum' ? 'EPSG:5773' : undefined)
+    }
+  );
+  expect(resolveGPUElevationVerticalDatum(elevation)).toBe('EPSG:5773');
 });

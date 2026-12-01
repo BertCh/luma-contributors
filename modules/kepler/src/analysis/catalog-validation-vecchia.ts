@@ -320,7 +320,7 @@ export const VALIDATION_VECCHIA_BINDINGS = ['likelihood', 'fisher', 'space-time'
     domain: 'interpolation',
     summary:
       'Evaluates or fits a covariance with ordered nearest-neighbor conditional likelihoods, reporting every site status and total diagnostics.',
-    capabilityIds: ['coverage-local-prediction'],
+    capabilityIds: ['local-prediction-and-simulation'],
     contributorNames: [contributor],
     inputs: [
       makeInputSpec(

@@ -717,7 +717,7 @@ ${COMPILE_AND_ENCODE}
     title: 'Quantile LISA',
     summary: 'Finds clusters of one chosen quantile class with conditional local join counts.',
     explanation:
-      'Finds where, say, the top quintile sits beside itself. It cuts values into k quantile classes on the GPU, then permutation-tests join counts for class q. Follows libgeoda, including its tie rule.',
+      'Tests whether members of a selected quantile class cluster together. Use `status.complete = 1` to certify the full analysis population and `tested = 1` to identify individual rows with inference. Zero `overflow` only clears the local neighbor-limit flag.',
     dataTypes: {input: ['spatial-weights', 'table'], output: ['table']},
     useCases: ['find-patterns', 'model'],
     domains: ['spatial-statistics'],
@@ -777,9 +777,9 @@ ${COMPILE_AND_ENCODE}
         description: '1 where the row is in the selected class.'
       },
       {
-        name: 'pseudoPValues',
-        type: 'GraphDataView<"float32">',
-        description: 'Permutation p-value per row.'
+        name: 'pseudoPValues, tested',
+        type: 'GraphDataView<"float32">, GraphDataView<"uint32"> | undefined',
+        description: 'Permutation p-value per row. Optional tested flag is 1 for tested rows.'
       },
       {
         name: 'boundaries',
@@ -789,8 +789,8 @@ ${COMPILE_AND_ENCODE}
       {name: 'classes', type: 'GraphDataView<"uint32">', description: 'Cluster class per row.'},
       {
         name: 'status',
-        type: '{ overflow: GraphDataView<"uint32">; }',
-        description: 'GPU status words; zero means complete.'
+        type: '{overflow: GraphDataView<"uint32">, neighborOverflow?: GraphDataView<"uint32">, weightsOverflow?: GraphDataView<"uint32">, candidateOverflow?: GraphDataView<"uint32">, invalidInput?: GraphDataView<"uint32">, invalidCount?: GraphDataView<"uint32">, complete?: GraphDataView<"uint32">}',
+        description: 'Neighbor-limit flag, inherited loss flags, and population certificate.'
       },
       {
         name: 'exceedances',
@@ -818,7 +818,7 @@ graph.add(new GPUQuantileLISA({
   maximumPermutations: 499,
   output: {
     membership, exceedances, pseudoPValues, boundaries, validCount, classes, invalidQuantile,
-    status: {overflow}
+    tested, status: {overflow, complete}
   }
 }));
 ${COMPILE_AND_ENCODE}`,

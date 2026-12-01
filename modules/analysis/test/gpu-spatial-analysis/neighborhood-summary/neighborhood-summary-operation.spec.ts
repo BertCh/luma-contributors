@@ -12,6 +12,40 @@ import {
 import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
 import {requireTestDevice} from '../../utils/require-test-device';
 
+it.each([
+  ['float32', undefined],
+  ['float32', 'float32'],
+  ['uint32', undefined],
+  ['uint32', 'uint32']
+] as const)('computes the same weighted sums for %s values and declaration %s', async (format, valuesFormat) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const props: NeighborhoodSummaryOperationProps = {
+    rowCount: 2,
+    weights: {offsets: 'offsets', neighbors: 'neighbors', weights: 'weights'},
+    values: 'values',
+    valuesFormat,
+    statistics: ['sum'],
+    output: {table: 'table'}
+  };
+  const declaration = {
+    inputs: {
+      offsets: {format: 'uint32' as const, values: Uint32Array.of(0, 1, 2)},
+      neighbors: {format: 'uint32' as const, values: Uint32Array.of(1, 0)},
+      weights: {format: 'float32' as const, values: Float32Array.of(1, 2)},
+      values: {format, values: format === 'uint32' ? Uint32Array.of(3, 7) : Float32Array.of(3, 7)}
+    },
+    outputs: ['table']
+  };
+  for (const Operation of [CPUNeighborhoodSummaryOperation, GPUNeighborhoodSummaryOperation]) {
+    const result = await runOperationGraph(device, {
+      ...declaration,
+      operations: [new Operation(props)]
+    });
+    expect(result['table']).toEqual(Float32Array.of(7, 6));
+  }
+});
+
 for (const standardized of [false, true]) {
   for (const truncated of [false, true]) {
     it(`summary operations agree, row standardized=${standardized}, truncated=${truncated}`, async () => {

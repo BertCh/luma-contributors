@@ -4,6 +4,7 @@
 
 import type {GPUPermutationInferenceMetadata} from './permutation-inference-metadata';
 import {
+  createPermutationOverflowResetNode,
   getPermutationCauseStatusNodes,
   validatePermutationCauseStatus,
   type GPUPermutationCauseStatus
@@ -28,6 +29,7 @@ import {
   validateCommandNodeBudget,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
+  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {
@@ -293,25 +295,21 @@ export type GPULocalPermutationTestOutput = {
   permutationCounts?: GraphDataView<'uint32'>;
   /** Optional caller-owned one-row uint32 output: the number of islands among the included rows. */
   islandCount?: GraphDataView<'uint32'>;
-  /** Completeness status. */
+  /** Optional diagnostic scalars and the required final capacity flag. */
   status: GPUPermutationCauseStatus & {
     /** At least one analyzed row exceeded maximumNeighbors; cleared on every submission. */
     neighborOverflow?: GraphDataView<'uint32'>;
-    /**
-     * Caller-owned one-row flag, 1 when the result is incomplete or invalid: an included row has
-     * more than `maximumNeighbors` neighbors (that row is not tested), the weights report
-     * nonzero `status.overflow` / `status.candidateOverflow` or zero `status.complete` at root or chunk scope,
-     * or the per-frame permutation count is outside `[1, maximumPermutations]`
-     * (no row is tested and all p-values are NaN; the count is never clamped).
-     */
-    overflow: GraphDataView<'uint32'>;
+    /** One if an analyzed row exceeds `maximumNeighbors`. */
+    overflow: NonNullable<GPUPermutationCauseStatus['overflow']>;
+    /** One if the nonempty analysis population was tested in full with no supplied weights loss. */
+    complete?: GPUPermutationCauseStatus['complete'];
     /**
      * Optional caller-owned one-row uint32 output: the number of analysis rows with a negative
      * value, which `'localG'` and `'localGStar'` reject (G is defined for non-negative data).
      * When it is nonzero no row is tested (`exceedances` is `GPU_LOCAL_PERMUTATION_NOT_TESTED`,
-     * every p-value and `observed` is NaN) and `overflow` is 1. Written as 0 for other statistics.
+     * every p-value and `observed` is NaN). Written as 0 for other statistics.
      */
-    invalidCount?: GraphDataView<'uint32'>;
+    invalidCount?: GPUPermutationCauseStatus['invalidCount'];
   };
 };
 
@@ -656,8 +654,8 @@ export function validateLocalPermutationSettings(
  *   use the same f32 expression, and positive constant factors are dropped, so the counts are
  *   exact integers, bitwise reproducible for a seed.
  * - The permutation count is never clamped. A per-frame count outside `[1, maximumPermutations]`
- *   leaves every row untested (NaN p-values) and sets `overflow`; use `getParameterValues` to
- *   validate on the CPU.
+ *   leaves every row untested (NaN p-values). An out-of-range count or invalid significance
+ *   cutoff sets `invalidInput` if supplied.
  * - `significant`: `p <= level` (exact cross-multiplied integer comparison, no division) for
  *   `multipleTesting: 'none'`, else `adjustedPValue <= level` over the family of all tested rows.
  *
@@ -669,9 +667,9 @@ export function validateLocalPermutationSettings(
  * Root/chunk nonzero overflow or candidateOverflow, or a supplied zero complete certificate,
  * suppresses the whole analysis; separate cause ports retain final/candidate diagnostics.
  * Construction rejects an estimated graph above 32,768 command nodes. The bound is
- * 256 + 3*C + T + 2*L + F + N: C chunks, T row tiles, L polarity-aware loss checks,
+ * 256 + 3*C + T + 2*L + F + N + K: C chunks, T row tiles, L polarity-aware loss checks,
  * F requested scalar cause-fold passes (seven same-cause inputs per pass, at least one clear),
- * and N=C+1 when neighborOverflow is requested, otherwise zero.
+ * N=C+1 when neighborOverflow is requested, and K=2 when complete is requested.
  * Compile-time maximumPermutations is at most MAXIMUM_PERMUTATION_COUNT = 1,048,576 draws per submission.
  */
 export class GPULocalPermutationTest implements GPUCommandNodeProducer {
@@ -788,7 +786,8 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
       tileCount +
       2 * lossViewCount +
       causeNodeCount +
-      (props.output.status.neighborOverflow ? chunks.length + 1 : 0);
+      (props.output.status.neighborOverflow ? chunks.length + 1 : 0) +
+      (props.output.status.complete ? 2 : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateLocalPermutationSettings(id, props);
@@ -822,20 +821,12 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
     if (method !== 'none' && !significant && !adjustedPValues && !classes) {
       throw new Error(`${id} multipleTesting requires significant or adjustedPValues`);
     }
+    validateRequirement(
+      id,
+      Boolean(props.output.status.overflow),
+      'output.status.overflow is required'
+    );
     validatePermutationCauseStatus(id, props.output.status);
-    validatePackedUint32View(props.output.status.overflow, `${id} output.status.overflow`);
-    validateCapacity(id, 'output.status.overflow length', props.output.status.overflow.length);
-    if (props.output.status.invalidCount) {
-      validatePackedUint32View(
-        props.output.status.invalidCount,
-        `${id} output.status.invalidCount`
-      );
-      validateCapacity(
-        id,
-        'output.status.invalidCount length',
-        props.output.status.invalidCount.length
-      );
-    }
     validateDisjointWritableViews(id, {...props.output, status: undefined, ...props.output.status});
     validateGraphOutputsDisjointFromInputs(
       id,
@@ -850,7 +841,6 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
         props.output.classes,
         props.output.quadrants,
         props.output.islandCount,
-        props.output.status.overflow,
         ...Object.values(props.output.status)
       ],
       [
@@ -924,7 +914,6 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
       props.output.classes,
       props.output.quadrants,
       props.output.islandCount,
-      props.output.status.overflow,
       ...Object.values(props.output.status)
     ]);
     validatePermutationInputBindings(graph, {...props, id, operation: OPERATION}, [
@@ -1050,6 +1039,9 @@ fn getY(position: u32) -> f32 { return 0.0 * f32(position); }`;
       });
     }
     const weightsLosses = getPermutationWeightsLossChecks(weights);
+    const weightsIncomplete = weightsLosses.length
+      ? createTransientView(graph, `${id}-weights-incomplete`, 'uint32', 1)
+      : undefined;
     // Sequential stopping: the permute kernel already binds eight storage buffers, so it writes the
     // exceedance count and the permutation count into one transient (count at `index`, permutation
     // count at `ROWS + index`) that a following node splits into the two per-row views.
@@ -1072,7 +1064,7 @@ fn getY(position: u32) -> f32 { return 0.0 * f32(position); }`;
       })
     );
     for (const [lossIndex, {view: weightsOverflow, incompleteWhen}] of weightsLosses.entries()) {
-      // Truncated weights: the front end analyzed no row; report it.
+      // Fold provided flags and certificates separately from this test's capacity status.
       nodes.push(
         createWGSLKernelNode<Parameters>(graph, {
           id: `${id}-weights-overflow${lossIndex === 0 ? '' : `-${lossIndex}`}`,
@@ -1082,13 +1074,16 @@ fn getY(position: u32) -> f32 { return 0.0 * f32(position); }`;
             {name: 'weightsOverflow', view: weightsOverflow, type: 'u32', access: 'read'},
             {
               name: 'overflow',
-              view: props.output.status.overflow,
+              view: weightsIncomplete!,
               type: 'atomic<u32>',
               access: 'read_write'
             }
           ],
           invocationCount: 1,
-          body: `if (weightsOverflow[weightsOverflowOffset] ${incompleteWhen} 0u) {
+          body:
+            lossIndex === 0
+              ? `atomicStore(&overflow[overflowOffset], u32(weightsOverflow[weightsOverflowOffset] ${incompleteWhen} 0u));`
+              : `if (weightsOverflow[weightsOverflowOffset] ${incompleteWhen} 0u) {
     atomicMax(&overflow[overflowOffset], 1u);
   }`
         })
@@ -1112,25 +1107,10 @@ fn getY(position: u32) -> f32 { return 0.0 * f32(position); }`;
       );
     }
     nodes.push(
-      createWGSLKernelNode<Parameters>(graph, {
-        id: `${id}-count-validity`,
+      createPermutationOverflowResetNode(graph, {
+        id,
         operation: OPERATION,
-        variant: 'count-validity',
-        bindings: [
-          {name: 'parameters', view: parameters, type: 'u32', access: 'read'},
-          {
-            name: 'overflow',
-            view: props.output.status.overflow,
-            type: 'atomic<u32>',
-            access: 'read_write'
-          }
-        ],
-        invocationCount: 1,
-        declarations: getPermutationParameterWGSL(maximumPermutations),
-        // The count is never clamped: report an invalid one (permute leaves every row untested).
-        body: `if (!isPermutationCountValid() || !isPermutationSignificanceValid()) {
-    atomicMax(&overflow[overflowOffset], 1u);
-  }`
+        overflow: props.output.status.overflow
       }),
       ...chunkWeights.map((chunk, chunkIndex) => {
         const chunkIdSuffix = isWholeWeights ? '' : `-${chunkIndex}`;
@@ -1408,13 +1388,7 @@ ${statistic === 'localBivariateMoran' || statistic === 'localLeeL' ? GEOMETRIC_M
       }
       const invalidBindings: WGSLKernelBinding[] = [
         {name: 'negativeCount', view: negative.negativeCount, type: 'u32', access: 'read'},
-        {name: 'exceedances', view: props.output.exceedances, type: 'u32', access: 'read_write'},
-        {
-          name: 'overflow',
-          view: props.output.status.overflow,
-          type: 'atomic<u32>',
-          access: 'read_write'
-        }
+        {name: 'exceedances', view: props.output.exceedances, type: 'u32', access: 'read_write'}
       ];
       if (permutationCounts) {
         invalidBindings.push({
@@ -1456,12 +1430,7 @@ ${PERMUTATION_FLOAT_WGSL}`,
     ${permutationCounts ? 'permutationCounts[permutationCountsOffset + index] = NOT_TESTED;' : ''}
     ${props.output.observed ? 'observed[observedOffset + index] = getQuietNaN(index);' : ''}
   }
-  if (index == 0u) {
-    ${props.output.status.invalidCount ? 'invalidCount[invalidCountOffset] = negativeCount[negativeCountOffset];' : ''}
-    if (invalid) {
-      atomicMax(&overflow[overflowOffset], 1u);
-    }
-  }`
+  ${props.output.status.invalidCount ? 'if (index == 0u) { invalidCount[invalidCountOffset] = negativeCount[negativeCountOffset]; }' : ''}`
         })
       );
     } else if (props.output.status.invalidCount) {
@@ -1609,6 +1578,45 @@ const NOT_TESTED: u32 = ${GPU_LOCAL_PERMUTATION_NOT_TESTED}u;${sequential ? `\nc
         usesSignificanceLevel: true
       })
     );
+    const complete = props.output.status.complete;
+    if (complete) {
+      nodes.push(
+        createWGSLKernelNode(graph, {
+          id: `${id}-complete-initialize`,
+          operation: OPERATION,
+          bindings: [
+            {name: 'rowPositions', view: rowPositions, type: 'u32', access: 'read'},
+            {name: 'complete', view: complete, type: 'u32', access: 'read_write'},
+            ...(weightsIncomplete
+              ? [
+                  {
+                    name: 'weightsIncomplete',
+                    view: weightsIncomplete,
+                    type: 'u32' as const,
+                    access: 'read' as const
+                  }
+                ]
+              : [])
+          ],
+          invocationCount: 1,
+          body: `complete[completeOffset] = u32(rowPositions[rowPositionsOffset + ${rows}u] > 0u${weightsIncomplete ? ' && weightsIncomplete[weightsIncompleteOffset] == 0u' : ''});`
+        }),
+        createWGSLKernelNode(graph, {
+          id: `${id}-complete-tested-rows`,
+          operation: OPERATION,
+          bindings: [
+            {name: 'rowPositions', view: rowPositions, type: 'u32', access: 'read'},
+            {name: 'exceedances', view: props.output.exceedances, type: 'u32', access: 'read'},
+            {name: 'complete', view: complete, type: 'atomic<u32>', access: 'read_write'}
+          ],
+          invocationCount: rows,
+          body: `if (rowPositions[rowPositionsOffset + index] != ${PERMUTATION_INVALID_POSITION}u &&
+    exceedances[exceedancesOffset + index] == ${GPU_LOCAL_PERMUTATION_NOT_TESTED}u) {
+    atomicStore(&complete[completeOffset], 0u);
+  }`
+        })
+      );
+    }
     return nodes;
   }
 

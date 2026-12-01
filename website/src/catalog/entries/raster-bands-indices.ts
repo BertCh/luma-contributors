@@ -181,8 +181,8 @@ export const entries: CatalogEntry[] = [
     outputs: [
       makeOutput(
         'band',
-        'GPURasterBufferBand<Format>',
-        'Buffer-backed band ready for any raster operation.'
+        'GPURasterBufferBandWithDatum<Format>',
+        'Buffer-backed band with optional vertical datum metadata.'
       )
     ],
     example: [
@@ -236,7 +236,11 @@ export const entries: CatalogEntry[] = [
       makeParam('height', 'number', 'Raster height in pixels.', {required: true})
     ],
     outputs: [
-      makeOutput('output', 'GraphDataView<"float32">', 'Dimensionless ratio in [-1, 1].'),
+      makeOutput(
+        'output',
+        'GraphDataView<"float32">',
+        'Dimensionless ratio, unclamped by default.'
+      ),
       makeOutput(
         'outputValidity',
         'GraphDataView<"uint32">',
@@ -296,7 +300,11 @@ export const entries: CatalogEntry[] = [
       makeParam('clamp', 'readonly [number, number]', 'Clamp the index to [min, max].')
     ],
     outputs: [
-      makeOutput('output', 'GraphDataView<"float32">', 'Dimensionless ratio in [-1, 1].'),
+      makeOutput(
+        'output',
+        'GraphDataView<"float32">',
+        'Dimensionless ratio, unclamped by default.'
+      ),
       makeOutput(
         'outputValidity',
         'GraphDataView<"uint32">',

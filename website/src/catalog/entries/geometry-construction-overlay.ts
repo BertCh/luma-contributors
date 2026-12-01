@@ -1968,7 +1968,7 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       {
         name: 'pieces',
         type: 'GPULineSplitPieces',
-        description: 'Split lines with source ids and bounded-result status.'
+        description: 'Input feature row per piece, optional caller ID, and bounded-result status.'
       },
       {
         name: 'status',
@@ -1988,7 +1988,7 @@ graph.add(new GPULineSplit({
 }));
 const compiled = await graph.compileAsync();
 compiled.encode(device.commandEncoder, {parameters: undefined});
-// \`output.pieces.geometry\` holds the noded lines, \`pieces.sourceIds\` the origin line`,
+// \`output.pieces.geometry\` holds the noded lines, \`pieces.sourceFeatureRows\` the origin line`,
     preview: {
       kind: 'lines',
       seed: 4121,
@@ -2240,7 +2240,11 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
       }
     ],
     outputs: [
-      {name: 'pieces', type: 'GPULineSplitPieces', description: 'Clipped lines with source ids.'},
+      {
+        name: 'pieces',
+        type: 'GPULineSplitPieces',
+        description: 'Clipped lines with source feature rows and optional application identities.'
+      },
       {
         name: 'status',
         type: 'GPUBoundedResultStatusPort',

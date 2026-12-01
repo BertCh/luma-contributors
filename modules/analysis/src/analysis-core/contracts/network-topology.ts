@@ -6,6 +6,7 @@ import type {Buffer} from '@luma.gl/core';
 import type {DynamicBuffer} from '@luma.gl/core/dynamic';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {GPUVector} from '@luma.gl/graph/gpu-data';
+import {validateRequirement} from '../kernels/analysis-validation-error';
 import {validateSinglePackedView} from '../kernels/gpu-contributor-utils';
 import type {
   GPUCandidateStatusPort,
@@ -14,6 +15,8 @@ import type {
   GPUStatusScalar,
   GPUVertexCountStatusPort
 } from './status';
+
+export {getCoreDefaultBuffer} from '../graph-support/buffer-identity';
 
 /**
  * A network in compressed sparse row (CSR) form, the one network input of every `gpu-network`
@@ -113,31 +116,80 @@ export function validateGPUNetworkTopology(
   topology: GPUNetworkAdjacency,
   requirements: GPUNetworkTopologyRequirements = {}
 ): GPUNetworkTopologyShape {
-  if (!topology) {
-    throw new Error(`${id} topology is required`);
-  }
-  validateSinglePackedView(topology.offsets, ['uint32'], `${id} topology.offsets`);
-  validateSinglePackedView(topology.neighbors, ['uint32'], `${id} topology.neighbors`);
-  const nodeCount = topology.offsets.length - 1;
+  // The caller supplies only its ID, which also serves as the contributor identity.
+  const identity = {id, contributor: id};
+  validateRequirement(identity, Boolean(topology), 'topology is required', {
+    code: 'MISSING_PROP',
+    path: 'topology',
+    received: topology,
+    expected: {required: true}
+  });
+  validateSinglePackedView(topology.offsets, ['uint32'], identity, 'topology.offsets');
+  validateSinglePackedView(topology.neighbors, ['uint32'], identity, 'topology.neighbors');
+  const offsetCount = topology.offsets.length;
+  const nodeCount = offsetCount - 1;
   const edgeCount = topology.neighbors.length;
-  if (nodeCount < 1) {
-    throw new Error(`${id} topology.offsets must contain at least two rows`);
-  }
-  if (topology.weights) {
-    validateSinglePackedView(topology.weights, ['float32'], `${id} topology.weights`);
-    if (topology.weights.length !== edgeCount) {
-      throw new Error(`${id} topology.weights length must equal topology.neighbors length`);
+  validateRequirement(
+    identity,
+    !(nodeCount < 1),
+    'topology.offsets must contain at least two rows',
+    {
+      code: 'VIEW_LENGTH',
+      path: 'topology.offsets',
+      received: offsetCount,
+      expected: {minimum: 2}
     }
-  } else if (requirements.weights) {
-    throw new Error(`${id} topology.weights is required`);
+  );
+  const weights = topology.weights;
+  if (weights) {
+    validateSinglePackedView(weights, ['float32'], identity, 'topology.weights');
+    const weightCount = weights.length;
+    validateRequirement(
+      identity,
+      weightCount === edgeCount,
+      'topology.weights length must equal topology.neighbors length',
+      {
+        code: 'VIEW_LENGTH',
+        path: 'topology.weights',
+        received: weightCount,
+        expected: {rows: edgeCount, source: 'topology.neighbors.length'}
+      }
+    );
+  } else {
+    validateRequirement(identity, !requirements.weights, 'topology.weights is required', {
+      code: 'MISSING_PROP',
+      path: 'topology.weights',
+      received: weights,
+      expected: {required: true}
+    });
   }
-  if (topology.nodePositions) {
-    validateSinglePackedView(topology.nodePositions, ['float32x2'], `${id} topology.nodePositions`);
-    if (topology.nodePositions.length !== nodeCount) {
-      throw new Error(`${id} topology.nodePositions must contain one row per node`);
-    }
-  } else if (requirements.nodePositions) {
-    throw new Error(`${id} topology.nodePositions is required`);
+  const nodePositions = topology.nodePositions;
+  if (nodePositions) {
+    validateSinglePackedView(nodePositions, ['float32x2'], identity, 'topology.nodePositions');
+    const positionCount = nodePositions.length;
+    validateRequirement(
+      identity,
+      positionCount === nodeCount,
+      'topology.nodePositions must contain one row per node',
+      {
+        code: 'VIEW_LENGTH',
+        path: 'topology.nodePositions',
+        received: positionCount,
+        expected: {rows: nodeCount, source: 'topology.offsets.length - 1'}
+      }
+    );
+  } else {
+    validateRequirement(
+      identity,
+      !requirements.nodePositions,
+      'topology.nodePositions is required',
+      {
+        code: 'MISSING_PROP',
+        path: 'topology.nodePositions',
+        received: nodePositions,
+        expected: {required: true}
+      }
+    );
   }
   return {nodeCount, edgeCount};
 }
@@ -165,17 +217,6 @@ export function getGraphViewDefaultBuffer(
     throw new Error(`${id} ${name} must be imported with a default buffer`);
   }
   return defaultBuffer;
-}
-
-/**
- * Resolves a default import to its current core buffer, unwrapping a `DynamicBuffer`.
- *
- * @internal
- */
-export function getCoreDefaultBuffer(buffer: Buffer | DynamicBuffer): Buffer {
-  // The published dynamic wrapper exposes its current core allocation through `buffer`.
-  // Constructor identity differs between ESM and CommonJS; core Buffer has no such property.
-  return 'buffer' in buffer ? buffer.buffer : buffer;
 }
 
 /**

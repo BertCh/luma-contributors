@@ -8,12 +8,8 @@ import {
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {
-  GPUVariogramModelFitOperation,
-  VARIOGRAM_MODEL_FIT_DEFAULT_MODELS,
-  snapshotVariogramModelFitOperationProps,
-  type VariogramModelFitOperationProps
-} from './gpu-variogram-model-fit-operation';
+import type {VariogramModelFitOperationProps} from './gpu-variogram-model-fit-operation';
+import {VARIOGRAM_MODEL_FIT_DEFAULT_MODELS} from './variogram-model-fit-operation-defaults';
 import {
   evaluateVariogramModel,
   fitVariogramModelWithDiagnostics,
@@ -22,6 +18,7 @@ import {
   type VariogramModelType,
   type VariogramModelWeighting
 } from './variogram-model';
+import {getVariogramModelFitOperationPorts} from './variogram-model-fit-operation-ports';
 import {validateVariogramModelFitChoices} from './variogram-model-fit-requirements';
 
 function validateVariogramModelFitBins(id: string, input: VariogramModelInput): void {
@@ -170,8 +167,8 @@ export function computeVariogramModelFitOnCPU(
  * prefixed by this operation's ID and followed by the offending array and both lengths.
  */
 export class CPUVariogramModelFitOperation extends GPUCPUOperation {
-  constructor(props: VariogramModelFitOperationProps) {
-    props = snapshotVariogramModelFitOperationProps(props);
+  constructor(inputProps: VariogramModelFitOperationProps) {
+    const {props, inputs, outputs} = getVariogramModelFitOperationPorts(inputProps);
     const id = props.id ?? 'variogram-model-fit';
     const models = props.models ?? VARIOGRAM_MODEL_FIT_DEFAULT_MODELS;
     const weighting = props.weighting ?? 'cressie';
@@ -182,38 +179,15 @@ export class CPUVariogramModelFitOperation extends GPUCPUOperation {
       'models must name one to five model families'
     );
     validateVariogramModelFitChoices(id, models, weighting);
-    const inputs = {
-      distances: props.distances,
-      semivariances: props.semivariances,
-      pairCounts: props.pairCounts
-    };
-    for (const [port, value] of Object.entries(inputs)) {
-      validateRequirement(
-        id,
-        typeof value === 'string' && value.length > 0,
-        `inputs.${port} must be a non-empty graph value name`
-      );
-    }
-    // Validate before computed keys coerce non-string names into strings.
-    for (const port of ['parameters', 'diagnostics', 'status'] as const) {
-      const value = props.output[port];
-      validateRequirement(
-        id,
-        typeof value === 'string' && value.length > 0,
-        `outputs.${port}.value must be a non-empty graph value name`
-      );
-    }
-    // Apply the shared contributor-operation name rules before output keys can collapse.
-    new GPUVariogramModelFitOperation(props);
-    const shape = {length: models.length};
     super({
       id,
       inputs,
-      outputs: {
-        [props.output.parameters]: gpuGraph.vector('float32x4', shape),
-        [props.output.diagnostics]: gpuGraph.vector('float32x4', shape),
-        [props.output.status]: gpuGraph.vector('uint32', shape)
-      },
+      outputs: Object.fromEntries(
+        Object.values(outputs).map(({value, format, length}) => [
+          value,
+          gpuGraph.vector(format, {length})
+        ])
+      ),
       execute({inputs}) {
         const bins = {
           distances: getCPUOperationFloat32Rows(id, inputs, 'distances'),
@@ -222,11 +196,12 @@ export class CPUVariogramModelFitOperation extends GPUCPUOperation {
         };
         validateVariogramModelFitBins(id, bins);
         const result = computeVariogramModelFitOnCPU(bins, {models, weighting, ...searchOptions});
-        return {
-          [props.output.parameters]: result.parameters,
-          [props.output.diagnostics]: result.diagnostics,
-          [props.output.status]: result.status
-        };
+        return Object.fromEntries(
+          Object.entries(outputs).map(([port, output]) => [
+            output.value,
+            result[port as keyof typeof result]
+          ])
+        );
       }
     });
   }

@@ -6,7 +6,7 @@ import {snapshotConstructionFields} from '../../analysis-core/kernels/constructi
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPURasterWalkingCostModel} from '../gpu-raster-walking-cost';
 
-/** Capture raster geometry without retaining caller-owned coordinate arrays. @internal */
+/** Captures declared grid fields and CRS JSON without retaining caller metadata. @internal */
 export function snapshotRasterGrid(grid: GPURasterMetadata): GPURasterMetadata {
   const captured = snapshotConstructionFields(grid, [
     'width',
@@ -19,22 +19,23 @@ export function snapshotRasterGrid(grid: GPURasterMetadata): GPURasterMetadata {
   ]);
   return Object.freeze({
     ...captured,
-    affine: Object.freeze([...captured.affine]) as GPURasterMetadata['affine'],
-    ...(captured.coordinateReferenceSystem
-      ? {
-          coordinateReferenceSystem: snapshotConstructionFields(
-            captured.coordinateReferenceSystem,
-            ['authority', 'wellKnownText', 'projectionJson']
-          )
-        }
-      : {}),
-    ...(captured.levelZeroOrigin
-      ? {
-          levelZeroOrigin: Object.freeze([
-            ...captured.levelZeroOrigin
-          ]) as GPURasterMetadata['levelZeroOrigin']
-        }
-      : {})
+    affine: Object.freeze([...captured.affine]) as typeof grid.affine,
+    levelZeroOrigin: captured.levelZeroOrigin
+      ? (Object.freeze([...captured.levelZeroOrigin]) as typeof grid.levelZeroOrigin)
+      : undefined,
+    coordinateReferenceSystem: captured.coordinateReferenceSystem
+      ? Object.freeze(
+          JSON.parse(
+            JSON.stringify(
+              snapshotConstructionFields(captured.coordinateReferenceSystem, [
+                'authority',
+                'wellKnownText',
+                'projectionJson'
+              ])
+            )
+          ) as NonNullable<typeof grid.coordinateReferenceSystem>
+        )
+      : undefined
   });
 }
 

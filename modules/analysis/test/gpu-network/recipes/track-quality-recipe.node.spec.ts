@@ -4,6 +4,11 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {
+  GPU_MAP_MATCHING_PARAMETER_LENGTH,
+  GPUMapMatching
+} from '../../../src/gpu-network/map-matching/index';
+import {GPUNetworkCostTable} from '../../../src/gpu-network/network-cost-table/index';
+import {
   addTrackQualityRecipe,
   type GPUTrackQualityRecipeProps
 } from '../../../src/gpu-network/recipes/track-quality-recipe';
@@ -31,6 +36,53 @@ function createProps(graph: GPUCommandGraph): GPUTrackQualityRecipeProps {
     thresholds: createTransientView(graph, 'thresholds', 'float32', 2)
   };
 }
+
+it('keeps the published route table horizon and certificate in the track quality matcher', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const view = <Format extends 'uint32' | 'float32' | 'float32x2'>(
+      name: string,
+      format: Format,
+      length: number
+    ) => createTransientView(graph, name, format, length);
+    const topology = {
+      offsets: view('offsets', 'uint32', 3),
+      neighbors: view('neighbors', 'uint32', 1),
+      weights: view('weights', 'float32', 1),
+      nodePositions: view('nodes', 'float32x2', 2)
+    };
+    const builtCostLimit = view('built-cutoff', 'float32', 1);
+    const complete = view('table-complete', 'uint32', 1);
+    const table = new GPUNetworkCostTable({
+      topology,
+      costLimit: view('requested-cutoff', 'float32', 1),
+      output: {
+        offsets: view('table-offsets', 'uint32', 3),
+        targets: view('table-targets', 'uint32', 4),
+        costs: view('table-costs', 'float32', 4),
+        builtCostLimit,
+        status: {complete}
+      }
+    });
+    graph.add(table);
+    const recipe = addTrackQualityRecipe(graph, {
+      ...createProps(graph),
+      mapMatching: {
+        topology,
+        parameters: view('matching-parameters', 'float32', GPU_MAP_MATCHING_PARAMETER_LENGTH),
+        cellSize: 1,
+        bounds: {minimum: [-1, -1], maximum: [2, 1]},
+        routeTable: table.outputTable
+      }
+    });
+    const matcher = recipe.contributors.find(contributor => contributor instanceof GPUMapMatching);
+    expect(matcher?.props.routeTable?.builtCostLimit).toBe(builtCostLimit);
+    expect(matcher?.props.routeTable?.status?.complete).toBe(complete);
+  } finally {
+    device.destroy();
+  }
+});
 
 it('network:H3 forwards the declared millisecond context to trajectory metrics', () => {
   const device = createNullWebGPUDevice();

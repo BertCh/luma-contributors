@@ -21,6 +21,8 @@ import {
 
 let viewCount = 0;
 
+type ExactTopologyProps = Extract<GPUNetworkCostMatrixProps, {topology: object}>;
+
 /** Creates a transient view with a graph-unique ID. */
 function createView<Format extends 'uint32' | 'float32' | 'float32x2'>(
   graph: GPUCommandGraph,
@@ -32,10 +34,10 @@ function createView<Format extends 'uint32' | 'float32' | 'float32x2'>(
 
 function createMatrixProps(
   graph: GPUCommandGraph,
-  overrides: Partial<GPUNetworkCostMatrixProps> = {},
-  topology: Partial<GPUNetworkCostMatrixProps['topology']> = {},
+  overrides: Partial<ExactTopologyProps> = {},
+  topology: Partial<ExactTopologyProps['topology']> = {},
   output: Partial<GPUNetworkCostMatrixProps['output']> = {}
-): GPUNetworkCostMatrixProps {
+): ExactTopologyProps {
   return {
     id: 'matrix',
     topology: {

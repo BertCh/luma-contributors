@@ -5,7 +5,8 @@
 export {GPUNetworkCostTable} from './gpu-network-cost-table';
 export type {
   GPUNetworkCostTableOutput,
-  GPUNetworkCostTableProps
+  GPUNetworkCostTableProps,
+  GPUNetworkCostTableResult
 } from './gpu-network-cost-table';
 
 // GPUGraph operation forms and CPU twins (dev-docs/contributor-contract.md, section 14).

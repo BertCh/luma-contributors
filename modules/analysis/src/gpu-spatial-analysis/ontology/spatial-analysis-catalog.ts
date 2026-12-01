@@ -29,7 +29,7 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
   ...COVERAGE_EXPANSION_CAPABILITIES,
   NESTED_VALIDATION_CAPABILITY,
   {
-    id: 'expansion-local-variability',
+    id: 'local-dispersion-and-association',
     title: 'Local variability',
     status: 'available',
     domain: 'spatial-statistics',
@@ -50,7 +50,7 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     relatedCapabilities: ['workflow-recipes']
   },
   {
-    id: 'expansion-regression',
+    id: 'local-panel-and-regime-regression',
     title: 'Local, panel and regime models',
     status: 'available',
     domain: 'spatial-models',
@@ -72,7 +72,7 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     relatedCapabilities: ['workflow-recipes']
   },
   {
-    id: 'expansion-footprints',
+    id: 'alpha-shapes-and-constrained-meshes',
     title: 'Alpha shapes and constrained meshes',
     status: 'available',
     domain: 'geometry',
@@ -88,7 +88,7 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     relatedCapabilities: ['workflow-recipes']
   },
   {
-    id: 'expansion-h3-identities',
+    id: 'h3-edge-and-vertex-identities',
     title: 'Canonical H3 identities',
     status: 'available',
     domain: 'discrete-global-grids',
@@ -104,7 +104,7 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     relatedCapabilities: ['workflow-recipes']
   },
   {
-    id: 'expansion-facility-allocation',
+    id: 'bounded-facility-allocation',
     title: 'Bounded facility objectives',
     status: 'available',
     domain: 'regional-analysis',
@@ -121,7 +121,7 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     relatedCapabilities: ['workflow-recipes']
   },
   {
-    id: 'expansion-workflows',
+    id: 'geospatial-comparison-and-preparation',
     title: 'Geospatial comparison and preparation recipes',
     status: 'available',
     domain: 'workflow',
@@ -733,7 +733,7 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     operators: ['GPUDelaunayTessellation', 'GPUVoronoiDiagram'],
     relatedCapabilities: ['geometry-construction', 'spatial-neighborhoods'],
     limitation:
-      'Finite planar float32 sites are supported. Constrained meshes and alpha shapes are exposed by the separate expansion-footprints family.'
+      'Finite planar float32 sites are supported. Constrained meshes and alpha shapes are exposed by the separate alpha-shapes-and-constrained-meshes family.'
   },
   {
     id: 'geometry-repair',
@@ -798,44 +798,44 @@ const CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     operators: [],
     relatedCapabilities: ['spatial-regression'],
     limitation:
-      'Pooled spatial-lag panels, regime OLS and bounded multiscale backfitting are available in expansion-regression. Further estimators require distinct inference and validation contracts.'
+      'Pooled spatial-lag panels, regime OLS and bounded multiscale backfitting are available in local-panel-and-regime-regression. Further estimators require distinct inference and validation contracts.'
   }
 ];
 
 const CAPABILITY_EVIDENCE: Readonly<Record<string, GPUSpatialAnalysisCapabilityEvidence>> = {
-  'expansion-local-variability': {
+  'local-dispersion-and-association': {
     representativeSourceRows: 8,
     transientMemory: 'linear-source',
     dispatch: 'multi-pass',
     correctnessOracle:
       'modules/analysis/test/gpu-spatial-analysis/spatial-regression/geospatial-expansion.spec.ts'
   },
-  'expansion-regression': {
+  'local-panel-and-regime-regression': {
     representativeSourceRows: 8,
     transientMemory: 'linear-source-and-output',
     dispatch: 'bounded-iterative',
     correctnessOracle:
       'modules/analysis/test/gpu-spatial-analysis/spatial-regression/geospatial-expansion.spec.ts'
   },
-  'expansion-footprints': {
+  'alpha-shapes-and-constrained-meshes': {
     representativeSourceRows: 8,
     transientMemory: 'quadratic-source',
     dispatch: 'bounded-iterative',
     correctnessOracle: 'modules/analysis/test/geospatial-expansion/raster-terrain-expansion.spec.ts'
   },
-  'expansion-h3-identities': {
+  'h3-edge-and-vertex-identities': {
     representativeSourceRows: 8,
     transientMemory: 'linear-source',
     dispatch: 'single-pass',
     correctnessOracle: 'modules/analysis/test/geospatial-expansion/network-expansion.spec.ts'
   },
-  'expansion-facility-allocation': {
+  'bounded-facility-allocation': {
     representativeSourceRows: 8,
     transientMemory: 'linear-source-and-output',
     dispatch: 'multi-pass',
     correctnessOracle: 'modules/analysis/test/geospatial-expansion/network-expansion.spec.ts'
   },
-  'expansion-workflows': {
+  'geospatial-comparison-and-preparation': {
     representativeSourceRows: 8,
     transientMemory: 'linear-source-and-output',
     dispatch: 'multi-pass',

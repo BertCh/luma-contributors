@@ -693,7 +693,7 @@ graph.add(new GPUGlobalPermutationTest({
     summary:
       'Gives each row a conditional-permutation pseudo p-value for local Moran, Geary, G and join counts.',
     explanation:
-      "Best for esda-style significance of LISA clusters without normality assumptions. For each row it holds the value fixed and resamples its neighbors' values.",
+      "For each row, it holds the value fixed and resamples its neighbors' values. One-word status fields report neighbor-limit loss (`overflow` or `neighborOverflow`), inherited final and candidate weights loss, invalid draw counts or cutoffs, and rejected Getis–Ord rows. `complete = 1` certifies that the whole nonempty analysis population was tested.",
     dataTypes: {input: ['spatial-weights', 'table'], output: ['table', 'polygons']},
     useCases: ['model', 'find-patterns'],
     domains: ['spatial-statistics'],
@@ -735,8 +735,8 @@ graph.add(new GPUGlobalPermutationTest({
       },
       {
         name: 'status',
-        type: '{overflow: GraphDataView<"uint32">}',
-        description: 'Completeness status; overflow is nonzero on truncation.'
+        type: '{overflow: GraphDataView<"uint32">, neighborOverflow?: GraphDataView<"uint32">, weightsOverflow?: GraphDataView<"uint32">, candidateOverflow?: GraphDataView<"uint32">, invalidInput?: GraphDataView<"uint32">, invalidCount?: GraphDataView<"uint32">, complete?: GraphDataView<"uint32">}',
+        description: 'One-word loss flags, input diagnostics, and tested-population certificate.'
       }
     ],
     example: `import {GPULocalPermutationTest} from '${IMPORT_PATH}';

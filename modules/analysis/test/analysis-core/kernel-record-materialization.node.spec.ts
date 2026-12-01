@@ -13,7 +13,7 @@ import {
 } from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {createNullWebGPUDevice} from '../../src/testing/gpu-contributor-test-utils';
 
-const readChunkWorkgroupCount = vi.fn();
+const readWorkgroupCount = vi.fn();
 
 // The Node project shares its module cache across specs.
 vi.hoisted(() => vi.resetModules());
@@ -24,11 +24,12 @@ vi.mock(import('@luma.gl/graph/gpu-core'), async importOriginal => {
     ...graphCore,
     getBoundedDispatchLayout: (...parameters: Parameters<typeof planDispatch>) => {
       const layout = planDispatch(...parameters);
-      if (parameters[0] !== 'unrecorded-chunk-group') return layout;
+      if (parameters[0] !== 'RecordTest' && parameters[0] !== 'unrecorded-chunk-group')
+        return layout;
       return {
         ...layout,
         get x() {
-          readChunkWorkgroupCount();
+          readWorkgroupCount();
           return layout.x;
         }
       };
@@ -40,6 +41,7 @@ it.each([
   false,
   true
 ])('resolves a successful compute record only when recording is %s', recording => {
+  readWorkgroupCount.mockClear();
   const device = createNullWebGPUDevice();
   Object.defineProperty(device, 'props', {
     value: {...device.props, _cacheShaders: false, _cachePipelines: false}
@@ -65,10 +67,14 @@ it.each([
       declarations: 'override PROBE: u32;',
       body: '_ = PROBE;'
     });
+    expect(readConstant).toHaveBeenCalledTimes(1);
+    expect(readWorkgroupCount).toHaveBeenCalledTimes(1);
     graph.add(node);
     const compiled = graph.compile();
     try {
-      expect(readConstant).toHaveBeenCalledTimes(recording ? 2 : 1);
+      expect(readConstant).toHaveBeenCalledTimes(1);
+      // The workload and pipeline each read x once. A record also reads it for workgroups and constants.
+      expect(readWorkgroupCount).toHaveBeenCalledTimes(recording ? 4 : 2);
       const record = getCompiledWGSLKernelNodeRecord(graph, 'kernel');
       if (recording) expect(record?.constants['PROBE']).toBe(3);
       else expect(record).toBeUndefined();
@@ -81,6 +87,7 @@ it.each([
 });
 
 it('does not materialize a chunk-group record while recording is off', () => {
+  readWorkgroupCount.mockClear();
   const device = createNullWebGPUDevice();
   Object.defineProperty(device, 'props', {
     value: {...device.props, _cacheShaders: false, _cachePipelines: false}
@@ -103,7 +110,7 @@ it('does not materialize a chunk-group record while recording is off', () => {
     const compiled = graph.compile();
     try {
       // The workload reads the layout once. Each materialized record reads it again.
-      expect(readChunkWorkgroupCount).toHaveBeenCalledTimes(1);
+      expect(readWorkgroupCount).toHaveBeenCalledTimes(1);
       expect(getCompiledWGSLKernelNodeRecord(graph, 'unrecorded-chunk-group')).toBeUndefined();
     } finally {
       compiled.destroy();

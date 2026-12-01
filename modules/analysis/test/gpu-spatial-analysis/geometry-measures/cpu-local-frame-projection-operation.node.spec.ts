@@ -3,6 +3,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
+import {
+  GPUCommandGraph,
+  GPUGraph,
+  GPUGraphCompiler,
+  GPUUploadOperation
+} from '@luma.gl/graph/gpu-core';
 import {createGPULocalFrame} from '../../../src/analysis-core/contracts/local-frame';
 import {
   computeLocalFrameProjectionOnCPU,
@@ -12,6 +18,9 @@ import {
   GPULocalFrameProjectionOperation,
   type LocalFrameProjectionOperationProps
 } from '../../../src/gpu-spatial-analysis/geometry-measures/gpu-local-frame-projection-operation';
+import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
+import {runOperationGraph} from '../../utils/mixed-execution-test-utils';
+import {createOperationTestViewGetter} from '../../utils/statistics-dynamics-operation-test-utils';
 
 const SPHERE_RADIUS = 6371000;
 const FRAME = createGPULocalFrame({origin: [0, 0], sphereRadius: SPHERE_RADIUS});
@@ -24,6 +33,80 @@ const PROPS: LocalFrameProjectionOperationProps = {
   output: 'projected',
   validity: 'validity'
 };
+
+it('rejects a float32x2 vector declared as uint32x4 in either projection form', async () => {
+  const props = {...PROPS, positionsFormat: 'uint32x4' as const, rowCount: 1};
+  const gpu = new GPULocalFrameProjectionOperation(props);
+  const positions = {format: 'float32x2' as const, values: Float32Array.of(0, 0)};
+  const program = new GPUGraph()
+    .add(
+      new GPUUploadOperation({
+        output: 'positions',
+        format: positions.format,
+        data: positions.values
+      })
+    )
+    .add(gpu);
+  const device = createNullWebGPUDevice();
+  try {
+    expect(() => new GPUGraphCompiler(device).compile(program)).toThrow(
+      /projection-test.*positions.*must have format uint32x4, not float32x2/
+    );
+    await expect(
+      runOperationGraph(device, {
+        inputs: {positions},
+        outputs: ['projected', 'validity'],
+        operations: [new CPULocalFrameProjectionOperation(props)]
+      })
+    ).rejects.toThrow(/projection-test.*positions.*must be uint32x4, not float32x2/);
+  } finally {
+    gpu.destroy();
+    device.destroy();
+  }
+});
+
+it('uses the captured frame, bounds, format, shape and destinations in deferred projection', async () => {
+  const bounds: [number, number, number, number] = [-1, -1, 1, 1];
+  const props: LocalFrameProjectionOperationProps = {
+    ...PROPS,
+    bounds,
+    positionsFormat: 'float32x2',
+    rowCount: 1,
+    tolerance: 0.02
+  };
+  const gpu = new GPULocalFrameProjectionOperation(props);
+  const cpu = new CPULocalFrameProjectionOperation(props);
+  bounds[0] = 0.5;
+  Object.assign(props, {
+    frame: createGPULocalFrame({origin: [1, 0]}),
+    tolerance: 1,
+    positionsFormat: 'uint32x4',
+    rowCount: 2,
+    output: 'renamed',
+    validity: undefined
+  });
+  const device = createNullWebGPUDevice();
+  try {
+    const getView = createOperationTestViewGetter(new GPUCommandGraph(device), {
+      positions: {format: 'float32x2', length: 1},
+      ...gpu.outputs
+    });
+    expect(gpu.createContributor(getView)).toMatchObject({
+      frame: FRAME,
+      plan: {bounds: [-1, -1, 1, 1], tolerance: 0.02}
+    });
+    const result = await runOperationGraph(device, {
+      inputs: {positions: {format: 'float32x2', values: Float32Array.of(0, 0)}},
+      outputs: ['projected', 'validity'],
+      operations: [cpu]
+    });
+    expect(result['projected']).toEqual(Float32Array.of(0, 0));
+    expect(result['validity']).toEqual(Uint32Array.of(1));
+  } finally {
+    gpu.destroy();
+    device.destroy();
+  }
+});
 
 it('matches closed-form equatorial and meridional spherical distances', () => {
   const input = new Float32Array([0, 0, 1, 0, 0, 1]);

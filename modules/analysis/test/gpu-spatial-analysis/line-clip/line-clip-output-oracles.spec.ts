@@ -36,8 +36,11 @@ it('clip publishes hand-derived edge rows and six required vertices independentl
         // Caller identities are separate from original part rows. Both IDs differ
         // from row indices and poison 93, so neither an identity swap nor an
         // unwritten second identity can pass.
-        expect(await harness.read(fixture.sourceIds)).toEqual(
+        expect(await harness.read(fixture.sourceFeatureIds)).toEqual(
           truncated ? [71, 0xffffffff] : [71, 159]
+        );
+        expect(await harness.read(fixture.sourceFeatureRows)).toEqual(
+          truncated ? [0, 0xffffffff] : [0, 1]
         );
         if (fixture.sourcePartRows) {
           expect(await harness.read(fixture.sourcePartRows)).toEqual(

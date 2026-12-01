@@ -19,6 +19,7 @@ import type {
   GPUSplatElevationProfileProps,
   GPUSplatProfileStationStatus
 } from './gpu-splat-elevation-profile';
+import {SPLAT_CAMERA_LAYOUT} from './splat-camera-layout';
 import {SPLAT_COVARIANCE_WGSL} from './splat-covariance-wgsl';
 import {SPLAT_FRAME_DYADIC_WGSL} from './splat-frame-dyadic-wgsl';
 import {GPU_SPLAT_FRAME_RECORD_MEAN_X, GPU_SPLAT_FRAME_RECORD_MEAN_Y} from './splat-frame-port';
@@ -105,9 +106,9 @@ fn roundProfileEdge(edge: FrameDyadic, towardPositive: bool) -> f32 {
 }
 `,
     body: /* wgsl */ `
-let scale = readCamera(16u + index);
+let scale = readCamera(${SPLAT_CAMERA_LAYOUT.scaleX}u + index);
 let translation = readCamera(12u + index);
-let principal = readCamera(18u + index);
+let principal = readCamera(${SPLAT_CAMERA_LAYOUT.principalPointX}u + index);
 var nearEdge = 0.0;
 var farEdge = 0.0;
 if (isSplatFinite(scale) && scale >= 0x1p-126f
@@ -204,7 +205,7 @@ ${
     : ''
 }
   let station = readStation(index);
-  let pixelsPerUnit = vec2f(readCamera(16u), readCamera(17u));
+  let pixelsPerUnit = vec2f(readCamera(${SPLAT_CAMERA_LAYOUT.scaleX}u), readCamera(${SPLAT_CAMERA_LAYOUT.scaleY}u));
   if (!isFiniteStation(station)) {
     pixel = vec2f(-2.0);
   } else if (isNadirCamera()
@@ -213,8 +214,8 @@ ${
       gridBounds[gridBoundsOffset + 2u], gridBounds[gridBoundsOffset + 3u]);
     if (isSplatInsideNadirBounds(station, bounds)) {
       pixel = vec2f(
-        getSplatNadirPixelCoordinate(station.x, readCamera(12u), pixelsPerUnit.x, readCamera(18u), ${width}.0),
-        getSplatNadirPixelCoordinate(-station.y, readCamera(13u), pixelsPerUnit.y, readCamera(19u), ${height}.0));
+        getSplatNadirPixelCoordinate(station.x, readCamera(12u), pixelsPerUnit.x, readCamera(${SPLAT_CAMERA_LAYOUT.principalPointX}u), ${width}.0),
+        getSplatNadirPixelCoordinate(-station.y, readCamera(13u), pixelsPerUnit.y, readCamera(${SPLAT_CAMERA_LAYOUT.principalPointY}u), ${height}.0));
     }
   }
 ${stationCount ? '}' : ''}
@@ -269,7 +270,7 @@ let scale = vec3f(scales[scaleIndex], scales[scaleIndex + 1u], scales[scaleIndex
 let rotationIndex = rotationsOffset + 4u * index;
 let rotation = vec4f(rotations[rotationIndex], rotations[rotationIndex + 1u],
   rotations[rotationIndex + 2u], rotations[rotationIndex + 3u]);
-let pixelsPerUnit = vec2f(readCamera(16u), readCamera(17u));
+let pixelsPerUnit = vec2f(readCamera(${SPLAT_CAMERA_LAYOUT.scaleX}u), readCamera(${SPLAT_CAMERA_LAYOUT.scaleY}u));
 var unresolvedWord = 0x7fc00000u;
 var slope = vec2f(bitcast<f32>(unresolvedWord));
 if (isSplatFinite(scale.x) && isSplatFinite(scale.y) && isSplatFinite(scale.z)

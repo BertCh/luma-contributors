@@ -11,7 +11,7 @@ import type {MapMatchingOperationProps} from './gpu-map-matching-operation';
 /** Capture the shared model, ports and nested metadata before either backend validates it. @internal */
 export function snapshotMapMatchingConstructionProps<
   Props extends Partial<GPUMapMatchingProps> | MapMatchingOperationProps
->(props: Props): Props {
+>(props: Props, routeTableHorizon: 'costLimit' | 'builtCostLimit'): Props {
   const snapshot = snapshotConstructionFields(props, [
     'id',
     'spatialContext',
@@ -41,7 +41,7 @@ export function snapshotMapMatchingConstructionProps<
       'offsets',
       'targets',
       'costs',
-      'costLimit',
+      routeTableHorizon,
       'status',
       'entryCount'
     ] as (keyof typeof snapshot.routeTable)[]);

@@ -122,7 +122,7 @@ function addFrame(
 function allocateOutputs(
   fixture: Fixture,
   pixelCount: number,
-  products: readonly Product[] = PRODUCTS
+  products: readonly [Product, ...Product[]] = PRODUCTS
 ) {
   const outputRasters = products.map(name => ({
     name,
@@ -131,7 +131,8 @@ function allocateOutputs(
   }));
   const candidateOverflow = fixture.view('uint32', new Uint32Array([0xffffffff]), 4);
   const invalidCount = fixture.view('uint32', new Uint32Array([0xffffffff]), 8);
-  const output: GPUSplatDepthOutput = {
+  // Every entry in the nonempty product list contributes one raster.
+  const output = {
     ...Object.fromEntries(
       outputRasters.map(({name, depth, validity}) => [
         name,
@@ -139,7 +140,7 @@ function allocateOutputs(
       ])
     ),
     status: {candidateOverflow: candidateOverflow.view, invalidCount: invalidCount.view}
-  };
+  } as GPUSplatDepthOutput;
   return {output, outputRasters, candidateOverflow, invalidCount};
 }
 

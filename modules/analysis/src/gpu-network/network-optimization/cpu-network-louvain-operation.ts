@@ -15,8 +15,10 @@ import {PHILOX_PURPOSES} from '../../analysis-core/kernels/philox-random';
 import {computeSparseNetworkLouvain, type NetworkLouvainCPUCSR} from './network-louvain-sparse-cpu';
 import {getCPUOperationUint32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
+import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
-  GPUNetworkLouvainOperation,
+  getNetworkLouvainOperationPlan,
+  resolveNetworkLouvainBudgets,
   type NetworkLouvainOperationProps
 } from './gpu-network-louvain-operation';
 
@@ -34,6 +36,9 @@ export type CPUNetworkLouvainResult = {
   summary: Uint32Array;
   status?: ReturnType<typeof decodeNetworkLouvainStatus>;
 };
+
+type NetworkLouvainBudgets = ReturnType<typeof resolveNetworkLouvainBudgets>;
+type NetworkLouvainSettings = Pick<CPUNetworkLouvainOptions, 'nodeCount' | 'directed' | 'seed'>;
 
 /**
  * Sequential Louvain local moves and implicit coarsening, with full float64 objective evaluation.
@@ -65,27 +70,43 @@ export function computeNetworkLouvainOnCPU(
   input: CPUNetworkLouvainInput,
   options: CPUNetworkLouvainOptions
 ): CPUNetworkLouvainResult & {status: ReturnType<typeof decodeNetworkLouvainStatus>} {
-  validateLouvainOptions('computeNetworkLouvainOnCPU', options);
+  const budgets = resolveNetworkLouvainBudgets(options);
+  const id = 'computeNetworkLouvainOnCPU';
+  validateLouvainOptions(id, options, budgets);
+  return computeNetworkLouvainRows(id, input, options, budgets);
+}
+
+function computeNetworkLouvainRows(
+  id: string,
+  input: CPUNetworkLouvainInput,
+  options: NetworkLouvainSettings,
+  budgets: NetworkLouvainBudgets
+): CPUNetworkLouvainResult & {status: ReturnType<typeof decodeNetworkLouvainStatus>} {
   validateRequirement(
-    'computeNetworkLouvainOnCPU',
+    id,
     Boolean(input.weights) !== Boolean(input.topology),
     'exactly one of weights or topology must be supplied'
   );
+  const {maximumLevels, maximumIterations, traceLength} = budgets;
   if (input.topology) {
-    const result = computeSparseNetworkLouvain(input.topology, input.parameters, options);
+    const result = computeSparseNetworkLouvain(input.topology, input.parameters, {
+      nodeCount: options.nodeCount,
+      directed: options.directed,
+      seed: options.seed,
+      maximumLevels,
+      maximumIterations
+    });
     return {...result, status: decodeNetworkLouvainStatus(result.summary)};
   }
   const {nodeCount} = options;
   const {weights, parameters} = input;
-  const maximumLevels = options.maximumLevels ?? 8;
-  const maximumIterations = options.maximumIterations ?? 16;
   if (weights.length !== nodeCount ** 2)
     throw new Error('weights length must equal nodeCount squared');
   if (parameters.length !== 2)
     throw new Error('parameters must contain resolution and minimum improvement');
   const communities = Uint32Array.from({length: nodeCount}, (_, node) => node);
   const groups = Uint32Array.from(communities);
-  const objectiveTrace = new Float32Array(1 + maximumLevels * maximumIterations).fill(NaN);
+  const objectiveTrace = new Float32Array(traceLength).fill(NaN);
   const summary = new Uint32Array(4);
   const result = {
     communities,
@@ -217,15 +238,19 @@ export function computeNetworkLouvainOnCPU(
   return result;
 }
 
-function validateLouvainOptions(id: string, options: CPUNetworkLouvainOptions): void {
+function validateLouvainOptions(
+  id: string,
+  options: NetworkLouvainSettings,
+  budgets: NetworkLouvainBudgets
+): void {
   validateCapacity(id, 'nodeCount', options.nodeCount);
 
-  validateCapacity(id, 'maximumLevels', options.maximumLevels ?? 8);
-  validateCapacity(id, 'maximumIterations', options.maximumIterations ?? 16);
+  validateCapacity(id, 'maximumLevels', budgets.maximumLevels);
+  validateCapacity(id, 'maximumIterations', budgets.maximumIterations);
   validateMaximumCount(
     id,
     '1 + maximumLevels * maximumIterations',
-    1 + (options.maximumLevels ?? 8) * (options.maximumIterations ?? 16),
+    budgets.traceLength,
     0xffffffff
   );
   if (options.seed !== undefined) validateCapacity(id, 'seed', options.seed, 0);
@@ -234,9 +259,10 @@ function validateLouvainOptions(id: string, options: CPUNetworkLouvainOptions): 
 /** CPU Louvain twin; requested trace budgets remain, private GPU array caps do not. */
 export class CPUNetworkLouvainOperation extends GPUCPUOperation {
   constructor(props: NetworkLouvainOperationProps) {
-    const id = props.id ?? 'network-louvain';
-    validateLouvainOptions(id, props);
-    const operation = new GPUNetworkLouvainOperation(props);
+    const {definition, options, budgets, usesTopology} = getNetworkLouvainOperationPlan(props);
+    const {id} = definition;
+    validateLouvainOptions(id, options, budgets);
+    const operation = new GPUContributorOperation(definition);
     super({
       id,
       inputs: operation.inputs,
@@ -247,9 +273,10 @@ export class CPUNetworkLouvainOperation extends GPUCPUOperation {
         ])
       ),
       execute({inputs}) {
-        const result = computeNetworkLouvainOnCPU(
+        const result = computeNetworkLouvainRows(
+          id,
           {
-            ...(props.topology
+            ...(usesTopology
               ? {
                   topology: {
                     offsets: getCPUOperationUint32Rows(id, inputs, 'offsets'),
@@ -260,7 +287,8 @@ export class CPUNetworkLouvainOperation extends GPUCPUOperation {
               : {weights: getCPUOperationFloat32Rows(id, inputs, 'weights')}),
             parameters: getCPUOperationFloat32Rows(id, inputs, 'parameters')
           },
-          props
+          options,
+          budgets
         );
         const {status, ...primaryRows} = result;
         return Object.fromEntries(

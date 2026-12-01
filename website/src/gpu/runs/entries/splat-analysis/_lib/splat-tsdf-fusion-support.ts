@@ -38,7 +38,7 @@ export function addTSDFObservation(
     output: {firstSurface: {depth: depth.view, validity: validity.view}, status: status.views}
   });
   builder.graph.add(observation);
-  return observation.port.firstSurface!;
+  return observation.port.firstSurface;
 }
 
 /** Mask the packed field once for the probe and extract east–up rasters from it. */

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {Buffer} from '@luma.gl/core';
+import {Buffer, type BindingDeclaration} from '@luma.gl/core';
 import {Kernel} from '@luma.gl/graph';
 import {
+  isRecordingWGSLKernelNodes,
   registerWGSLKernelNodeRecord,
   registerCompiledWGSLKernelNodeRecord,
   type WGSLKernelNodeRecord
@@ -42,116 +43,161 @@ export function createClassificationKernelNode<Parameters>(
   props: ClassificationKernelProps<Parameters>
 ): GPUCommandNode<Parameters> {
   if (!props.workgroupCollective) return createGraphChunkGroupKernelNode(graph, props);
+  const {bindings: storageBindings, extraResources, parameterValues} = props;
+  const description = Object.freeze({
+    id: props.id,
+    operation: props.operation,
+    variant: props.variant,
+    bindings: Object.freeze(
+      storageBindings.map(({name, view, type, access}) => Object.freeze({name, view, type, access}))
+    ),
+    invocationCount: props.invocationCount,
+    workgroupSize: props.workgroupSize ?? CLASSIFICATION_COLLECTIVE_WORKGROUP_SIZE,
+    declarations: props.declarations,
+    body: props.body,
+    condition: props.condition,
+    extraResources:
+      extraResources &&
+      Object.freeze(extraResources.map(({buffer, usage}) => Object.freeze({buffer, usage}))),
+    parameterValues: parameterValues && Object.freeze([...parameterValues])
+  });
+  const {
+    id,
+    operation,
+    variant,
+    bindings,
+    invocationCount,
+    workgroupSize,
+    declarations,
+    body,
+    condition
+  } = description;
   // The shared independent-row helper has a lane-dependent early return. A collective cannot use
   // that guard before workgroupBarrier; compose the published Kernel with a whole-group guard.
-  const workgroupSize = props.workgroupSize ?? CLASSIFICATION_COLLECTIVE_WORKGROUP_SIZE;
-  validateGraphChunkGroupKernelSupport(graph, props.id, props.bindings.length, workgroupSize);
+  validateGraphChunkGroupKernelSupport(graph, id, bindings.length, workgroupSize);
   validateGraphChunkBindingRanges(
     graph,
-    props.id,
-    Object.fromEntries(props.bindings.map(binding => [binding.name, binding.view]))
+    id,
+    Object.fromEntries(bindings.map(binding => [binding.name, binding.view]))
   );
   validateRequirement(
-    props.id,
-    props.invocationCount % workgroupSize === 0,
+    id,
+    invocationCount % workgroupSize === 0,
     'collective invocationCount must hold complete workgroups'
   );
   const layout = getBoundedDispatchLayout(
-    props.operation,
-    props.invocationCount,
+    operation,
+    invocationCount,
     workgroupSize,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
   const values = new Uint32Array(GRAPH_CHUNK_GROUP_PARAMETER_WORD_COUNT);
-  values.set([0, props.invocationCount, props.invocationCount, 0]);
-  for (const [bindingIndex, binding] of props.bindings.entries())
+  values.set([0, invocationCount, invocationCount, 0]);
+  for (const [bindingIndex, binding] of bindings.entries())
     values[4 + bindingIndex] = getViewElementOffset(binding.view);
-  values.set(props.parameterValues ?? [], GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET);
-  const source = `${props.bindings.map((binding, index) => `@group(0) @binding(${index}) var<storage, ${binding.access}> ${binding.name}: array<${binding.type}>;\nvar<private> ${binding.name}Offset: u32;`).join('\n')}
+  values.set(description.parameterValues ?? [], GRAPH_CHUNK_GROUP_EXTRA_PARAMETER_OFFSET);
+  const source = `${bindings
+    .map(
+      (binding, bindingIndex) =>
+        `@group(0) @binding(${bindingIndex}) var<storage, ${binding.access}> ${binding.name}: array<${binding.type}>;\nvar<private> ${binding.name}Offset: u32;`
+    )
+    .join('\n')}
 struct ClassificationWorkgroupParameters { words: array<vec4<u32>, ${GRAPH_CHUNK_GROUP_PARAMETER_WORD_COUNT / 4}> }
-@group(0) @binding(${props.bindings.length}) var<uniform> classificationParameters: ClassificationWorkgroupParameters;
+@group(0) @binding(${bindings.length}) var<uniform> classificationParameters: ClassificationWorkgroupParameters;
 fn getChunkParameter(word: u32) -> u32 { return classificationParameters.words[word / 4u][word % 4u]; }
-${props.declarations ?? ''}
+${declarations ?? ''}
 @compute @workgroup_size(${workgroupSize})
 fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(num_workgroups) workgroupCount: vec3<u32>, @builtin(local_invocation_index) localInvocationIndex: u32) {
   let workgroupIndex = (workgroupId.z * workgroupCount.y + workgroupId.y) * workgroupCount.x + workgroupId.x;
   if (workgroupIndex >= getChunkParameter(1u) / ${workgroupSize}u) { return; }
   let index = workgroupIndex * ${workgroupSize}u + localInvocationIndex;
-  ${props.bindings.map((binding, bindingIndex) => `${binding.name}Offset = getChunkParameter(${4 + bindingIndex}u);`).join('\n')}
-  ${props.bindings.map(binding => `_ = &${binding.name};`).join('\n')}
-  ${props.body}
+  ${bindings.map((binding, bindingIndex) => `${binding.name}Offset = getChunkParameter(${4 + bindingIndex}u);`).join('\n')}
+  ${bindings.map(binding => `_ = &${binding.name};`).join('\n')}
+  ${body}
 }`;
-  const kernelRecord: WGSLKernelNodeRecord = {
-    id: props.id,
-    operation: props.operation,
-    variant: props.variant,
-    source,
-    body: props.body,
-    declarations: props.declarations,
+  const shaderBindings: BindingDeclaration[] = [
+    ...bindings.map((binding, location) =>
+      Object.freeze({
+        name: binding.name,
+        location,
+        group: 0,
+        type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+      })
+    ),
+    Object.freeze({
+      name: 'classificationParameters',
+      location: bindings.length,
+      group: 0,
+      type: 'uniform'
+    })
+  ];
+  const kernelDescription = Object.freeze({
     entryPoint: 'main',
-    workgroupSize: [workgroupSize, 1, 1],
+    workgroupSize: Object.freeze([workgroupSize, 1, 1] as const),
+    bindings: Object.freeze(shaderBindings),
+    source
+  });
+  const indirect = condition?.source === 'gpu' && condition.mode === 'indirect';
+  const createRecord = (): WGSLKernelNodeRecord => ({
+    id,
+    operation,
+    variant,
+    source,
+    body,
+    declarations,
+    entryPoint: kernelDescription.entryPoint,
+    workgroupSize: kernelDescription.workgroupSize,
     workgroups: [layout.x, layout.y, layout.z],
-    invocationCount: props.invocationCount,
+    invocationCount,
     constants: {},
-    bindings: props.bindings,
+    bindings,
     textures: [],
-    indirect: props.condition?.source === 'gpu' && props.condition.mode === 'indirect'
-  };
-  registerWGSLKernelNodeRecord(graph, kernelRecord);
+    indirect
+  });
+  let record = isRecordingWGSLKernelNodes(graph) ? createRecord() : undefined;
+  if (record) registerWGSLKernelNodeRecord(graph, record);
   return createGPUComputeCommandNode<Parameters>({
-    id: props.id,
-    condition: props.condition,
+    id,
+    condition,
+    kernel: kernelDescription,
     resources: [
-      ...props.bindings.map(binding => ({
+      ...bindings.map(binding => ({
         buffer: binding.view,
         usage:
           binding.access === 'read' ? ('storage-read' as const) : ('storage-read-write' as const)
       })),
-      ...(props.extraResources ?? [])
+      ...(description.extraResources ?? []).map(resource => ({...resource}))
     ],
     workload: {
-      operation: props.operation,
-      ...(props.variant ? {variant: props.variant} : {}),
+      operation,
+      ...(variant ? {variant} : {}),
       commandCount: 1,
-      maximumInvocationCount: props.invocationCount,
+      maximumInvocationCount: invocationCount,
       maximumWorkgroupCount: layout.x * layout.y * layout.z,
-      readByteLength: props.bindings
+      readByteLength: bindings
         .filter(binding => binding.access === 'read')
         .reduce((sum, binding) => sum + binding.view.length * binding.view.rowByteLength, 0),
-      writeByteLength: props.bindings
+      writeByteLength: bindings
         .filter(binding => binding.access !== 'read')
         .reduce((sum, binding) => sum + binding.view.length * binding.view.rowByteLength, 0)
     },
     compile: function compileRecordedKernel({device}) {
       const parameters = device.createBuffer({
-        id: `${props.id}-parameters`,
+        id: `${id}-parameters`,
         data: values,
         usage: Buffer.UNIFORM | Buffer.COPY_DST
       });
       let kernel: Kernel;
       try {
         kernel = new Kernel(device, {
-          id: props.id,
+          id,
           source,
-          shaderLayout: {
-            bindings: [
-              ...props.bindings.map((binding, location) => ({
-                name: binding.name,
-                location,
-                group: 0,
-                type:
-                  binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
-              })),
-              {
-                name: 'classificationParameters',
-                location: props.bindings.length,
-                group: 0,
-                type: 'uniform' as const
-              }
-            ]
-          }
+          shaderLayout: {bindings: [...kernelDescription.bindings]}
         });
-        registerCompiledWGSLKernelNodeRecord(graph, kernelRecord, compileRecordedKernel);
+        if (isRecordingWGSLKernelNodes(graph)) {
+          record ??= createRecord();
+          registerCompiledWGSLKernelNodeRecord(graph, record, compileRecordedKernel);
+        }
       } catch (error) {
         parameters.destroy();
         throw error;
@@ -160,10 +206,7 @@ fn main(@builtin(workgroup_id) workgroupId: vec3<u32>, @builtin(num_workgroups) 
         encode: ({computePass, getBuffer}) =>
           kernel.dispatch(computePass, {
             bindings: Object.fromEntries([
-              ...props.bindings.map(binding => [
-                binding.name,
-                getViewBinding(binding.view, getBuffer)
-              ]),
+              ...bindings.map(binding => [binding.name, getViewBinding(binding.view, getBuffer)]),
               ['classificationParameters', {buffer: parameters, offset: 0, size: values.byteLength}]
             ]),
             ...layout

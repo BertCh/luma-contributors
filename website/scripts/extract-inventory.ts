@@ -10,21 +10,20 @@
 // An export is user-facing when it is a non-abstract class named GPU*, a function named
 // add*Recipe / add*ToGraph / create* / make*, or any class or function listed as an operator in the
 // spatial-analysis ontology. Analysis-core internals (kernels, contracts, graph support,
-// ring assembly), low-level helpers, WGSL builders, types and constants are skipped.
+// ring assembly), low-level helpers, WGSL builders, types and constants are skipped unless
+// the export is a catalog operator or an explicitly listed public core helper.
 // Eligible declarations without qualified metadata fail extraction after actual re-exports are
 // deduplicated. Function overloads are retained, including literal mode discriminants.
 //
-// Operation forms are skipped too: `GPU<Name>Operation` in a `gpu-<name>-operation.ts` file, its
-// CPU twin in `cpu-<name>-operation.ts`, and `analysis-core/operations` (contributor contract,
-// section 14). Each is another way to run a contributor that already has its own entry, as a
-// luma.gl GPUGraph operation, not a further operation.
+// Classes derived from GPUContributorOperation or GPUCPUOperation and factories returning
+// those types are attached to their owners through the catalog's qualified graph-form relationships.
 
 import {existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdirSync} from 'node:fs';
 import {dirname, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 import {build} from 'esbuild';
-import type {CatalogAnalysisMetadata} from '../src/catalog/analysis-metadata';
+import type {CatalogAnalysisMetadata, CatalogOperationForms} from '../src/catalog/analysis-metadata';
 import type {GPUAnalysisOperator} from '../../modules/analysis/src/gpu-spatial-analysis/ontology/index';
 
 // The extracted operations use domain verbs rather than create/make. Their word arithmetic,
@@ -36,14 +35,25 @@ const websiteDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repositoryRoot = resolve(websiteDirectory, '..');
 const analysisSource = join(repositoryRoot, 'modules/analysis/src');
 const packageName = '@luma-contributors/analysis';
+// These qualified core helpers publish a single product instead of a record of outputs.
+const PUBLIC_CORE_HELPER_PRODUCTS = new Map([
+  [`${packageName}/raster-analysis:makeGPURasterBand`, 'band']
+]);
 
 export type InventoryProp = {name: string; type: string; optional: boolean; jsdoc: string};
 export type InventoryContract = {
   propsType: string | null;
   props: InventoryProp[];
+  /** Fields from an output/outputs prop type or the function return type. */
   outputs: InventoryProp[];
   mode?: {values: string[]; optional: boolean};
 };
+type InventoryOutputs = Pick<InventoryContract, 'outputs'> & {
+  /** True when output fields were extracted or the signature declares no outputs. */
+  outputsExtracted: boolean;
+};
+type ExtractedInventoryContract = InventoryContract & InventoryOutputs;
+type DocumentationPage = {slug: string; text: string};
 type InventoryOntology = {
   capability: string;
   domain: string;
@@ -51,27 +61,27 @@ type InventoryOntology = {
   inputs: string[];
   outputs: string[];
 };
-type InventorySymbol = CatalogAnalysisMetadata & {
-  symbol: string;
-  kind: 'class' | 'function' | 'recipe';
-  importPath: string;
-  sourceFile: string;
-  directory: string;
-  propsType: string | null;
-  props: InventoryProp[];
-  /** Resolved output fields: the class \`output\`/\`outputs\` prop type, or the function return type. */
-  outputs: InventoryProp[];
-  overloads?: InventoryContract[];
-  summary: string;
-  docsSlug: string | null;
-  lensScenarios: string[];
-  ontology: InventoryOntology | null;
-};
+type InventorySymbol = CatalogAnalysisMetadata &
+  InventoryOutputs &
+  Partial<CatalogOperationForms> & {
+    symbol: string;
+    kind: 'class' | 'function' | 'recipe';
+    importPath: string;
+    sourceFile: string;
+    directory: string;
+    propsType: string | null;
+    props: InventoryProp[];
+    overloads?: ExtractedInventoryContract[];
+    summary: string;
+    docsSlug: string | null;
+    lensScenarios: string[];
+    ontology: InventoryOntology | null;
+  };
 
 const FUNCTION_NAME_PATTERN = /^(add\w+Recipe|add\w+ToGraph|create[A-Z]\w*|make[A-Z]\w*)$/;
 const LOW_LEVEL_PATTERN = /(Wgsl|WGSL|Shader|Kernel|Descriptor|Annotation|Ref$|Validator|Hash)/;
-const OPERATION_FORM_FILE_PATTERN =
-  /\/analysis-core\/operations\/|\/(gpu|cpu)-[a-z0-9-]+-operation\.ts$/;
+const REFERENCE_ROW_PATTERN = /^\| `([^`]+)` \| (.+?) \| \[[^\]]+\]\(([^)]+)\) \|/gm;
+const EXPORT_NAME_PATTERN = /`(\w+)`/g;
 const MAX_TYPE_LENGTH = 60;
 const MAX_JSDOC_LENGTH = 70;
 const MAX_LENS_SCENARIOS = 3;
@@ -104,6 +114,88 @@ function listEntryPoints(): {importPath: string; file: string}[] {
     if (existsSync(file)) entryPoints.push({importPath, file});
   }
   return entryPoints;
+}
+
+type OperationFormKind = 'gpu' | 'cpu';
+
+function getModuleExports(checker: ts.TypeChecker, sourceFile: ts.SourceFile | undefined) {
+  const moduleSymbol = sourceFile && checker.getSymbolAtLocation(sourceFile);
+  return moduleSymbol ? checker.getExportsOfModule(moduleSymbol) : [];
+}
+
+function resolveExport(checker: ts.TypeChecker, symbol: ts.Symbol): ts.Symbol {
+  return symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+/** Follow extends clauses through the actual class symbols, including aliases and intermediates. */
+function getOperationClassKind(
+  checker: ts.TypeChecker,
+  declaration: ts.ClassLikeDeclaration,
+  bases: ReadonlyMap<ts.Symbol, OperationFormKind>
+): OperationFormKind | undefined {
+  const visited = new Set<ts.ClassLikeDeclaration>();
+  let current: ts.ClassLikeDeclaration | undefined = declaration;
+  while (current && !visited.has(current)) {
+    visited.add(current);
+    const base: ts.ExpressionWithTypeArguments | undefined = current.heritageClauses?.find(
+      clause => clause.token === ts.SyntaxKind.ExtendsKeyword
+    )?.types[0];
+    if (!base) return undefined;
+    const reference: ts.Symbol | undefined = checker.getSymbolAtLocation(base.expression);
+    const target = reference && resolveExport(checker, reference);
+    const symbol: ts.Symbol | undefined =
+      target && (target.flags & ts.SymbolFlags.Class) !== 0
+        ? target
+        : checker.getTypeAtLocation(base.expression).getSymbol();
+    if (!symbol) return undefined;
+    const kind = bases.get(symbol);
+    if (kind) return kind;
+    current = symbol.declarations?.find(ts.isClassLike);
+  }
+  return undefined;
+}
+
+export function getOperationFormKind(
+  checker: ts.TypeChecker,
+  declaration: ts.ClassDeclaration | ts.FunctionDeclaration,
+  bases: ReadonlyMap<ts.Symbol, OperationFormKind>
+): OperationFormKind | undefined {
+  if (ts.isClassDeclaration(declaration)) return getOperationClassKind(checker, declaration, bases);
+
+  let kind: OperationFormKind | undefined;
+  for (const signature of checker.getTypeAtLocation(declaration).getCallSignatures()) {
+    const symbol = checker.getReturnTypeOfSignature(signature).getSymbol();
+    if (!symbol) return undefined;
+    const returnedClass = symbol.declarations?.find(ts.isClassLike);
+    const returnedKind =
+      bases.get(symbol) ?? (returnedClass && getOperationClassKind(checker, returnedClass, bases));
+    if (!returnedKind || (kind && kind !== returnedKind)) return undefined;
+    kind = returnedKind;
+  }
+  return kind;
+}
+
+function getOperationFormBases(program: ts.Program, checker: ts.TypeChecker) {
+  const coreFile = join(analysisSource, 'analysis-core/index.ts');
+  const graphCore = ts.resolveModuleName(
+    '@luma.gl/graph/gpu-core',
+    coreFile,
+    program.getCompilerOptions(),
+    ts.sys
+  ).resolvedModule;
+  const bases = new Map<ts.Symbol, OperationFormKind>();
+  for (const [kind, name, file] of [
+    ['gpu', 'GPUContributorOperation', coreFile],
+    ['cpu', 'GPUCPUOperation', graphCore?.resolvedFileName]
+  ] as const) {
+    const exported = getModuleExports(
+      checker,
+      file ? program.getSourceFile(file) : undefined
+    ).find(symbol => symbol.name === name);
+    if (!exported) throw new Error(`Inventory cannot resolve graph operation base ${name}`);
+    bases.set(resolveExport(checker, exported), kind);
+  }
+  return bases;
 }
 
 function listFilesRecursive(
@@ -157,14 +249,47 @@ async function readAnalysisLibrary(): Promise<
   );
 }
 
-function readDocumentationPages(): {slugs: string[]; pages: {slug: string; text: string}[]} {
+function getDocumentationSlug(path: string): string {
+  return path.replace(/\.md$/, '').replace(/\/README$/, '');
+}
+
+function readDocumentationPages(): {slugs: string[]; pages: DocumentationPage[]} {
   const docsRoot = join(repositoryRoot, 'docs');
-  const pages = listFilesRecursive(join(docsRoot, 'api'), '.md').map(file => {
-    let slug = relative(docsRoot, file).replace(/\.md$/, '');
-    if (slug.endsWith('/README')) slug = slug.slice(0, -'/README'.length);
-    return {slug, text: readFileSync(file, 'utf8')};
-  });
+  const pages = listFilesRecursive(join(docsRoot, 'api'), '.md').map(file => ({
+    slug: getDocumentationSlug(relative(docsRoot, file)),
+    text: readFileSync(file, 'utf8')
+  }));
   return {slugs: pages.map(page => page.slug).sort(), pages};
+}
+
+function getQualifiedReferencePages(catalog: string): Map<string, string> {
+  const pages = new Map<string, string>();
+  // Qualified tables put a Markdown reference link after the entry suffix and export names.
+  const referenceRows = catalog.matchAll(REFERENCE_ROW_PATTERN);
+  for (const [, entry, exports, target] of referenceRows) {
+    const importPath = entry === '.' ? packageName : `${packageName}/${entry}`;
+    const [page] = target.split('#');
+    const slug = getDocumentationSlug(join('api', page || 'analysis-catalog.md'));
+    for (const [, name] of exports.matchAll(EXPORT_NAME_PATTERN)) {
+      const identity = `${importPath}:${name}`;
+      // The dedicated prose tables precede the browse index when an export appears in both.
+      if (!pages.has(identity)) pages.set(identity, slug);
+    }
+  }
+  return pages;
+}
+
+function getScoredDocumentationSlug(name: string, pages: DocumentationPage[]): string | null {
+  const pattern = new RegExp(`\\b${name}\\b`, 'g');
+  const scores = pages
+    .map(page => ({slug: page.slug, count: (page.text.match(pattern) ?? []).length}))
+    .filter(({count}) => count > 0)
+    .map(({slug, count}) => ({
+      slug,
+      score: count - (/catalog|cross-reference|^api$/.test(slug) ? 1000 : 0)
+    }))
+    .sort((left, right) => right.score - left.score || left.slug.localeCompare(right.slug));
+  return scores[0]?.slug ?? null;
 }
 
 function readLensScenarios(): {ids: string[]; records: {id: string; text: string}[]} {
@@ -190,6 +315,102 @@ export function resolveInventoryParameterType(checker: ts.TypeChecker, type: ts.
   return checker.getNonNullableType(type);
 }
 
+function formatType(checker: ts.TypeChecker, type: ts.Type): string {
+  const text = checker
+    .typeToString(
+      type,
+      undefined,
+      ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
+    )
+    .replace(/\s+/g, ' ');
+  return text.length > MAX_TYPE_LENGTH ? `${text.slice(0, MAX_TYPE_LENGTH - 1)}…` : text;
+}
+
+function listObjectFields(checker: ts.TypeChecker, type: ts.Type, location: ts.Node): InventoryProp[] {
+  const fields: InventoryProp[] = [];
+  const members = type.isUnion() ? type.types : [type];
+  const seen = new Set<string>();
+  for (const member of members) {
+    if (!(member.flags & ts.TypeFlags.Object || member.isIntersection())) continue;
+    if (checker.getSignaturesOfType(member, ts.SignatureKind.Call).length > 0) continue;
+    for (const property of checker.getPropertiesOfType(member)) {
+      if (property.name.startsWith('__@') || seen.has(property.name)) continue;
+      const propertyFile = property.declarations?.[0]?.getSourceFile().fileName ?? '';
+      if (propertyFile.includes('node_modules') || propertyFile.includes('lib.')) continue;
+      seen.add(property.name);
+      const combinedProperty = checker.getPropertyOfType(type, property.name) ?? property;
+      fields.push({
+        name: property.name,
+        type: formatType(checker, checker.getTypeOfSymbolAtLocation(combinedProperty, location)),
+        optional: (combinedProperty.flags & ts.SymbolFlags.Optional) !== 0,
+        jsdoc: summarizeText(
+          ts.displayPartsToString(property.getDocumentationComment(checker)),
+          MAX_JSDOC_LENGTH
+        )
+      });
+    }
+  }
+  return fields;
+}
+
+/** Reads named outputs and distinguishes unknown fields from a declared absence of outputs. */
+export function resolveOutputs(
+  checker: ts.TypeChecker,
+  isClass: boolean,
+  parameter: ts.Symbol | undefined,
+  signature: ts.Signature,
+  location: ts.Node,
+  returnedProductName?: string
+): InventoryOutputs {
+  const parameters = isClass ? (parameter ? [parameter] : []) : signature.getParameters();
+  const parameterTypes = parameters.map(parameter =>
+    resolveInventoryParameterType(checker, checker.getTypeOfSymbolAtLocation(parameter, location))
+  );
+  const propOutputs = parameterTypes.flatMap(parameterType => {
+    const outputProp =
+      checker.getPropertyOfType(parameterType, 'outputs') ??
+      checker.getPropertyOfType(parameterType, 'output');
+    if (!outputProp) return [];
+    const outputType = resolveInventoryParameterType(
+      checker,
+      checker.getTypeOfSymbolAtLocation(outputProp, location)
+    );
+    return listObjectFields(checker, outputType, location);
+  });
+  if (isClass) return {outputs: propOutputs, outputsExtracted: propOutputs.length > 0};
+
+  let returnType = checker.getReturnTypeOfSignature(signature);
+  if (returnType.symbol?.name === 'Promise')
+    returnType = checker.getTypeArguments(returnType as ts.TypeReference)[0] ?? returnType;
+  if (returnedProductName) {
+    return {
+      outputs: [
+        {name: returnedProductName, type: formatType(checker, returnType), optional: false, jsdoc: ''}
+      ],
+      outputsExtracted: true
+    };
+  }
+  // Recipe return fields also describe allocated products and metadata.
+  const returnedOutputs = listObjectFields(checker, returnType, location);
+  if (returnedOutputs.length > 0) return {outputs: returnedOutputs, outputsExtracted: true};
+  if (propOutputs.length > 0) return {outputs: propOutputs, outputsExtracted: true};
+
+  const returnTypes = returnType.isUnion() ? returnType.types : [returnType];
+  const returnsNothing = returnTypes.every(
+    type => (type.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) !== 0
+  );
+  const outputName = /^(?:outputs?(?:$|[A-Z_])|destinations?$)/;
+  const outputsExtracted =
+    returnsNothing &&
+    !parameters.some(parameter => outputName.test(parameter.name)) &&
+    !parameterTypes.some(type =>
+      (type.isUnion() ? type.types : [type]).some(member =>
+        checker.getPropertiesOfType(member).some(property => outputName.test(property.name))
+      )
+    );
+  return {outputs: [], outputsExtracted};
+}
+
 export async function extractInventory(operatorsOverride?: readonly GPUAnalysisOperator[]) {
   const entryPoints = listEntryPoints();
   const configFile = ts.readConfigFile(join(repositoryRoot, 'tsconfig.json'), ts.sys.readFile);
@@ -199,6 +420,7 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
     options: {...parsed.options, noEmit: true, plugins: undefined}
   });
   const checker = program.getTypeChecker();
+  const operationFormBases = getOperationFormBases(program, checker);
   const library = await readAnalysisLibrary();
   const operators = operatorsOverride ?? library.getGPUAnalysisOperatorCatalog();
   const operatorByIdentity = new Map(
@@ -236,18 +458,13 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
     ])
   );
   const documentation = readDocumentationPages();
+  const documentationSlugs = new Set(documentation.slugs);
+  const documentationCatalog = documentation.pages.find(
+    page => page.slug === 'api/analysis-catalog'
+  );
+  if (!documentationCatalog) throw new Error('Missing docs/api/analysis-catalog.md');
+  const referencePages = getQualifiedReferencePages(documentationCatalog.text);
   const lensScenarios = readLensScenarios();
-
-  const formatType = (type: ts.Type): string => {
-    const text = checker
-      .typeToString(
-        type,
-        undefined,
-        ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.UseAliasDefinedOutsideCurrentScope
-      )
-      .replace(/\s+/g, ' ');
-    return text.length > MAX_TYPE_LENGTH ? `${text.slice(0, MAX_TYPE_LENGTH - 1)}…` : text;
-  };
 
   const resolveProps = (
     parameter: ts.Symbol | undefined,
@@ -260,7 +477,7 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
     const typeNode = declaration && ts.isParameter(declaration) ? declaration.type : undefined;
     const propsType = typeNode && (declaredType.flags & ts.TypeFlags.TypeParameter) === 0
       ? typeNode.getText().replace(/\s+/g, ' ').slice(0, MAX_TYPE_LENGTH)
-      : formatType(parameterType);
+      : formatType(checker, parameterType);
     const props: InventoryProp[] = [];
     let mode: InventoryContract['mode'];
     // Unions (for example discriminated option sets) contribute every member's props; a prop that
@@ -300,7 +517,7 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
       }
       props.push({
         name: property.name,
-        type: formatType(propertyType),
+        type: formatType(checker, propertyType),
         optional: isOptional,
         jsdoc: summarizeText(
           ts.displayPartsToString(combinedProperty.getDocumentationComment(checker)),
@@ -309,32 +526,6 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
       });
     }
     return {propsType, props, ...(mode ? {mode} : {})};
-  };
-
-  const listObjectFields = (type: ts.Type, location: ts.Node): InventoryProp[] => {
-    const fields: InventoryProp[] = [];
-    const members = type.isUnion() ? type.types : [type];
-    const seen = new Set<string>();
-    for (const member of members) {
-      if (!(member.flags & ts.TypeFlags.Object || member.isIntersection())) continue;
-      if (checker.getSignaturesOfType(member, ts.SignatureKind.Call).length > 0) continue;
-      for (const property of checker.getPropertiesOfType(member)) {
-        if (property.name.startsWith('__@') || seen.has(property.name)) continue;
-        const propertyFile = property.declarations?.[0]?.getSourceFile().fileName ?? '';
-        if (propertyFile.includes('node_modules') || propertyFile.includes('lib.')) continue;
-        seen.add(property.name);
-        fields.push({
-          name: property.name,
-          type: formatType(checker.getTypeOfSymbolAtLocation(property, location)),
-          optional: (property.flags & ts.SymbolFlags.Optional) !== 0,
-          jsdoc: summarizeText(
-            ts.displayPartsToString(property.getDocumentationComment(checker)),
-            MAX_JSDOC_LENGTH
-          )
-        });
-      }
-    }
-    return fields;
   };
 
   // Functions whose options are not a single props object: report every parameter by name and
@@ -351,7 +542,12 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
       const parameterType = checker.getNonNullableType(
         checker.getTypeOfSymbolAtLocation(parameter, location)
       );
-      props.push({name: parameter.name, type: formatType(parameterType), optional, jsdoc: ''});
+      props.push({
+        name: parameter.name,
+        type: formatType(checker, parameterType),
+        optional,
+        jsdoc: ''
+      });
       const isPlainObject =
         (parameterType.flags & ts.TypeFlags.Object) !== 0 &&
         checker.getSignaturesOfType(parameterType, ts.SignatureKind.Call).length === 0 &&
@@ -364,48 +560,12 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
     return props;
   };
 
-  const resolveOutputs = (
-    isClass: boolean,
-    props: InventoryProp[],
-    parameter: ts.Symbol | undefined,
-    signature: ts.Signature | undefined,
-    location: ts.Node
-  ): InventoryProp[] => {
-    if (isClass) {
-      const outputProp =
-        (parameter &&
-          checker.getPropertyOfType(
-            checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(parameter, location)),
-            'outputs'
-          )) ||
-        (parameter &&
-          checker.getPropertyOfType(
-            checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(parameter, location)),
-            'output'
-          ));
-      return outputProp
-        ? listObjectFields(
-            checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(outputProp, location)),
-            location
-          )
-        : [];
-    }
-    if (!signature) return [];
-    let returnType = checker.getReturnTypeOfSignature(signature);
-    if (returnType.symbol?.name === 'Promise')
-      returnType = checker.getTypeArguments(returnType as ts.TypeReference)[0] ?? returnType;
-    return listObjectFields(returnType, location);
-  };
-
   const symbols = new Map<string, Omit<InventorySymbol, keyof CatalogAnalysisMetadata>>();
+  const operationForms = new Map<string, {kind: OperationFormKind; target: ts.Symbol}>();
   for (const entryPoint of entryPoints) {
-    const sourceFile = program.getSourceFile(entryPoint.file);
-    const moduleSymbol = sourceFile && checker.getSymbolAtLocation(sourceFile);
-    if (!moduleSymbol) continue;
-    for (const exported of checker.getExportsOfModule(moduleSymbol)) {
+    for (const exported of getModuleExports(checker, program.getSourceFile(entryPoint.file))) {
       const name = exported.name;
-      const target =
-        exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+      const target = resolveExport(checker, exported);
       const declaration = target.declarations?.find(
         candidate => ts.isClassDeclaration(candidate) || ts.isFunctionDeclaration(candidate)
       );
@@ -416,6 +576,7 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
       const isClass = ts.isClassDeclaration(declaration);
       const identity = `${entryPoint.importPath}:${name}`;
       const isOperator = ontologyByOperator.has(identity);
+      const returnedProductName = PUBLIC_CORE_HELPER_PRODUCTS.get(identity);
       const isAbstract =
         isClass && (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Abstract) !== 0;
       const included = isClass
@@ -429,10 +590,14 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
       const isMarkedInternal = ts
         .getJSDocTags(declaration)
         .some(tag => tag.tagName.text === 'internal');
-      // GPUGraph operation forms and CPU twins of contributors that have their own entry.
-      const isOperationForm = OPERATION_FORM_FILE_PATTERN.test(declarationFile);
+      if (operationFormBases.has(target) || isMarkedInternal) continue;
+      const formKind = getOperationFormKind(checker, declaration, operationFormBases);
+      if (formKind) {
+        if (!isAbstract) operationForms.set(identity, {kind: formKind, target});
+        continue;
+      }
       if (WIDE_NUMERIC_HELPER_FILE_PATTERN.test(declarationFile) && !isOperator) continue;
-      if (!included || (isCoreInternal && !isOperator) || isMarkedInternal || isOperationForm)
+      if (!included || (isCoreInternal && !isOperator && !returnedProductName))
         continue;
 
       // Use the resolved export's public signatures. TypeScript excludes the implementation of an
@@ -441,7 +606,7 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
       const signatures = isClass
         ? targetType.getConstructSignatures()
         : targetType.getCallSignatures();
-      const contracts: InventoryContract[] = signatures.map(signature => {
+      const contracts: ExtractedInventoryContract[] = signatures.map(signature => {
         // Skip leading infrastructure parameters (device, graph) to reach the options object.
         const parameter = signature.getParameters().find(candidate => {
           const typeText = checker.typeToString(
@@ -457,16 +622,15 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
           resolvedProps.length > 0 || isClass
             ? resolvedProps
             : resolveParameterProps(signature, declaration);
-        const outputs = resolveOutputs(isClass, props, parameter, signature, declaration);
         return {
           propsType,
           props,
-          outputs,
+          ...resolveOutputs(checker, isClass, parameter, signature, declaration, returnedProductName),
           ...(mode ? {mode} : {})
         };
       });
       const contract = contracts.find(contract => contract.mode?.optional) ??
-        contracts[0] ?? {propsType: null, props: [], outputs: []};
+        contracts[0] ?? {propsType: null, props: [], outputs: [], outputsExtracted: false};
 
       const importPath = entryPoint.importPath;
       // Re-exports of one declaration share a record; distinct same-name declarations do not.
@@ -488,17 +652,13 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
         : /Recipe$|ToGraph$/.test(name)
           ? 'recipe'
           : 'function';
-      const pageScores = documentation.pages
-        .map(page => ({
-          page,
-          count: (page.text.match(new RegExp(`\\b${name}\\b`, 'g')) ?? []).length
-        }))
-        .filter(({count}) => count > 0)
-        .map(({page, count}) => ({
-          slug: page.slug,
-          score: count - (/catalog|cross-reference|^api$/.test(page.slug) ? 1000 : 0)
-        }))
-        .sort((left, right) => right.score - left.score || left.slug.localeCompare(right.slug));
+      const evidencePage = operatorByIdentity.get(identity)?.evidence.documentation;
+      const evidenceSlug =
+        evidencePage && getDocumentationSlug(evidencePage.replace(/^docs\//, ''));
+      const docsSlug =
+        referencePages.get(identity) ??
+        (evidenceSlug && documentationSlugs.has(evidenceSlug) ? evidenceSlug : undefined) ??
+        getScoredDocumentationSlug(name, documentation.pages);
       const kebabName = name
         .replace(/^(GPU|add|create|make)/, '')
         .replace(/(Recipe|ToGraph)$/, '')
@@ -553,21 +713,13 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
         propsType: contract.propsType,
         props: contract.props,
         outputs: contract.outputs,
+        outputsExtracted: contract.outputsExtracted,
         ...(contracts.length > 1 ? {overloads: contracts} : {}),
         summary: summarizeText(
           ts.displayPartsToString(target.getDocumentationComment(checker)),
           MAX_JSDOC_LENGTH * 2
         ),
-        docsSlug: (() => {
-          const declared = operatorByIdentity
-            .get(identity)
-            ?.evidence.documentation.replace(/^docs\//, '')
-            .replace(/\.md$/, '')
-            .replace(/\/README$/, '');
-          return declared && documentation.slugs.includes(declared)
-            ? declared
-            : (pageScores[0]?.slug ?? null);
-        })(),
+        docsSlug,
         lensScenarios: lensMatches.slice(0, MAX_LENS_SCENARIOS),
         ontology: ontologyByOperator.get(identity) ?? null
       });
@@ -575,6 +727,22 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
   }
 
   const missing: string[] = [];
+  const attachedForms = new Set<ts.Symbol>();
+  const resolveOperationForms = (operator: GPUAnalysisOperator) => {
+    const forms = library.projectCatalogOperationForms(operator);
+    for (const [kind, form] of [
+      ['gpu', forms.graphOperation],
+      ['cpu', forms.cpuTwin === 'none' ? undefined : forms.cpuTwin.operation]
+    ] as const) {
+      if (!form) continue;
+      const identity = `${form.package}:${form.exportName}`;
+      const discovered = operationForms.get(identity);
+      if (discovered?.kind !== kind)
+        throw new Error(`${identity} is not a public ${kind.toUpperCase()} operation form`);
+      attachedForms.add(discovered.target);
+    }
+    return forms;
+  };
   const sorted: InventorySymbol[] = [...symbols.values()]
     .map(symbol => {
       const identity = `${symbol.importPath}:${symbol.symbol}`;
@@ -586,9 +754,13 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
             operator =>
               operator.package === symbol.importPath && operator.exportName === symbol.symbol
           );
-        if (original && !operatorByIdentity.has(identity))
-          throw new Error('missing qualified operator descriptor');
-        return {...library.getCatalogAnalysisMetadata(symbol.symbol, symbol.importPath), ...symbol};
+        const operator = operatorByIdentity.get(identity);
+        if (original && !operator) throw new Error('missing qualified operator descriptor');
+        return {
+          ...library.getCatalogAnalysisMetadata(symbol.symbol, symbol.importPath),
+          ...symbol,
+          ...(operator && resolveOperationForms(operator))
+        };
       } catch (error) {
         missing.push(`${identity}: ${error instanceof Error ? error.message : String(error)}`);
         return {questions: [], dataKinds: {input: [], output: []}, ...symbol};
@@ -599,6 +771,25 @@ export async function extractInventory(operatorsOverride?: readonly GPUAnalysisO
         left.symbol.localeCompare(right.symbol) || left.importPath.localeCompare(right.importPath)
     );
   if (missing.length) throw new Error(`Inventory metadata missing:\n${missing.join('\n')}`);
+  const unattached = [...operationForms].filter(([, form]) => !attachedForms.has(form.target));
+  if (unattached.length)
+    throw new Error(
+      `Inventory graph operation forms need owners:\n${unattached.map(([identity]) => identity).join('\n')}`
+    );
+  const referenceMismatches = sorted.flatMap(symbol => {
+    const identity = `${symbol.importPath}:${symbol.symbol}`;
+    const expected = referencePages.get(identity);
+    if (!expected) return [];
+    if (!documentationSlugs.has(expected))
+      return [`${identity}: missing Markdown page ${expected}`];
+    return symbol.docsSlug === expected
+      ? []
+      : [`${identity}: resolved ${symbol.docsSlug}, expected ${expected}`];
+  });
+  if (referenceMismatches.length)
+    throw new Error(
+      `Inventory reference destinations differ from the Markdown catalog:\n${referenceMismatches.join('\n')}`
+    );
   const output = {
     entryPoints: entryPoints.map(entryPoint => entryPoint.importPath),
     docSlugs: documentation.slugs,

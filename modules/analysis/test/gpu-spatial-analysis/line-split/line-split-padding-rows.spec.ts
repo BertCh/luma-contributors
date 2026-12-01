@@ -131,7 +131,7 @@ async function runSplit(leading: number, trailing: number, value: number) {
     requiredCount: view('uint32', 1),
     requiredVertexCount: view('uint32', 1)
   };
-  const sourceIds = view('uint32', pieceCapacity);
+  const sourceFeatureRows = view('uint32', pieceCapacity);
   const offsets = view('uint32', pieceCapacity + 1);
   const positions = view('float32x2', vertexCapacity);
   const vertexSourceEdges = view('uint32', vertexCapacity);
@@ -142,7 +142,7 @@ async function runSplit(leading: number, trailing: number, value: number) {
       output: {
         pieces: {
           geometry: {kind: 'lines', positions, lineOffsets: offsets},
-          sourceIds,
+          sourceFeatureRows,
           vertexSourceEdges,
           status
         }
@@ -163,7 +163,7 @@ async function runSplit(leading: number, trailing: number, value: number) {
     candidateOverflow: await harness.read(status.candidateOverflow),
     requiredCount: await harness.read(status.requiredCount),
     requiredVertexCount: await harness.read(status.requiredVertexCount),
-    sourceIds: await harness.read(sourceIds, count),
+    sourceFeatureRows: await harness.read(sourceFeatureRows, count),
     offsets: pieceOffsets,
     positions: await harness.read(positions, vertexCount),
     sourceEdges: Array.from(edges, (edge, row) =>
@@ -232,7 +232,7 @@ async function runNetworkNoding(leading: number, trailing: number, value: number
         positions: view('float32x2', 64),
         lineOffsets: view('uint32', pieceCapacity + 1)
       },
-      sourceIds: view('uint32', pieceCapacity),
+      sourceFeatureRows: view('uint32', pieceCapacity),
       status: {count: view('uint32', 1), overflow: view('uint32', 1)}
     },
     nodes: {
@@ -270,7 +270,7 @@ async function runNetworkNoding(leading: number, trailing: number, value: number
     overflow: await harness.read(output.status.overflow),
     pieceOverflow: await harness.read(output.pieces.status.overflow),
     pieceCount,
-    pieceIds: await harness.read(output.pieces.sourceIds, pieceCount),
+    pieceIds: await harness.read(output.pieces.sourceFeatureRows, pieceCount),
     pieceOffsets,
     piecePositions: await harness.read(output.pieces.geometry.positions, pieceOffsets[pieceCount]),
     nodeCount,

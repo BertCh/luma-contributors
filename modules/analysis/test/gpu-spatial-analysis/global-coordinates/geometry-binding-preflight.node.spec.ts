@@ -265,7 +265,7 @@ const factories: Record<string, Factory> = {
             ringOffsets: view('uint32', 3),
             polygonOffsets: view('uint32', 3),
             featureOffsets: view('uint32', 3),
-            sourceIds: view('uint32', 2)
+            shellGroups: view('uint32', 2)
           },
           status: {
             count: view('uint32', 1),
@@ -407,7 +407,7 @@ it('preflights the dissolve assembly shell hierarchy before any declarations', (
       ringOffsets: view('uint32', 34),
       polygonOffsets: view('uint32', 34),
       featureOffsets: view('uint32', 34),
-      sourceIds: view('uint32', 33)
+      shellGroups: view('uint32', 33)
     }
   };
   Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {value: 768});

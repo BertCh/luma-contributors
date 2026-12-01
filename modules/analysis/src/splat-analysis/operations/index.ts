@@ -2,7 +2,27 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-export * from './splat-camera';
+export {
+  getGPUSplatCameraParameterValues,
+  getRasterGridAffineFromSplatGrid,
+  getSplatLookAtCamera,
+  getSplatNadirCamera,
+  getSplatSliceCamera,
+  getSplatVerticalSectionCamera
+} from './splat-camera';
+export type {
+  GPUSplatCamera,
+  GPUSplatCameraKind,
+  GPUSplatOrthographicCamera,
+  GPUSplatPerspectiveCamera,
+  GPUSplatRasterGrid,
+  GPUSplatSliceCamera,
+  SplatLookAtCameraProps,
+  SplatNadirCameraProps,
+  SplatSliceCameraProps,
+  SplatVerticalSection,
+  SplatVerticalSectionCameraProps
+} from './splat-camera';
 export {
   getSplatCovarianceValues,
   getSplatRotationMatrixValues,

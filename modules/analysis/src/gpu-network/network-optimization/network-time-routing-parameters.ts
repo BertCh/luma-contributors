@@ -5,7 +5,6 @@ import {
   validateCapacity,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {NetworkTimeRoutingOperationProps} from './gpu-network-time-routing-operation';
 
 /** Single-invocation GPU routing bounds; CPU twins retain their independent size contract. */
@@ -83,40 +82,4 @@ export function validateNetworkTimeRoutingResolvedRows(
     transitionRows === props.transitionCount,
     'transitions rows must equal transitionCount'
   );
-}
-
-/** Capture declarations, model choices and nested graph-value maps once. @internal */
-export function snapshotNetworkTimeRoutingOperationProps(
-  originalProps: NetworkTimeRoutingOperationProps
-): NetworkTimeRoutingOperationProps {
-  const settings = snapshotConstructionFields(originalProps, [
-    'id',
-    'stateCount',
-    'transitionCount',
-    'stateVertices',
-    'transitions',
-    'costs',
-    'endpoints',
-    'departure',
-    'costModel',
-    'samplesPerTransition',
-    'waitingPolicy',
-    'maximumRelaxations',
-    'output'
-  ]);
-  const output = snapshotConstructionFields(settings.output, [
-    'arrivals',
-    'elapsedTimes',
-    'predecessorTransitions',
-    'summary',
-    'status',
-    'unrepresentable'
-  ]);
-  return Object.freeze({
-    ...settings,
-    output: Object.freeze({
-      ...output,
-      ...(output.status === undefined ? {} : {status: Object.freeze({...output.status})})
-    })
-  });
 }

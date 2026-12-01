@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUAnalysisOperator, GPUSpatialAnalysisOperator} from '../spatial-analysis-ontology';
+import type {
+  GPUAnalysisOperator,
+  GPUAnalysisOperatorIdentity,
+  GPUSpatialAnalysisOperator
+} from '../spatial-analysis-ontology';
+import {
+  GPU_ANALYSIS_OPERATOR_KIND_RECORDS,
+  type GPUAnalysisOperatorKinds
+} from '../analysis-experience/analysis-operator-kind-records';
 import {withCatalogStability, type CatalogRecordDefinition} from '../freeze-catalog';
 import {OPERATOR_ANNOTATIONS} from './operator-annotations';
 import {AUDITED_EMPTY_OPERATOR_STATUSES} from './operator-status-audits';
+import {SPATIAL_OPERATION_FORMS} from './spatial-operation-forms';
 
 /** An omitted status has not been audited; an empty list also needs affirmative audit evidence. */
-export type OperatorDescriptor = CatalogRecordDefinition<Omit<GPUAnalysisOperator, 'status'>> & {
-  status?: GPUAnalysisOperator['status'];
-};
+export type OperatorDescriptor = CatalogRecordDefinition<
+  Omit<GPUAnalysisOperator, 'cpuTwin' | 'status'>
+> & {status?: GPUAnalysisOperator['status']};
 
 /** Historical family evidence must survive resolution without becoming optional. */
 export type SpatialOperatorDescriptor = OperatorDescriptor & {
@@ -20,6 +29,17 @@ export type ResolvedSpatialOperator = GPUAnalysisOperator & {
 };
 
 const RESOLVED_DESCRIPTORS = new WeakMap<OperatorDescriptor, GPUAnalysisOperator>();
+
+function getOperatorCpuTwin(identity: string): GPUAnalysisOperator['cpuTwin'] {
+  const forms = SPATIAL_OPERATION_FORMS[identity];
+  if (!forms?.cpu) return 'none';
+  const compute = forms.arrays?.[0];
+  if (!compute) throw new Error(`${identity} has a CPU operation without an array form`);
+  return {
+    operation: {package: forms.cpu.package, exportName: forms.cpu.exportName},
+    compute: {package: compute.package, exportName: compute.exportName}
+  };
+}
 
 /** Apply qualified audit evidence and annotation precedence once, before either public projection. */
 export function resolveOperatorDescriptor(
@@ -39,10 +59,12 @@ export function resolveOperatorDescriptor(descriptor: OperatorDescriptor): GPUAn
       : auditReason?.trim()
         ? (descriptor.status ?? [])
         : 'unknown';
-  const operator: GPUAnalysisOperator =
-    descriptor.stability !== undefined && descriptor.status === status && !annotation
-      ? (descriptor as GPUAnalysisOperator)
-      : withCatalogStability({...descriptor, status, ...annotation});
+  const operator: GPUAnalysisOperator = withCatalogStability({
+    ...descriptor,
+    status,
+    ...annotation,
+    cpuTwin: getOperatorCpuTwin(identity)
+  });
   // The final catalog may encounter an already resolved historical descriptor. Keep its identity
   // and avoid applying an annotation again after projection or assembly.
   RESOLVED_DESCRIPTORS.set(descriptor, operator);
@@ -51,9 +73,10 @@ export function resolveOperatorDescriptor(descriptor: OperatorDescriptor): GPUAn
 }
 
 /** The historical API remains array-valued, including for unaudited descriptors. */
-export function projectSpatialOperator(
-  operator: ResolvedSpatialOperator
-): GPUSpatialAnalysisOperator {
+export function projectSpatialOperator({
+  cpuTwin: _cpuTwin,
+  ...operator
+}: ResolvedSpatialOperator): GPUSpatialAnalysisOperator {
   const evidence = operator.evidence;
   if (
     evidence.representativeSourceRows === undefined ||
@@ -64,4 +87,17 @@ export function projectSpatialOperator(
     throw new Error('historical projection requires complete family evidence');
   }
   return {...operator, status: operator.status === 'unknown' ? [] : operator.status};
+}
+
+export function getGPUAnalysisOperatorKindRecord({
+  package: packageName,
+  exportName
+}: GPUAnalysisOperatorIdentity): GPUAnalysisOperatorKinds | undefined {
+  const key = `${packageName}:${exportName}`;
+  if (Object.hasOwn(GPU_ANALYSIS_OPERATOR_KIND_RECORDS, key)) {
+    return GPU_ANALYSIS_OPERATOR_KIND_RECORDS[key];
+  }
+  return Object.hasOwn(GPU_ANALYSIS_OPERATOR_KIND_RECORDS, exportName)
+    ? GPU_ANALYSIS_OPERATOR_KIND_RECORDS[exportName]
+    : undefined;
 }

@@ -317,17 +317,10 @@ export class GPUNetworkCoarsening implements GPUCommandNodeProducer {
   /** Completion evidence beside the incumbent quotient; absent for ordinary categorical labels unless requested. */
   readonly partitionProvenance: Readonly<{labelsComplete?: GraphDataView<'uint32'>}>;
 
-  constructor(props: GPUNetworkCoarseningProps) {
-    const labelsComplete = props.labelsComplete;
-    const outputLabelsComplete = props.output.labelsComplete;
-    const snapshot = snapshotCoarseningConstructionProps(props);
-    props = Object.freeze({
-      ...snapshot,
-      labelsComplete,
-      output: Object.freeze({...snapshot.output, labelsComplete: outputLabelsComplete})
-    });
+  constructor(inputProps: GPUNetworkCoarseningProps) {
+    const props = snapshotCoarseningConstructionProps(inputProps);
     this.partitionProvenance = Object.freeze({
-      labelsComplete: outputLabelsComplete ?? labelsComplete
+      labelsComplete: props.output.labelsComplete ?? props.labelsComplete
     });
     this.id = props.id ?? 'network-coarsening';
     this.props = props;

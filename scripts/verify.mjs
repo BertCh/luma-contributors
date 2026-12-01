@@ -22,6 +22,7 @@ import {
   buildTestChunkArguments,
   buildTestDiscoveryArguments,
   buildTypecheckTestsArguments,
+  buildVerificationStepArguments,
   captureQualificationIdentity,
   getChildNodeOptions,
   getTestReportSummary,
@@ -743,7 +744,7 @@ try {
           return `checked all ${total} stages (--no-skip); skipped ${skipped}`;
         });
       } else {
-        await runCommand(step, [step], environment);
+        await runCommand(step, buildVerificationStepArguments(step), environment);
       }
       receipt.executedSteps.push(step);
       publishReceipt();

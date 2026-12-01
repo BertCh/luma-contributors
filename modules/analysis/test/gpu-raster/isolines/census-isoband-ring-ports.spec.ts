@@ -66,7 +66,7 @@ for (const mode of ['all', 'polygons', 'segments', 'minimal'] as const) {
                   ringOffsets: harness.output('polygonRingOffsets', 'uint32', 3),
                   polygonOffsets: harness.output('polygonOffsets', 'uint32', 3),
                   featureOffsets: harness.output('featureOffsets', 'uint32', 3),
-                  sourceIds: harness.output('sourceIds', 'uint32', 2)
+                  shellGroups: harness.output('shellGroups', 'uint32', 2)
                 }
               }
             : {}),
@@ -116,7 +116,7 @@ for (const mode of ['all', 'polygons', 'segments', 'minimal'] as const) {
       expectCensusValues(result['polygonRingOffsets'], [0, 4, 4]);
       expectCensusValues(result['polygonOffsets'], [0, 1, 1]);
       expectCensusValues(result['featureOffsets'], [0, 1, 1]);
-      expectCensusValues(result['sourceIds'], [1, 0xffffffff]);
+      expectCensusValues(result['shellGroups'], [1, 0xffffffff]);
     }
   });
 }

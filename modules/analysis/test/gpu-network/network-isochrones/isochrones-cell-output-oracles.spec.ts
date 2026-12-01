@@ -217,7 +217,7 @@ for (const optionalMetadata of [false, true]) {
                       ringOffsets: harness.output('polygonRingOffsets', 'uint32', 5),
                       polygonOffsets: harness.output('polygonOffsets', 'uint32', 5),
                       featureOffsets: harness.output('featureOffsets', 'uint32', 5),
-                      sourceIds: harness.output('sourceIds', 'uint32', 4)
+                      shellGroups: harness.output('shellGroups', 'uint32', 4)
                     }
                   }
                 : {}),
@@ -298,7 +298,7 @@ for (const optionalMetadata of [false, true]) {
       expectOracleValues(result['polygonRingOffsets'], [0, 4, 16, 20, 20]);
       expectOracleValues(result['polygonOffsets'], [0, 1, 3, 3, 3]);
       expectOracleValues(result['featureOffsets'], [0, 1, 2, 2, 2]);
-      expectOracleValues(result['sourceIds'], [3, 7, NONE, NONE]);
+      expectOracleValues(result['shellGroups'], [3, 7, NONE, NONE]);
       expectOracleValues(
         result['polygonPositions'].slice(40),
         [12345, 12345, 12345, 12345, 12345, 12345]

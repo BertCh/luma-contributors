@@ -29,11 +29,15 @@ export {
   getGPUAnalysisCapabilityCatalog,
   getGPUAnalysisOperator,
   getGPUAnalysisOperatorCatalog,
+  getGPUAnalysisOperatorForms,
   describeOutputs,
   searchGPUAnalysisTasks,
   queryGPUAnalysisOperators
 } from './all-entry-points/analysis-operator-catalog';
-export type {GPUAnalysisTaskResult} from './all-entry-points/analysis-operator-catalog';
+export type {
+  GPUAnalysisOperatorFormDetails,
+  GPUAnalysisTaskResult
+} from './all-entry-points/analysis-operator-catalog';
 export type {
   GPUAnalysisLimit,
   GPUAnalysisRoute,

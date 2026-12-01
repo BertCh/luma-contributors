@@ -49,8 +49,9 @@ import {
 } from '../spatial-weights/index';
 import {
   getGPUSpatialWeightsTilePlan,
-  rewriteWeightsChunkTileBodyWGSL,
-  wrapWeightsChunkRowBodyWGSL
+  getWeightsRowBodyWGSL,
+  getWeightsTileBodyWGSL,
+  type WeightsTileAccessors
 } from './chunked-weights-kernels';
 import {getSpatialErrorScalarCertificateWGSL} from './spatial-error-scalar-profile';
 import type {GPUSolverStatusPort} from '../../analysis-core/contracts/index';
@@ -708,7 +709,7 @@ ${IS_FINITE_VALUE_WGSL}`;
       name: string,
       getBindings: (chunkWeights: GPUSpatialWeights) => WGSLKernelBinding[],
       declarations: string,
-      body: string
+      getBody: (accessors: WeightsTileAccessors) => string
     ) =>
       tilePlan.dispatches.map(dispatch =>
         kernel(
@@ -716,7 +717,7 @@ ${IS_FINITE_VALUE_WGSL}`;
           getBindings(dispatch.weights),
           dispatch.chunkTileCount,
           `${declarations}${dispatch.tileConstantsWGSL ? `\n${dispatch.tileConstantsWGSL}` : ''}`,
-          rewriteWeightsChunkTileBodyWGSL(dispatch, body),
+          getWeightsTileBodyWGSL(id, dispatch, getBody),
           {workgroupSize: TILE_WORKGROUP_SIZE}
         )
       );
@@ -771,8 +772,8 @@ fn getRow(row: u32, z: ptr<function, array<f32, ${columns}>>) {
         ],
         `${constants}
 ${getRowWGSL}`,
-        `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+        ({getRowOffset, firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var sums: array<f32, ${packedCount}>;
   for (var row = firstRow; row < lastRow; row++) {
     var z: array<f32, ${columns}>;
@@ -785,7 +786,7 @@ ${
       }
     }`
     : `    var wz: array<f32, ${columns}>;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       let neighbor = neighbors[neighborsOffset + slot];
       if (neighbor >= ROWS) {
         continue;
@@ -805,7 +806,7 @@ ${
 }
   }
   for (var slot = 0u; slot < PACK; slot++) {
-    partial[partialOffset + (${mode}u * TILE_COUNT + index) * PACK + slot] = sums[slot];
+    partial[partialOffset + (${mode}u * TILE_COUNT + ${partialTile}) * PACK + slot] = sums[slot];
   }`
       );
 
@@ -821,11 +822,10 @@ ${
               ],
               dispatch.rowCount,
               `${constants}${dispatch.constantsWGSL ? `\n${dispatch.constantsWGSL}` : ''}\n${IS_FINITE_VALUE_WGSL}`,
-              wrapWeightsChunkRowBodyWGSL(
-                dispatch,
-                getSpatialErrorScalarCertificateWGSL().replace(
-                  'eigenvaluesOffset + index',
-                  `eigenvaluesOffset + index % ${props.eigenvalues!.length}u`
+              getWeightsRowBodyWGSL(id, dispatch, getRowOffset =>
+                getSpatialErrorScalarCertificateWGSL(
+                  getRowOffset,
+                  `index % ${props.eigenvalues!.length}u`
                 )
               )
             )
@@ -853,19 +853,19 @@ ${
           f32('partial', partialNorm, 'read_write')
         ],
         constants,
-        `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+        ({getRowOffset, firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var largest = 0.0;
   for (var row = firstRow; row < lastRow; row++) {
     var rowSum = 0.0;
-    for (var slot = offsets[offsetsOffset + row]; slot < offsets[offsetsOffset + row + 1u]; slot++) {
+    for (var slot = ${getRowOffset('row')}; slot < ${getRowOffset('row', 1)}; slot++) {
       if (neighbors[neighborsOffset + slot] < ROWS) {
         rowSum += abs(weights[weightsOffset + slot]);
       }
     }
     largest = max(largest, rowSum);
   }
-  partial[partialOffset + index] = largest;`
+  partial[partialOffset + ${partialTile}] = largest;`
       ),
       ...tileKernel(
         'means-tiles',
@@ -875,8 +875,8 @@ ${
           f32('partial', partialMeans, 'read_write')
         ],
         constants,
-        `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+        ({firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var sums: array<f32, ${k + 1}>;
   for (var row = firstRow; row < lastRow; row++) {
     for (var column = 0u; column < K; column++) {
@@ -885,7 +885,7 @@ ${
     sums[K] = sums[K] + response[responseOffset + row];
   }
   for (var slot = 0u; slot < ${k + 1}u; slot++) {
-    partial[partialOffset + index * ${k + 1}u + slot] = sums[slot];
+    partial[partialOffset + ${partialTile} * ${k + 1}u + slot] = sums[slot];
   }`
       ),
       ...mergeKernel(
@@ -905,8 +905,8 @@ ${
           f32('partial', partialOls, 'read_write')
         ],
         constants,
-        `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+        ({firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   var sums: array<f32, ${olsSumCount}>;
   for (var row = firstRow; row < lastRow; row++) {
     var centered: array<f32, ${k}>;
@@ -922,7 +922,7 @@ ${
     }
   }
   for (var slot = 0u; slot < ${olsSumCount}u; slot++) {
-    partial[partialOffset + index * ${olsSumCount}u + slot] = sums[slot];
+    partial[partialOffset + ${partialTile} * ${olsSumCount}u + slot] = sums[slot];
   }`
       ),
       ...mergeKernel(
@@ -1138,8 +1138,8 @@ ${getGramWGSL()}`,
           f32('partial', partialResiduals, 'read_write')
         ],
         `${constants}\n${ROUNDED_DIFFERENCE_WGSL}`,
-        `let firstRow = index * TILE_ROWS;
-  let lastRow = min(firstRow + TILE_ROWS, ROWS);
+        ({firstRow, lastRow, partialTile}) => `let firstRow = ${firstRow};
+  let lastRow = ${lastRow};
   let ybar = workspace[workspaceOffset + W_YBAR];
   let runtimeZero = bitcast<u32>(workspace[workspaceOffset + W_RUNTIME_ZERO]);
   var sums: array<f32, ${RESIDUAL_SUM_COUNT}>;
@@ -1161,7 +1161,7 @@ ${getGramWGSL()}`,
     sums[5] += y;
   }
   for (var slot = 0u; slot < ${RESIDUAL_SUM_COUNT}u; slot++) {
-    partial[partialOffset + index * ${RESIDUAL_SUM_COUNT}u + slot] = sums[slot];
+    partial[partialOffset + ${partialTile} * ${RESIDUAL_SUM_COUNT}u + slot] = sums[slot];
   }`
       ),
       ...mergeKernel(

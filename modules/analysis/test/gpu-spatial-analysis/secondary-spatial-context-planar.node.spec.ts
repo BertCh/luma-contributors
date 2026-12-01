@@ -96,7 +96,7 @@ function createOperator(side: string, secondary?: GPUSpatialContext, omitSide = 
             positions: view('float32x2', 32),
             lineOffsets: view('uint32', 9)
           },
-          sourceIds: view('uint32', 8),
+          sourceFeatureRows: view('uint32', 8),
           status: status()
         }
       }

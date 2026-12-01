@@ -344,7 +344,6 @@ it('composes fixed and compact depth points with an independent observer and rep
       }
     });
     const depthRaster = depth.port.maximumWeight;
-    if (!depthRaster) throw new Error('Missing target depth raster');
     fixture.graph.add(depth);
     const pointPositions = () => fixture.view('float32x3', Float32Array.of(99, 99, 99));
     const fixedPoints = pointPositions();

@@ -17,6 +17,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {Kernel} from '@luma.gl/graph';
+import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -157,6 +158,22 @@ export class GPUDatumGridTransform<
   readonly mask: GraphDataView<'uint32'>;
   readonly props: GPUDatumGridTransformProps<Rows>;
   constructor(props: GPUDatumGridTransformProps<Rows>) {
+    props = snapshotConstructionFields(props, [
+      'id',
+      'positions',
+      'positionsLow',
+      'samples',
+      'mask',
+      'grids',
+      'operation',
+      'direction',
+      'sourceVerticalReference',
+      'targetVerticalReference',
+      'heightUnitMeters',
+      'maximumIterations',
+      'tolerance',
+      'output'
+    ]);
     this.id = props.id ?? 'datum-grid-transform';
     validateRequirement(
       this.id,
@@ -172,15 +189,26 @@ export class GPUDatumGridTransform<
         props.direction === 'inverse',
       `direction received ${String(props.direction)}; accepted values are forward, inverse`
     );
-    this.props = {
+    this.props = props = Object.freeze({
       ...props,
-      output: {...props.output},
-      grids: props.grids.map(grid => ({
-        ...grid,
-        origin: [...grid.origin] as [number, number],
-        spacing: [...grid.spacing] as [number, number]
-      }))
-    };
+      output: snapshotConstructionFields(props.output, ['positions', 'positionsLow', 'status']),
+      grids: Object.freeze(
+        props.grids.map(grid => {
+          const fields = snapshotConstructionFields(grid, [
+            'width',
+            'height',
+            'sampleOffset',
+            'origin',
+            'spacing'
+          ]);
+          return Object.freeze({
+            ...fields,
+            origin: Object.freeze([...fields.origin] as const),
+            spacing: Object.freeze([...fields.spacing] as const)
+          });
+        })
+      )
+    });
     const {mask} = props;
     validateRequirement(this.id, mask !== undefined, 'mask must be given');
     this.mask = mask;

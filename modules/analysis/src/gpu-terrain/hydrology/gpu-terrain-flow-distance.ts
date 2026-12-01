@@ -14,9 +14,11 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
+import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
-  validateCommandNodeBudget
+  validateCommandNodeBudget,
+  validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateRasterCellSizeMode,
@@ -29,7 +31,10 @@ import {
   type GPUTerrainFlowDirectionEncoding
 } from './terrain-flow-tracing';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {validateRasterGridAxisAligned} from '../../raster-analysis/raster-band-utils';
+import {
+  snapshotRasterGrid,
+  validateRasterGridAxisAligned
+} from '../../raster-analysis/raster-band-utils';
 import {
   createRasterJacobiLoopNodes,
   getRasterJacobiLoopNodeCount,
@@ -42,6 +47,8 @@ import {
   getTerrainGroundMeasureWGSL,
   getTerrainJumpRoundCount
 } from '../terrain-processing/terrain-processing-utils';
+
+const KNOWN_OUTPUTS = ['distance', 'validity', 'terminalCells'] as const;
 
 export type GPUTerrainFlowDistanceProps = {
   id?: string;
@@ -98,12 +105,38 @@ export class GPUTerrainFlowDistance implements GPUCommandNodeProducer {
   readonly props: GPUTerrainFlowDistanceProps;
   /** Number of command nodes `getCommandNodes` returns; bounded by the command node budget. */
   readonly estimatedCommandNodeCount: number;
-  constructor(props: GPUTerrainFlowDistanceProps) {
-    this.id = props.id ?? 'terrain-flow-distance';
-    this.props = props;
+  private readonly maximumSteps: number;
+  private readonly roundCount: number;
+
+  constructor(inputProps: GPUTerrainFlowDistanceProps) {
+    const settings = snapshotConstructionFields(inputProps, [
+      'id',
+      'grid',
+      'flowDirections',
+      'directionEncoding',
+      'streams',
+      'transitionCosts',
+      'cellSizeMode',
+      'maximumSteps',
+      'output'
+    ]);
+    this.id = settings.id ?? 'terrain-flow-distance';
+    const inputOutput: Partial<GPUTerrainFlowDistanceProps['output']> = settings.output ?? {};
+    for (const key of Reflect.ownKeys(inputOutput)) {
+      validateRequirement(
+        this.id,
+        KNOWN_OUTPUTS.some(port => port === key),
+        `output.${String(key)} is not an output of this operation (known: ${KNOWN_OUTPUTS.join(', ')})`
+      );
+    }
+    const capturedProps = {
+      ...settings,
+      grid: snapshotRasterGrid(settings.grid),
+      output: snapshotConstructionFields(inputOutput, KNOWN_OUTPUTS)
+    };
     validateRasterExpansionPorts(
       this.id,
-      props,
+      capturedProps,
       {
         flowDirections: ['uint32'],
         streams: ['uint32'],
@@ -114,6 +147,8 @@ export class GPUTerrainFlowDistance implements GPUCommandNodeProducer {
       },
       ['streams', 'transitionCosts']
     );
+    const props = Object.freeze(capturedProps as GPUTerrainFlowDistanceProps);
+    this.props = props;
     const count = validateRasterExpansionViews(
       this.id,
       props.grid,
@@ -130,40 +165,29 @@ export class GPUTerrainFlowDistance implements GPUCommandNodeProducer {
     validateRasterCellSizeMode(this.id, props.cellSizeMode);
     validateTerrainFlowDirectionEncoding(this.id, props.directionEncoding);
     validateRasterGridAxisAligned(this.id, props.grid, props.cellSizeMode);
-    validateCapacity(this.id, 'maximumSteps', props.maximumSteps ?? count);
+    this.maximumSteps = props.maximumSteps ?? count;
+    validateCapacity(this.id, 'maximumSteps', this.maximumSteps);
+    this.roundCount = getTerrainJumpRoundCount(Math.min(this.maximumSteps, count));
     // Seed and output nodes plus the gated pointer-jumping loop.
-    this.estimatedCommandNodeCount =
-      2 +
-      getRasterJacobiLoopNodeCount(
-        getTerrainJumpRoundCount(Math.min(props.maximumSteps ?? count, count))
-      );
+    this.estimatedCommandNodeCount = 2 + getRasterJacobiLoopNodeCount(this.roundCount);
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    validateTerrainBindings(graph, this.id, this.props, {
-      'pointer state': 16 * this.props.grid.width * this.props.grid.height,
-      'gate table': getTerrainGateScratchByteLength(
-        getTerrainJumpRoundCount(
-          Math.min(
-            this.props.maximumSteps ?? this.props.grid.width * this.props.grid.height,
-            this.props.grid.width * this.props.grid.height
-          )
-        )
-      )
-    });
-    const {id, props} = this;
+    const {id, props, maximumSteps, roundCount} = this;
     const {grid, output} = props;
     const count = grid.width * grid.height;
+    validateTerrainBindings(graph, id, props, {
+      'pointer state': 16 * count,
+      'gate table': getTerrainGateScratchByteLength(roundCount)
+    });
     validateRasterExpansionGraph(id, graph, [
       props.flowDirections,
       props.streams,
       props.transitionCosts,
       ...Object.values(output)
     ]);
-    const maximumSteps = props.maximumSteps ?? count;
-    const rounds = getTerrainJumpRoundCount(Math.min(maximumSteps, count));
     // Per cell: next cell on the path (NO_CELL when done), distance, cells on the path so far, terminal cell.
     const states = [0, 1].map(side =>
       createTransientView(graph, `${id}-state-${side}`, 'uint32', count * 4)
@@ -226,7 +250,7 @@ state[offset + 3u] = select(UNRESOLVED_DIRECTION, index, kind == 1u);`
         id: `${id}-jump`,
         operation,
         invocationCount: count,
-        roundCount: rounds,
+        roundCount,
         status: {converged},
         createRound: (
           {nodeId, iteration, slotBinding, markChangedWGSL, condition, extraResources},
@@ -265,7 +289,7 @@ if (parent != NO_CELL) {
         invocationCount: count,
         bindings: [
           {name: 'directions', view: props.flowDirections, type: 'u32', access: 'read'},
-          {name: 'state', view: states[rounds % 2], type: 'u32', access: 'read'},
+          {name: 'state', view: states[roundCount % 2], type: 'u32', access: 'read'},
           {name: 'distance', view: output.distance, type: 'f32', access: 'read_write'},
           {name: 'validity', view: output.validity, type: 'u32', access: 'read_write'},
           {name: 'terminalCells', view: output.terminalCells, type: 'u32', access: 'read_write'}

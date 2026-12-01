@@ -386,7 +386,7 @@ export class GPURectangleClip implements GPUCommandNodeProducer {
         featureOffsets: props.featureOffsets,
         polygonOffsets: props.polygonOffsets
       },
-      sourceIds: features.sourceRows,
+      sourceFeatureRows: features.sourceRows,
       status: {
         ...props.output.status,
         count: features.count,

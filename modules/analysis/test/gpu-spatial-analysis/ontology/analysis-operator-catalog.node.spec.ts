@@ -4,15 +4,18 @@
 
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {GPUCPUOperation} from '@luma.gl/graph/gpu-core';
 import typescript from 'typescript';
 import {expect, it} from 'vitest';
 import {getRepositoryCompilerOptions} from '../../analysis-core/doc-program';
+import * as analysis from '../../../src/index';
 import * as analysisCore from '../../../src/analysis-core/index';
 import * as computationRecord from '../../../src/computation-record/index';
 import * as dataframeAnalysis from '../../../src/dataframe-analysis/index';
 import * as geospatialAnalysis from '../../../src/geospatial-analysis/index';
 import * as gpuNetwork from '../../../src/gpu-network/index';
 import * as gpuSpatialAnalysis from '../../../src/gpu-spatial-analysis/index';
+import * as ontology from '../../../src/gpu-spatial-analysis/ontology/index';
 import * as gpuTerrain from '../../../src/gpu-terrain/index';
 import * as pointcloudAnalysis from '../../../src/pointcloud-analysis/index';
 import * as splatAnalysis from '../../../src/splat-analysis/index';
@@ -108,7 +111,10 @@ it('FRM-13 links all graph pairs and array references to public qualified export
     }
   }
   const expectedPairs = Object.values(ENTRY_POINTS).flatMap(entry =>
-    Object.keys(entry).filter(name => /^CPU\w+Operation$/.test(name))
+    Object.keys(entry).filter(
+      name =>
+        /^CPU\w+Operation$/.test(name) || name === 'createCPUPointsInPolygonsChoroplethOperation'
+    )
   );
   const expectedArrays = Object.entries(ENTRY_POINTS).flatMap(([packageName, entry]) =>
     Object.keys(entry)
@@ -117,6 +123,53 @@ it('FRM-13 links all graph pairs and array references to public qualified export
   );
   expect(pairs).toBe(expectedPairs.length);
   expect([...arrays].sort()).toEqual(expectedArrays.sort());
+});
+
+it('publishes resolvable CPU twins and covers every public CPU operation class', () => {
+  const publicEntries: Record<string, Record<string, unknown>> = {
+    ...ENTRY_POINTS,
+    '@luma-contributors/analysis': analysis,
+    '@luma-contributors/analysis/gpu-spatial-analysis/ontology': ontology
+  };
+  const operations = new Set<unknown>();
+  for (const operator of getGPUAnalysisOperatorCatalog()) {
+    const twin = operator.cpuTwin;
+    if (twin === 'none') {
+      expect(operator.forms?.cpu, operator.exportName).toBeUndefined();
+      continue;
+    }
+    expect(twin, operator.exportName).toBeDefined();
+    const operation = publicEntries[twin.operation.package]?.[twin.operation.exportName];
+    expect(operation, twin.operation.exportName).toBeTypeOf('function');
+    expect(publicEntries[twin.compute.package]?.[twin.compute.exportName]).toBeTypeOf('function');
+    expect(twin.operation).toMatchObject({
+      package: operator.forms?.cpu?.package,
+      exportName: operator.forms?.cpu?.exportName
+    });
+    expect(operator.forms?.arrays).toEqual(
+      expect.arrayContaining([expect.objectContaining(twin.compute)])
+    );
+    expect(Object.isFrozen(twin.compute)).toBe(true);
+    if (operator.exportName === 'addPointsInPolygonsChoroplethRecipe') {
+      expect(operation).toBe(gpuSpatialAnalysis.createCPUPointsInPolygonsChoroplethOperation);
+    } else {
+      expect(
+        typeof operation === 'function' && operation.prototype instanceof GPUCPUOperation
+      ).toBe(true);
+      operations.add(operation);
+    }
+  }
+  const exportedOperations = new Set(
+    Object.values(publicEntries)
+      .flatMap(entry => Object.values(entry))
+      .filter(value => typeof value === 'function' && value.prototype instanceof GPUCPUOperation)
+  );
+  expect(exportedOperations.size).toBeGreaterThan(0);
+  expect(operations).toEqual(exportedOperations);
+  expect(getGPUAnalysisOperator('GPUContiguityWeights')?.cpuTwin).toMatchObject({
+    compute: {exportName: 'computeContiguityWeightsOnCPU'}
+  });
+  expect(getGPUAnalysisOperator('GPUNearestFeatureJoin')?.cpuTwin).toBe('none');
 });
 
 it('SCL-16 distinguishes crossover, allocation and enforced route bounds', () => {
@@ -282,10 +335,18 @@ it('keeps the original exports unchanged and adds the other entry points beside 
   expect(
     all
       .slice(0, 261)
-      .map(({forms: _forms, outputDeclarations: _outputs, routes: _routes, ...operator}) => ({
-        ...operator,
-        status: operator.status === 'unknown' ? [] : operator.status
-      }))
+      .map(
+        ({
+          cpuTwin: _cpuTwin,
+          forms: _forms,
+          outputDeclarations: _outputs,
+          routes: _routes,
+          ...operator
+        }) => ({
+          ...operator,
+          status: operator.status === 'unknown' ? [] : operator.status
+        })
+      )
   ).toEqual(GPU_SPATIAL_ANALYSIS_OPERATORS);
   const capabilities = getGPUAnalysisCapabilityCatalog();
   expect(capabilities.slice(0, 49).map(({id}) => id)).toEqual(
@@ -400,7 +461,19 @@ it('matches every splat operator status and named limit to its source declaratio
               : []
           )
           .find(candidate => candidate.name.getText(source) === limit.name);
-      const type = declaration && checker.getTypeAtLocation(declaration.name);
+      const sourceModule = source && checker.getSymbolAtLocation(source);
+      const exportedLimit = sourceModule
+        ? checker.getExportsOfModule(sourceModule).find(symbol => symbol.name === limit.name)
+        : undefined;
+      const aliasedDeclaration =
+        exportedLimit && exportedLimit.flags & typescript.SymbolFlags.Alias
+          ? checker.getAliasedSymbol(exportedLimit).valueDeclaration
+          : undefined;
+      const variable = declaration ?? aliasedDeclaration;
+      const type =
+        variable && typescript.isVariableDeclaration(variable)
+          ? checker.getTypeAtLocation(variable.name)
+          : undefined;
       const label = `${operator.exportName}: ${limit.name}`;
       expect(type && type.isNumberLiteral() && type.value, label).toBe(limit.maximum);
     }
@@ -562,12 +635,12 @@ it('RCP-107 discovers both named tessellation routes in the qualified urban fami
     ]
   ] as const;
   const family = getGPUAnalysisCapabilityCatalog().find(
-    record => record.id === 'coverage-urban-morphology'
+    record => record.id === 'building-and-street-analysis'
   );
   for (const [exportName, inputs, status, representation, statusPath, maximum] of cases) {
     const operator = getGPUAnalysisOperator({package: packageName, exportName});
     expect(operator, exportName).toBeDefined();
-    expect(operator?.primaryCapability).toBe('coverage-urban-morphology');
+    expect(operator?.primaryCapability).toBe('building-and-street-analysis');
     expect(operator?.inputs).toEqual(inputs);
     expect(operator?.outputs).toEqual(['polygons', 'attributes', 'summary']);
     expect(operator?.status).toEqual(status);

@@ -86,7 +86,7 @@ type AuditSnapshot = {
     vertexCount: number;
     polygonCount: number;
     holeCount: number;
-    sourceIds: Uint32Array;
+    shellGroups: Uint32Array;
     ringGroups: Uint32Array;
   };
 };
@@ -211,7 +211,7 @@ export async function createCoverageAuditView(
         ctx.setReadout(
           'coverageAuditDissolveSummary',
           snapshot.dissolveReady
-            ? `${formatCount(dissolve.polygonCount)} GPU output polygons; ${formatCount(dissolve.ringCount)} rings (${formatCount(dissolve.holeCount)} holes); ${formatCount(dissolve.vertexCount)} output vertices; ${formatCount(dissolve.boundarySegments)} boundary segments; ${variant.group === 'state' ? 'polygon source IDs are state FIPS' : 'all polygons use combined group label 0'}: ${Array.from(dissolve.sourceIds.subarray(0, dissolve.polygonCount)).join(', ')}.`
+            ? `${formatCount(dissolve.polygonCount)} GPU output polygons; ${formatCount(dissolve.ringCount)} rings (${formatCount(dissolve.holeCount)} holes); ${formatCount(dissolve.vertexCount)} output vertices; ${formatCount(dissolve.boundarySegments)} boundary segments; ${variant.group === 'state' ? 'polygon shell groups are state FIPS' : 'all polygons use combined group label 0'}: ${Array.from(dissolve.shellGroups.subarray(0, dissolve.polygonCount)).join(', ')}.`
             : 'No dissolved geometry is drawn or treated as valid until the GPU coverage audit and output capacity checks pass.'
         );
         ctx.requestLayers();
@@ -282,7 +282,7 @@ export async function createCoverageAuditView(
       'dissolved-feature-offsets',
       (ringCapacity + 1) * 4
     );
-    const dissolvedSourceIds = resources.createBuffer('dissolved-source-fips', ringCapacity * 4);
+    const dissolvedShellGroups = resources.createBuffer('dissolved-source-fips', ringCapacity * 4);
     const dissolvedRingCount = resources.createBuffer('dissolved-ring-count', 4);
     const dissolvedRequiredRings = resources.createBuffer('dissolved-required-rings', 4);
     const dissolvedOverflow = resources.createBuffer('dissolved-overflow', 4);
@@ -395,9 +395,9 @@ export async function createCoverageAuditView(
               ringCapacity + 1
             ),
             featureOffsets: outputFeatureOffsetsView,
-            sourceIds: importView(
+            shellGroups: importView(
               'dissolved-source-fips',
-              dissolvedSourceIds,
+              dissolvedShellGroups,
               'uint32',
               ringCapacity
             )
@@ -525,7 +525,7 @@ polygonCount[polygonCountOffset] = featureOffsets[featureOffsetsOffset + ${ringC
       {buffer: dissolvedPolygonCount, size: 4},
       {buffer: ringIsHole, size: ringCapacity * 4},
       {buffer: ringGroups, size: ringCapacity * 4},
-      {buffer: dissolvedSourceIds, size: ringCapacity * 4}
+      {buffer: dissolvedShellGroups, size: ringCapacity * 4}
     ];
     makeReader(variant, generation);
     return variant;
@@ -752,12 +752,12 @@ function decodeAuditSnapshot(
   const polygonCount = take(1)[0];
   const holeFlags = take(auditData.layout.vertexCount);
   const ringGroups = take(auditData.layout.vertexCount);
-  const sourceIds = take(auditData.layout.vertexCount);
+  const shellGroups = take(auditData.layout.vertexCount);
   const groupMatches =
     group === 'single' ||
-    sourceIds
+    shellGroups
       .subarray(0, polygonCount)
-      .every(sourceId => sourceId === 17 || sourceId === 18 || sourceId === 55);
+      .every(shellGroup => shellGroup === 17 || shellGroup === 18 || shellGroup === 55);
   const flagCounts = countFlagBits(flags);
   return {
     valid,
@@ -779,7 +779,7 @@ function decodeAuditSnapshot(
       holeCount: holeFlags
         .subarray(0, ringCount)
         .reduce((count, isHole) => count + Number(isHole !== 0), 0),
-      sourceIds,
+      shellGroups,
       ringGroups
     }
   };

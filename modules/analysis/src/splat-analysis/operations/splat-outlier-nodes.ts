@@ -9,6 +9,10 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {
+  GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT,
+  GPU_NEIGHBORHOOD_STATUS_TRUNCATED
+} from '../../analysis-core/contracts/neighborhoods';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {
@@ -58,9 +62,6 @@ const UNUSABLE_FIELD_BITS =
   GPU_SPLAT_DENSITY_FLAGS.TRUNCATED |
   GPU_SPLAT_DENSITY_FLAGS.INVALID_PARAMETERS |
   GPU_SPLAT_DENSITY_FLAGS.NEIGHBORHOOD_INCOMPLETE;
-// GPUPointCloudNeighborhoods per-query ABI. The splat source does not import that family.
-const NEIGHBOR_TRUNCATED = 2;
-const NEIGHBOR_INCOMPLETE = 1 | 4;
 const PARAMETER_WORDS = {
   minimumNeighbors: 0,
   k: 1,
@@ -288,8 +289,8 @@ export function getSplatOutlierNodes<Parameters>(
         let status = ${neighbors.status ? 'inputStatus[inputStatusOffset + index]' : '0u'};
         let found = counts[countsOffset + index];
         let truncated = found > ${neighbors.capacity}u ||
-          (status & ${NEIGHBOR_TRUNCATED}u) != 0u;
-        let incomplete = (status & ${NEIGHBOR_INCOMPLETE}u) != 0u;
+          (status & ${GPU_NEIGHBORHOOD_STATUS_TRUNCATED}u) != 0u;
+        let incomplete = (status & ${GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT}u) != 0u;
         let flags = select(0u, ${GPU_SPLAT_OUTLIER_STATUS_TRUNCATED}u, truncated) |
           select(0u, ${GPU_SPLAT_OUTLIER_STATUS_INCOMPLETE_NEIGHBORHOOD}u, incomplete);
         let address = neighborhoodOffset + index * 2u;

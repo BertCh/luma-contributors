@@ -698,7 +698,16 @@ it('B9 supports cast-free narrowed search-to-lookup and output description', () 
 it('B10 independently pins contributor/form identities and outline conditions', () => {
   for (const operator of getGPUAnalysisOperatorCatalog()) {
     const forms = operator.forms;
-    if (forms?.cpu) {
+    if (operator.exportName === 'addPointsInPolygonsChoroplethRecipe') {
+      expect(forms?.cpu).toMatchObject({
+        package: operator.package,
+        exportName: 'createCPUPointsInPolygonsChoroplethOperation'
+      });
+      expect(forms?.gpu).toMatchObject({
+        package: operator.package,
+        exportName: 'createPointsInPolygonsChoroplethOperation'
+      });
+    } else if (forms?.cpu) {
       const stem = operator.exportName.slice(3);
       expect(forms.cpu).toMatchObject({
         package: operator.package,

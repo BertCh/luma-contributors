@@ -3,8 +3,9 @@
 
 import type {GPUAnalysisOperator} from '../spatial-analysis-ontology';
 
-/** Qualified graph and array forms. Source documentation is retained as contract notes;
- * unknown notes must not be interpreted as proof of semantic parity. */
+/** Qualified graph and array forms. When a CPU graph form is present, its standalone computation
+ * comes first in `arrays`. Source documentation is retained as contract notes; unknown notes do
+ * not establish semantic parity. */
 export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperator['forms']>> = {
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUPettittTest': {
     cpu: {
@@ -843,7 +844,7 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
         package: '@luma-contributors/analysis/gpu-spatial-analysis',
         exportName: 'computeMaxPRegionsOnCPU',
         signature:
-          'function computeMaxPRegionsOnCPU( input: CPUMaxPRegionsInput, options: CPUMaxPRegionsOptions = {} ): CPUMaxPRegionsResult',
+          'function computeMaxPRegionsOnCPU( input: CPUMaxPRegionsInput, options: CPUMaxPRegionsOptions = {} ): CPUMaxPRegionsResult & {evidence: Uint32Array}',
         supportedInputs: ['input: CPUMaxPRegionsInput', 'options: CPUMaxPRegionsOptions = {}'],
         differences: [
           "/**\n * Runs budgeted seeded parallel Max-P growth and enclave assignment, selects by infeasible\n * regions, region count, grown-region SSD and start index, and optionally refines with two-hop AZP.\n * This is the documented multistart heuristic, not a global maximum-P optimizer. Seed rows and\n * ties use the contributor's registered Philox stream and bijective order. Enclave means stay\n * frozen at the end of growth; the published objective is recomputed from the final labels.\n *\n * What differs from the GPU contributor:\n * - Float64 standardization, means, distances, growth scores and objective round only at output.\n *   Compare objectives with relative tolerance 1e-4; near ties or extensive-sum threshold\n *   boundaries can change labels and selectedStart.\n * - Growth and enclaves honor maximumGrowthSteps independently, as on GPU. The expected-size cap,\n *   63-neighbor priority cap and truncated float32 distance keys are removed; priorities then\n *   exact distances then the same seeded ties order offers. Wave arithmetic also uses float64.\n * - Drops GPU column, start-count, storage and command-node limits; uint32 layouts remain.\n *   Empty neighbor-slot arrays are accepted.\n * - Positive maximumIterations bounds AZP refinement rounds with two-hop admissibility.\n *   improvementIterationCount is the number of successful batched rounds, as on GPU.\n *   Its neighborhood storage/degree caps are dropped. Refinement extensive sums and departing-\n *   value subtraction use float64, so near-threshold feasibility decisions can differ as in AZP.\n * - Finite distances above float32 range remain eligible. Final objective may round to Infinity.\n *   Nonfinite features, negative/nonfinite extensive values or threshold, and bad neighbor IDs\n *   follow the GPU invalid status path (singleton labels, zero objective and regionCount).\n *\n * Nonzero input.status overflow or candidateOverflow suppresses both forms: missing labels\n * (0xffffffff), NaN objective and zero status words.\n * Unfinished enclave remainders retain each connected component together. All pre-enclave\n * growth scores contribute once, even for fully absorbed regions. Final feasibility is\n * recomputed after refinement from the returned memberships.\n *\n * @throws Error naming inconsistent arrays, including malformed CSR offsets.\n */"
@@ -2018,6 +2019,14 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
     ]
   },
   '@luma-contributors/analysis/gpu-spatial-analysis:addPointsInPolygonsChoroplethRecipe': {
+    cpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'createCPUPointsInPolygonsChoroplethOperation'
+    },
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'createPointsInPolygonsChoroplethOperation'
+    },
     arrays: [
       {
         package: '@luma-contributors/analysis/gpu-spatial-analysis',

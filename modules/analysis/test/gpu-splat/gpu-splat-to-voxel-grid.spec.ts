@@ -23,11 +23,7 @@ type SceneColumns = {
   mask?: Uint32Array;
 };
 
-async function makeVoxelFixture(
-  grid: GPUSplatVoxelGrid,
-  columns: SceneColumns,
-  withCertificate = true
-) {
+async function makeVoxelFixture(grid: GPUSplatVoxelGrid, columns: SceneColumns) {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
@@ -46,7 +42,7 @@ async function makeVoxelFixture(
     candidateOverflow: statusWord(),
     approximation: statusWord(),
     unresolvedCount: statusWord(),
-    ...(withCertificate ? {complete: statusWord()} : {})
+    complete: statusWord()
   };
   // The spatial test fixture owns all buffers. Create the packed vec4 view over its scalar buffer.
   const rotationView = fixture.graph.createDataView(rotations.view.buffer, {
@@ -90,7 +86,7 @@ async function makeVoxelFixture(
           candidateOverflow: status.candidateOverflow.view,
           approximation: status.approximation.view,
           unresolvedCount: status.unresolvedCount.view,
-          ...(status.complete ? {complete: status.complete.view} : {})
+          complete: status.complete.view
         }
       }
     }
@@ -477,18 +473,14 @@ it('withholds the certificate for malformed raw parameter words and recovers on 
   }
 });
 
-it('passes unusable frame loss from Voxel to Mesh without a completeness word', async () => {
+it('passes invalid live voxel settings to Mesh through the completeness certificate', async () => {
   const grid = {origin: [0, 0, 0], cellSize: 1, dimensions: [2, 2, 2]} as const;
-  const fixture = await makeVoxelFixture(
-    grid,
-    {
-      positions: new Float32Array([0.5, 0.5, 0.5]),
-      scales: new Float32Array([0.25, 0.25, 0.25]),
-      rotations: new Float32Array([1, 0, 0, 0]),
-      opacities: new Float32Array([1])
-    },
-    false
-  );
+  const fixture = await makeVoxelFixture(grid, {
+    positions: new Float32Array([0.5, 0.5, 0.5]),
+    scales: new Float32Array([0.25, 0.25, 0.25]),
+    rotations: new Float32Array([1, 0, 0, 0]),
+    opacities: new Float32Array([1])
+  });
   try {
     const {output} = fixture.props;
     const valid = getGPUSplatToVoxelGridParameterValues({}, grid);
@@ -499,11 +491,12 @@ it('passes unusable frame loss from Voxel to Mesh without a completeness word', 
     const requiredCount = statusWord();
     const overflow = statusWord();
     const candidateOverflow = statusWord();
+    const complete = statusWord();
     fixture.graph.add(
       new GPUSplatToMesh({
         grid,
         field: output.density,
-        fieldStatus: {candidateOverflow: output.status.candidateOverflow},
+        fieldStatus: {complete: output.status.complete},
         isovalue: 0.5,
         output: {
           positions: fixture.view('float32x3', new Float32Array(9)).view,
@@ -511,7 +504,8 @@ it('passes unusable frame loss from Voxel to Mesh without a completeness word', 
             count: count.view,
             requiredCount: requiredCount.view,
             overflow: overflow.view,
-            candidateOverflow: candidateOverflow.view
+            candidateOverflow: candidateOverflow.view,
+            complete: complete.view
           }
         }
       })
@@ -531,12 +525,14 @@ it('passes unusable frame loss from Voxel to Mesh without a completeness word', 
         invalidCount: 0,
         unresolvedCount: 0,
         approximation: 0,
-        candidateOverflow: loss
+        candidateOverflow: loss,
+        complete: live
       });
       expect(await readIntegers(count.buffer)).toEqual([live]);
       expect(await readIntegers(requiredCount.buffer)).toEqual([live]);
       expect(await readIntegers(overflow.buffer)).toEqual([0]);
-      expect(await readIntegers(candidateOverflow.buffer)).toEqual([loss]);
+      expect(await readIntegers(candidateOverflow.buffer)).toEqual([0]);
+      expect(await readIntegers(complete.buffer)).toEqual([live]);
     }
   } finally {
     fixture.destroy();

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_QUIET_NAN_SEEDED_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
@@ -16,19 +16,29 @@ import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
 
 /** Capture extended producer status (including complete) as well as declared categorical fields. @internal */
 export function snapshotCategoricalAssociationProps<
-  Props extends {weights: GPUSpatialWeights; output: object}
->(input: Props, outputFields: readonly string[]): Props {
-  const props = snapshotConstructionFields(input, [
+  Output extends object,
+  const OutputKeys extends readonly (keyof Output)[]
+>(
+  input: {
+    id?: string;
+    weights: GPUSpatialWeights;
+    categories: GraphDataView<'uint32'>;
+    categoryCount: number;
+    output: Output;
+  },
+  outputFields: OutputKeys & (number extends OutputKeys['length'] ? never : unknown)
+) {
+  const props = captureConstructionFields(input, [
     'id',
     'weights',
     'categories',
     'categoryCount',
     'output'
-  ] as readonly (keyof Props)[]);
+  ]);
   return Object.freeze({
     ...props,
     weights: snapshotWeightsDescription(props.weights),
-    output: snapshotConstructionFields(props.output, outputFields as never[])
+    output: captureConstructionFields<Output, OutputKeys>(props.output, outputFields)
   });
 }
 

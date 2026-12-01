@@ -8,11 +8,11 @@ import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
-import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
+import type {InequalityOperationProps} from './gpu-inequality-operation';
 import {
-  getInequalityOperationOutputs,
-  type InequalityOperationProps
-} from './gpu-inequality-operation';
+  getInequalityOperationPorts,
+  validateInequalityOperationCapacity
+} from './inequality-operation-ports';
 import {
   ATKINSON_WEIGHT_NORMALIZATION_THRESHOLD,
   GPU_INEQUALITY_GLOBAL_SUMMARY,
@@ -275,38 +275,17 @@ export function computeInequalityOnCPU(input: CPUInequalityInput): CPUInequality
 
 /** CPU twin with no GPU scratch-size or knot-budget limits. Optional outputs stay optional. */
 export class CPUInequalityOperation extends GPUCPUOperation {
-  constructor(props: InequalityOperationProps) {
+  constructor(inputProps: InequalityOperationProps) {
+    const {props, inputs, outputs} = getInequalityOperationPorts(inputProps);
     const id = props.id ?? 'inequality';
-    const {zoneCount, lorenzKnotCount} = props;
-    const hasWeights = props.weights !== undefined;
-    const hasMask = props.mask !== undefined;
-    validateCapacity(id, 'zoneCount', props.zoneCount, 1, 0xfffffffe);
-    validateCapacity(id, 'lorenzKnotCount', props.lorenzKnotCount ?? 11, 2);
-    const outputs = getInequalityOperationOutputs(props);
-    validateCapacity(
-      id,
-      'zoneCount x lorenzKnotCount',
-      props.zoneCount * (props.lorenzKnotCount ?? 11)
-    );
-    const inputs = {
-      values: props.values,
-      zoneIds: props.zoneIds,
-      parameters: props.parameters,
-      ...(props.weights !== undefined ? {weights: props.weights} : {}),
-      ...(props.mask !== undefined ? {mask: props.mask} : {})
-    };
-    validateOperationGraphNames(
-      id,
-      inputs,
-      Object.fromEntries(Object.entries(outputs).map(([name, output]) => [name, output.value]))
-    );
+    validateInequalityOperationCapacity(id, props);
     super({
       id,
       inputs,
       outputs: Object.fromEntries(
-        Object.values(outputs).map(output => [
-          output.value,
-          gpuGraph.vector(output.format, {length: output.length})
+        Object.values(outputs).map(({value, format, length}) => [
+          value,
+          gpuGraph.vector(format, {length})
         ])
       ),
       execute({inputs}) {
@@ -314,10 +293,14 @@ export class CPUInequalityOperation extends GPUCPUOperation {
           values: getCPUOperationFloat32Rows(id, inputs, 'values'),
           zoneIds: getCPUOperationUint32Rows(id, inputs, 'zoneIds'),
           parameters: getCPUOperationFloat32Rows(id, inputs, 'parameters'),
-          weights: hasWeights ? getCPUOperationFloat32Rows(id, inputs, 'weights') : undefined,
-          mask: hasMask ? getCPUOperationUint32Rows(id, inputs, 'mask') : undefined,
-          zoneCount,
-          lorenzKnotCount
+          weights:
+            props.weights !== undefined
+              ? getCPUOperationFloat32Rows(id, inputs, 'weights')
+              : undefined,
+          mask:
+            props.mask !== undefined ? getCPUOperationUint32Rows(id, inputs, 'mask') : undefined,
+          zoneCount: props.zoneCount,
+          lorenzKnotCount: props.lorenzKnotCount
         });
         return Object.fromEntries(
           Object.entries(outputs).map(([name, output]) => [

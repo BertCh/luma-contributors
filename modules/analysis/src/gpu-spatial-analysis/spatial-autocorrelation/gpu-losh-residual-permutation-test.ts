@@ -51,9 +51,10 @@ export class GPULOSHResidualPermutationTest implements GPUCommandNodeProducer {
   readonly id: string;
 
   constructor(readonly props: GPULOSHResidualPermutationTestProps) {
-    props = snapshotSpatialAutocorrelationProps(props);
+    const defaultId = 'losh-residual-permutation-test';
+    props = snapshotSpatialAutocorrelationProps(props, defaultId);
     this.props = props;
-    this.id = props.id ?? 'losh-residual-permutation-test';
+    this.id = props.id ?? defaultId;
     if (!['greater', 'lesser', 'two-sided'].includes(props.alternative)) {
       throw new Error(`${this.id}: an explicit greater, lesser or two-sided tail is required`);
     }

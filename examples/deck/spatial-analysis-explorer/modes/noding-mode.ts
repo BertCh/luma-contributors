@@ -195,7 +195,7 @@ export const nodingMode: SpatialAnalysisModeDefinition = {
               positions: views.piecePositions,
               lineOffsets: views.pieceOffsets
             },
-            sourceIds: views.pieceLines,
+            sourceFeatureRows: views.pieceLines,
             status: {
               count: views.pieceCount,
               overflow: scalarView('piece-overflow', pieceOverflow, 'uint32', 1),

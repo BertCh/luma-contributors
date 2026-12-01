@@ -43,7 +43,9 @@ for (const kind of ['knox', 'mantel', 'jacquez', 'moran', 'lag', 'chunked-lag'] 
         statistics = view('float32', 4);
       const counts = view('uint32', 4),
         lag = view('float32', 4);
-      const completeness = view('uint32', 1);
+      const inferenceOverflow = view('uint32', 1);
+      const weightsOverflow = view('uint32', 1);
+      const inferenceCandidateOverflow = view('uint32', 1);
       const permutationCount = view('uint32', 2);
       const contributor =
         kind === 'knox'
@@ -87,7 +89,11 @@ for (const kind of ['knox', 'mantel', 'jacquez', 'moran', 'lag', 'chunked-lag'] 
                     output: {
                       exceedances: counts,
                       pseudoPValues: statistics,
-                      status: {overflow: completeness}
+                      status: {
+                        overflow: inferenceOverflow,
+                        weightsOverflow,
+                        candidateOverflow: inferenceCandidateOverflow
+                      }
                     }
                   })
                 : new GPUSpatialLag({
@@ -129,12 +135,20 @@ for (const kind of ['knox', 'mantel', 'jacquez', 'moran', 'lag', 'chunked-lag'] 
           memory.write(analysisFlags, Uint32Array.of(1, 1, 1, 1));
           executeCommandNodesOnCPU(gates, memory);
           expect(Array.from(memory.readUint32(analysisFlags))).toEqual([0, 0, 0, 0]);
-          memory.write(completeness, Uint32Array.of(0));
+          memory.write(inferenceOverflow, Uint32Array.of(0));
           executeCommandNodesOnCPU(
-            nodes.filter(node => node.id.includes('-weights-overflow')),
+            nodes.filter(node =>
+              /-(?:weights-overflow|cause-weights|cause-candidates)/.test(node.id)
+            ),
             memory
           );
-          expect(Array.from(memory.readUint32(completeness))).toEqual([1]);
+          expect(Array.from(memory.readUint32(inferenceOverflow))).toEqual([0]);
+          expect(Array.from(memory.readUint32(weightsOverflow))).toEqual([
+            Number(active === overflow)
+          ]);
+          expect(Array.from(memory.readUint32(inferenceCandidateOverflow))).toEqual([
+            Number(active === candidateOverflow)
+          ]);
         }
       } else {
         const guards = nodes.filter(node => node.id.includes('-incomplete-'));
@@ -201,12 +215,12 @@ it('G6 Moran retains input loss and output completeness maps before deferred low
     createTransientView(graph, `moran-map-${serial++}`, format, length);
   try {
     const loss = view('uint32', 1),
-      completeness = view('uint32', 1);
+      candidateOverflow = view('uint32', 1);
     const status: {candidateOverflow?: typeof loss} = {candidateOverflow: loss};
     const output = {
       exceedances: view('uint32', 4),
       pseudoPValues: view('float32', 4),
-      status: {overflow: completeness}
+      status: {overflow: view('uint32', 1), candidateOverflow}
     };
     const contributor = new GPUSpaceTimeLocalMoran({
       weights: {
@@ -225,16 +239,16 @@ it('G6 Moran retains input loss and output completeness maps before deferred low
       output
     });
     delete status.candidateOverflow;
-    output.status.overflow = view('uint32', 1);
-    expect(contributor.props.output.status.overflow).toBe(completeness);
+    output.status.candidateOverflow = view('uint32', 1);
+    expect(contributor.props.output.status.candidateOverflow).toBe(candidateOverflow);
     const nodes = contributor
       .getCommandNodes(graph)
-      .filter(node => node.id.includes('-weights-overflow'));
+      .filter(node => node.id.includes('-cause-candidates'));
     const memory = createCPUGraphMemory();
     memory.write(loss, Uint32Array.of(1));
-    memory.write(completeness, Uint32Array.of(0));
+    memory.write(candidateOverflow, Uint32Array.of(0));
     executeCommandNodesOnCPU(nodes, memory);
-    expect(Array.from(memory.readUint32(completeness))).toEqual([1]);
+    expect(Array.from(memory.readUint32(candidateOverflow))).toEqual([1]);
   } finally {
     device.destroy();
   }

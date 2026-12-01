@@ -73,7 +73,7 @@ async function runClip(
   };
   const pieceCapacity = 16;
   const vertexCapacity = 64;
-  const sourceIds = view('uint32', pieceCapacity);
+  const sourceFeatureRows = view('uint32', pieceCapacity);
   const offsets = view('uint32', pieceCapacity + 1);
   const positions = view('float32x2', vertexCapacity);
   const status = {
@@ -115,7 +115,11 @@ async function runClip(
       intersectionCapacity: 16,
       candidateCapacity: 64,
       output: {
-        pieces: {geometry: {kind: 'lines', positions, lineOffsets: offsets}, sourceIds, status},
+        pieces: {
+          geometry: {kind: 'lines', positions, lineOffsets: offsets},
+          sourceFeatureRows,
+          status
+        },
         status: {uncertainCount}
       }
     })
@@ -132,7 +136,7 @@ async function runClip(
     requiredCount: await read(status.requiredCount),
     requiredVertexCount: await read(status.requiredVertexCount),
     uncertainCount: await read(uncertainCount),
-    sourceIds: await read(sourceIds, count),
+    sourceFeatureRows: await read(sourceFeatureRows, count),
     offsets: await read(offsets, count + 1),
     positions: await read(positions, vertexCount)
   };

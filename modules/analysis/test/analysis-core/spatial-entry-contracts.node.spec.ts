@@ -672,12 +672,14 @@ it('SSR-114 publishes selected permutation rules, actual counts, seed and pair-b
   expect(() =>
     spatial.decodeGPULocalPermutationTestInferenceMetadata(metadata, new Uint32Array(2), 3)
   ).toThrow();
-  expectTypeOf<spatial.GPUPermutationCauseStatus>().toEqualTypeOf<
-    Pick<
-      spatial.GPUPermutationCauseStatus,
-      'weightsOverflow' | 'candidateOverflow' | 'invalidInput'
-    >
-  >();
+  expectTypeOf<Omit<spatial.GPUPermutationCauseStatus, never>>().toEqualTypeOf<{
+    overflow?: GraphDataView<'uint32'>;
+    candidateOverflow?: GraphDataView<'uint32'>;
+    complete?: GraphDataView<'uint32'>;
+    invalidCount?: GraphDataView<'uint32'>;
+    weightsOverflow?: GraphDataView<'uint32'>;
+    invalidInput?: GraphDataView<'uint32'>;
+  }>();
 });
 
 it('STA-09 exposes producer loss certificates, unknown requirements and validation options', () => {

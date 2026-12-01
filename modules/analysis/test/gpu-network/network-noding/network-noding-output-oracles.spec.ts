@@ -38,7 +38,7 @@ for (const route of ['candidate', 'aggregate'] as const) {
                 positions,
                 lineOffsets: output('piece-offsets', 'uint32', 5)
               },
-              sourceIds: output('piece-rows', 'uint32', 4),
+              sourceFeatureRows: output('piece-rows', 'uint32', 4),
               status: {
                 count,
                 overflow: finalOverflow,
@@ -114,7 +114,7 @@ it('network noding reports candidate loss when three crossing pairs share one in
               positions: output('piece-positions', 'float32x2', 10),
               lineOffsets: output('piece-offsets', 'uint32', 6)
             },
-            sourceIds: output('piece-rows', 'uint32', 5),
+            sourceFeatureRows: output('piece-rows', 'uint32', 5),
             status: {count, overflow: pieceOverflow, candidateOverflow}
           },
           nodes: {positions: output('nodes', 'float32x2', 7), status: {count: nodeCount}},
@@ -165,7 +165,7 @@ it('network noding writes independent crossing provenance and candidate diagnost
     undefined,
     'candidateOverflow',
     'vertexSourceEdges',
-    'sourceFeatureIds'
+    'withoutIdentities'
   ] as const) {
     const context = createOracleContext(device);
     const {graph, input, output, read} = context;
@@ -175,8 +175,8 @@ it('network noding writes independent crossing provenance and candidate diagnost
         positions: output('piece-positions', 'float32x2', 8),
         lineOffsets: output('piece-offsets', 'uint32', 5)
       },
-      sourceIds: output('piece-ids', 'uint32', 4),
-      sourcePartRows: output('piece-rows', 'uint32', 4),
+      sourceFeatureRows: output('piece-rows', 'uint32', 4),
+      sourcePartRows: output('piece-parts', 'uint32', 4),
       status: {
         count: output('pieces', 'uint32'),
         overflow: output('piece-overflow', 'uint32'),
@@ -186,7 +186,7 @@ it('network noding writes independent crossing provenance and candidate diagnost
       vertexSourceEdges:
         selected === 'vertexSourceEdges' ? output('source-edges', 'uint32', 8) : undefined,
       sourceFeatureIds:
-        selected === 'sourceFeatureIds' ? output('feature-ids', 'uint32', 4) : undefined
+        selected === 'withoutIdentities' ? undefined : output('feature-ids', 'uint32', 4)
     };
     const nodes = {
       positions: output('nodes', 'float32x2', 5),
@@ -219,7 +219,7 @@ it('network noding writes independent crossing provenance and candidate diagnost
       context.run();
       expect(await read(pieces.status.count)).toEqual([4]);
       expect(await read(pieces.status.overflow)).toEqual([0]);
-      expect(await read(pieces.sourceIds)).toEqual([91, 91, 17, 17]);
+      expect(await read(pieces.sourceFeatureRows)).toEqual([0, 0, 1, 1]);
       expect(await read(pieces.sourcePartRows)).toEqual([0, 0, 1, 1]);
       expect(await read(pieces.geometry.lineOffsets)).toEqual([0, 2, 4, 6, 8]);
       expect(await read(pieces.geometry.positions)).toEqual([

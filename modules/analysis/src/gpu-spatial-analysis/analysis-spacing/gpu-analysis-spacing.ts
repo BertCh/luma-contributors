@@ -26,12 +26,13 @@ import {
 } from '../../analysis-core/index';
 import {validateSinglePackedView} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPU_NEIGHBOR_SEARCH_GREAT_CIRCLE_SUPPORT} from '../neighbor-search/index';
-import type {GPUAnalysisSpacingStatistics} from '../ontology/analysis-experience/index';
+import type {GPUAnalysisSpacingStatistics} from '../ontology/analysis-experience/analysis-experience-types';
 import {
   GPU_ANALYSIS_DEFAULT_NEIGHBOR_RANK,
+  GPU_ANALYSIS_K_DISTANCE_QUANTILE_COUNT,
   GPU_ANALYSIS_MAXIMUM_NEIGHBOR_RANK,
   getGPUAnalysisExtentSizes
-} from '../ontology/analysis-experience/index';
+} from './analysis-spacing-contract';
 import {createAnalysisSpacingStatisticsNodes} from './analysis-spacing-statistics-nodes';
 import {getPackedUint32Values} from '../../analysis-core/kernels/packed-readback';
 
@@ -306,7 +307,8 @@ export function decodeGPUAnalysisSpacingStatisticsDetailed(
     if (words[25] >= 2) usedValues.push(values[24]);
   }
   validateCapacity(id, 'neighborRank', words[5], 1, GPU_ANALYSIS_MAXIMUM_NEIGHBOR_RANK);
-  const curveLength = pointCount > words[5] ? Math.min(pointCount, 512) : 0;
+  const curveLength =
+    pointCount > words[5] ? Math.min(pointCount, GPU_ANALYSIS_K_DISTANCE_QUANTILE_COUNT) : 0;
   validateRequirement(id, words[6] === curveLength, `curve length must be ${curveLength}`);
   if (curveLength > 0) {
     const distances = Array.from(values.slice(32, 32 + curveLength));

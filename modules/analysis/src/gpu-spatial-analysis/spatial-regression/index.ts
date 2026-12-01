@@ -59,7 +59,8 @@ export {
 export type {
   GPUOrdinaryLeastSquaresModelResultOptions,
   GPUOrdinaryLeastSquaresModelResult,
-  GPUOrdinaryLeastSquaresReadback
+  GPUOrdinaryLeastSquaresReadback,
+  GPUOrdinaryLeastSquaresReadbackInput
 } from './ordinary-least-squares-statistics';
 export {
   GPUGeographicallyWeightedRegression,
@@ -185,7 +186,8 @@ export type {
   GPUSpatialTwoStageLeastSquaresDiagnostics,
   GPUSpatialTwoStageLeastSquaresModelResultOptions,
   GPUSpatialTwoStageLeastSquaresModelResult,
-  GPUSpatialTwoStageLeastSquaresReadback
+  GPUSpatialTwoStageLeastSquaresReadback,
+  GPUSpatialTwoStageLeastSquaresReadbackInput
 } from './spatial-two-stage-least-squares-model-result';
 export {GPUSpatialErrorGM} from './gpu-spatial-error-gm';
 export type {GPUSpatialErrorGMOutput, GPUSpatialErrorGMProps} from './gpu-spatial-error-gm';
@@ -217,7 +219,8 @@ export type {GPUSpatialErrorGMEstimator} from './spatial-error-gm-parameters';
 export {getGPUSpatialErrorGMModelResult} from './spatial-error-gm-model-result';
 export type {
   GPUSpatialErrorGMModelResultOptions,
-  GPUSpatialErrorGMReadback
+  GPUSpatialErrorGMReadback,
+  GPUSpatialErrorGMReadbackInput
 } from './spatial-error-gm-model-result';
 export {GPUGeographicallyWeightedRegressionNonstationarityTest} from './gpu-geographically-weighted-regression-nonstationarity-test';
 export type {
