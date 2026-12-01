@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {chromium} from 'playwright';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
-const oracles = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/earth-source-oracles.json', import.meta.url), 'utf8'));
+const oracles = JSON.parse(await readFile(new URL('../reference/earth-source-oracles.json', import.meta.url), 'utf8'));
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputDirectory = process.argv[3] ?? '/tmp/luma-showcase-overhaul-20261025/texture-numerics';
 await mkdir(outputDirectory, {recursive:true});

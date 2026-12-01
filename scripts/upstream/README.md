@@ -28,7 +28,7 @@ differs, whitespace and comments ignored) and `CHANGED STRING VALUES` (an export
 as WGSL source, or a string property of an exported plain object, differs; hashes print as 12 hex
 digits). A name-only diff misses both. An entry that cannot be imported prints `UNLOADED ENTRY`.
 
-These tools maintain the workflow introduced in the
-[2026-11-11 usage review](../../dev-docs/research/luma-usage-review-2026-11-11/README.md).
-Original script snapshots and inventories remain with that dated evidence. New measurements should
-record the dependency version, command and environment; do not overwrite historical baselines.
+The alpha.13 inventory these tools first produced is kept in [baselines/](./baselines/README.md);
+what the usage review concluded is in [dev-docs/findings.md](../../dev-docs/findings.md). New
+measurements should record the dependency version, command and environment; do not overwrite
+historical baselines.

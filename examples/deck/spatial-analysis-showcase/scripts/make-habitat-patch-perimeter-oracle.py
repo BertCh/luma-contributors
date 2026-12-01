@@ -9,7 +9,7 @@ from pathlib import Path
 import rasterio
 
 SOURCE = Path('examples/deck/spatial-analysis-showcase/public/data/dixie-fire/worldcover.png')
-ORACLE = Path('dev-docs/research/showcase-overhaul-2026-10-25/earth-source-oracles.json')
+ORACLE = Path('examples/deck/spatial-analysis-showcase/reference/earth-source-oracles.json')
 SOURCE_ROW = 506
 SOURCE_COLUMN = 555
 GRID_SIZE = 64

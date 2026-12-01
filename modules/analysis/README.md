@@ -9,7 +9,7 @@ without a deprecation period. To check an operator, look up its `stability` fiel
 [analysis catalog](https://github.com/visgl/luma-contributors/blob/master/docs/api/analysis-catalog.md#stability-tiers).
 Admission to `stable` requires an independent oracle, a CPU twin or a documented reason for its
 absence, a reference heading, a catalog audit, translated-scene and completeness fixtures, and
-device results on GPUs from two vendors. See [roadmap R19-22](https://github.com/visgl/luma-contributors/blob/master/dev-docs/roadmap.md#after-the-alpha).
+device results on GPUs from two vendors. See [roadmap R19-22](https://github.com/visgl/luma-contributors/blob/master/dev-docs/roadmap.md#contributor-contracts-and-gpu-scale-designs).
 
 ## Run your first computation
 

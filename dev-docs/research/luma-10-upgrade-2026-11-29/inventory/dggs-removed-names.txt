@@ -1,3 +1,0 @@
-fn dggs_h3_get_boundary_vertex
-fn dggs_h3_is_single_face_boundary
-struct DggsH3BoundaryVertex

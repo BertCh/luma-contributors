@@ -53,7 +53,7 @@ const SCRIPT_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const REPOSITORY_DIRECTORY = path.resolve(SCRIPT_DIRECTORY, '../../../..');
 const HISTORICAL_BASELINE_DIRECTORY = path.join(
   REPOSITORY_DIRECTORY,
-  'dev-docs/research/analysis-workflow-ux-2026-11-14/baseline'
+  'examples/deck/kepler-compute/ax-journeys/baseline'
 );
 const VIEWPORT = {width: 1440, height: 1000};
 let waitTimeoutMilliseconds = 30000;
@@ -1390,7 +1390,7 @@ export function readSourceIdentity(outputDirectory, repositoryDirectory = REPOSI
       const relativeName = path.join(relativeDirectory, entry.name);
       if (
         relativeName === excludedOutput ||
-        relativeName === 'dev-docs/research/analysis-workflow-ux-2026-11-14/releases'
+        relativeName === 'examples/deck/kepler-compute/ax-journeys/releases'
       )
         continue;
       if (entry.isDirectory()) {
@@ -1422,7 +1422,7 @@ export function readSourceIdentity(outputDirectory, repositoryDirectory = REPOSI
     treeHash: hashBytes(JSON.stringify(files)),
     files,
     excludedDirectories: [...SOURCE_EXCLUDED_DIRECTORIES],
-    excludedOutput: [excludedOutput, 'dev-docs/research/analysis-workflow-ux-2026-11-14/releases'],
+    excludedOutput: [excludedOutput, 'examples/deck/kepler-compute/ax-journeys/releases'],
     headTree: null,
     dirty: null,
     changedPaths: [],

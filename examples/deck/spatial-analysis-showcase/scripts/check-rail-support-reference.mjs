@@ -10,7 +10,7 @@ import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-pla
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputFile = process.argv[3] ?? '/tmp/rail-support-reference.json';
 const reference = JSON.parse(await readFile(new URL(
-  '../../../../dev-docs/research/showcase-overhaul-2026-10-25/rail-support-reference.json', import.meta.url
+  '../reference/rail-support-reference.json', import.meta.url
 ), 'utf8'));
 const browser = await chromium.launch(getPlaywrightLaunchOptions({headless: true, backend: 'webgpu-core'}));
 const reports = [];

@@ -305,7 +305,7 @@ it('probit on data separated by two predictors is status 4', async () => {
 
 /**
  * Review fixes of the closing pass (2026-11-11): frc-regression-03 and -05 of
- * `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-regression.md`.
+ * `dev-docs/findings.md#fix-review-closing-regression`.
  *
  * Separation was decided by a threshold: a fit that ended without converging was "separated"
  * when some |linear predictor| had passed 8. That is wrong both ways. Quasi-separation by an
@@ -570,7 +570,7 @@ it(
 
 /**
  * Third round of review fixes (2026-11-11): frc2-regression-03, -04 and -06 of
- * `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-regression-codex.md`.
+ * `dev-docs/findings.md#fix-review-closing-regression-codex`.
  *
  * Status 4 now needs a certificate with no tolerance: a direction whose every row provably
  * moves towards the right side or stands still. The inputs of these scenes are written out in

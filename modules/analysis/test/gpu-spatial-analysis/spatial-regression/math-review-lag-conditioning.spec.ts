@@ -38,7 +38,7 @@ import fixture from '../../oracles/fixtures/statistics-regression-lag-conditioni
 /**
  * The spatial lag estimators on inputs that stress their float32 conditioning: the review fixes
  * of the closing pass (2026-11-11), frc-regression-01, -02, -04 and -06 of
- * `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-regression.md`.
+ * `dev-docs/findings.md#fix-review-closing-regression`.
  *
  * Reference numbers: `test/oracles/fixtures/statistics-regression-lag-conditioning.json`, written
  * by `test/oracles/statistics-regression-lag-conditioning.py` (its docstring has the recipe). In
@@ -706,7 +706,7 @@ for (const sceneName of [
 
 /**
  * Third round of review fixes (2026-11-11): frc2-regression-01, -02 and -07 of
- * `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-regression-codex.md`.
+ * `dev-docs/findings.md#fix-review-closing-regression-codex`.
  * The inputs are stored in full under `edgeCases` of the fixture (a few rows, or the reviewer's
  * NumPy-generated inputs); the references are spreg 1.9.1 in float64 on those inputs, as the
  * generator's docstring states for each.

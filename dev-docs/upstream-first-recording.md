@@ -23,15 +23,13 @@ Read/write edges are inferred from declared usage in scheduled order at whole-bu
 `createWGSLKernelNodeAnnotation` in `computation-record/describe-command-graph.ts` produces operation, source hash and body hash, entry point, workgroup size, dispatch, constants and typed bindings from that table. Full source text is included only when `sourceText` is enabled. Explicit `recordNode` annotations take precedence field by field.
 
 Published luma.gl 10.0.0 has a separate compile opt-in: `graph.compile({kernelMetadata: 'layout'})`
-or `compileAsync` with the same option collects declared entry point, workgroup size and binding
-name/type/group/location in `preflight.nodes[].kernel`. Use `'source'` to include WGSL text too;
-ordinary `compile()`/`compileAsync()` collects neither. Metadata coverage is per compute node:
-`GPUScan` declares these facts on its scan and offset-add nodes. Sort-owned histogram/scatter
-kernels and reduction-owned kernels lack metadata, but nested scan nodes in a radix sort expose
-their layout and optional source. A declaration-only alpha.16 probe with default sort options
-and no subgroups found zero metadata-bearing nodes in the one-node 16-row bitonic route, and
-eight in the 24-node 513-row radix route; all eight were scan nodes. Public metadata supplies
-neither specialization constants nor typed resource/view links or physical ownership.
+(or `compileAsync` with the same option) collects declared entry point, workgroup size and binding
+name/type/group/location in `preflight.nodes[].kernel`; `'source'` adds the WGSL text. Ordinary
+compilation collects neither. Coverage is per compute node: `GPUScan` declares these facts on its
+scan and offset-add nodes, so a 513-row radix sort exposes eight nested scan nodes among its
+24, while sort-owned histogram/scatter kernels, reduction-owned kernels and the 16-row bitonic
+route expose none. Public metadata supplies neither specialization constants nor typed
+resource/view links or physical ownership.
 
 `describeGPUCommandGraph` consumes these public facts from standalone and nested scan nodes,
 including without a recorder or an opted-in local factory graph:
@@ -43,19 +41,13 @@ including without a recorder or an opted-in local factory graph:
 | `bindings` | `node.declaredBindings`, preserving each binding's `name`, `type`, `group` and `location`. This layout is separate from resource-linked `node.bindings`. |
 | `source` | A deduplicated WGSL source reference with content-derived `id`/`hash`. Its `entryPoint` and `moduleId` belong to the retained source reference from the first scheduled occurrence of that content ID; `moduleId` uses that occurrence's operation (or ID) and optional variant. `text` is retained only with `sourceText: true`. |
 
-Use `node.op` for the individual node's operation. For example, two public nodes with identical
-WGSL, variant `'portable'`, and operations `'First'` then `'Second'` share one source reference
-whose `moduleId` is `'First/portable'`; their own `node.op` values remain `'First'` and `'Second'`.
+Use `node.op` for the individual node's operation: two public nodes with identical WGSL and
+variant `'portable'` and operations `'First'` then `'Second'` share one source reference whose
+`moduleId` is `'First/portable'`.
 
 Precedence is field by field for defined values: explicit `recordNode` annotation, then local
-factory fact, then public fact. For example, the recorder-owner conflict fixture supplies public
-`workgroupSize: [128, 1, 1]` and `entryPoint: 'publicEntry'`, local factory values `[64, 1, 1]`
-and `'main'`, and an explicit annotation `{workgroupSize: [32, 1, 1]}`. The record keeps
-`[32, 1, 1]` and inherits `'main'` from the factory. Public
-`declaredBindings: [{name: 'publicOutput', type: 'storage', group: 0, location: 0}]` also survives
-because neither higher-priority annotation sets that field; the factory's separate typed
-`bindings` still names its `output` resource. This synthetic conflict demonstrates precedence;
-the describer does not reconcile conflicting shader layouts.
+factory fact, then public fact. The describer does not reconcile conflicting shader layouts;
+the recorder-owner conflict fixture in the computation-record specs shows the precedence.
 
 Compile-time collection and record retention are independent. `'layout'` supplies layout without
 a source reference; `'source'` supplies source text for hashing, but the describer's `sourceText`
@@ -65,19 +57,13 @@ Ordinary compilation supplies no public kernel facts. Nodes without metadata ret
 ordinary graph facts without invented workgroup or binding layout. Public layout supplies no
 specialization constants, typed resource/view links or physical ownership. Without recorder or
 local kernel handles, observed resources retain `ownership: 'unknown'` and report
-`bytesKind: 'lower-bound'` when a byte estimate is available. The four-row uint32 scan, for
-example, records a 16-byte lower bound for each input/output buffer. Dimensions alone do not
-give a byte estimate for an opaque external texture without a storage format: a sampled
-320×180 external texture reports `bytes: 0, bytesKind: 'unavailable'`. That zero is a placeholder
-for unavailable storage information, not a measured zero-byte allocation.
+`bytesKind: 'lower-bound'` when a byte estimate exists. A sampled external texture without a
+storage format reports `bytes: 0, bytesKind: 'unavailable'`: a placeholder, not a measured zero.
 
-The host preflight checks in
-`modules/analysis/test/computation-record/computation-preflight.node.spec.ts` cover the standalone
-scan's entry point `'main'`, workgroup size `[256, 1, 1]`, and storage bindings `inputValues` /
-`outputValues` at group 0, locations 0 / 1, plus source retention, absent metadata and annotation
-precedence. The 513-row radix route retains those facts on its eight nested scan nodes while its
-other sixteen nodes have no kernel metadata. These are host collection/recording checks, not GPU
-execution or whole-primitive metadata coverage claims.
+The host preflight checks in `modules/analysis/test/computation-record/computation-preflight.node.spec.ts`
+cover the standalone scan's entry point, workgroup size and storage bindings, source retention,
+absent metadata and annotation precedence. They are host collection checks, not GPU execution or
+whole-primitive coverage claims.
 
 `GPUComputationRecorder` supplies domain facts the graph cannot infer: namespaces, formulas, `derivedFrom`, loop coordinates and datum bindings. Its API is exported from `@luma-contributors/analysis/computation-record`:
 
@@ -95,20 +81,11 @@ const description = describeGPUCommandGraph(compiled, {recorder, label: 'Analysi
 
 `recordNode(node, annotation)` returns the node; `addNode(graph, node, annotation)` records and adds it. Namespaces join with `/`; the innermost `derivedFrom`, `loop`, `op` and `datum` win, and node annotations override scopes. Recording the same ID again replaces its entry: use `getNodeRecord` and merge explicitly when extending it. Without a recorder, `description` supplies the label and `workload.operation` supplies the operation.
 
-`withSynchronousScope` rejects native async callbacks before invocation. Other callbacks returning a PromiseLike reject on return; their already-started
-work cannot be cancelled. For asynchronous authoring, use the callback's separate scoped recorder
-after every `await`, including for nested scopes:
-
-```ts
-await recorder.withAsyncScope({namespace: 'loaded'}, async scopedRecorder => {
-  await Promise.resolve(); // For example, wait for host-side annotation inputs.
-  scopedRecorder.recordNode(node, {op: 'Loaded analysis'});
-});
-// The shared record for node now has namespace 'loaded'; the parent scope is unchanged.
-```
-
-The callback recorder shares records, resources and kernel graph with its parent, while its
-captured scope stack stays independent across concurrent asynchronous callbacks and exceptions.
+`withSynchronousScope` rejects native async callbacks before invocation; other callbacks returning
+a PromiseLike reject on return, and their started work cannot be cancelled. For asynchronous
+authoring use `withAsyncScope`, whose callback receives a scoped recorder to use after every
+`await`, including for nested scopes. The scoped recorder shares records, resources and kernel
+graph with its parent, while its scope stack stays independent across concurrent callbacks.
 
 The alternative `describeGPUCommandGraph(compiled, {graph, sourceText})` reads an opted-in graph without an explicit recorder. Aggregate transient allocation totals are attached as graph attributes when a kernel graph is supplied. Graph IDs must not contain `:`.
 
@@ -130,52 +107,11 @@ earlier prefix: `markSubmitted(endCheckpoint)`. Omitting that boundary would pro
 reservations too, preventing their cancellation. A failed submission leaves the marked prefix
 protected; the arena cannot detect arbitrary device submissions for the caller.
 
-This direct-copy example uses the same reservation lifecycle as graph taps. The submitted
-observations are `[13,15]`; the abandoned observation `14` must leave no unwritten frame
-between them:
-
-```ts
-import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
-import {GPUSnapshotArena} from '@luma-contributors/analysis/computation-record';
-
-async function captureHistory(device: Device) {
-  let source: Buffer | undefined;
-  let arena: GPUSnapshotArena | undefined;
-  const encoders: CommandEncoder[] = [];
-  try {
-    source = device.createBuffer({
-      data: Uint32Array.of(13, 14, 15), usage: Buffer.COPY_SRC
-    });
-    arena = new GPUSnapshotArena(device, {
-      slots: [{name: 'state', byteLength: 4, elementType: 'u32'}], capacity: 2
-    });
-    const firstEncoder = device.createCommandEncoder();
-    encoders.push(firstEncoder);
-    const abandonedEncoder = device.createCommandEncoder();
-    encoders.push(abandonedEncoder);
-    const replacementEncoder = device.createCommandEncoder();
-    encoders.push(replacementEncoder);
-    arena.encodeSnapshot(firstEncoder, {state: {buffer: source, byteOffset: 0}});
-    const firstCommands = firstEncoder.finish();
-    // End of the complete first prefix, before cancellable encoding on the later encoder.
-    const endCheckpoint = arena.checkpoint();
-    arena.encodeSnapshot(abandonedEncoder, {state: {buffer: source, byteOffset: 4}});
-    arena.markSubmitted(endCheckpoint);
-    device.submit(firstCommands);
-    arena.discard(endCheckpoint); // Never finish or submit abandonedEncoder.
-    arena.encodeSnapshot(replacementEncoder, {state: {buffer: source, byteOffset: 8}});
-    const replacementCommands = replacementEncoder.finish();
-    arena.markSubmitted();
-    device.submit(replacementCommands);
-    const captures = await arena.read();
-    return captures.map(capture => Array.from(capture.values)); // [[13], [15]]
-  } finally {
-    for (const encoder of encoders.reverse()) encoder.destroy();
-    arena?.destroy();
-    source?.destroy();
-  }
-}
-```
+`GPUSnapshotArena` with direct copies follows the same lifecycle: reserve with `encodeSnapshot`,
+take `checkpoint()` before cancellable encoding, `discard(checkpoint)` for an abandoned encoder
+(never finish or submit it), `markSubmitted(endCheckpoint)` for the submitted prefix, then
+`read()`. The arena spec under `modules/analysis/test/computation-record` covers submitted
+observations `[13,15]` with the abandoned `14` leaving no unwritten frame.
 
 Submit all retained encoders before `read()`. Its first call permanently seals the frame set:
 no more reservations, checkpoints, submission marks or discards are allowed. It shares an
@@ -193,37 +129,9 @@ automatic progressive capture. Taps end compute-pass coalescing, so record their
 millisecond endpoints and independently measured durations. Its optional
 `GPUComputationNodeMetrics.gpuTimeMs` preserves finite, nonnegative `gpuTimeMilliseconds` in
 milliseconds, including measured zero. Unavailable durations stay absent; unavailable endpoints
-stay absent even when a duration exists. `gpuTimeMs` always uses milliseconds independently of
-the endpoint `timebase`, which defaults to `'ns'` without millisecond starts. For example:
-
-```ts
-const buildMetrics = (nodes: GPUComputationTimingInput['nodes'], timestamped = false) =>
-  createGPUComputationMetrics({
-    runId: 'run',
-    graph: 'graph',
-    encoding: {coalesced: false, timestamped, taps: 0, lensTwin: false},
-    timing: {nodes}
-  });
-
-const durations = buildMetrics([
-  {id: 'duration', cpuEncodeTimeMilliseconds: 1, gpuTimeMilliseconds: 2},
-  {id: 'zero', cpuEncodeTimeMilliseconds: 1, gpuTimeMilliseconds: 0},
-  {id: 'unavailable', cpuEncodeTimeMilliseconds: 1}
-]);
-// durations.nodes:
-// duration:    {cpuEncodeMs: 1, gpuTimeMs: 2}
-// zero:        {cpuEncodeMs: 1, gpuTimeMs: 0}
-// unavailable: {cpuEncodeMs: 1}
-// All three omit gpuBegin/gpuEnd; durations.timebase is 'ns'.
-
-const endpoints = buildMetrics([
-  {id: 'endpoints', cpuEncodeTimeMilliseconds: 1, gpuTimeMilliseconds: 2,
-    gpuStartTimeMilliseconds: 10, gpuEndTimeMilliseconds: 12}
-], true); // Illustrated timestamp-query run; encoding.timestamped is true.
-// endpoints has timebase: 'ms'; timestamps are relative to the earliest start:
-// endpoints.nodes['endpoints']:
-// {cpuEncodeMs: 1, gpuTimeMs: 2, gpuBegin: 0, gpuEnd: 2}
-```
+stay absent even when a duration exists. `gpuTimeMs` is always in milliseconds, independent of
+the endpoint `timebase`. With endpoints, timestamps are relative to the earliest start and `timebase` is `'ms'`;
+duration-only input omits `gpuBegin`/`gpuEnd`.
 
 `GPUComputationTimingInput` and `createGPUComputationMetrics` are exported from
 `@luma-contributors/analysis/computation-record`. For an actual timed submission, pass its
@@ -244,4 +152,4 @@ Endpoint-only reports still produce relative endpoints without fabricating a dur
 | Intent and lowered forms | The schema permits `intent` and `lowered`, but command-graph inspection cannot reconstruct them. Lenses must author plain `GPUComputationGraph` data where needed. | Public query expressions and lowering/loop metadata. Inspector summaries alone are insufficient. |
 | Exact edges and pass membership | Whole-resource hazard edges and inferred pass indices can be conservative or unknown. | Published dependency edges and node-to-pass membership. |
 
-`graph.recording`, `graph.withRecordScope`, `node.annotation`, `compiled.describe()` and `captureGPUCommandGraph` are not part of this implementation. They exist, with specs, in the luma.gl fork at `e0ed33791` (`modules/graph/src/gpu-core/gpu-command-graph-describe.ts`, `gpu-command-node-record.ts`, and `GPUCommandGraph.planResources()`, whose spec checks that a dry-run plan equals the compiled allocation); see [research/fork-comparison-2026-11-13](./research/fork-comparison-2026-11-13/README.md). That code is the reference for the upstream request. The capability register and upstream requests are in [upstream-workarounds.md](./upstream-workarounds.md) and [upstream-proposals.md](./upstream-proposals.md).
+`graph.recording`, `graph.withRecordScope`, `node.annotation`, `compiled.describe()` and `captureGPUCommandGraph` are not part of this implementation. They exist, with specs, in the luma.gl fork at `e0ed33791` (`modules/graph/src/gpu-core/gpu-command-graph-describe.ts`, `gpu-command-node-record.ts`, and `GPUCommandGraph.planResources()`, whose spec checks that a dry-run plan equals the compiled allocation); see [the findings](./findings.md). That code is the reference for the upstream request. The capability register and upstream requests are in [upstream-workarounds.md](./upstream-workarounds.md) and [upstream-proposals.md](./upstream-proposals.md).

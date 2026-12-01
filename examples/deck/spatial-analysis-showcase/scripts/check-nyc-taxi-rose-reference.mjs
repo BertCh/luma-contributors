@@ -12,7 +12,7 @@ const outputFile = process.argv[3] ?? '/tmp/nyc-taxi-rose-reference.json';
 const reference = JSON.parse(
   await readFile(
     new URL(
-      '../../../../dev-docs/research/showcase-overhaul-2026-10-25/nyc-taxi-rose-reference.json',
+      '../reference/nyc-taxi-rose-reference.json',
       import.meta.url
     ),
     'utf8'

@@ -327,7 +327,7 @@ Differences from CAST: Euclidean distance only; categorical predictors must be s
 
 ## Measured execution envelopes
 
-The native Chromium WebGPU run recorded ten correctness-checked workloads on the Apple Metal-3 adapter. Timings include CPU encode, submit and queue completion. Warm medians use five repetitions after the first execution; source hashes, upload, compile, first-run, readback, three changed-input repetitions and caller/transient bytes are recorded in `dev-docs/research/evidence/spatial-validation-2026-10-23.json`. Shared device caches were not cleared; these observations are not latency guarantees or CPU speedup claims. GPU timestamps were unavailable for these runs.
+The native Chromium WebGPU run recorded ten correctness-checked workloads on the Apple Metal-3 adapter. Timings include CPU encode, submit and queue completion. Warm medians use five repetitions after the first execution; source hashes, upload, compile, first-run, readback, three changed-input repetitions and caller/transient bytes are recorded in `dev-docs/evidence/spatial-validation-2026-10-23.json`. Shared device caches were not cleared; these observations are not latency guarantees or CPU speedup claims. GPU timestamps were unavailable for these runs.
 
 | Workload | Warm median ms | First execution ms | Physical transient bytes |
 | --- | ---: | ---: | ---: |

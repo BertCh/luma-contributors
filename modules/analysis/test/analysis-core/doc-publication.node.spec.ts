@@ -384,10 +384,7 @@ async function verifyEvidencePublication(renderLinks = getActualPublishedLinks):
   const pages = getPublicationPages();
   for (const [page, evidence] of [
     ['analysis-catalog.md', 'examples/deck/kepler-compute/VALIDATION-CATALOG.md'],
-    [
-      'gpu-spatial-analysis/vecchia-likelihood.md',
-      'dev-docs/research/spatiotemporal-review-2026-11-09/README.md'
-    ],
+    ['gpu-spatial-analysis/vecchia-likelihood.md', 'scripts/experiments/vecchia-float32.mjs'],
     [
       'pointcloud-analysis.md',
       'examples/deck/kepler-compute/README.md#point-cloud-contributor-catalog'

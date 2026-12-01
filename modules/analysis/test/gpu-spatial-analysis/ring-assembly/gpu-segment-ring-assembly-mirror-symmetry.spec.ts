@@ -4,7 +4,7 @@
 
 // A scene and its mirror image with the interior on the other side must give the same rings up
 // to the reflection. Finding frc-geometry-07 of the re-review in
-// `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-geometry.md`.
+// `dev-docs/findings.md#fix-review-closing-geometry`.
 //
 // `GPUSegmentRingAssembly` continues a segment into the candidate that turns tightest toward the
 // interior side. A candidate that exactly reverses the incoming segment (a u-turn) is the

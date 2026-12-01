@@ -111,7 +111,7 @@ Kepler package builds its dataset profile, operation descriptors, suggestions an
 (see `modules/kepler/README.md`); a website or another host can use it the same way.
 
 The design, the research behind it and its known limits are in
-`dev-docs/research/analysis-workflow-ux-2026-11-14/README.md`.
+`dev-docs/findings.md#analysis-experience-model`.
 
 ## Questions
 

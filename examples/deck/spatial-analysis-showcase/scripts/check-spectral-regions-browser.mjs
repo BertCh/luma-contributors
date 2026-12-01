@@ -10,7 +10,7 @@ import {installReadoutIdentifiers} from './earth-browser-readouts.mjs';
 
 const oracle = JSON.parse(
   await readFile(
-    new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/earth-spectral-regions-oracle.json', import.meta.url),
+    new URL('../reference/earth-spectral-regions-oracle.json', import.meta.url),
     'utf8'
   )
 );

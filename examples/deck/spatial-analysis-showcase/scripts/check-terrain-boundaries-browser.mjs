@@ -10,7 +10,7 @@ import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-pla
 
 const oracle = JSON.parse(
   await readFile(
-    new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/earth-terrain-boundaries-oracle.json', import.meta.url),
+    new URL('../reference/earth-terrain-boundaries-oracle.json', import.meta.url),
     'utf8'
   )
 );

@@ -357,7 +357,7 @@ export type WGSLKernelProps<Parameters> = {
  *   so WebGPU's `layout: 'auto'` leaves it out when no caller code references it. The
  *   published assembler itself chooses the integer variant only for Apple GPUs; elsewhere it
  *   chooses the classic variant without the code-elimination barrier, which measured at float32
- *   accuracy (`dev-docs/research/extended-precision-2026-11-11`), and the per-vendor helpers
+ *   accuracy (`dev-docs/findings.md#extended-precision`), and the per-vendor helpers
  *   that choose classic safely are internal to `@luma.gl/graph`. A classic path also has to bind
  *   the uniform; until one exists, the node masks WGSL comments in `body`, `declarations` and
  *   every module source except the published `fp64` and `fp64arithmetic` objects, then rejects
@@ -365,7 +365,7 @@ export type WGSLKernelProps<Parameters> = {
  *   `fp64_runtime_zero`, and `prevent_fp64_optimization`, which reads it when the code-elimination
  *   workaround is enabled).
  * - Any other module binding (a uniform block, a texture, a buffer) is rejected.
- * Section 2 of `dev-docs/research/extended-precision-2026-11-11/README.md` measured the loop probe
+ * `dev-docs/findings.md#extended-precision` records the loop probe
  * on the test GPU (Apple Metal, headless Chromium), including upload and readback: classic with
  * the workaround 145 ms, integer 380 ms, and local double-float 132 ms. Separately, luma.gl's
  * `node_modules/@luma.gl/graph/dist/geospatial/geospatial-utils.js` says D3D12 inlining makes

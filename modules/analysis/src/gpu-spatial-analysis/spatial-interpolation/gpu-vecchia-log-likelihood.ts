@@ -106,7 +106,7 @@ export type GPUVecchiaLogLikelihoodProps = {
  * unusable (validity not strictly positive, or a non-finite value, error variance or position), use the marginal
  * variance `sill + nugget`, as `GPUVecchiaFisherScoring` does; `conditionalStatus` is 0 for them.
  *
- * Failure semantics (float32 experiment, dev-docs/research/spatiotemporal-review-2026-11-09): a site
+ * Failure semantics (float32 experiment, dev-docs/findings.md#vecchia-float32): a site
  * whose solve reports failure (status not 0), or whose variance is nonpositive, counts in `status[0]`,
  * and any such site makes `logLikelihood` NaN. A caller reads that word, not a partial sum.
  * Excluded sites (validity not strictly positive) count in `status[1]` and drop out.

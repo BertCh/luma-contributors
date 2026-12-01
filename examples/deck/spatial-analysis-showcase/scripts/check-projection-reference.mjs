@@ -9,7 +9,7 @@ import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-pla
 
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputFile = process.argv[3] ?? '/tmp/projection-reference-browser.json';
-const reference = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/projection-contract-reference.json', import.meta.url), 'utf8'));
+const reference = JSON.parse(await readFile(new URL('../reference/projection-contract-reference.json', import.meta.url), 'utf8'));
 const browser = await chromium.launch(getPlaywrightLaunchOptions({headless: true, backend: 'webgpu-core'}));
 const page = await browser.newPage({viewport: {width: 1440, height: 960}});
 const reports = [];

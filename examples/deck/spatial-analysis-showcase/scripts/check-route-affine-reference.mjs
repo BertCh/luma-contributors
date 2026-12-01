@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
-const validationUrl = new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/cta-geometry-validation.json', import.meta.url);
+const validationUrl = new URL('../reference/cta-geometry-validation.json', import.meta.url);
 const validation = JSON.parse(await readFile(validationUrl, 'utf8'));
 const source = validation.inputs.source;
 const translated = new Float32Array(source.length * 2);

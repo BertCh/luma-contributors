@@ -7,7 +7,7 @@ import {addMetersToLngLat, getDistanceScales} from '@math.gl/geospatial/web-merc
 
 const dataDirectory = new URL('../public/data/poopdeck-nyc-taxi-paths/', import.meta.url);
 const outputUrl = new URL(
-  '../../../../dev-docs/research/showcase-overhaul-2026-10-25/nyc-taxi-rose-reference.json',
+  '../reference/nyc-taxi-rose-reference.json',
   import.meta.url
 );
 const playhead = 600;

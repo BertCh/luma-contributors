@@ -29,7 +29,7 @@ import {requireTestDevice} from '../../utils/require-test-device';
 import {createSeededRandom, runWGSLModuleKernel} from '../../utils/wgsl-module-harness';
 
 // Library audit of the "lost table fill" fault of the macOS test GPU (contributor contract
-// section 11; dev-docs/research/math-correctness-review-2026-11-10/shader-compiler-findings.md,
+// section 11; dev-docs/findings.md#shader-compiler-findings,
 // section "Library audit (2026-11-11)"): a local `array<u32, N>` or `array<i32, N>` whose stores
 // are all at the index of a loop with a constant trip count, read at a run-time index, can read
 // back as zeros: at 33 to about 250 entries in a shader that does nothing else, and from 12

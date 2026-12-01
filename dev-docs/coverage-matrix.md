@@ -125,7 +125,7 @@ Reference library links are in the archived matrix.
 
 These operations consume packed, decoded Gaussian columns in a local Cartesian frame. See the
 [Gaussian splat analysis API](../docs/api/splat-analysis.md) for the limits, output flags and
-compositions, and the [family design](./research/splat-analysis-2026-11-27/README.md) for the formulas
+compositions, and the [family design](./findings.md#splat-family) for the formulas
 and reference methods.
 
 | ID | Status | Reference | Supported subset or target | LIB entry point |
@@ -278,7 +278,7 @@ and reference methods.
 | --- | --- |
 | PC02 | Voxel downsample and radius filter come from published `@luma.gl/graph/gpu-pointcloud`; the statistical-outlier mask and voxel merge are local. |
 | KG06 | The SQL engine is published `@luma.gl/graph/gpu-sql`. SQL gaps are upstream work. |
-| IN01 | Historical native Apple Metal/WebGPU measurements: the [October 23, 2026 expanded run](../docs/api/gpu-spatial-analysis/interpolation-expansion.md#direct-reference-parity-and-expanded-scaling) measured the serial three-model fit at 4.3 / 51.3 ms for 20 / 256 bins, versus 1.3 / 3.2 ms for the CPU round trip including bin readback and parameter reupload. The [October 24 cooperative refinement record](./research/gpu-geospatial-performance-2026-10-23/integration-notes.md#variogram-refinement-integration-2026-10-24md-variogram-model-fit) separately records a 256-bin, three-model, pair-weighted fit at 0.7 ms warm GPU execution; changed-input GPU execution was 0.7 ms versus a 2.3–2.5 ms CPU round trip including transfers. GPU execution excludes output readback. Small cooperative fits had no consistent winner; these dated results establish no universal crossover or new performance claim. Kept for pipeline residency. |
+| IN01 | Historical native Apple Metal/WebGPU measurements: the [October 23, 2026 expanded run](../docs/api/gpu-spatial-analysis/interpolation-expansion.md#direct-reference-parity-and-expanded-scaling) measured the serial three-model fit at 4.3 / 51.3 ms for 20 / 256 bins, versus 1.3 / 3.2 ms for the CPU round trip including bin readback and parameter reupload. The [October 24 cooperative refinement record](./findings.md#measurements) separately records a 256-bin, three-model, pair-weighted fit at 0.7 ms warm GPU execution; changed-input GPU execution was 0.7 ms versus a 2.3–2.5 ms CPU round trip including transfers. GPU execution excludes output readback. Small cooperative fits had no consistent winner; these dated results establish no universal crossover or new performance claim. Kept for pipeline residency. |
 | NW-SCC | The exact route is limited to 1,024 vertices and 65,536 CSR slots. `mode: 'auto'` selects parallel SCC above either bound; `mode: 'parallel'` selects it at any size. The parallel route is iteration-budgeted; inspect `strongComponentsStatus` for exhaustion (labels become `0xffffffff`). Device binding and auxiliary scratch limits also apply (`gpu-network/network-structure/gpu-network-structure.ts`). |
 
 ## Updating an entry

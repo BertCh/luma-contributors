@@ -9,7 +9,7 @@ import numpy
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'public/data/dixie-spectral'
-ORACLE = ROOT / '../../../dev-docs/research/showcase-overhaul-2026-10-25/earth-source-oracles.json'
+ORACLE = ROOT / 'reference/earth-source-oracles.json'
 
 
 def smooth(values, radius, border, policy):

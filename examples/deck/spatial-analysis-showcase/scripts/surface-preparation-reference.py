@@ -108,7 +108,7 @@ for scenario in ['isolated', 'block', 'september']:
                         }
                     )
 
-path = repository_root / 'dev-docs/research/showcase-overhaul-2026-10-25/earth-source-oracles.json'
+path = repository_root / 'examples/deck/spatial-analysis-showcase/reference/earth-source-oracles.json'
 document = json.loads(path.read_text())
 document['surfacePreparation'] = {
     'method': (

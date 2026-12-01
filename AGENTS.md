@@ -39,7 +39,7 @@ without launching a compiler with `node scripts/typecheck-tests.mjs --generate-o
 ## Choosing tests while iterating (tiers)
 Check a change with the smallest tier that covers it; keep `yarn verify` for merging. Every tier
 run prints `PARTIAL (tier ...)` and writes a `partial-tier` receipt to `.typecheck/tiers/`; verify
-refuses such receipts. Design and decisions: `dev-docs/research/test-infrastructure-2026-11-20/`.
+refuses such receipts. Design and decisions: `dev-docs/findings.md#testing-gates-and-test-selection`.
 - `yarn test-quick`: the focused tier, Node only (lint and scoped typecheck of the change, then
   selected Node specs). Safe in sandboxes without Chromium: headless selections print
   `headless: NOT RUN (n files)`. Seconds to a few minutes.

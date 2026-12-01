@@ -11,7 +11,7 @@ import {requireTestDevice} from '../utils/require-test-device';
 import {getAdapterLabel, getRawTestDevice, runRawComputeShader} from './shader-compiler-raw-webgpu';
 
 // The "lost table fill" fault of the macOS test GPU (contributor contract section 11;
-// dev-docs/research/math-correctness-review-2026-11-10/shader-compiler-findings.md) in the shapes
+// dev-docs/findings.md#shader-compiler-findings) in the shapes
 // that the kernels of this library use, reduced to plain WebGPU, and in the one kernel of the
 // library that was found to lose a table (GPUNetworkLouvain as it was before 2026-11-10).
 //

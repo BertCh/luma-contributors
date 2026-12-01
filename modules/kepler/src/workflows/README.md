@@ -2,7 +2,7 @@
 
 A workflow is a serialisable graph of steps over the catalog operations. This directory is the host-independent part: the document, the operations, the planner, the runner and the exports. It has no React, DOM or Kepler imports. The workbench UI that edits and runs workflows lives in `examples/deck/kepler-compute/src/workflow/`.
 
-The design study, the experiments and the decisions behind this shape are in `dev-docs/research/kepler-workflows-2026-11-14/README.md`.
+The design study, the experiments and the decisions behind this shape are in `dev-docs/findings.md#workflow-document-and-workbench`.
 
 ## Model
 

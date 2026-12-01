@@ -11,7 +11,7 @@
 
 import type {GpuSceneParameter} from '../types';
 
-/** What the pointer is for this operation. See dev-docs/roadmap.md section 7.3. */
+/** What the pointer is for this operation. See the WEB-INT rows of dev-docs/roadmap.md (Website pictures and interaction). */
 export type InteractionKind =
   | 'place'
   | 'aim'

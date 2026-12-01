@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 // Summarizes the pointer gestures of every run from the reports of verify-runs.mjs, as the
-// measures of dev-docs/roadmap.md section 7.2. Run `node scripts/verify-runs.mjs` first.
+// measures of the WEB-INT rows of dev-docs/roadmap.md (Website pictures and interaction). Run `node scripts/verify-runs.mjs` first.
 //
 // Usage (from the website directory):
 //   node scripts/audit-card-interactions.mjs [--reports .reports/runs] [--json]

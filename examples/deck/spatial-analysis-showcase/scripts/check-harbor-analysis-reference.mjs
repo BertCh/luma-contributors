@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputFile = process.argv[3] ?? '/tmp/harbor-analysis-reference.json';
-const reference = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/ais-encounter-reference.json', import.meta.url), 'utf8'));
+const reference = JSON.parse(await readFile(new URL('../reference/ais-encounter-reference.json', import.meta.url), 'utf8'));
 const browser = await chromium.launch(getPlaywrightLaunchOptions({headless: true, backend: 'webgpu-core'}));
 const reports = [], errors = [];
 let page;

@@ -20,7 +20,7 @@ fn getHawkesBackgroundCompensator(background: f32, area: f32, duration: f32) -> 
  * Floor of the background rate before it enters a logarithm: the smallest normal float32, because
  * WGSL implementations may flush denormals. It plays the part of the floor on tiny sums of Ko,
  * Suchard and Holbrook (2024; 1e-40 there). It must not be larger: a floor of 1e-30 distorted fits
- * whose rates are below it (experiments/stm08-hawkes-float32.mjs, position scale 1e17).
+ * whose rates are below it (scripts/experiments/stm08-hawkes-float32.mjs, position scale 1e17).
  */
 export const GPU_SPACE_TIME_HAWKES_INTENSITY_FLOOR = 1.1754944e-38;
 

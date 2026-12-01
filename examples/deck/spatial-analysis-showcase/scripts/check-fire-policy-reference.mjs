@@ -11,7 +11,7 @@ import {installReadoutIdentifiers} from './earth-browser-readouts.mjs';
 const oracle = JSON.parse(
   await readFile(
     new URL(
-      '../../../../dev-docs/research/showcase-overhaul-2026-10-25/fire-policy-reference.json',
+      '../reference/fire-policy-reference.json',
       import.meta.url
     ),
     'utf8'

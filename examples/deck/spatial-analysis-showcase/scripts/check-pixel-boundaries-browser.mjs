@@ -13,7 +13,7 @@ const expected = {
   before: {integral: 13132541.86951518, area: 58.4856},
   after: {integral: 3626581.951533258, area: 34.2576}
 };
-const sourceOracles = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/earth-source-oracles.json', import.meta.url), 'utf8'));
+const sourceOracles = JSON.parse(await readFile(new URL('../reference/earth-source-oracles.json', import.meta.url), 'utf8'));
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputDirectory = process.argv[3] ?? '/tmp/luma-showcase-overhaul-20261025/pixel-boundary-numerics';
 await mkdir(outputDirectory, {recursive: true});

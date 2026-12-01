@@ -681,9 +681,9 @@ it('selects and typechecks real consumers of modified and deleted declaration re
   }
 });
 
-it('selects terrain PNG readers and the deleted research document guard', () => {
+it('selects terrain PNG readers and the deleted experiment script guard', () => {
   const png = 'examples/deck/spatial-analysis-showcase/public/data/alps-dem/dem.png';
-  const research = 'dev-docs/research/spatiotemporal-review-2026-11-09/README.md';
+  const research = 'scripts/experiments/vecchia-float32.mjs';
   expect(plan(png, 'focused', false).node).toEqual(
     expect.arrayContaining(
       [5, 6, 7].map(

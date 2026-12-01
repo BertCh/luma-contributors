@@ -1,9 +1,9 @@
 # Analysis alpha package contract
 
 `@luma-contributors/analysis` is prepared as version `0.1.0-alpha.0`. Local metadata does not
-establish that a version has been published; this work makes no registry request. Confirm publication
-history before choosing a release version. Lenses remains private while its dataset licensing is
-unresolved in [THIRD-PARTY-DATA.md](../THIRD-PARTY-DATA.md).
+establish that a version has been published; no step here makes a registry request. Confirm
+publication history before choosing a release version. Lenses remains private while its dataset
+licensing is unresolved in [THIRD-PARTY-DATA.md](../THIRD-PARTY-DATA.md).
 
 ## Tested dependencies and accepted peers
 
@@ -13,120 +13,70 @@ for `apache-arrow`. The three packages declare `^5.0.5` for their math.gl depend
 The workspace targets loaders.gl `5.0.3` and installs Apache Arrow `17.0.0`. Exact root dev
 dependencies and resolutions align the installed luma.gl packages with the integration target.
 
-“Tested with” identifies checks actually run against an exact version. Dependency pins and
-accepted ranges establish the intended compatibility contract. On 2026-11-18 the alpha.16
-source and test typechecks, build, export and packed-consumer checks, Node suite and GPU suites
-ran separately. One continuation spec was intermittent (LR-22). See
-[the alpha.16 audit](./upstream-workarounds.md#alpha16-public-api-audit-2026-11-18).
-
-**Third-wave adoption check (2026-11-20, TWN-08):** the installed alpha.16 public
-`@luma.gl/graph/gpu-raster` entry did not export the proposed
-`createOriginPreservingIntegerRasterCalibration`. Its neighborhood shader converted raw
-integers to float32 before calibration. For `sint32` samples `[16777216,16777217]`, scale `1`
-and offset `-16777216`, the host reproduction yielded `[0,0]` instead of `[0,1]`. That check
-covered the installed versions, runtime export, shader source and host arithmetic. It ran no
-registry request, build, packed-consumer check or GPU suite. The helper is still absent in
-published 10.0.0, and the conversion still narrows before calibration.
-[Raster and spatial audit](./research/luma-10-upgrade-2026-11-29/audit/report-4.md).
-
-Adoption requires a published release exporting the helper through a public entry and passing
-[proposal 16's acceptance controls](./upstream-proposals.md#16-origin-preserving-integer-raster-calibration-twn-08).
-For the `2×1` acceptance raster, upload the original `Int32Array` samples `[16777216,16777217]`
-as a `sint32` band and apply the qualified public calibration helper on the native GPU route.
-Use integer origin `16777216`, scale `1` and calibrated offset `0`, equivalent to the original
-scale `1` and offset `-16777216` without rebasing the uploaded samples.
-Read back calibrated samples `[0,1]` and `parentPeak=[1,0xffffffff]` (`NONE`), with the nodata
-and multiply/add cancellation controls also passing. Uploading a rebased `Float32Array` is
-workaround coverage only; it bypasses the defective integer conversion and cannot qualify the
-upstream fix. Record the exact release, export, adapter/backend and checks run before updating
-the integration pins, matching resolutions and accepted peer range for a release that
-adopts the helper. A proposal or an unpublished implementation does not satisfy this gate. Until
-then, subtract the integer origin exactly on the host before upload, adjust the offset, and
-rebase the raw nodata sentinel or preserve original validity as described in proposal 16.
+"Tested with" identifies checks actually run against an exact version. Pins and accepted ranges
+state the intended compatibility contract. The API audit for the integration target is in
+[the workaround register](./upstream-workarounds.md#1000-public-api-audit).
 
 For a luma.gl bump, coordinate exact pins in the root manifest, the graph package extension
 in `.yarnrc.yml`, and the manifests for the website, the kepler-compute, spatial-analysis-explorer
 and spatial-analysis-showcase examples, and the splat analysis lab. Review the three package
 peer ranges and regenerate the lockfile with the coordinated manifest changes.
 
-`apache-arrow` is a **required peer**, with range `>=17.0.0`; the workspace currently installs
-17.0.0. Native imports of `analysis-core`, `gpu-spatial-analysis`, `gpu-network` and
-`dataframe-analysis` reach Arrow eagerly. Install the peer even when requesting only a validation
-helper or network contributor. Existing entry points and Arrow adapter exports are preserved.
+`apache-arrow` is a **required peer**, with range `>=17.0.0`. Native imports of `analysis-core`,
+`gpu-spatial-analysis`, `gpu-network` and `dataframe-analysis` reach Arrow eagerly, so install the
+peer even when requesting only a validation helper or network contributor.
 
-Analysis no longer declares a direct `probe.gl` dependency: its runtime uses the public
-`@luma.gl/core` logging API, and upstream core declares its own runtime dependency. The root
-development dependency remains. This manifest cleanup requires the lead to regenerate the
-analysis workspace lock entry and qualify the packed consumer against that dependency set.
-The manifest and regenerated lockfile must land in the same change: both CI jobs run
-`yarn install --immutable`, which cannot accept the stale analysis dependency entry. Preserve
-the root and upstream declarations and their shared lock records. The manifest edit alone does
-not establish package qualification.
+Analysis declares no direct `probe.gl` dependency: its runtime uses the public `@luma.gl/core`
+logging API. A manifest change and its regenerated lockfile entry land in the same change, because
+both CI jobs run `yarn install --immutable`.
+
+### Origin-preserving integer raster calibration (TWN-08)
+
+The published `@luma.gl/graph/gpu-raster` entry does not export
+`createOriginPreservingIntegerRasterCalibration`, and its neighborhood shader converts raw
+integers to float32 before calibration. For `sint32` samples `[16777216,16777217]`, scale `1` and
+offset `-16777216`, the host reproduction yields `[0,0]` instead of `[0,1]`
+([audit](./findings.md)).
+
+Adoption requires a published release exporting the helper through a public entry and passing
+[proposal 16's acceptance controls](./upstream-proposals.md#16-origin-preserving-integer-raster-calibration-twn-08):
+upload the original `Int32Array` samples as a `sint32` band, apply the public helper on the native
+GPU route with integer origin `16777216`, scale `1` and calibrated offset `0`, and read back
+calibrated samples `[0,1]` and `parentPeak=[1,0xffffffff]` (`NONE`), with the nodata and
+multiply/add cancellation controls passing. Uploading a rebased `Float32Array` bypasses the
+defect and cannot qualify the fix. Record the exact release, export, adapter/backend and checks run
+before updating pins, resolutions and the accepted peer range. A proposal or an unpublished
+implementation does not satisfy this gate. Until then, subtract the integer origin exactly on the
+host before upload, adjust the offset, and rebase the raw nodata sentinel or preserve original
+validity as described in proposal 16.
 
 ### Upgrade to 10.0.0 (2026-11-29)
 
-See [the upgrade evidence](./research/luma-10-upgrade-2026-11-29/README.md) for the API audit
-and adoption decisions.
-
-Checks executed on the upgraded tree on 2026-11-29 and 2026-11-30, on one Apple Metal adapter.
-They were run step by step, because `yarn verify` refuses to start below 8 GiB free disk and the
-volume had 4 to 7 GiB. **This is not a full gate.**
-
-| Check | Result |
-| --- | --- |
-| `yarn lint`, `yarn check-upstream-first` | Pass |
-| `yarn check-contributor-contract` | Pass, no new findings |
-| `yarn typecheck` | Pass |
-| `yarn typecheck-tests` | Pass over three runs. The first whole run found nine errors in four spec files and the second one more in a lenses spec; none involved luma.gl, math.gl or deck.gl, and all are fixed. The last run rechecked the two families whose inputs had changed and skipped 247 of 249 whose recorded inputs were unchanged since they passed. |
-| `yarn build`, `yarn verify-package-exports`, `yarn check-packed-consumer` | Pass |
-| Node project | One run of 4,280 files and 40,733 tests: 40,222 passed, 398 skipped, 113 failed in six files. Five failures followed the upgrade or earlier passes (two packed-consumer message pins, the website inventory, a kernel-resource rule in splat specs, one 30-second timeout under load); they were fixed and their files rerun, passing. The other 108 are environmental: `test-changed-cli` (107) refuses to run below 8 GiB free disk, and `documentation-parameter-review` (1) reads a scratch file of the R19 pass that is not in the checkout. The whole project was not rerun after those fixes. |
-| Headless project, all three packages | 2,079 of the 2,083 spec files on disk pass, run in chunks of 20 with a fresh browser each: 20,585 passing tests, 389 skipped. The other four are the opt-in jobs (`A5_AB`, the Vecchia study, lens capture). |
-| Kepler specs rerun after the last runtime edit | 16 spec files chosen for the changed paths pass: five after the port, and the eleven resident chart and SQL specs (53 tests). |
-
-Not covered: one uninterrupted `yarn verify`; the Kepler example's browser driver scripts; the
-headless analysis and lenses run predates the final `yarn lint-fix` and the spec-only fixes above;
-`docs/lens-records` were captured on alpha.16 and are not re-recorded.
-
-### After implementing the use review (2026-11-30)
-
-See [the implementation outcome](./research/luma-10-upgrade-2026-11-29/optimal-use-review/implementation.md)
-for what changed. Checks executed on that tree on 2026-11-30, on one Apple Metal adapter, step by
-step. **This is not a full gate either.**
-
-| Check | Result |
-| --- | --- |
-| `yarn lint`, `yarn check-upstream-first`, `yarn typecheck` | Pass on the final tree. |
-| `yarn check-contributor-contract` | One whole run found one new finding: the balanced-sample selection kernel, whose shader changed. Its baseline entry was replaced by hand and the entry for the removed serial router deleted. A rerun limited to the changed directories reports no new findings. The whole check was not repeated. |
-| `yarn typecheck-tests` | One whole run passed. The 17 spec files changed afterwards were rechecked on their own and pass. |
-| `yarn build`, `yarn verify-package-exports`, `yarn check-packed-consumer` | Pass on the final source. |
-| Node project | One whole run of 2,981 spec files and 40,937 tests: 40,421 passed, 398 skipped, 118 failed in five files. 107 were `test-changed-cli` refusing to run below 8 GiB free disk; it passes now that the disk has room. Seven were the lens signature gate, awaiting recapture. Four were real: a selection rule missing for one new spec, and two memory-backed test buffers that faked `readAsync` only. All were fixed. After the last fix streams, 645 spec files in the touched areas were rerun (10,147 passed, 4 skipped, none failed), then the lenses Node specs after recapture. The whole project was not rerun after the last fixes. |
-| Headless project, all three packages | 2,083 of the 2,087 spec files on disk pass: 20,680 passing tests, 387 skipped, none failing. The other four are the opt-in jobs. Run in chunks of 20 with a fresh browser each. The last fix streams landed during the run, so the 23 spec files they touched, and three whose browser connection dropped, were rerun afterwards and pass. |
-| Lens records | Seven statistics scenarios whose graph changed were recaptured, with their twins and website models. Their result twins differ from the previous ones only in run date and ID. The declaration gate, twin and website parity specs pass (947 tests). |
-| Review | Four read-only reviewers read the integrated change. Their findings were fixed or reverted, except three left by decision (removed intermediate node IDs, SQL views that are not word-aligned, one weak test) and one judged not to affect callers. The fixes are covered by tests but were not reviewed again. |
-
-Not covered here: see the full gate below. Still not covered after it: the Kepler example's
-browser driver scripts; a review of the last three fix streams; the other 421 lens records, which
-are still the alpha.16 captures.
-
+[The upgrade evidence](./findings.md) holds the API audit and adoption decisions. Checks ran step
+by step on one Apple Metal adapter, not as one `yarn verify` receipt: lint, `check-upstream-first`,
+`check-contributor-contract`, source and test typechecks, build, export verification and
+packed-consumer checks pass. The Node and headless projects pass after fixes to the failures the
+upgrade exposed. `docs/lens-records` captured before the upgrade are re-recorded only where a graph
+changed.
 
 ### Full gate on the committed tree (2026-11-30)
 
-Run on master `e6ffb886b` (the same source as `394482bd7`; later commits are documentation), one
-Apple Metal adapter. Every step passes, but not as one uninterrupted receipt.
+Run on master `e6ffb886b`, one Apple Metal adapter. Every step passes, not as one uninterrupted
+receipt.
 
 | Check | Result |
 | --- | --- |
-| `lint`, `check-upstream-first`, `check-contributor-contract` | Pass. The whole contract check reports no new findings. That first run was refused only because another session edited the roadmap while it ran. |
-| `typecheck`, `typecheck-tests`, `build`, `verify-package-exports`, `check-packed-consumer` | Pass in `yarn verify --from typecheck`. `typecheck-tests` checked all 249 stages with `--no-skip`. |
+| `lint`, `check-upstream-first`, `check-contributor-contract` | Pass; the contract check reports no new findings. |
+| `typecheck`, `typecheck-tests`, `build`, `verify-package-exports`, `check-packed-consumer` | Pass in `yarn verify --from typecheck`; `typecheck-tests` checked all 249 stages with `--no-skip`. |
 | Node project | All seven area chunks pass: 2,981 spec files, 40,551 passed, 398 skipped, none failed. |
-| Headless project | All 2,083 default spec files pass: 20,680 passing tests. Verify ran packed chunks 1 to 79 (1,896 files). Chunk 80 failed on empty suites in three Kepler host specs (`host-tabular-trips`, `host-trips`, `metered-command-graph` ran no tests in the packed chunk; `host-tabular-trips` passes alone), a cross-file flake also seen in the step-by-step run. The remaining 187 files were run outside verify in the same order, 24 files per fresh browser: all pass, none empty. |
+| Headless project | All 2,083 default spec files pass (20,680 passing tests). Verify ran packed chunks 1 to 79; chunk 80 failed on empty suites in three Kepler host specs, a cross-file flake, so the remaining 187 files ran outside verify, 24 files per fresh browser, and pass. |
 
-Not covered: the Kepler example's browser driver scripts; a review of the last three fix streams;
-the other 421 lens records, which are still the alpha.16 captures.
+Not covered: the Kepler example's browser driver scripts and most lens records captured before the
+upgrade.
 
 ## Verify the packed bytes
 
-After the lead's clean build, run:
+After a clean build, run:
 
 ```sh
 node scripts/check-packed-consumer.mjs --keep-artifact
@@ -183,10 +133,9 @@ checks their formats and exact backing-view identities. The resolver returns rea
 graph vectors, including format and length, and accepts either port lookup order. The context
 receives its contributor once, and a type-string-only impostor is rejected. These declaration checks use a null device.
 Native `.mts` and `.cts` consumers check the public family props/output types and reject unsupported
-deep source and testing imports. These checks are covered by archive fixtures, including
-reverse-only zonal and selected-port defects. They have not yet qualified a newly built package in
-this wave. The lead must retain their passing output with the final dependency set before claiming
-cross-format package qualification.
+deep source and testing imports. Archive fixtures cover these checks, including
+reverse-only zonal and selected-port defects. Retain the passing output with the final dependency
+set before claiming cross-format package qualification.
 
 README links are extracted from parsed Markdown tokens, including nested reference links and HTML
 assets. Fenced and indented code examples do not contribute destinations. The checker uses the root
@@ -196,7 +145,7 @@ unless the packed package itself declares them.
 The package README describes the required Arrow peer and accepted luma.gl range. Both README
 licence summaries link the shipped notice inventory. The release-package node spec checks those
 installer instructions and the current dependency statements in AGENTS, the roadmap and the
-recording guide, while keeping historical benchmark versions outside that check. The changelog
+recording guide. The changelog
 check distinguishes the unreleased analysis alpha from published upstream dependencies and keeps
 runtime/typecheck exclusion membership separate.
 
@@ -221,7 +170,7 @@ changing the input archive after extraction makes the checker exit 1, with or wi
 retained pathname immediately after extraction before the first package check, and checks it
 again after native runtime/type consumers complete. An early replacement must fail before package
 checks; a replacement during native loading must fail at the final archive check. Regression
-fixtures must distinguish those failure phases rather than accepting any exit 1. Without
+fixtures distinguish those failure phases. Without
 `--keep-artifact`, temporary files are removed on success or failure. The optional
 `--package-directory` and `--dependency-directory` switches support isolated regression fixtures.
 The checker does not build: run it after a clean build so a stale `dist` cannot be mistaken for
@@ -231,12 +180,11 @@ export checks across lenses and kepler.
 ## Release metadata still owned by the maintainer
 
 Confirm the canonical public repository URL before publication. Analysis metadata currently names
-`https://github.com/visgl/luma-contributors`; this stream deliberately preserves it. Package README
+`https://github.com/visgl/luma-contributors`; keep it unless the maintainer changes it. Package README
 links must be absolute canonical URLs or resolve to files actually shipped in the tarball.
 
 Root README, AGENTS, changelog and roadmap statements about the integration target and publication
-status must agree with this contract. Historical benchmark versions remain historical evidence.
-Do not copy an exclusion count into release prose: inspect `test/kepler-compute-example-specs.json`
+status must agree with this contract. Do not copy an exclusion count into release prose: inspect `test/kepler-compute-example-specs.json`
 and distinguish runtime exclusions (`excludedFromRuns`) from test-typecheck exclusions
 (`excludedFromTypecheck`). Counts can be obtained without running the tests:
 
@@ -244,153 +192,36 @@ and distinguish runtime exclusions (`excludedFromRuns`) from test-typecheck excl
 node --input-type=module -e "import {readFileSync} from 'node:fs'; const manifest = JSON.parse(readFileSync('test/kepler-compute-example-specs.json', 'utf8')); for (const key of ['excludedFromRuns', 'excludedFromTypecheck']) console.log(key, Object.keys(manifest[key]).length);"
 ```
 
-## Typecheck measurement and package-reference experiment
+## Typecheck measurement
 
 `node scripts/measure-typecheck.mjs --project <tsconfig>` runs one project cold and then warm,
-sequentially, with fresh private compiler caches under `.typecheck/measurements/run-*`. It extends
-the original configuration, redirects every referenced project and all compiler outputs/caches into
-that directory, and never deletes an existing cache or developer output. Both runs reuse the same
-private directory. Cold means no compiler cache or generated output; it does not mean an empty OS
-filesystem cache. A nonincremental project stays nonincremental in both runs, so the source baseline
-is not silently given an incremental advantage.
-Relocated configs explicitly retain the original parsed absolute root files, disable additional
-include discovery and preserve the original root directory; implicit default includes are supported.
-They also retain the original effective ambient type roots and pin the selected type declarations,
-including app-local and directly typed packages, so relocation cannot select a hoisted alternative.
-Package-source snapshots apply the same type-lookup preservation. Every `tsc -b` configuration gets
-a private build-info file even when `incremental: false`; a no-emit nonincremental source check
-retains its original cache policy.
+sequentially, with fresh private compiler caches under `.typecheck/measurements/run-*`. It never
+deletes an existing cache or developer output, fingerprints inputs before and after (a changed
+input refuses publication), enforces the 8 GiB disk floor and the 12 GiB sampled compiler-tree RSS
+ceiling, and prints project, compiler file count, cold/warm wall seconds and peak sampled RSS.
+`--mode declarations` measures a reference graph, `--mode build` the TypeScript phase and
+`--mode packages` the package build engine in a private source snapshot. `--timing-only` records
+RSS as unavailable. None of the modes performs export, packed-consumer, release or GPU
+qualification.
 
-The command prints project, compiler file count, cold/warm wall seconds and peak sampled child-tree
-RSS. `report.json` retains separate cold/warm results, machine, compiler version and heap settings;
-the two compiler logs and isolated configs remain alongside it. For a reference graph, the file
-count sums the cold compiler programs, including repeated dependencies, rather than claiming a
-deduplicated workspace count. A warm build with no dirty projects can report zero compiled files.
-RSS uses the same `ps` descendant sampler as verify, once per second, rooted at the compiler child
-(verify includes its wrapper). Short peaks and GPU memory are outside this accounting. The command
-enforces the 8 GiB disk floor and 12 GiB sampled compiler-tree RSS ceiling and carries the effective
-caller heap with the 8192 MiB default/cap. Failed compilers or failed sampling do not publish a
-passing comparison. `--timing-only` explicitly records RSS as unavailable and retains the disk floor.
-Each measured cold and warm interval must observe a finite positive child-tree RSS at least once;
-a successful process listing without the compiler PID cannot certify zero RSS. Reports retain the
-positive observation count as `rssSampleCount` alongside each interval's peak.
-All modes fingerprint input contents and timestamps before cold and after cold/warm. Configs and
-root lists are reparsed and imports, type references and standard-library references are resolved
-without creating a semantic compiler program. This catches edits, new roots and changed imported
-dependencies, including JSDoc-only `@import` and comment import types collected from JavaScript
-syntax trees. As in TypeScript, JSDoc in typed sources and declaration files does not introduce
-dependencies; editing a declaration mentioned only there preserves freshness. Implicit JSX runtime
-declarations are also tracked using the compiler's
-production/development runtime selection, `jsxImportSource` and per-file JSX pragmas, even when
-there is no explicit runtime import. Input checks run outside the timed compiler intervals.
-A changed fingerprint refuses publication and leaves compiler logs for diagnosis. Successful
-reports retain `inputFingerprint`.
-
-`--mode declarations` uses `tsc -b` with declaration-only outputs for checking a reference graph.
-`--mode build` measures the TypeScript ESM/declaration phase. `--mode packages`, with
-`--project tsconfig.build.json`, measures the existing `buildPackages` engine in a private source
-snapshot, including TypeScript, output repair/pruning, two-at-a-time CommonJS transforms and build
-records. It copies only root/package metadata/configs and package sources, links installed dependencies
-and never promotes the snapshot. Preparation and the worker both validate every referenced project,
-source root, resolved build/compiler cache and emit destination against the canonical private
-workspace, including existing symlink ancestors. An absolute cache/output pointing back into the
-developer tree is refused before the build engine can invalidate a cache or write output.
-Original inputs must match before/after
-copying; subsequent checks fingerprint the snapshot. Snapshot preparation and fingerprinting are
-outside the timed intervals. A compiler wrapper adds `--extendedDiagnostics` to the engine's
-compiler invocation; the engine's cache and CommonJS policies stay unchanged. Package mode defaults
-to the installed patched `tspc`, including its configured JavaScript/declaration transformers, as
-the developer build does. Other modes default to stock `tsc`; `--compiler` overrides either choice.
-Neither mode performs export, packed-consumer, release or GPU qualification.
-
-**Observation on 2026-11-18:** `roberts-MBP`, macOS/Darwin 23.1.0, arm64, Node 22.23.4,
-TypeScript 6.0.3. Hardware-model and RAM queries were denied, so no chip/RAM specification is
-inferred. The actual `ps -axo pid=,ppid=,rss=` call was denied by the sandbox. Available disk then
-fell from approximately 11 GiB to 5.06 GiB and later 7.989 GiB during shared-checkout work. Those
-attempts correctly refused the 8 GiB floor. During review fixes disk recovered to about 10 GiB;
-the corrected runner then completed all timing-only trials sequentially with an 8192 MiB heap.
-The normal command still refused `cannot monitor process-tree RSS: spawnSync ps EPERM`.
-Neither restriction was bypassed. No actual RSS or idle-machine result is claimed.
-
-During the 2026-11-18 review, the live checkout's aggregate source/config/tool digest changed
-across the first measurement series. Therefore the final source, reference and package comparison
-below uses **one private package source snapshot** of that day's analysis, lenses and kepler
-sources, package metadata and compiler configuration. Its 3156
-common source/metadata files hash to `598c8e33492537895a42f6aeadcab20bfcb252fd5ab48f8519c7291f1eecd58f`.
-The source and reference checks point into that same snapshot; each cold/warm pair also passed its
-input guard. CPU contention on the shared machine remains uncontrolled.
+The one retained sample (one private source snapshot, `ps` denied by the sandbox, so no RSS):
 
 | Project / mode | Cold compiler files | Cold s | Warm s | Peak RSS |
 | --- | ---: | ---: | ---: | --- |
 | Snapshot source baseline / check | 4343 | 12.516 | 13.995 | unavailable: `ps` denied |
 | Snapshot package-reference prototype / declarations | 8953 (sum) | 19.495 | 0.124 | unavailable: `ps` denied |
 | Snapshot package pipeline / packages | 8953 (sum) | 33.558 | 5.329 | unavailable: `ps` denied |
-| Separate live network-accessibility test stage / check | 1356 | 3.986 | 1.451 | unavailable: `ps` denied |
-| Separate live kepler-utils test stage / check | 2351 | 6.967 | 1.713 | unavailable: `ps` denied |
 
-The full package trial used the default patched compiler. Cold CommonJS writes were 1770 analysis,
-1042 lenses and 295 kepler modules; the warm trial wrote zero in all three packages. These are
-complete build-engine timing intervals, not release/export/GPU qualification. Both interval peaks
-remain `null`, with zero RSS observations, in every timing-only report.
-
-An initial continuation `--mode build` trial returned 39.365 / 17.355 seconds but compiled **8939
-files cold and 8940 warm**. It is rejected as an unchanged-input comparison. That trial exposed the
-missing input guard: four regressions initially returned exit 0 for changed root/imported source,
-and now fail publication in every compiler mode. A real three-package fixture also verifies actual
-CommonJS value 3, build records, cold writes, warm reuse and preserved developer outputs/caches.
-
-The declaration-reference prototype used one config per package extending its current composite
-build config and an empty-root solution config with references in dependency order
-`analysis → lenses → kepler`. It emits declarations into a separate prototype tree; the measurement
-runner further isolates that tree for every invocation. Before input guarding existed, its compiler
-runs passed at 61.428 / 0.269 seconds versus the then-source baseline's 36.939 / 42.160 seconds.
-These historical unguarded samples are retained, but cannot establish the split's performance cost
-under concurrent edits. The corrected guarded same-snapshot retry is recorded above. A tiny real two-package fixture verifies
-reference redirection and cold/warm reuse. Declaration emission is extra work relative to source
-`--noEmit` and must be included in a future comparison.
-
-The adoption threshold for this memory-focused change is **at least 20% lower sampled peak RSS**,
-with **no more than 10% regression in either cold or warm wall time**, on an otherwise idle machine
-at the same heap limit and unchanged source. The threshold was specified before measurements.
-The earlier apparent 66.3% cold regression is a historical unguarded observation, not sufficient
-evidence of architectural overhead. The corrected snapshot's observed cold reference time is 55.8%
-above its source baseline, exceeding the 10% tolerance in that sample, while its unchanged warm run
-is much faster. Actual RSS is still unavailable and idle execution is unverified, so the full
-memory/time decision remains open. Keep current source configs; no root configuration/package
-patch is proposed. Complete the experiment on an idle machine with actual process inspection.
-The build already has package references, preserved incremental state and bounded CommonJS
-concurrency, so adding package references to the build would duplicate existing structure.
-No repository-wide verification, release, export or GPU gate ran. Package compilation and CommonJS
-generation ran only in the private measurement snapshot; developer outputs/caches were not replaced.
-
-The original local reports, prototype configs and snapshot archive are not repository fixtures.
-The recorded snapshot archive SHA-256 was
-`18d7d7dcf2d213ae0c3dcd1b22d221d2adc2940f96db32abdd4fffeda72dc416`, excluding dependencies,
-compiler caches and generated outputs. These notes preserve the measurements and snapshot identity;
-reproduce the experiment with a fresh snapshot and retain the runner's new reports alongside it.
-R6 remains blocked on actual RSS/idle qualification; a verification log's bare PASS is not
-benchmark evidence. Generated output trees and compiler caches from the original experiments
-were removed afterward to conserve disk. The runner retains artifacts by default.
-
-With at least 8 GiB free disk and process inspection available, run these commands one at a time:
+The adoption threshold for package references is at least 20% lower sampled peak RSS with no more
+than 10% cold or warm regression, on an idle machine at the same heap. The sample's cold reference
+time is 55.8% above the source baseline and RSS is unavailable, so the decision stays open and the
+current source configs stay. To repeat it with at least 8 GiB free disk and process inspection,
+run one command at a time:
 
 ```sh
 node scripts/measure-typecheck.mjs --project tsconfig.check-src.json
-node scripts/measure-typecheck.mjs --project .typecheck/test-families/analysis-gpu-network-network-accessibility.json
-node scripts/measure-typecheck.mjs --project .typecheck/test-families/kepler-utils.json
-node scripts/measure-typecheck.mjs --project tsconfig.build.json --mode build --compiler node_modules/ts-patch/bin/tspc.js
 node scripts/measure-typecheck.mjs --project tsconfig.build.json --mode packages --compiler node_modules/ts-patch/bin/tspc.js
 ```
-
-The first three compare source/test programs. To repeat the declaration-reference comparison,
-create the prototype configs described above, with `emitDeclarationOnly: true`, separate
-`outDir` and `tsBuildInfoFile` paths for each package, and pass the solution config to
-`node scripts/measure-typecheck.mjs --project <solution-config> --mode declarations`.
-The last two commands measure the
-TypeScript phase and existing package build pipeline, respectively. Run them sequentially with room
-for the package source snapshot and outputs above the 8 GiB floor; they do not authorize parallel
-builds, promotion, publication or wider gates.
-Retain fresh prototype configs and measurement reports with any experimental handoff.
 
 ## Associate qualification with the retained archive
 
@@ -470,7 +301,6 @@ The maintainer then explicitly publishes that printed archive, for example `npm 
 workspace for this handoff: publish the checked archive and repeat the check if its bytes, receipt
 or checkout change before publication. No publication is performed by verification or release
 staging. Keep the stage, full receipt and referenced command logs together.
-
 
 ## Build-record freshness and configured outputs
 

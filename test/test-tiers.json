@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "slowThresholdSeconds": 8,
   "leaveThresholdSeconds": 5,
-  "measurement": "In-file wall seconds from the full headless run on main, 2026-11-18 (.typecheck/verify/headless-1..212.json); see dev-docs/research/test-infrastructure-2026-11-20/tiers.md section 4. A file enters above slowThresholdSeconds and leaves after two consecutive full runs under leaveThresholdSeconds. Node entries: in-file seconds from one --maxWorkers=1 run of 21 guard specs under machine load, 2026-11-20 (.typecheck/ti/w1/guard-times.json in the staging clone). Entries changed 2026-11-21 use single runs after the timing loops moved to -bench siblings (.typecheck/ti/w5/ in the staging clone).",
+  "measurement": "In-file wall seconds from the full headless run on main, 2026-11-18 (.typecheck/verify/headless-1..212.json); see dev-docs/findings.md#slow-manifest-method. A file enters above slowThresholdSeconds and leaves after two consecutive full runs under leaveThresholdSeconds. Node entries: in-file seconds from one --maxWorkers=1 run of 21 guard specs under machine load, 2026-11-20 (.typecheck/ti/w1/guard-times.json in the staging clone). Entries changed 2026-11-21 use single runs after the timing loops moved to -bench siblings (.typecheck/ti/w5/ in the staging clone).",
   "slow": [
     {
       "file": "modules/analysis/test/analysis-core/contributor-contract-checker.node.spec.ts",

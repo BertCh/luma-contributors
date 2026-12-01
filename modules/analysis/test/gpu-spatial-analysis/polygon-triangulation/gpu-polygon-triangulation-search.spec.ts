@@ -20,7 +20,7 @@
 //
 // The seeds named "hard" and the hole-bridge families failed on the kernel as it was before the
 // closing pass of the math correctness review (2026-11-11): see
-// `dev-docs/research/math-correctness-review-2026-11-10/core-numerics.md`.
+// `dev-docs/findings.md#core-numerics`.
 
 import type {Device} from '@luma.gl/core';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';

@@ -1,7 +1,7 @@
 # Contributor contract
 
 Status date: 2026-11-30. The rules every contributor in `@luma-contributors/analysis` follows.
-The contract began with the [library review of 2026-11-09](./research/library-review-2026-11-09/README.md).
+Rationale for these rules is in [findings](./findings.md#contributor-contract-rationale).
 Open work is in [roadmap.md](./roadmap.md) under "Contributor contracts and GPU-scale designs"
 (STD, GPU, DUP and GAP items). `node scripts/check-contributor-contract.mjs` reports departures.
 
@@ -127,7 +127,7 @@ allowances and citations of enforced bounds.
   or module-scope `const`; otherwise use a runtime-bounded fill, or eliminate the table when the
   index is the value. Do not assume another array size or a float/vector table is a general cure.
   The compiler investigations, reproductions and measured exceptions are retained in
-  [shader-compiler-findings.md](./research/math-correctness-review-2026-11-10/shader-compiler-findings.md);
+  [shader-compiler findings](./findings.md#shader-compiler-findings);
   [the workaround register](./upstream-workarounds.md#6-shader-compiler-behaviour-that-kernels-work-around)
   names the focused regression specs to rerun after browser, OS or luma.gl upgrades.
 - Orientation and intersection tests on lattice coordinates use the exact WGSL in `analysis-core/kernels`.
@@ -159,7 +159,7 @@ allowances and citations of enforced bounds.
 
 Contributors can run in a published luma.gl `GPUGraph` beside CPU stages (`GPUCPUOperation`), and
 a contributor can have a CPU twin that takes its place in the graph. See the
-[CPU suitability research](./research/cpu-suitability-2026-11-11/README.md) for the survey,
+[CPU suitability research](./findings.md#cpu-versus-gpu) for the survey,
 measurements and candidates, and the roadmap for open work (CPU items). Import
 `GPUContributorOperation` and the `getCPUOperation<Type>Rows` helpers from
 `@luma-contributors/analysis/analysis-core`. Graph compilation lowers contributor operations

@@ -10,7 +10,7 @@ import {captureBuildEvidence} from './earth-build-evidence.mjs';
 const oracle = JSON.parse(
   await readFile(
     new URL(
-      '../../../../dev-docs/research/showcase-overhaul-2026-10-25/earth-source-oracles.json',
+      '../reference/earth-source-oracles.json',
       import.meta.url
     ),
     'utf8'

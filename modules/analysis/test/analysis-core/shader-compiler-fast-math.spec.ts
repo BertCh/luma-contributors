@@ -6,9 +6,8 @@ import {expect, it} from 'vitest';
 import {getAdapterLabel, getRawTestDevice, runRawComputeShader} from './shader-compiler-raw-webgpu';
 
 // What Metal fast math does to float32 WGSL, in one plain WebGPU shader with no library code
-// (contributor contract section 11; dev-docs/research/math-correctness-review-2026-11-10/
-// shader-compiler-findings.md). On the test GPU the browser compiles its Metal source with
-// `fastMathEnabled`, and three things follow:
+// (contributor contract section 11; dev-docs/findings.md#shader-compiler-findings).
+// On the test GPU the browser compiles its Metal source with `fastMathEnabled`, and three things follow:
 //   (a) the float compensation of Kahan, Neumaier and the two-sum is removed;
 //   (b) `(value - shift) - small` is computed as `value - (shift + small)`;
 //   (d) a quotient can be one unit in the last place off the correctly rounded one.

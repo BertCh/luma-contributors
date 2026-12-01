@@ -11,7 +11,7 @@ import fixture from '../../oracles/fixtures/statistics-regression-panel-lag-cond
 /**
  * The panel spatial lag estimator on fits whose residual sum of squares is a small fraction of
  * the response's: frc-regression-09 of the re-review in
- * `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-regression.md`.
+ * `dev-docs/findings.md#fix-review-closing-regression`.
  *
  * The kernel published `sigma2 = (e0'e0 - 2 rho e0'e1 + rho^2 e1'e1) / n` from three float32
  * sums, the form frc-regression-01 removed from the cross-section kernel, and searched `rho` on
@@ -339,7 +339,7 @@ it('panel lag maximum likelihood with unit effects forms the quasi-demeaned diff
 
 /**
  * Fourth round (2026-11-11): frc-regression-13 and -15 of the re-review of round three in
- * `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-regression.md`.
+ * `dev-docs/findings.md#fix-review-closing-regression`.
  */
 /**
  * Bounds of the fit with a `phi` of 2.5e-7: three times what the test GPU measures (`phi`

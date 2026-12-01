@@ -256,7 +256,7 @@ manifest entry as a completed run. This guide does not claim corpus regeneration
 
 `scripts/test-changed.mjs` (`yarn test-changed`, `test-quick`, `test-slow`, `test-family`) selects
 and runs a partial check for a change. Design, measurements and decisions:
-[research/test-infrastructure-2026-11-20](./research/test-infrastructure-2026-11-20/README.md).
+[findings](./findings.md#testing-gates-and-test-selection).
 
 Run `yarn test-family modules/analysis/test/<directory>` once for each relevant directory. The paths
 below are relative to `modules/analysis/test`. `dataframe-analysis` has tests in `gpu-dataframe`

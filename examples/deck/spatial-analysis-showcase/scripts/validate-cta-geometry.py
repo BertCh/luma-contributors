@@ -209,7 +209,7 @@ def main():
         for name in names:
             relative = f'public/data/{dataset}/{name}.bin'
             report['inputChecksums'][relative] = hashlib.sha256((SHOWCASE_DIRECTORY / relative).read_bytes()).hexdigest()
-    destination = Path(sys.argv[1]) if len(sys.argv) > 1 else REPOSITORY_DIRECTORY / 'dev-docs/research/showcase-overhaul-2026-10-25/cta-geometry-validation.json'
+    destination = Path(sys.argv[1]) if len(sys.argv) > 1 else REPOSITORY_DIRECTORY / 'examples/deck/spatial-analysis-showcase/reference/cta-geometry-validation.json'
     destination.write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps({'file': str(destination), **{key: value for key, value in report['expected'].items() if not isinstance(value, list)}}, indent=2))
     if len(sys.argv) > 2:

@@ -1219,7 +1219,7 @@ uneven cells, larger capacities, wide radii, and other GPUs can behave different
 canary checks known first-point support and numerical status; the separate numerical suites compare
 full small-case outputs to independent NumPy/SciPy and all-pairs references. Raw timing samples,
 device metadata, phase definitions and invocation are recorded in
-`dev-docs/research/evidence/pointcloud-coverage-2026-10-23.json` in the repository.
+`dev-docs/evidence/pointcloud-coverage-2026-10-23.json` in the repository.
 
 
 ## Owned rows, halos and explicit partition merges
@@ -1291,7 +1291,7 @@ The advanced native Apple WebGPU measurements rebuild their indexes every encodi
 | Indexed point-to-point ICP, four iterations, Huber weights | 4.7ms | 6.4ms | 27.6ms |
 | Coincident cloud,64 owned exact queries, nearest4 plus full counts | 5.0ms | 43.9ms | 439.4ms |
 
-The skew test deliberately exposes occupancy-dependent cost: it does not establish that querying every point in a million-point coincident cloud is practical. SMRF evidence covers the stated grid/window/object pattern, not every sparse-hole morphology. ICP evidence checks known rigid translation and status; the small numerical cases separately cover rotation, outliers, point-to-plane rank loss and invalid support. Raw records, native device limits, cold timings, readback timing, scratch memory and exact workload definitions are in `dev-docs/research/evidence/pointcloud-advanced-2026-10-23.json`.
+The skew test deliberately exposes occupancy-dependent cost: it does not establish that querying every point in a million-point coincident cloud is practical. SMRF evidence covers the stated grid/window/object pattern, not every sparse-hole morphology. ICP evidence checks known rigid translation and status; the small numerical cases separately cover rotation, outliers, point-to-plane rank loss and invalid support. Raw records, native device limits, cold timings, readback timing, scratch memory and exact workload definitions are in `dev-docs/evidence/pointcloud-advanced-2026-10-23.json`.
 
 The executed PDAL 2.8.4 and isolated 2.9.0/2.9.2 cores did not include `filters.m3c2`. The attempted 2.10.2 core required a newer GDAL ABI unavailable in the isolated reference environment. Temporary reference installations were removed after fixture generation to reclaim disk space; the pinned generators and outputs remain in the repository. M3C2 known correlated-noise fixtures use independent NumPy/SciPy references. A separate executed
 GPU comparison now covers the actual upstream PDAL M3C2 golden fixture, without claiming a local
