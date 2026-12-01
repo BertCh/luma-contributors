@@ -777,9 +777,14 @@ ${COMPILE_AND_ENCODE}
         description: '1 where the row is in the selected class.'
       },
       {
-        name: 'pseudoPValues, tested',
-        type: 'GraphDataView<"float32">, GraphDataView<"uint32"> | undefined',
-        description: 'Permutation p-value per row. Optional tested flag is 1 for tested rows.'
+        name: 'pseudoPValues',
+        type: 'GraphDataView<"float32">',
+        description: 'Permutation p-value per row.'
+      },
+      {
+        name: 'tested',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: 'Optional flag: 1 for each row the permutation test evaluated.'
       },
       {
         name: 'boundaries',
@@ -798,14 +803,9 @@ ${COMPILE_AND_ENCODE}
         description: 'Permutation exceedance count per row.'
       },
       {
-        name: 'validCount',
-        type: 'GraphDataView<"uint32">',
-        description: 'Finite unmasked source rows.'
-      },
-      {
-        name: 'invalidQuantile',
-        type: 'GraphDataView<"uint32">',
-        description: '1 when k or q is invalid.'
+        name: 'validCount, invalidQuantile',
+        type: 'GraphDataView<"uint32">, GraphDataView<"uint32">',
+        description: 'Finite unmasked source rows; 1 when k or q is invalid.'
       }
     ],
     example: `import {GPUQuantileLISA} from '${IMPORT_PATH}';
