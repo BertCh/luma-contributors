@@ -569,8 +569,9 @@ function extractMap(
   }
   // Polygon outputs are drawn as one point per polygon (ring centroid) colored by the value.
   const polygonOutput =
-    geometric.find(capture => capture.geometry?.kind === 'polygons' && capture.role === 'output') ??
-    geometric.find(capture => capture.geometry?.kind === 'polygons');
+    geometric.find(
+      capture => capture.geometry?.kind === 'single-ring-polygons' && capture.role === 'output'
+    ) ?? geometric.find(capture => capture.geometry?.kind === 'single-ring-polygons');
   const polygonLayer = polygonOutput
     ? makePolygonCentroidLayer(polygonOutput, byName, byId)
     : undefined;

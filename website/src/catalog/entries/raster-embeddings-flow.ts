@@ -9,7 +9,7 @@ import type {CatalogEntry, OutputDoc, ParamDoc} from '../schema';
 
 const IMPORT_PATH = '@luma-contributors/analysis/raster-analysis';
 const EMBEDDINGS_REFERENCE = 'api/gpu-raster/raster-embeddings';
-const LAGRANGIAN_REFERENCE = 'api/gpu-raster/lagrangian-diagnostics-mob06';
+const LAGRANGIAN_REFERENCE = 'api/gpu-raster/flow-map-and-particle-diagnostics';
 
 const FLOAT = 'GraphDataView<"float32">';
 const UINT = 'GraphDataView<"uint32">';

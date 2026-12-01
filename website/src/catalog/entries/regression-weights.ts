@@ -418,8 +418,8 @@ export const entries: CatalogEntry[] = [
       param('weights', 'GPUSpatialWeights', 'Weights to transform.', {required: true}),
       param(
         'output',
-        "GraphDataView<'float32'> | undefined",
-        'Destination for the new weights, one per slot.'
+        "GPUSpatialWeightsTransformProps['output']",
+        'New weights per slot; an output object can request status.inputIncomplete.'
       ),
       param(
         'kernel',
@@ -439,21 +439,24 @@ export const entries: CatalogEntry[] = [
         'Transformed weights, same pattern as the input.'
       ),
       output(
-        'outputWeights',
-        'GPUSpatialWeights',
-        'Input CSR with the new weights and transform state.'
+        'status.inputIncomplete',
+        "GraphDataView<'uint32'>",
+        'Optional scalar. 1 for a zero input completeness certificate, 0 otherwise.'
       )
     ],
     example: makeExample(
       ['GPUSpatialWeightsTransform'],
       [
-        'graph.add(',
-        '  new GPUSpatialWeightsTransform({',
-        "    operation: 'row',",
-        '    weights, // from GPUContiguityWeights',
-        "    output: output('row-weights', 'float32', slotCount)",
-        '  })',
-        ');'
+        'const transform = new GPUSpatialWeightsTransform({',
+        "  operation: 'row',",
+        '  weights, // from GPUContiguityWeights',
+        '  output: {',
+        "    weights: output('row-weights', 'float32', slotCount),",
+        "    status: {inputIncomplete: output('row-weights-input-incomplete', 'uint32', 1)}",
+        '  }',
+        '});',
+        'graph.add(transform);',
+        'const rowStandardizedWeights = transform.outputWeights;'
       ]
     ),
     preview: {kind: 'spatial-weights', seed: 216, caption: 'Each row of weights now sums to one.'},
@@ -476,7 +479,7 @@ export const entries: CatalogEntry[] = [
     summary:
       'Combines spatial weights: union, intersection, higher order, self weights, subgraphs, blocks.',
     explanation:
-      'Build the neighborhood you want from the ones you have, such as queen union kNN, or neighbors of neighbors. Mirrors PySAL `w_union`, `higher_order`, `w_subset` and `block_weights`. Output is a fresh CSR.',
+      'Build the neighborhood you want from the ones you have, such as queen union kNN, or neighbors of neighbors. Mirrors PySAL `w_union`, `higher_order`, `w_subset` and `block_weights`; output is a fresh CSR. Candidate overflow reports capacity loss only; the derived complete word carries failed input certificates.',
     dataTypes: {input: ['spatial-weights'], output: ['spatial-weights']},
     useCases: ['relate', 'transform'],
     domains: ['spatial-statistics'],
@@ -489,8 +492,8 @@ export const entries: CatalogEntry[] = [
       ),
       param(
         'output',
-        'GPUSpatialWeightsOutput',
-        'Destination CSR with capacity and overflow flag.',
+        "GPUSpatialWeightsAlgebraProps['output']",
+        'Destination CSR with a final-capacity flag and optional inputIncomplete.',
         {required: true}
       ),
       param('left', 'GPUSpatialWeights', 'Left operand of a set operation.'),
@@ -548,9 +551,14 @@ export const entries: CatalogEntry[] = [
     domains: ['spatial-statistics'],
     params: [
       param('weights', 'GPUSpatialWeights', 'Weights W to transpose.', {required: true}),
-      param('output', 'GPUSpatialWeightsTransposeOutput', 'Caller-owned CSR of the transpose.', {
-        required: true
-      }),
+      param(
+        'output',
+        'GPUSpatialWeightsTransposeOutput',
+        'Caller-owned transpose CSR with optional status.inputIncomplete.',
+        {
+          required: true
+        }
+      ),
       param('columnCount', 'number | undefined', 'Columns of W (rows of the result).'),
       param('symmetryTolerance', 'number | undefined', 'Absolute tolerance of the symmetry check.')
     ],
@@ -1041,8 +1049,8 @@ export const entries: CatalogEntry[] = [
       }),
       param(
         'output',
-        "readonly (GraphDataView<'float32'> | undefined)[] | undefined",
-        'Destination per chunk, same order.'
+        "GPUChunkedSpatialWeightsTransformProps['output']",
+        'Destinations in chunk order; an object can request status.inputIncomplete.'
       ),
       param(
         'kernel',
@@ -1090,7 +1098,7 @@ export const entries: CatalogEntry[] = [
       param(
         'output',
         'GPUSpatialWeightsTransposeOutput | GPUChunkedSpatialWeightsTransposeOutput',
-        'Caller-owned packed CSR or CSR chunks of the transpose.',
+        'Packed CSR or CSR chunks with optional status.inputIncomplete.',
         {required: true}
       ),
       param('columnCount', 'number | undefined', 'Columns of W.'),

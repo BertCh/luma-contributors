@@ -966,7 +966,7 @@ graph.add(new GPULocationAllocation({
     summary:
       'Scores up to 65,536 facility subsets for exact p-center or greedy capacitated p-median.',
     explanation:
-      'P-center finds the exact optimum for a complete travel cost matrix computed without a cutoff. Capacitated p-median assigns each demand row greedily to its nearest facility with enough remaining capacity, then compares the resulting subsets. The order of demand rows can change the result.',
+      'Forward any routing cutoff as `costLimit`, since p-center exactly minimizes the max assigned cost for complete, unbounded travel costs. Capacitated p-median scores subsets by assigning each demand row to its nearest facility with enough capacity, so row order can change the demand-weighted sum. In capacitated mode the global-optimum word stays 0 even when `ports.status.complete` is 1.',
     dataTypes: {input: ['table'], output: ['table']},
     useCases: ['route', 'model'],
     domains: ['urban', 'transport'],
@@ -988,8 +988,7 @@ graph.add(new GPULocationAllocation({
         name: 'costs',
         type: 'GraphDataView<"float32">',
         required: true,
-        description:
-          'Demand × facility travel costs. Forward the matrix convergence flag as costsComplete and any routing cutoff as costLimit.'
+        description: 'Demand × facility. costsComplete = converged AND any supplied sourceComplete.'
       },
       {
         name: 'demand',
@@ -1024,14 +1023,12 @@ graph.add(new GPULocationAllocation({
       {
         name: 'objective',
         type: "GraphDataView<'float32'>",
-        description:
-          'Maximum assigned cost for p-center or demand-weighted sum for capacitated p-median. Infinity when any demand is unassigned.'
+        description: 'Max assigned cost or demand-weighted sum. Infinity if any row is unassigned.'
       },
       {
         name: 'status',
         type: "GraphDataView<'uint32'>",
-        description:
-          '[unassigned demand count, valid-input flag, global-optimum certificate]. The third word is always 0 in capacitated mode, even when ports.status.complete is 1.'
+        description: '[unassigned demand count, valid-input flag, global-optimum certificate].'
       },
       {
         name: 'ports.status.complete',

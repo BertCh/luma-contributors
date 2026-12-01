@@ -112,8 +112,11 @@ export type SplatRunFrame = {
   settings: RunBuffer<'float32'>;
   records: RunBuffer<'float32'>;
   tileOffsets: RunBuffer<'uint32'>;
-  pairRows: RunBuffer<'uint32'>;
-  status: Record<'count' | 'requiredCount' | 'overflow' | 'invalidCount', RunBuffer<'uint32'>>;
+  sceneRows: RunBuffer<'uint32'>;
+  status: Record<
+    'count' | 'requiredCount' | 'overflow' | 'invalidCount' | 'precisionCullCount',
+    RunBuffer<'uint32'>
+  >;
   pairCapacity: number;
   tileSize: number;
   tileColumns: number;
@@ -161,12 +164,13 @@ export function addSplatFrame(
     rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE
   );
   const tileOffsets = builder.allocate(`${id}-tile-offsets`, 'uint32', tileCount + 1);
-  const pairRows = builder.allocate(`${id}-pair-rows`, 'uint32', pairCapacity);
+  const sceneRows = builder.allocate(`${id}-scene-rows`, 'uint32', pairCapacity);
   const status = allocateSplatStatus(builder, id, [
     'count',
     'requiredCount',
     'overflow',
-    'invalidCount'
+    'invalidCount',
+    'precisionCullCount'
   ]);
   const frame = new GPUSplatFrame({
     id,
@@ -180,7 +184,7 @@ export function addSplatFrame(
     output: {
       records: records.view,
       tileOffsets: tileOffsets.view,
-      pairRows: pairRows.view,
+      sceneRows: sceneRows.view,
       status: status.views
     }
   });
@@ -191,7 +195,7 @@ export function addSplatFrame(
     settings,
     records,
     tileOffsets,
-    pairRows,
+    sceneRows,
     status: status.buffers,
     pairCapacity,
     tileSize,

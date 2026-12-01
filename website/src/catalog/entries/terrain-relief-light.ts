@@ -1585,8 +1585,7 @@ parameters.write(getGPUTerrainCastShadowParameterValues(
       {
         name: 'slope',
         type: 'GraphDataView<"float32"> | undefined',
-        description:
-          'Horn or compatible slope in degrees. Pass with aspect for the surface-facing term.'
+        description: 'Horn or compatible slope in degrees. Required with aspect for illumination.'
       },
       {
         name: 'aspect',
@@ -1629,8 +1628,10 @@ parameters.write(getGPUTerrainCastShadowParameterValues(
 
 ${SETUP_NOTE}
 // horizon: output of GPUTerrainHorizon with directionCount 16
+// Use slope and aspect from GPUTerrainDerivatives on the same grid.
 graph.add(new GPUSolarShadowMask({
   grid, horizon, directionCount: 16,
+  slope, aspect,
   parameters: parameters.importToGraph(graph),
   output: {sunVisibility, illumination}
 }));

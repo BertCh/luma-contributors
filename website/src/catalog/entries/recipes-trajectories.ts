@@ -717,7 +717,7 @@ ${COMPILE_AND_ENCODE}
     title: 'Quantile LISA',
     summary: 'Finds clusters of one chosen quantile class with conditional local join counts.',
     explanation:
-      'Tests whether members of a selected quantile class cluster together. Use `status.complete = 1` to certify the full analysis population and `tested = 1` to identify individual rows with inference. Zero `overflow` only clears the local neighbor-limit flag.',
+      'Tests whether members of a selected quantile class cluster together: `status.complete = 1` certifies every eligible row in a nonempty, failure-free analysis, and `status.ineligibleCount` counts analysis rows untested by design (nonmembers and zero joins). Use `tested = 1` to identify individual rows with inference. Zero `overflow` only clears the local neighbor-limit flag.',
     dataTypes: {input: ['spatial-weights', 'table'], output: ['table']},
     useCases: ['find-patterns', 'model'],
     domains: ['spatial-statistics'],
@@ -794,8 +794,9 @@ ${COMPILE_AND_ENCODE}
       {name: 'classes', type: 'GraphDataView<"uint32">', description: 'Cluster class per row.'},
       {
         name: 'status',
-        type: '{overflow: GraphDataView<"uint32">, neighborOverflow?: GraphDataView<"uint32">, weightsOverflow?: GraphDataView<"uint32">, candidateOverflow?: GraphDataView<"uint32">, invalidInput?: GraphDataView<"uint32">, invalidCount?: GraphDataView<"uint32">, complete?: GraphDataView<"uint32">}',
-        description: 'Neighbor-limit flag, inherited loss flags, and population certificate.'
+        type: '{overflow: GraphDataView<"uint32">, neighborOverflow?: GraphDataView<"uint32">, weightsOverflow?: GraphDataView<"uint32">, candidateOverflow?: GraphDataView<"uint32">, invalidInput?: GraphDataView<"uint32">, invalidCount?: GraphDataView<"uint32">, complete?: GraphDataView<"uint32">, ineligibleCount?: GraphDataView<"uint32">}',
+        description:
+          'Neighbor-limit flag, inherited loss, eligible-test certificate, exclusion count.'
       },
       {
         name: 'exceedances',
@@ -818,7 +819,7 @@ graph.add(new GPUQuantileLISA({
   maximumPermutations: 499,
   output: {
     membership, exceedances, pseudoPValues, boundaries, validCount, classes, invalidQuantile,
-    tested, status: {overflow, complete}
+    tested, status: {overflow, complete, ineligibleCount}
   }
 }));
 ${COMPILE_AND_ENCODE}`,
@@ -2474,6 +2475,11 @@ ${COMPILE_AND_ENCODE}
         description: '[contagion %, mesh size, valid area, class count].'
       },
       {
+        name: 'inputStatus',
+        type: 'GPURasterPatchLabelsStatus | undefined',
+        description: 'Dense-label convergence, overflow and component count, when supplied.'
+      },
+      {
         name: 'provenance',
         type: 'Record<string, GraphDataView>',
         description: 'Stage ports that show how the result was built.'
@@ -2551,6 +2557,11 @@ ${COMPILE_AND_ENCODE}
         name: 'outputs.metrics',
         type: 'GraphDataView<"float32">',
         description: '[area, core area, nearest distance, proximity].'
+      },
+      {
+        name: 'inputStatus',
+        type: 'GPURasterPatchLabelsStatus | undefined',
+        description: 'Dense-label convergence, overflow and component count, when supplied.'
       },
       {
         name: 'intermediates',

@@ -125,6 +125,7 @@ depths[depthsOffset + index] = depth;`
       const frame = outputs.frame;
       const count = peek(frame.status.count)?.[0];
       const overflow = peek(frame.status.overflow)?.[0];
+      const precisionCullCount = peek(frame.status.precisionCullCount)?.[0];
       const tile = getSplatPixel(
         {width: frame.tileColumns, height: frame.tileRows},
         world,
@@ -138,7 +139,7 @@ depths[depthsOffset + index] = depth;`
         glyphs: [{shape: 'crosshair', at: [pointer.x, pointer.y]}],
         readout: `${candidates === undefined ? '…' : candidates} in this tile · ${
           count === undefined ? '…' : count.toLocaleString('en-US')
-        } pairs${overflow ? ' (overflow)' : ''} · bearing ${bearing}°`
+        } pairs${overflow ? ' (pair capacity exceeded)' : ''}${precisionCullCount ? ` · ${precisionCullCount} projection precision culls` : ''} · bearing ${bearing}°`
       };
     }
   },

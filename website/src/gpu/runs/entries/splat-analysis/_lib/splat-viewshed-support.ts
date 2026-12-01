@@ -42,7 +42,7 @@ export const VIEWSHED_READOUT = {
   frameOverflow: 4,
   candidateOverflow: 5,
   pairCount: 6,
-  requiredPairs: 7,
+  precisionCullCount: 7,
   largestTile: 8
 } as const;
 
@@ -150,7 +150,7 @@ export function addViewshedReadout(
       visibleCount: {buffer: status.visibleCount, type: 'u32', access: 'read'},
       frameOverflow: {buffer: frame.status.overflow, type: 'u32', access: 'read'},
       candidateOverflow: {buffer: status.candidateOverflow, type: 'u32', access: 'read'},
-      requiredPairs: {buffer: frame.status.requiredCount, type: 'u32', access: 'read'},
+      precisionCullCount: {buffer: frame.status.precisionCullCount, type: 'u32', access: 'read'},
       tileOffsets: {buffer: frame.tileOffsets, type: 'u32', access: 'read'},
       readout: {buffer: readout, type: 'u32', access: 'read_write'}
     },
@@ -179,7 +179,7 @@ readout[readoutOffset + ${words.truncated}u] = truncated;
 readout[readoutOffset + ${words.frameOverflow}u] = frameOverflow[frameOverflowOffset];
 readout[readoutOffset + ${words.candidateOverflow}u] = candidateOverflow[candidateOverflowOffset];
 readout[readoutOffset + ${words.pairCount}u] = pairCount;
-readout[readoutOffset + ${words.requiredPairs}u] = requiredPairs[requiredPairsOffset];
+readout[readoutOffset + ${words.precisionCullCount}u] = precisionCullCount[precisionCullCountOffset];
 readout[readoutOffset + ${words.largestTile}u] = largestTile;`
   });
   return readout;

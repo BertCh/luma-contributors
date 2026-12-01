@@ -56,7 +56,7 @@ export function addSplatSurveyRayGrid(builder: RunBuilder, data: SplatSceneData)
   const cellCount = dimensions[0] * dimensions[1] * dimensions[2];
   const cellOffsets = builder.allocate('ray-grid-offsets', 'uint32', cellCount + 1);
   // Allow more than the average support-box fanout without sorting the worst case for every row.
-  const pairRows = builder.allocate('ray-grid-pairs', 'uint32', data.count * 12);
+  const sceneRows = builder.allocate('ray-grid-pairs', 'uint32', data.count * 12);
   const status = allocateSplatStatus(builder, 'ray-grid', [
     'count',
     'requiredCount',
@@ -71,7 +71,7 @@ export function addSplatSurveyRayGrid(builder: RunBuilder, data: SplatSceneData)
     dimensions,
     parameters: settings.view,
     maximumRowCells: 27, // 3 cells per axis for supports narrower than two cells.
-    output: {cellOffsets: cellOffsets.view, pairRows: pairRows.view, status: status.views}
+    output: {cellOffsets: cellOffsets.view, sceneRows: sceneRows.view, status: status.views}
   });
   builder.graph.add(rayGrid);
   return {scene, rayGrid: rayGrid.port};

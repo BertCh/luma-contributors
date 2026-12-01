@@ -693,7 +693,7 @@ graph.add(new GPUGlobalPermutationTest({
     summary:
       'Gives each row a conditional-permutation pseudo p-value for local Moran, Geary, G and join counts.',
     explanation:
-      "For each row, it holds the value fixed and resamples its neighbors' values. One-word status fields report neighbor-limit loss (`overflow` or `neighborOverflow`), inherited final and candidate weights loss, invalid draw counts or cutoffs, and rejected Getis–Ord rows. `complete = 1` certifies that the whole nonempty analysis population was tested.",
+      "For each row, it holds the value fixed and resamples its neighbors' values. One-word status fields report neighbor-limit loss (`overflow` or `neighborOverflow`), inherited final and candidate weights loss, invalid draw counts or cutoffs, and rejected Getis–Ord rows. `complete = 1` certifies every eligible row in a nonempty, failure-free analysis; `ineligibleCount` counts design exclusions such as kept islands, zero joins and undefined normalization.",
     dataTypes: {input: ['spatial-weights', 'table'], output: ['table', 'polygons']},
     useCases: ['model', 'find-patterns'],
     domains: ['spatial-statistics'],
@@ -735,8 +735,8 @@ graph.add(new GPUGlobalPermutationTest({
       },
       {
         name: 'status',
-        type: '{overflow: GraphDataView<"uint32">, neighborOverflow?: GraphDataView<"uint32">, weightsOverflow?: GraphDataView<"uint32">, candidateOverflow?: GraphDataView<"uint32">, invalidInput?: GraphDataView<"uint32">, invalidCount?: GraphDataView<"uint32">, complete?: GraphDataView<"uint32">}',
-        description: 'One-word loss flags, input diagnostics, and tested-population certificate.'
+        type: '{overflow: GraphDataView<"uint32">, neighborOverflow?: GraphDataView<"uint32">, weightsOverflow?: GraphDataView<"uint32">, candidateOverflow?: GraphDataView<"uint32">, invalidInput?: GraphDataView<"uint32">, invalidCount?: GraphDataView<"uint32">, complete?: GraphDataView<"uint32">, ineligibleCount?: GraphDataView<"uint32">}',
+        description: 'Loss flags, input diagnostics, eligible-test certificate, exclusion count.'
       }
     ],
     example: `import {GPULocalPermutationTest} from '${IMPORT_PATH}';
@@ -1683,8 +1683,8 @@ graph.add(new GPUDBSCAN({
       {
         name: 'minimumSamples',
         type: 'number | undefined',
-        description:
-          'Neighbors for core distance, including the point itself. Defaults to min(minimumClusterSize, 32).'
+        default: 'min(minimumClusterSize, 32)',
+        description: 'Neighbors for core distance, including the point itself (1 to 32).'
       },
       {
         name: 'spatialContext',
@@ -1766,8 +1766,7 @@ graph.add(new GPUHDBSCAN({
       {
         name: 'extractionDistance',
         type: 'number | undefined',
-        description:
-          'Required for dbscan extraction, the default route. Must be positive and at most maximumDistance.'
+        description: 'Required for DBSCAN. Radius must be positive and at most maximumDistance.'
       },
       {
         name: 'xi',

@@ -133,13 +133,15 @@ export default defineOperationRun({
         result = inFrame
           ? `${((100 * current[words.visible]) / inFrame).toFixed(0)}% visible`
           : 'No targets in view';
-        if (current[words.frameOverflow] || current[words.candidateOverflow]) {
+        if (
+          current[words.frameOverflow] ||
+          current[words.precisionCullCount] ||
+          current[words.candidateOverflow]
+        ) {
           provisional = ' (provisional)';
-          lossReason = current[words.frameOverflow]
-            ? current[words.pairCount] === current[words.requiredPairs]
-              ? ' · frame projection loss'
-              : ' · frame pair overflow'
-            : ' · tile overflow';
+          if (current[words.frameOverflow]) lossReason += ' · frame pair overflow';
+          if (current[words.precisionCullCount]) lossReason += ' · projection precision loss';
+          if (!lossReason) lossReason = ' · tile overflow';
         }
       }
       return {

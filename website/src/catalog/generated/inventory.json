@@ -2,8 +2,8 @@
   "entryPoints": [
     "@luma-contributors/analysis",
     "@luma-contributors/analysis/computation-record",
+    "@luma-contributors/analysis/catalog",
     "@luma-contributors/analysis/gpu-spatial-analysis",
-    "@luma-contributors/analysis/gpu-spatial-analysis/ontology",
     "@luma-contributors/analysis/gpu-network",
     "@luma-contributors/analysis/gpu-terrain",
     "@luma-contributors/analysis/dataframe-analysis",
@@ -28,15 +28,12 @@
     "api/gpu-network/alternative-routes",
     "api/gpu-network/concepts",
     "api/gpu-network/expansion",
-    "api/gpu-network/flow-models-mob10",
     "api/gpu-network/k-shortest-paths",
     "api/gpu-network/louvain",
     "api/gpu-network/map-matched-edge-volumes",
-    "api/gpu-network/map-matched-edge-volumes-mob05",
     "api/gpu-network/network-movement-benchmarks",
     "api/gpu-network/network-movement-coverage",
     "api/gpu-network/network-time-geography",
-    "api/gpu-network/network-time-geography-mob09",
     "api/gpu-network/operators",
     "api/gpu-network/origin-destination-flow-models",
     "api/gpu-network/point-process",
@@ -52,7 +49,6 @@
     "api/gpu-raster/fractional-categorical-statistics",
     "api/gpu-raster/fractional-zonal-distribution",
     "api/gpu-raster/isolines-tiles",
-    "api/gpu-raster/lagrangian-diagnostics-mob06",
     "api/gpu-raster/operations",
     "api/gpu-raster/operations-analysis",
     "api/gpu-raster/raster-change-monitoring",
@@ -86,7 +82,6 @@
     "api/gpu-spatial-analysis/gpu-analysis-contiguity-statistics",
     "api/gpu-spatial-analysis/gpu-dorling-cartogram",
     "api/gpu-spatial-analysis/healpix-cells-dggs-json",
-    "api/gpu-spatial-analysis/home-range-and-recursion-mob07",
     "api/gpu-spatial-analysis/home-ranges-and-recursions",
     "api/gpu-spatial-analysis/instrumental-variables-covariance",
     "api/gpu-spatial-analysis/interpolation-expansion",
@@ -2730,7 +2725,7 @@
         },
         {
           "name": "intermediates",
-          "type": "{ grid: GPURasterMetadata; flowStatus: { fillConverged: Gra…",
+          "type": "{ grid: Readonly<Omit<GPURasterMetadata, \"coordinateReferen…",
           "optional": false,
           "jsdoc": ""
         },
@@ -4272,7 +4267,7 @@
       "outputs": [
         {
           "name": "inputStatus",
-          "type": "GPURasterPatchLabelsStatus | undefined",
+          "type": "Readonly<Pick<GPURasterPatchLabelsStatus, \"overflow\" | \"con…",
           "optional": false,
           "jsdoc": ""
         },
@@ -4284,7 +4279,7 @@
         },
         {
           "name": "provenance",
-          "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: GPURasterP…",
+          "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: { grid: { …",
           "optional": false,
           "jsdoc": ""
         }
@@ -4918,6 +4913,18 @@
           "jsdoc": "Caller-owned result views."
         },
         {
+          "name": "width",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": false,
+          "jsdoc": ""
+        },
+        {
           "name": "cellSize",
           "type": "readonly [number, number]",
           "optional": false,
@@ -4940,18 +4947,6 @@
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Class for each zero-based patch row (or dense label minus one)."
-        },
-        {
-          "name": "width",
-          "type": "number",
-          "optional": false,
-          "jsdoc": ""
-        },
-        {
-          "name": "height",
-          "type": "number",
-          "optional": false,
-          "jsdoc": ""
         },
         {
           "name": "reconcilePatches",
@@ -5005,7 +5000,7 @@
       "outputs": [
         {
           "name": "inputStatus",
-          "type": "GPURasterPatchLabelsStatus | undefined",
+          "type": "Readonly<Pick<GPURasterPatchLabelsStatus, \"overflow\" | \"con…",
           "optional": false,
           "jsdoc": ""
         },
@@ -5023,7 +5018,7 @@
         },
         {
           "name": "provenance",
-          "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: GPURasterP…",
+          "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: { grid: { …",
           "optional": false,
           "jsdoc": ""
         }
@@ -5040,22 +5035,34 @@
               "jsdoc": ""
             },
             {
+              "name": "width",
+              "type": "number",
+              "optional": false,
+              "jsdoc": ""
+            },
+            {
+              "name": "height",
+              "type": "number",
+              "optional": false,
+              "jsdoc": ""
+            },
+            {
               "name": "cellSize",
               "type": "readonly [number, number]",
               "optional": false,
               "jsdoc": "Positive planar cell width and height."
             },
             {
-              "name": "patches",
-              "type": "GraphDataView<\"uint32\"> | undefined",
-              "optional": true,
-              "jsdoc": "Zero-based patch rows; rows at least patchClasses.length are backgrou…"
-            },
-            {
               "name": "connectivity",
               "type": "4 | 8 | undefined",
               "optional": true,
               "jsdoc": "Connectivity used when reconcilePatches is enabled."
+            },
+            {
+              "name": "patches",
+              "type": "GraphDataView<\"uint32\"> | undefined",
+              "optional": true,
+              "jsdoc": "Zero-based patch rows; rows at least patchClasses.length are backgrou…"
             },
             {
               "name": "denseLabels",
@@ -5068,18 +5075,6 @@
               "type": "GraphDataView<\"uint32\">",
               "optional": false,
               "jsdoc": "Class for each zero-based patch row (or dense label minus one)."
-            },
-            {
-              "name": "width",
-              "type": "number",
-              "optional": false,
-              "jsdoc": ""
-            },
-            {
-              "name": "height",
-              "type": "number",
-              "optional": false,
-              "jsdoc": ""
             },
             {
               "name": "reconcilePatches",
@@ -5145,7 +5140,7 @@
           "outputs": [
             {
               "name": "inputStatus",
-              "type": "GPURasterPatchLabelsStatus | undefined",
+              "type": "Readonly<Pick<GPURasterPatchLabelsStatus, \"overflow\" | \"con…",
               "optional": false,
               "jsdoc": ""
             },
@@ -5175,7 +5170,7 @@
             },
             {
               "name": "provenance",
-              "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: GPURasterP…",
+              "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: { grid: { …",
               "optional": false,
               "jsdoc": ""
             }
@@ -5204,6 +5199,18 @@
               "jsdoc": "Caller-owned result views."
             },
             {
+              "name": "width",
+              "type": "number",
+              "optional": false,
+              "jsdoc": ""
+            },
+            {
+              "name": "height",
+              "type": "number",
+              "optional": false,
+              "jsdoc": ""
+            },
+            {
               "name": "cellSize",
               "type": "readonly [number, number]",
               "optional": false,
@@ -5226,18 +5233,6 @@
               "type": "GraphDataView<\"uint32\">",
               "optional": false,
               "jsdoc": "Class for each zero-based patch row (or dense label minus one)."
-            },
-            {
-              "name": "width",
-              "type": "number",
-              "optional": false,
-              "jsdoc": ""
-            },
-            {
-              "name": "height",
-              "type": "number",
-              "optional": false,
-              "jsdoc": ""
             },
             {
               "name": "reconcilePatches",
@@ -5291,7 +5286,7 @@
           "outputs": [
             {
               "name": "inputStatus",
-              "type": "GPURasterPatchLabelsStatus | undefined",
+              "type": "Readonly<Pick<GPURasterPatchLabelsStatus, \"overflow\" | \"con…",
               "optional": false,
               "jsdoc": ""
             },
@@ -5309,7 +5304,7 @@
             },
             {
               "name": "provenance",
-              "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: GPURasterP…",
+              "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: { grid: { …",
               "optional": false,
               "jsdoc": ""
             }
@@ -5338,6 +5333,18 @@
               "jsdoc": "Caller-owned result views."
             },
             {
+              "name": "width",
+              "type": "number",
+              "optional": false,
+              "jsdoc": ""
+            },
+            {
+              "name": "height",
+              "type": "number",
+              "optional": false,
+              "jsdoc": ""
+            },
+            {
               "name": "cellSize",
               "type": "readonly [number, number]",
               "optional": false,
@@ -5360,18 +5367,6 @@
               "type": "GraphDataView<\"uint32\">",
               "optional": false,
               "jsdoc": "Class for each zero-based patch row (or dense label minus one)."
-            },
-            {
-              "name": "width",
-              "type": "number",
-              "optional": false,
-              "jsdoc": ""
-            },
-            {
-              "name": "height",
-              "type": "number",
-              "optional": false,
-              "jsdoc": ""
             },
             {
               "name": "reconcilePatches",
@@ -5437,7 +5432,7 @@
           "outputs": [
             {
               "name": "inputStatus",
-              "type": "GPURasterPatchLabelsStatus | undefined",
+              "type": "Readonly<Pick<GPURasterPatchLabelsStatus, \"overflow\" | \"con…",
               "optional": false,
               "jsdoc": ""
             },
@@ -5467,7 +5462,7 @@
             },
             {
               "name": "provenance",
-              "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: GPURasterP…",
+              "type": "{ patches: GraphDataView<\"uint32\">; denseLabels: { grid: { …",
               "optional": false,
               "jsdoc": ""
             }
@@ -8691,6 +8686,12 @@
           "propsType": "GPUNetworkVisibilityGraphCSRProps",
           "props": [
             {
+              "name": "parameters",
+              "type": "GraphDataView<\"float32\"> | undefined",
+              "optional": true,
+              "jsdoc": "Optional radius/tolerance parameters."
+            },
+            {
               "name": "positions",
               "type": "GraphDataView<\"float32x2\">",
               "optional": false,
@@ -8713,12 +8714,6 @@
               "type": "\"csr\"",
               "optional": false,
               "jsdoc": ""
-            },
-            {
-              "name": "parameters",
-              "type": "GraphDataView<\"float32\"> | undefined",
-              "optional": true,
-              "jsdoc": "Optional radius/tolerance parameters."
             },
             {
               "name": "maximumDistance",
@@ -9019,16 +9014,16 @@
               "jsdoc": "Caller-owned result views."
             },
             {
-              "name": "spatialContext",
-              "type": "GPUSpatialContext | undefined",
-              "optional": true,
-              "jsdoc": ""
-            },
-            {
               "name": "parameters",
               "type": "GraphDataView<\"float32\"> | undefined",
               "optional": true,
               "jsdoc": "Optional radius/tolerance parameters."
+            },
+            {
+              "name": "spatialContext",
+              "type": "GPUSpatialContext | undefined",
+              "optional": true,
+              "jsdoc": ""
             },
             {
               "name": "maximumGridVisits",
@@ -10801,19 +10796,19 @@
           "name": "maximumStreamSliceCount",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": ""
+          "jsdoc": "Stream length bound for fixed-point headroom, defaulting to 2^24 slic…"
         },
         {
           "name": "threshold",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Threshold in input value units for the run test and degree-day differ…"
         },
         {
           "name": "maximumIncrement",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Positive upper bound on one degree-day term in input value units, use…"
         }
       ],
       "outputs": [
@@ -10821,37 +10816,37 @@
           "name": "kind",
           "type": "\"raster-climate-run-accumulator\"",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Identifies the climate-run accumulator encoding plan."
         },
         {
           "name": "chunkSliceCount",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Slices allocated per chunk, from 1 to 256."
         },
         {
           "name": "maximumStreamSliceCount",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Declared maximum number of slices in the stream, with zero reserved f…"
         },
         {
           "name": "threshold",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Fixed threshold in input value units for the run test and degree-day …"
         },
         {
           "name": "maximumIncrement",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Positive upper bound on one degree-day term in input value units, use…"
         },
         {
           "name": "degreeDayUnitExponent",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Base-2 exponent of one fixed-point unit of the accumulated degree-day…"
         }
       ],
       "outputsExtracted": true,
@@ -10879,19 +10874,19 @@
           "name": "maximumValueMagnitude",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Positive upper bound on the shifted continuous observation in input v…"
         },
         {
           "name": "maximumStreamSliceCount",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": ""
+          "jsdoc": "Stream length bound for fixed-point headroom, defaulting to 2^24 slic…"
         },
         {
           "name": "location",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": ""
+          "jsdoc": "Fixed distribution location subtracted from samples in input value un…"
         }
       ],
       "outputs": [
@@ -10899,49 +10894,49 @@
           "name": "kind",
           "type": "\"raster-standardized-index-calibration\"",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Identifies the standardized-index calibration encoding plan."
         },
         {
           "name": "chunkSliceCount",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Slices allocated per chunk, from 1 to 256."
         },
         {
           "name": "maximumStreamSliceCount",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Declared maximum number of slices in the stream, with zero reserved f…"
         },
         {
           "name": "location",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Fixed distribution location subtracted from samples in input value un…"
         },
         {
           "name": "maximumValueMagnitude",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Positive upper bound on the shifted continuous observation in input v…"
         },
         {
           "name": "sumUnitExponent",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Base-2 exponent of one fixed-point unit in the sum of positive shifte…"
         },
         {
           "name": "logarithmUnitExponent",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Base-2 exponent of one fixed-point unit in the sum of natural logs of…"
         },
         {
           "name": "momentUnitExponent",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Base-2 exponent of one fixed-point unit of the sum of squared deviati…"
         }
       ],
       "outputsExtracted": true,
@@ -10969,7 +10964,7 @@
           "name": "maximumValueMagnitude",
           "type": "number",
           "optional": false,
-          "jsdoc": "Largest absolute sample the stream can hold."
+          "jsdoc": "Absolute sample bound in input value units, above which the streaming…"
         },
         {
           "name": "maximumStreamSliceCount",
@@ -10983,37 +10978,37 @@
           "name": "kind",
           "type": "\"raster-streaming-accumulator\"",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Identifies the streaming accumulator encoding plan."
         },
         {
           "name": "chunkSliceCount",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Slices allocated per chunk, from 1 to 256."
         },
         {
           "name": "maximumValueMagnitude",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Absolute sample bound in input value units, above which the streaming…"
         },
         {
           "name": "maximumStreamSliceCount",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Declared maximum number of slices in the stream, with zero reserved f…"
         },
         {
           "name": "sumUnitExponent",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Base-2 exponent of one fixed-point unit of the sample sum, in input v…"
         },
         {
           "name": "momentUnitExponent",
           "type": "number",
           "optional": false,
-          "jsdoc": ""
+          "jsdoc": "Base-2 exponent of one fixed-point unit of the sum of squared deviati…"
         }
       ],
       "outputsExtracted": true,
@@ -12262,7 +12257,7 @@
         },
         {
           "name": "geometryType",
-          "type": "\"polygons\" | \"lines\" | \"points\" | undefined",
+          "type": "\"points\" | \"lines\" | \"polygons\" | undefined",
           "optional": true,
           "jsdoc": ""
         },
@@ -15580,6 +15575,12 @@
       "propsType": "GPUCellPyramidProps",
       "props": [
         {
+          "name": "cells",
+          "type": "GraphDataView<\"uint32x2\"> | GraphVectorView<\"uint32x2\"> | u…",
+          "optional": true,
+          "jsdoc": "Pre-keyed rows: one 64-bit Quadbin or H3 index per row as two `uint32…"
+        },
+        {
           "name": "positions",
           "type": "GraphDataView<\"float32x2\"> | GraphVectorView<\"float32x2\"> |…",
           "optional": true,
@@ -15596,12 +15597,6 @@
           "type": "GPUSpatialContext | undefined",
           "optional": true,
           "jsdoc": "Coordinate space of the input rows."
-        },
-        {
-          "name": "cells",
-          "type": "GraphDataView<\"uint32x2\"> | GraphVectorView<\"uint32x2\"> | u…",
-          "optional": true,
-          "jsdoc": "Pre-keyed rows: one 64-bit Quadbin or H3 index per row as two `uint32…"
         },
         {
           "name": "wordOrder",
@@ -16467,6 +16462,12 @@
       ],
       "outputs": [
         {
+          "name": "status",
+          "type": "GPUWeightsInputStatus | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
           "name": "chunks",
           "type": "readonly { rowStart: number; rowCount: number; weights: GPU…",
           "optional": false,
@@ -16529,7 +16530,7 @@
         },
         {
           "name": "output",
-          "type": "readonly (GraphDataView<\"float32\"> | undefined)[] | undefin…",
+          "type": "readonly (GraphDataView<\"float32\"> | undefined)[] | { weigh…",
           "optional": true,
           "jsdoc": "Destination per chunk (same order, each as long as that chunk's `neig…"
         },
@@ -16558,8 +16559,21 @@
           "jsdoc": ""
         }
       ],
-      "outputs": [],
-      "outputsExtracted": false,
+      "outputs": [
+        {
+          "name": "weights",
+          "type": "readonly (GraphDataView<\"float32\"> | undefined)[] | undefin…",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "status",
+          "type": "GPUWeightsInputStatus | undefined",
+          "optional": true,
+          "jsdoc": ""
+        }
+      ],
+      "outputsExtracted": true,
       "summary": "{@link GPUSpatialWeightsTransform} of chunked weights.",
       "docsSlug": "api/gpu-spatial-analysis/operators-weights",
       "lensScenarios": [],
@@ -16653,7 +16667,7 @@
         },
         {
           "name": "status",
-          "type": "Partial<GPUBoundedResultStatusPort> | undefined",
+          "type": "GPUWeightsInputStatus | (Partial<GPUBoundedResultStatusPort…",
           "optional": true,
           "jsdoc": ""
         },
@@ -19990,7 +20004,7 @@
       "symbol": "GPUDBSCAN",
       "kind": "class",
       "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
-      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-spatial-clustering.ts",
+      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-dbscan.ts",
       "directory": "gpu-spatial-analysis/spatial-clustering",
       "propsType": "GPUDBSCANProps",
       "props": [
@@ -24191,7 +24205,7 @@
         },
         {
           "name": "geometryType",
-          "type": "\"polygons\" | \"lines\" | \"points\"",
+          "type": "\"points\" | \"lines\" | \"polygons\"",
           "optional": false,
           "jsdoc": ""
         },
@@ -24364,7 +24378,7 @@
         },
         {
           "name": "geometryType",
-          "type": "\"polygons\" | \"lines\" | \"points\"",
+          "type": "\"points\" | \"lines\" | \"polygons\"",
           "optional": false,
           "jsdoc": ""
         },
@@ -25157,7 +25171,7 @@
         },
         {
           "name": "status",
-          "type": "(Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"can…",
+          "type": "(Omit<GPUPermutationCauseStatus, \"ineligibleCount\"> & { ove…",
           "optional": true,
           "jsdoc": "Optional status."
         }
@@ -26269,7 +26283,7 @@
       "symbol": "GPUHDBSCAN",
       "kind": "class",
       "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
-      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hierarchical-density-clustering.ts",
+      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan.ts",
       "directory": "gpu-spatial-analysis/spatial-clustering",
       "propsType": "GPUHDBSCANProps",
       "props": [
@@ -27349,7 +27363,7 @@
       "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
       "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-regression/gpu-instrumental-variables-covariance.ts",
       "directory": "gpu-spatial-analysis/spatial-regression",
-      "propsType": "GPUInstrumentalVariablesCovarianceProps",
+      "propsType": "Readonly<GPUInstrumentalVariablesCovarianceProps>",
       "props": [
         {
           "name": "id",
@@ -28593,7 +28607,7 @@
       "symbol": "GPUKeyLookup",
       "kind": "class",
       "importPath": "@luma-contributors/analysis/dataframe-analysis",
-      "sourceFile": "modules/analysis/src/dataframe-analysis/key-join/gpu-key-join.ts",
+      "sourceFile": "modules/analysis/src/dataframe-analysis/key-join/gpu-key-lookup.ts",
       "directory": "dataframe-analysis/key-join",
       "propsType": "GPUKeyLookupProps",
       "props": [
@@ -33741,16 +33755,16 @@
       "propsType": "GPULOSHResidualPermutationTestProps",
       "props": [
         {
-          "name": "multipleTesting",
-          "type": "GPUMultipleTestingMethod | undefined",
-          "optional": true,
-          "jsdoc": "Compile-time multiple-testing correction of the pseudo p-values, defa…"
-        },
-        {
           "name": "parameters",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
           "jsdoc": "Per-frame uint32 parameters of at least `GPU_PERMUTATION_PARAMETER_LE…"
+        },
+        {
+          "name": "multipleTesting",
+          "type": "GPUMultipleTestingMethod | undefined",
+          "optional": true,
+          "jsdoc": "Compile-time multiple-testing correction of the pseudo p-values, defa…"
         },
         {
           "name": "maximumPermutations",
@@ -42373,7 +42387,7 @@
       "props": [
         {
           "name": "geometryType",
-          "type": "\"polygons\" | \"lines\" | undefined",
+          "type": "\"lines\" | \"polygons\" | undefined",
           "optional": true,
           "jsdoc": "Open lines (default)."
         },
@@ -42981,6 +42995,12 @@
       "propsType": "GPUOrdinaryLeastSquaresInputProps",
       "props": [
         {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Optional per-frame parameters: a float32 view of at least 1 element w…"
+        },
+        {
           "name": "id",
           "type": "string | undefined",
           "optional": true,
@@ -42997,12 +43017,6 @@
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Optional packed `uint32` row mask; zero excludes the row."
-        },
-        {
-          "name": "parameters",
-          "type": "GraphDataView<\"float32\"> | undefined",
-          "optional": true,
-          "jsdoc": "Optional per-frame parameters: a float32 view of at least 1 element w…"
         },
         {
           "name": "predictors",
@@ -43135,7 +43149,7 @@
       "props": [
         {
           "name": "geometryType",
-          "type": "\"polygons\" | \"lines\" | \"points\"",
+          "type": "\"points\" | \"lines\" | \"polygons\"",
           "optional": false,
           "jsdoc": "Every position is a point."
         },
@@ -43992,7 +44006,7 @@
           "name": "minimumSupport",
           "type": "number | undefined",
           "optional": true,
-          "jsdoc": ""
+          "jsdoc": "Minimum points required in each epoch's cylinder, an integer of at le…"
         },
         {
           "name": "registrationError",
@@ -47812,7 +47826,7 @@
       "symbol": "GPUPycnophylacticInterpolation",
       "kind": "class",
       "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
-      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/areal-interpolation/gpu-pycnophylactic.ts",
+      "sourceFile": "modules/analysis/src/gpu-spatial-analysis/areal-interpolation/gpu-pycnophylactic-interpolation.ts",
       "directory": "gpu-spatial-analysis/areal-interpolation",
       "propsType": "GPUPycnophylacticInterpolationProps",
       "props": [
@@ -47950,7 +47964,7 @@
       "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
       "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-autocorrelation/gpu-quantile-lisa.ts",
       "directory": "gpu-spatial-analysis/spatial-autocorrelation",
-      "propsType": "GPUQuantileLISAProps",
+      "propsType": "Readonly<GPUQuantileLISAProps>",
       "props": [
         {
           "name": "id",
@@ -48319,6 +48333,12 @@
       ],
       "outputs": [
         {
+          "name": "status",
+          "type": "{ failedCount?: GraphDataView<\"uint32\"> | undefined; } | un…",
+          "optional": true,
+          "jsdoc": "Optional completeness scalars."
+        },
+        {
           "name": "positions",
           "type": "GraphDataView<\"float32x2\">",
           "optional": false,
@@ -48341,12 +48361,6 @@
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
           "jsdoc": "Per-slot pre-clamp starts, without a terminal."
-        },
-        {
-          "name": "status",
-          "type": "{ failedCount?: GraphDataView<\"uint32\"> | undefined; } | un…",
-          "optional": true,
-          "jsdoc": "Optional completeness scalars."
         }
       ],
       "outputsExtracted": true,
@@ -56940,6 +56954,12 @@
       "propsType": "GPURasterTileReprojectionProps",
       "props": [
         {
+          "name": "parameters",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": "Per-frame affines packed by getGPURasterReprojectionParameterValues; …"
+        },
+        {
           "name": "id",
           "type": "string | undefined",
           "optional": true,
@@ -56950,12 +56970,6 @@
           "type": "GPURasterReprojectionOutput",
           "optional": false,
           "jsdoc": ""
-        },
-        {
-          "name": "parameters",
-          "type": "GraphDataView<\"float32\"> | undefined",
-          "optional": true,
-          "jsdoc": "Per-frame affines packed by getGPURasterReprojectionParameterValues; …"
         },
         {
           "name": "method",
@@ -57790,7 +57804,7 @@
       "props": [
         {
           "name": "geometryType",
-          "type": "\"polygons\" | \"lines\"",
+          "type": "\"lines\" | \"polygons\"",
           "optional": false,
           "jsdoc": "Open lines clipped with Liang-Barsky."
         },
@@ -63332,6 +63346,12 @@
       "propsType": "GPUSpaceTimeLocalMoranProps",
       "props": [
         {
+          "name": "parameters",
+          "type": "GraphDataView<\"uint32\">",
+          "optional": false,
+          "jsdoc": "Per-frame uint32 parameters of at least `GPU_PERMUTATION_PARAMETER_LE…"
+        },
+        {
           "name": "id",
           "type": "string | undefined",
           "optional": true,
@@ -63362,10 +63382,16 @@
           "jsdoc": "Compile-time multiple-testing correction of the pseudo p-values, defa…"
         },
         {
-          "name": "parameters",
-          "type": "GraphDataView<\"uint32\">",
+          "name": "maximumPermutations",
+          "type": "number",
           "optional": false,
-          "jsdoc": "Per-frame uint32 parameters of at least `GPU_PERMUTATION_PARAMETER_LE…"
+          "jsdoc": "Upper bound of the per-frame permutation count, at most 2^20."
+        },
+        {
+          "name": "maximumNeighbors",
+          "type": "number | undefined",
+          "optional": true,
+          "jsdoc": "Largest neighbor count a tested row may have, in `[1, 64]`."
         },
         {
           "name": "islands",
@@ -63374,22 +63400,10 @@
           "jsdoc": "Treatment of islands (included rows with no positive-weight included …"
         },
         {
-          "name": "maximumPermutations",
-          "type": "number",
-          "optional": false,
-          "jsdoc": "Upper bound of the per-frame permutation count, at most 2^20."
-        },
-        {
           "name": "stopAfterExceedances",
           "type": "number | undefined",
           "optional": true,
           "jsdoc": "Opt-in Besag-Clifford sequential stopping (Besag and Clifford 1991, B…"
-        },
-        {
-          "name": "maximumNeighbors",
-          "type": "number | undefined",
-          "optional": true,
-          "jsdoc": "Largest neighbor count a tested row may have, in `[1, 64]`."
         },
         {
           "name": "extendedNeighborScratch",
@@ -64215,7 +64229,7 @@
       "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
       "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-validation/gpu-spatial-cross-validated-ols.ts",
       "directory": "gpu-spatial-analysis/spatial-validation",
-      "propsType": "GPUSpatialCrossValidatedOLSProps",
+      "propsType": "Readonly<GPUSpatialCrossValidatedOLSProps>",
       "props": [
         {
           "name": "id",
@@ -66976,7 +66990,7 @@
       "importPath": "@luma-contributors/analysis/gpu-spatial-analysis",
       "sourceFile": "modules/analysis/src/gpu-spatial-analysis/spatial-regression/gpu-spatial-regime-regression.ts",
       "directory": "gpu-spatial-analysis/spatial-regression",
-      "propsType": "GPUSpatialRegimeRegressionProps",
+      "propsType": "Readonly<GPUSpatialRegimeRegressionProps>",
       "props": [
         {
           "name": "id",
@@ -67557,7 +67571,7 @@
         },
         {
           "name": "output",
-          "type": "GPUSpatialWeightsProducerOutput",
+          "type": "GPUSpatialWeightsOutput",
           "optional": false,
           "jsdoc": "Destination CSR with `rows + 1` offsets and the result capacity (`nei…"
         },
@@ -68124,7 +68138,7 @@
         },
         {
           "name": "output",
-          "type": "GraphDataView<\"float32\"> | undefined",
+          "type": "GraphDataView<\"float32\"> | { weights?: GraphDataView<\"float…",
           "optional": true,
           "jsdoc": "Destination for the transformed weights, one float per slot of `weigh…"
         },
@@ -68153,8 +68167,21 @@
           "jsdoc": "Context of the numeric bandwidth, checked against `weights.spatialCon…"
         }
       ],
-      "outputs": [],
-      "outputsExtracted": false,
+      "outputs": [
+        {
+          "name": "weights",
+          "type": "GraphDataView<\"float32\"> | undefined",
+          "optional": true,
+          "jsdoc": ""
+        },
+        {
+          "name": "status",
+          "type": "GPUWeightsInputStatus | undefined",
+          "optional": true,
+          "jsdoc": ""
+        }
+      ],
+      "outputsExtracted": true,
       "summary": "Transforms spatial weights on the GPU: row standardization, binarization, distance kernels and reciprocal weight averaging over the stored …",
       "docsSlug": "api/gpu-spatial-analysis/operators-weights",
       "lensScenarios": [
@@ -68250,7 +68277,7 @@
         },
         {
           "name": "status",
-          "type": "Partial<GPUBoundedResultStatusPort> | undefined",
+          "type": "(Partial<GPUBoundedResultStatusPort> & GPUWeightsInputStatu…",
           "optional": true,
           "jsdoc": ""
         },
@@ -69101,7 +69128,7 @@
         },
         {
           "name": "components",
-          "type": "2 | 3 | 1 | 4 | undefined",
+          "type": "2 | 3 | 4 | 1 | undefined",
           "optional": true,
           "jsdoc": "Components of each attribute and value row, from 1 to 4."
         },
@@ -69762,9 +69789,9 @@
         },
         {
           "name": "status",
-          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>",
+          "type": "Required<Pick<GPUCandidateStatusPort, \"candidateOverflow\">>…",
           "optional": false,
-          "jsdoc": "Candidate loss on the input frame or in the coverage walk."
+          "jsdoc": "Capacity loss on the frame or tile walk, plus an optional precision c…"
         }
       ],
       "outputsExtracted": true,
@@ -69982,7 +70009,7 @@
           "jsdoc": "Radius in scene units."
         },
         {
-          "name": "k",
+          "name": "neighborCount",
           "type": "number | undefined",
           "optional": true,
           "jsdoc": "One-based rank in the usable retained list, from 1 to capacity."
@@ -70047,7 +70074,7 @@
           "name": "kthDensities",
           "type": "GraphDataView<\"float32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional k divided by the sphere volume at kth distance."
+          "jsdoc": "Optional kth-neighbor density, computed as k divided by the sphere vo…"
         },
         {
           "name": "status",
@@ -70279,7 +70306,7 @@
         },
         {
           "name": "normalStatus",
-          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "type": "GPUSplatDepthToPointCloudRasterStatus | undefined",
           "optional": true,
           "jsdoc": "Optional upstream loss evidence for normals."
         },
@@ -70297,7 +70324,7 @@
         },
         {
           "name": "colorStatus",
-          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "type": "GPUSplatDepthToPointCloudRasterStatus | undefined",
           "optional": true,
           "jsdoc": "Optional upstream loss evidence for colors."
         },
@@ -70345,7 +70372,7 @@
         },
         {
           "name": "depthStatus",
-          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "type": "GPUSplatDepthToPointCloudRasterStatus | undefined",
           "optional": true,
           "jsdoc": "Optional upstream status for the raw depth raster."
         },
@@ -70879,7 +70906,7 @@
           "name": "output",
           "type": "GPUSplatFrameOutput",
           "optional": false,
-          "jsdoc": "Caller-owned views, with pair capacity given by `pairRows.length`."
+          "jsdoc": "Caller-owned views, with pair capacity given by `sceneRows.length`."
         },
         {
           "name": "id",
@@ -70899,13 +70926,13 @@
           "name": "tileOffsets",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "`tileCount + 1` offsets into `pairRows`: tile `t` lists rows `pairRow…"
+          "jsdoc": "`tileCount + 1` offsets into `sceneRows`: tile `t` lists rows `sceneR…"
         },
         {
-          "name": "pairRows",
+          "name": "sceneRows",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "Scene rows listed per tile in ascending depth, ties by ascending row."
+          "jsdoc": "One value per candidate slot, indexing scene rows."
         },
         {
           "name": "status",
@@ -71076,9 +71103,9 @@
         },
         {
           "name": "depthStatus",
-          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "type": "DepthInputStatus | undefined",
           "optional": true,
-          "jsdoc": "Optional upstream loss views."
+          "jsdoc": "Optional upstream capacity flags, precision cull count and completene…"
         },
         {
           "name": "depthRaster",
@@ -71282,7 +71309,7 @@
           "jsdoc": "Minimum eligible radius count for ISOLATED."
         },
         {
-          "name": "k",
+          "name": "neighborCount",
           "type": "number | undefined",
           "optional": true,
           "jsdoc": "How many usable retained neighbors to average."
@@ -71790,7 +71817,7 @@
         },
         {
           "name": "hitMode",
-          "type": "GPUSplatRaycastHitMode | undefined",
+          "type": "GPUSplatDepthStatistic | undefined",
           "optional": true,
           "jsdoc": "Compile-time hit definition."
         },
@@ -71995,13 +72022,13 @@
           "name": "cellOffsets",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "`cellCount + 1` offsets into `pairRows`: cell `c` lists rows `pairRow…"
+          "jsdoc": "`cellCount + 1` offsets into `sceneRows`: cell `c` lists rows `sceneR…"
         },
         {
-          "name": "pairRows",
+          "name": "sceneRows",
           "type": "GraphDataView<\"uint32\">",
           "optional": false,
-          "jsdoc": "Scene rows listed per cell in ascending row order."
+          "jsdoc": "One value per candidate slot, indexing scene rows."
         },
         {
           "name": "status",
@@ -72925,7 +72952,7 @@
         },
         {
           "name": "incidence",
-          "type": "\"none\" | \"surface\" | undefined",
+          "type": "\"surface\" | \"none\" | undefined",
           "optional": true,
           "jsdoc": "Surface cosine or beam availability."
         },
@@ -73216,7 +73243,7 @@
         },
         {
           "name": "fieldStatus",
-          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "type": "Partial<Pick<SplatMeshStatusWords, \"overflow\" | \"candidateO…",
           "optional": true,
           "jsdoc": "Optional field producer evidence."
         },
@@ -73271,10 +73298,10 @@
           "jsdoc": "Optional packed float32x3 unit normals, one per position row."
         },
         {
-          "name": "sourceCells",
+          "name": "extractionCellIndices",
           "type": "GraphDataView<\"uint32\"> | undefined",
           "optional": true,
-          "jsdoc": "Optional uint32 per triangle, indexing the lattice of extraction cell…"
+          "jsdoc": "Optional uint32, one value per triangle, indexing extraction cells (c…"
         },
         {
           "name": "status",
@@ -73709,9 +73736,9 @@
         },
         {
           "name": "weightStatus",
-          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "type": "GPUSplatTSDFFusionObservationStatus | undefined",
           "optional": true,
-          "jsdoc": "Upstream status of pixelWeights, for example GPUSplatCoverage's outpu…"
+          "jsdoc": "Upstream status of pixelWeights."
         },
         {
           "name": "grid",
@@ -73769,7 +73796,7 @@
         },
         {
           "name": "depthStatus",
-          "type": "Partial<Pick<GPUBoundedResultStatusPort, \"overflow\" | \"cand…",
+          "type": "GPUSplatTSDFFusionObservationStatus | undefined",
           "optional": true,
           "jsdoc": "Optional upstream loss evidence for the raw depth raster."
         },

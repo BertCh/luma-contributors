@@ -31,7 +31,7 @@ export function addTSDFObservation(
   const pixelCount = size.width * size.height;
   const depth = builder.allocate(`${id}-depth`, 'float32', pixelCount);
   const validity = builder.allocate(`${id}-validity`, 'uint32', pixelCount);
-  const status = allocateSplatStatus(builder, id, ['candidateOverflow']);
+  const status = allocateSplatStatus(builder, id, ['candidateOverflow', 'precisionCullCount']);
   const observation = new GPUSplatDepth({
     id,
     frame: frame.port,

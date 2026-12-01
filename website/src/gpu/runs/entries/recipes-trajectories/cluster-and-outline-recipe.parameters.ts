@@ -8,7 +8,6 @@ export const parameters: GpuSceneParameter[] = [
   {id: 'epsilon', label: 'epsilon', min: 1, max: 6, step: 0.25, default: 2.5, unit: '%'},
   {
     id: 'minimumSamples',
-    renamedFrom: 'minimumPoints',
     label: 'minimumSamples',
     min: 2,
     max: 20,

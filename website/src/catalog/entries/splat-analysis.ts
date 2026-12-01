@@ -18,7 +18,7 @@ export const entries: CatalogEntry[] = [
     summary:
       'Projects Gaussian splats through a camera and lists them front to back in each image tile.',
     explanation:
-      'Start here for any image product: one frame serves depth, coverage, normals, orthomosaic, DSM and viewshed of the same camera. Each splat gets a projected centre, depth, conic and support radius, and every tile gets its candidates in depth order. `status.overflow` says when the pair capacity dropped candidates.',
+      'Start here for any image product: one frame serves depth, coverage, normals, orthomosaic, DSM and viewshed of the same camera. Each splat gets a projected centre, depth, conic and support radius, and every tile gets its candidates in depth order. `status.overflow` reports pair capacity loss and `frame.port.status.precisionCullCount` counts projection precision culls.',
     dataTypes: {input: ['splats'], output: ['splats']},
     useCases: ['index', 'transform'],
     domains: ['three-d', 'remote-sensing'],
@@ -69,14 +69,14 @@ export const entries: CatalogEntry[] = [
         description: 'One offset per row-major tile plus a terminator.'
       },
       {
-        name: 'pairRows',
+        name: 'sceneRows',
         type: "GraphDataView<'uint32'>",
-        description: 'Scene rows per tile, nearest first; ties by scene row.'
+        description: 'One scene row per candidate slot. Each tile sorts by depth then row.'
       },
       {
         name: 'status',
         type: 'GPUSplatFrameStatus',
-        description: 'count, requiredCount, overflow and optional invalidCount scalars.'
+        description: 'Pair counts, pair capacity flag, precision culls and optional invalid count.'
       }
     ],
     example: `import {
@@ -90,10 +90,10 @@ const camera = getSplatLookAtCamera({
 cameraBuffer.write(getGPUSplatCameraParameterValues(camera)); // 24 float32 words, per frame
 const {tileCount} = getSplatTileLayout(640, 360, 16);          // tileOffsets has tileCount + 1 rows
 
-// cameraParameters, records, tileOffsets, pairRows and the status scalars: views on graph
+// cameraParameters, records, tileOffsets, sceneRows and the status scalars: views on graph
 const frame = new GPUSplatFrame({
   scene, cameraKind: camera.kind, cameraParameters, width: 640, height: 360,
-  output: {records, tileOffsets, pairRows, status: {count, requiredCount, overflow}}
+  output: {records, tileOffsets, sceneRows, status: {count, requiredCount, overflow}}
 });
 graph.add(frame); // then pass frame.port to GPUSplatDepth, GPUSplatCoverage, ...`,
     preview: {
@@ -115,7 +115,7 @@ graph.add(frame); // then pass frame.port to GPUSplatDepth, GPUSplatCoverage, ..
     explanation:
       'Use opacity or validity to spot gaps in other rasters from the same camera. ' +
       'The walk multiplies the remaining transparency of each accepted splat. ' +
-      'Candidate loss leaves a bounded result and sets `candidateOverflow`.',
+      'The bounded result reports capacity loss in `candidateOverflow` and projection precision culls in `precisionCullCount`.',
     dataTypes: {input: ['splats'], output: ['raster']},
     useCases: ['measure'],
     domains: ['three-d', 'remote-sensing'],
@@ -184,8 +184,8 @@ graph.add(frame); // then pass frame.port to GPUSplatDepth, GPUSplatCoverage, ..
       },
       {
         name: 'status',
-        type: "Required<Pick<GPUCandidateStatusPort, 'candidateOverflow'>>",
-        description: 'candidateOverflow is one after frame loss or an over-cap tile list.'
+        type: "GPUSplatCoverageOutput['status']",
+        description: 'Pair and tile capacity flags and the frame’s precision cull count.'
       }
     ],
     example: `import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -301,7 +301,7 @@ export function addCoverage<Parameters>(
       {
         name: 'status',
         type: "GPUSplatDepthOutput['status']",
-        description: 'candidateOverflow is 1 when the frame or a tile walk lost candidates.'
+        description: 'Pair and tile capacity flags, precision culls and optional invalid count.'
       }
     ],
     example: `import {
@@ -1175,11 +1175,10 @@ export function addOccupancyGrid(
     title: 'Splat Depth Fusion',
     summary: 'Fuses camera depth views into a shared voxel field of truncated signed distances.',
     explanation:
-      'Use it to reconstruct a surface from aligned camera-z rasters by meshing the zero ' +
-      'crossing. Each view updates projective distances with optional pixel weights, and zero ' +
-      'weight marks unobserved voxels. If the depth or weight producer reports loss, fusion ' +
-      'skips that view, sets `status.complete` to 0 for this submission and reports upstream ' +
-      'capacity flags in `status.candidateOverflow`.',
+      'Mesh the zero crossing to reconstruct a surface from aligned camera-z rasters. ' +
+      'Each view updates projective distances with optional pixel weights, and zero weight marks unobserved voxels. ' +
+      'Fusion skips incomplete views and reports capacity loss in `status.candidateOverflow`, precision culls in ' +
+      '`status.precisionCullCount`, and submission completeness in `status.complete`.',
     dataTypes: {input: ['raster', 'cells'], output: ['cells']},
     useCases: ['summarize', 'transform'],
     domains: ['three-d', 'remote-sensing'],
@@ -1226,7 +1225,7 @@ export function addOccupancyGrid(
       {
         name: 'weightStatus',
         type: 'GPUSplatTSDFFusionObservationStatus',
-        description: 'Loss flags from the operation that produced pixelWeights.'
+        description: 'Readable status of the pixel-weight producer, such as a Coverage instance.'
       }
     ],
     outputs: [
@@ -1243,8 +1242,7 @@ export function addOccupancyGrid(
       {
         name: 'status',
         type: 'GPUSplatTSDFFusionStatus',
-        description:
-          'Voxel updates, nonfinite depth, raster loss, invalid settings, run completeness.'
+        description: 'Voxel updates, raster capacity, precision culls and submission completeness.'
       }
     ],
     example: `import {
@@ -1352,9 +1350,9 @@ function addFusionViews(
         description: 'Optional unit normals, with one row per vertex.'
       },
       {
-        name: 'sourceCells',
+        name: 'extractionCellIndices',
         type: "GraphDataView<'uint32'>",
-        description: 'Optional extraction-cell index per triangle, with x varying fastest.'
+        description: 'Optional extraction-cell index per triangle, in x-fastest order.'
       },
       {
         name: 'status',
@@ -1362,10 +1360,9 @@ function addFusionViews(
         description: 'Written and required triangle counts and triangle capacity loss.'
       },
       {
-        name: 'status.candidateOverflow, status.approximation, status.unresolvedCount, status.complete',
+        name: 'status.candidateOverflow, status.approximation, status.unresolvedCount, status.precisionCullCount, status.complete',
         type: "GraphDataView<'uint32'>",
-        description:
-          'Optional field capacity loss, approximation, unresolved work and completeness.'
+        description: 'Field capacity, approximation, unresolved work, precision and completeness.'
       }
     ],
     example: `import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -2970,7 +2967,7 @@ function addOverlap(graph: GPUCommandGraph, scene: GPUSplatScene) {
           'Required for external lists without parameters. Match their scene-unit radius.'
       },
       {
-        name: 'k',
+        name: 'neighborCount',
         type: 'number',
         default: '1',
         description: 'One-based rank among usable retained neighbors, up to capacity.'
@@ -3023,7 +3020,7 @@ function addOverlap(graph: GPUCommandGraph, scene: GPUSplatScene) {
       {
         name: 'kthDistances',
         type: "GraphDataView<'float32'>",
-        description: 'Optional distance to neighbor k in scene units, or zero if unavailable.'
+        description: 'Optional kth neighbor distance in scene units, or zero if unavailable.'
       },
       {
         name: 'kthDensities',
@@ -3366,9 +3363,9 @@ export function addSplatClusters(
         description: 'One offset per x-fastest grid cell plus a terminator equal to count.'
       },
       {
-        name: 'pairRows',
+        name: 'sceneRows',
         type: "GraphDataView<'uint32'>",
-        description: 'Ascending scene rows per cell. Only the prefix of length count is live.'
+        description: 'One scene row per slot, ascending per cell. The count prefix is live.'
       },
       {
         name: 'status',
@@ -3393,7 +3390,7 @@ const grid = new GPUSplatRayGrid({
   scene, dimensions, parameters: settings.importToGraph(graph),
   output: {
     cellOffsets: createTransientView(graph, 'offsets', 'uint32', 45 * 26 * 17 + 1),
-    pairRows: createTransientView(graph, 'pairs', 'uint32', 227_076),
+    sceneRows: createTransientView(graph, 'pairs', 'uint32', 227_076),
     status: {
       count: scalar('count'), requiredCount: scalar('required'),
       overflow: scalar('overflow'), candidateOverflow: scalar('candidate-loss')
@@ -3450,7 +3447,7 @@ graph.add(grid); // Check overflow and candidateOverflow before trusting downstr
       },
       {
         name: 'hitMode',
-        type: 'GPUSplatRaycastHitMode',
+        type: 'GPUSplatDepthStatistic',
         default: "'expected'",
         description: 'Expected, median, first-surface or maximum-weight hit. Compile-time.'
       },

@@ -105,12 +105,11 @@ const RENAMED_OPERATOR_SCENARIOS = new Map([
 function listEntryPoints(): {importPath: string; file: string}[] {
   const packageJson = JSON.parse(
     readFileSync(join(repositoryRoot, 'modules/analysis/package.json'), 'utf8')
-  );
+  ) as {exports: Record<string, {import: string}>};
   const entryPoints: {importPath: string; file: string}[] = [];
-  for (const exportKey of Object.keys(packageJson.exports)) {
+  for (const [exportKey, target] of Object.entries(packageJson.exports)) {
     const importPath = exportKey === '.' ? packageName : `${packageName}/${exportKey.slice(2)}`;
-    const directory = exportKey === '.' ? '' : exportKey.slice(2);
-    const file = join(analysisSource, directory, 'index.ts');
+    const file = join(analysisSource, target.import.slice('./dist/'.length).replace(/\.js$/, '.ts'));
     if (existsSync(file)) entryPoints.push({importPath, file});
   }
   return entryPoints;

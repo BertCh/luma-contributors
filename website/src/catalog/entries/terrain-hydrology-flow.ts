@@ -395,8 +395,7 @@ device.submit();`,
       {
         name: 'descentTangent',
         type: 'GraphDataView<"float32">',
-        description:
-          'Tangent of the steepest D8 descent (rise over run, dimensionless), clamped to minimumSlope.'
+        description: 'Steepest D8 descent tangent (unitless rise/run), clamped to minimumSlope.'
       },
       {
         name: 'specificCatchmentArea',
@@ -1092,8 +1091,7 @@ device.submit();`,
       {
         name: 'status.overflow',
         type: 'GraphDataView<"uint32">',
-        description:
-          'One-row flag set to 1 when capacity is too small, invalidating the entire hierarchy.'
+        description: 'One-row flag. 1 means nodeCapacity is too small and the hierarchy is invalid.'
       }
     ],
     example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';

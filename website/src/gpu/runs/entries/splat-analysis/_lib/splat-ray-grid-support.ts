@@ -36,7 +36,7 @@ export function addSceneRayGrid(
     getGPUSplatRayGridParameterValues({origin, cellSize})
   );
   const cellOffsets = builder.allocate('ray-grid-offsets', 'uint32', columns * rows * levels + 1);
-  const pairRows = builder.allocate('ray-grid-pairs', 'uint32', pairCapacity);
+  const sceneRows = builder.allocate('ray-grid-pairs', 'uint32', pairCapacity);
   const status = allocateSplatStatus(builder, 'ray-grid', [
     'count',
     'requiredCount',
@@ -48,7 +48,7 @@ export function addSceneRayGrid(
     dimensions,
     parameters: settings.view,
     maximumRowCells: 64,
-    output: {cellOffsets: cellOffsets.view, pairRows: pairRows.view, status: status.views}
+    output: {cellOffsets: cellOffsets.view, sceneRows: sceneRows.view, status: status.views}
   });
   if (shouldBuildIndex) {
     // Raycast keeps the scene and settings fixed. Its imported CSR and status buffers persist

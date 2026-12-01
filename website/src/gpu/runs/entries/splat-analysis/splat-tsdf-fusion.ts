@@ -104,6 +104,7 @@ export default defineOperationRun({
         'count',
         'nonfiniteDepthCount',
         'candidateOverflow',
+        'precisionCullCount',
         'invalidParameters',
         'complete'
       ]);
@@ -157,18 +158,21 @@ export default defineOperationRun({
       const distance = peek(outputs.maskedField)?.[voxelIndex];
       const diagnostics = outputs.observations.map(status => ({
         capacityLoss: peek(status.candidateOverflow)?.[0],
+        precisionCullCount: peek(status.precisionCullCount)?.[0],
         invalidParameters: peek(status.invalidParameters)?.[0],
         nonfiniteDepthCount: peek(status.nonfiniteDepthCount)?.[0],
         complete: peek(status.complete)?.[0]
       }));
       const issues = [
         diagnostics.some(status => status.capacityLoss) && 'raster capacity loss',
+        diagnostics.some(status => status.precisionCullCount) && 'projection precision loss',
         diagnostics.some(status => status.invalidParameters) && 'invalid fusion settings',
         diagnostics.some(status => status.nonfiniteDepthCount) && 'nonfinite depth',
         diagnostics.some(
           status =>
             status.complete === 0 &&
             !status.capacityLoss &&
+            !status.precisionCullCount &&
             !status.invalidParameters &&
             !status.nonfiniteDepthCount
         ) && 'incomplete observation'

@@ -54,7 +54,10 @@ export default defineOperationRun({
     const opacity = builder.allocate('opacity', 'float32', pixelCount);
     const transmittance = builder.allocate('transmittance', 'float32', pixelCount);
     const validity = builder.allocate('validity', 'uint32', pixelCount);
-    const status = allocateSplatStatus(builder, 'coverage', ['candidateOverflow']);
+    const status = allocateSplatStatus(builder, 'coverage', [
+      'candidateOverflow',
+      'precisionCullCount'
+    ]);
     builder.graph.add(
       new GPUSplatCoverage({
         frame: frame.port,
@@ -88,14 +91,17 @@ export default defineOperationRun({
       const opacity = peek(outputs.opacity)?.[index];
       const transmittance = peek(outputs.transmittance)?.[index];
       const validity = peek(outputs.validity)?.[index];
-      const loss = peek(outputs.candidateOverflow)?.[0] ? ' (overflow)' : '';
+      const capacityLoss = peek(outputs.candidateOverflow)?.[0];
+      const precisionCullCount = peek(outputs.precisionCullCount)?.[0];
       const formatPercent = (value: number | undefined) =>
         value === undefined ? '…' : `${(100 * value).toFixed(1)}%`;
       return {
         glyphs: [{shape: 'crosshair', at: centre}],
         readout:
-          `opacity ${formatPercent(opacity)}${loss} · ` +
-          `transmittance ${formatPercent(transmittance)}${validity === 0 ? ' (masked)' : ''}`
+          `opacity ${formatPercent(opacity)} · ` +
+          `transmittance ${formatPercent(transmittance)}${validity === 0 ? ' (masked)' : ''}` +
+          (capacityLoss ? ' · raster capacity loss' : '') +
+          (precisionCullCount ? ` · ${precisionCullCount} projection precision culls` : '')
       };
     }
   },

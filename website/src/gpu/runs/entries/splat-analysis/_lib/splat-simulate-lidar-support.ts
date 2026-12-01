@@ -62,7 +62,7 @@ export function addLiDARRayGrid(
   ] as const;
   const [columns, rows, layers] = dimensions;
   const cellOffsets = builder.allocate('ray-cell-offsets', 'uint32', columns * rows * layers + 1);
-  const pairRows = builder.allocate('ray-pair-rows', 'uint32', rowCount * PAIR_CAPACITY_PER_ROW);
+  const sceneRows = builder.allocate('ray-scene-rows', 'uint32', rowCount * PAIR_CAPACITY_PER_ROW);
   const settings = builder.upload(
     'ray-grid-settings',
     'float32',
@@ -81,7 +81,7 @@ export function addLiDARRayGrid(
     dimensions,
     maximumRowCells: 64,
     parameters: settings.view,
-    output: {cellOffsets: cellOffsets.view, pairRows: pairRows.view, status: status.views}
+    output: {cellOffsets: cellOffsets.view, sceneRows: sceneRows.view, status: status.views}
   });
   // Every grid result is caller-owned and stays available when its producer is skipped.
   let frameCount = 0;

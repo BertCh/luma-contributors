@@ -76,6 +76,13 @@
 .function-title { padding: var(--space-3) 0 var(--space-2); }
 .function-title .lead { font-size: clamp(1.1rem, 2.4vw, 1.5rem); line-height: 1.35; max-width: 60ch; margin: var(--space-2) 0 0; }
 .function-page .entry-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 360px)); }
+.next-step-ports { margin: var(--space-2) 0 0; padding: 0; list-style: none; font-size: var(--text-small); line-height: 1.45; overflow-wrap: anywhere; }
+.next-step-ports > li { padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-small); background: var(--color-surface); }
+.next-step-ports > li + li { margin-top: var(--space-2); }
+.next-step-ports p { margin: 0; }
+.next-step-ports p:not(:first-child) { margin-top: var(--space-2); }
+.next-step-ports ul { margin: 0; padding-inline-start: var(--space-4); }
+.next-step-ports code { font-family: var(--font-code); font-size: 0.9em; color: var(--color-accent); }
 .function-header .lead { font-size: var(--text-title); font-size: clamp(1.1rem, 2.4vw, 1.5rem); line-height: 1.35; max-width: 40ch; margin: var(--space-2) 0 0; }
 .function-more { font-size: var(--text-small); color: var(--color-muted); }
 .function-more summary { cursor: pointer; display: inline-block; padding: 2px 8px; border: 1px solid var(--color-border); border-radius: 999px; }

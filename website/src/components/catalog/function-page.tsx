@@ -18,6 +18,7 @@ import {EntryGrid} from './entry-grid';
 import {getDemoData} from '../../gpu/data/provenance';
 import {getRunLegend} from '../../gpu/runs/registry';
 import {EntryPreview, hasOwnPicture} from './entry-preview';
+import {NextStepGrid} from './next-step-grid';
 
 /** Preview kinds drawn from the function's own parameters, not a generic stand-in. */
 const BESPOKE_PREVIEW_KINDS: ReadonlySet<string> = new Set(['affine-transform', 'cell-cover']);
@@ -224,7 +225,7 @@ export function FunctionPage({
       ) : null}
       {nextSteps.length > 0 ? (
         <Section title="Next">
-          <EntryGrid entries={nextSteps} />
+          <NextStepGrid steps={nextSteps} />
         </Section>
       ) : null}
       {related.length > 0 ? (

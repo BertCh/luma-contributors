@@ -74,7 +74,7 @@ graph.add(new GPURadiationFlowModel({
       caption: 'Expected flows out of one zone, from populations alone.'
     },
     related: ['kernel-flow-smoothing', 'flow-aggregation'],
-    reference: 'api/gpu-network/flow-models-mob10',
+    reference: 'api/gpu-network/origin-destination-flow-models',
     maturity: 'partial'
   },
   {
@@ -149,7 +149,7 @@ graph.add(new GPUKernelFlowSmoothing({
 }));`,
     preview: {kind: 'flows', seed: 4411, caption: 'Zone inflows before and after smoothing.'},
     related: ['radiation-flow-model', 'flow-aggregation'],
-    reference: 'api/gpu-network/flow-models-mob10',
+    reference: 'api/gpu-network/origin-destination-flow-models',
     maturity: 'partial'
   },
   {
@@ -220,7 +220,7 @@ graph.add(new GPUMapMatchedEdgeVolumes({
 }));`,
     preview: {kind: 'network', seed: 4412, caption: 'Street traffic volumes from matched tracks.'},
     related: ['map-matching', 'flow-aggregation'],
-    reference: 'api/gpu-network/map-matched-edge-volumes-mob05',
+    reference: 'api/gpu-network/map-matched-edge-volumes',
     maturity: 'partial'
   },
   {
@@ -302,7 +302,7 @@ graph.add(new GPUNetworkPotentialPathArea({
       caption: 'Streets reachable on a trip from A to B within budget.'
     },
     related: ['network-isochrones', 'network-time-routing', 'network-travel-time-percentiles'],
-    reference: 'api/gpu-network/network-time-geography-mob09',
+    reference: 'api/gpu-network/network-time-geography',
     maturity: 'partial'
   },
   {
@@ -395,7 +395,7 @@ graph.add(new GPUNetworkTravelTimePercentiles({
       caption: 'Travel time to each street as a percentile over departures.'
     },
     related: ['network-time-routing', 'network-potential-path-area'],
-    reference: 'api/gpu-network/network-time-geography-mob09',
+    reference: 'api/gpu-network/network-time-geography',
     maturity: 'partial'
   },
   {

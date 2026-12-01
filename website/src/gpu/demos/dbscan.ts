@@ -15,7 +15,7 @@ import {chooseSticky, createPointIndex} from '../runs/pick';
 import {createPointerDriver} from '../runs/pointer-driver';
 import type {GpuScene} from '../types';
 import {createJapanCoast} from './japan-coast';
-import {DBSCAN_PARAMETERS, readParameterValues, validateParameterRenames} from './parameters';
+import {DBSCAN_PARAMETERS, readParameterValues} from './parameters';
 import {
   assertWebGPU,
   createEmptyStorageBuffer,
@@ -147,7 +147,6 @@ const scene: GpuScene = async context => {
       scheduler.flush();
     },
     setParameters(update) {
-      validateParameterRenames(parameters, update);
       Object.assign(values, update);
       isDirty = true;
       driver.refresh();

@@ -8,7 +8,7 @@ import type {CatalogEntry, ParamDoc} from '../schema';
 
 const IMPORT_PATH = '@luma-contributors/analysis/gpu-spatial-analysis';
 const SEMANTICS_REFERENCE = 'api/gpu-spatial-analysis/movement-semantics';
-const HOME_RANGE_REFERENCE = 'api/gpu-spatial-analysis/home-range-and-recursion-mob07';
+const HOME_RANGE_REFERENCE = 'api/gpu-spatial-analysis/home-ranges-and-recursions';
 
 const COMPILE_AND_ENCODE = `const compiled = await graph.compileAsync();
 compiled.encode(device.commandEncoder, {parameters: undefined});`;
@@ -201,8 +201,7 @@ ${COMPILE_AND_ENCODE}
       {
         name: 'staypointStatus',
         type: 'GPUCandidateStatusPort & Partial<GPUOverflowStatusPort>',
-        description:
-          "Mode 'stop': forward the staypoint loss flags when the IDs come from GPU staypoints."
+        description: 'In stop mode, forward loss flags from the GPU staypoints that supplied IDs.'
       },
       {
         name: 'values',
@@ -230,8 +229,7 @@ ${COMPILE_AND_ENCODE}
       {
         name: 'status',
         type: 'GPUCardinalityPort & GPUOverflowStatusPort & GPUCandidateStatusPort',
-        description:
-          'Segment count and overflow. Bind candidateOverflow when forwarding staypoint loss.'
+        description: 'Segment count and overflow. Bind candidateOverflow to relay staypoint loss.'
       },
       {
         name: 'positions',
@@ -514,8 +512,7 @@ ${COMPILE_AND_ENCODE}`,
       {
         name: 'status',
         type: '{count: GPUStatusScalar; iterationLimitReached: GPUStatusScalar; complete?: GPUStatusScalar} & GPUIterationStatusPort',
-        description:
-          'Location count, required iteration-limit flag and optional completeness certificate.'
+        description: 'Location count, required iteration-limit and optional completeness flags.'
       },
       {
         name: 'centers',
@@ -845,7 +842,7 @@ ${COMPILE_AND_ENCODE}`,
         type: 'GPUMobilityStaypointColumns',
         required: true,
         description:
-          'Staypoint columns and status, including the iteration-limit flag from the location solver.'
+          'Staypoint columns and status with optional location solver iteration-limit flag.'
       },
       {
         name: 'triplegs',

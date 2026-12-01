@@ -75,6 +75,7 @@ export default defineOperationRun({
       'candidateOverflow',
       'approximation',
       'unresolvedCount',
+      'precisionCullCount',
       'complete'
     ]);
     builder.graph.add(
@@ -148,6 +149,7 @@ export default defineOperationRun({
       const candidateOverflow = peek(outputs.status.candidateOverflow)?.[0];
       const approximation = peek(outputs.status.approximation)?.[0];
       const unresolvedCount = peek(outputs.status.unresolvedCount)?.[0];
+      const precisionCullCount = peek(outputs.status.precisionCullCount)?.[0];
       const complete = peek(outputs.status.complete)?.[0];
       const invalid = peek(outputs.invalidCount)?.[0];
       const triangles = count === undefined ? '…' : count.toLocaleString('en-US');
@@ -158,9 +160,14 @@ export default defineOperationRun({
           cameraReadout +
           (overflow ? ' · triangle capacity exceeded' : '') +
           (candidateOverflow ? ' · field capacity loss' : '') +
+          (precisionCullCount ? ` · ${precisionCullCount} projection precision culls` : '') +
           (approximation ? ' · approximate field' : '') +
           (unresolvedCount ? ` · ${unresolvedCount} unresolved field rows` : '') +
-          (complete === 0 && !overflow && !candidateOverflow && !unresolvedCount
+          (complete === 0 &&
+          !overflow &&
+          !candidateOverflow &&
+          !unresolvedCount &&
+          !precisionCullCount
             ? ' · incomplete extraction'
             : '') +
           (invalid ? ` · ${invalid} invalid` : '') +
