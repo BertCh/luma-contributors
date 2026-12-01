@@ -108,7 +108,9 @@ defineLensScenario({
                 view: sourceDisplay.boundaries,
                 role: 'input',
                 keySpace: 'sourceBoundaryVertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'sourceBoundaryOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'sourceBoundaryOffsets'
+                }),
                 meaning:
                   'occupied zoom-18 source cells; boundaries from GPUCellGeometry for display'
               },
@@ -143,7 +145,7 @@ defineLensScenario({
                 view: parentDisplay.boundaries,
                 role: 'output',
                 keySpace: 'boundaryVertex',
-                geometry: geographicGeometry('polygons', {
+                geometry: geographicGeometry('single-ring-polygons', {
                   offsetsCapture: 'boundaryOffsets',
                   valuesCapture: 'counts'
                 }),

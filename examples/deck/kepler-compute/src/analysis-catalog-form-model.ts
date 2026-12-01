@@ -281,44 +281,14 @@ export function profileAnalysisCatalogInput(
     : profile;
 }
 
-/** Keep a single editable spelling while accepting legacy saved invocations. Conflicts stay errors. */
-export function canonicalizeAnalysisCatalogOverrides(
-  binding: CatalogOperationBinding,
-  raw: Readonly<Record<string, CatalogParameterValue>>
-): Record<string, CatalogParameterValue>;
-export function canonicalizeAnalysisCatalogOverrides(
-  binding: CatalogOperationBinding,
-  raw: Readonly<Record<string, unknown>>
-): Record<string, unknown>;
-export function canonicalizeAnalysisCatalogOverrides(
-  binding: CatalogOperationBinding,
-  raw: Readonly<Record<string, unknown>>
-): Record<string, unknown> {
-  const normalized = normalizeCatalogParameters(binding, raw);
-  const canonical: Record<string, unknown> = {...raw};
-  for (const specification of binding.parameters) {
-    if (!specification.aliasFor) continue;
-    if (raw[specification.name] !== undefined || raw[specification.aliasFor] !== undefined)
-      canonical[specification.aliasFor] = normalized[specification.aliasFor];
-    delete canonical[specification.name];
-  }
-  return canonical;
-}
-
-/** Editing or resetting a canonical value also discards its saved aliases. */
 export function editAnalysisCatalogOverride(
-  binding: CatalogOperationBinding,
   current: Readonly<Record<string, unknown>>,
   name: string,
   value: unknown
 ): Record<string, unknown> {
-  const canonicalName =
-    binding.parameters.find(parameter => parameter.name === name)?.aliasFor ?? name;
   const next = {...current};
-  for (const specification of binding.parameters)
-    if (specification.aliasFor === canonicalName) delete next[specification.name];
-  if (value === undefined) delete next[canonicalName];
-  else next[canonicalName] = value;
+  if (value === undefined) delete next[name];
+  else next[name] = value;
   return next;
 }
 
@@ -335,7 +305,7 @@ export function createAnalysisCatalogFormModel(
 ) {
   const {descriptor} = resolveKeplerOperationDescriptor(binding);
   const problems = [...(options.inputProblems ?? [])];
-  let overrides: Record<string, CatalogParameterValue> = {};
+  const overrides: Record<string, CatalogParameterValue> = {};
   // Validate the edited parameter alone, so normalizing does not turn defaults into overrides.
   for (const [name, value] of Object.entries(options.overrides ?? {})) {
     const specification = binding.parameters.find(parameter => parameter.name === name);
@@ -349,16 +319,6 @@ export function createAnalysisCatalogFormModel(
         `${failure instanceof Error ? failure.message : String(failure)}. Correct this setting before Run.`
       );
     }
-  }
-  try {
-    overrides = canonicalizeAnalysisCatalogOverrides(binding, overrides);
-  } catch (failure) {
-    problems.push(
-      `${failure instanceof Error ? failure.message : String(failure)}. Correct this setting before Run.`
-    );
-    // Keep the valid canonical edit available to render; the problem above blocks execution.
-    for (const specification of binding.parameters)
-      if (specification.aliasFor) delete overrides[specification.name];
   }
   const executionEngine = options.executionEngine ?? 'gpu';
   // Empty strings are deliberate unbindings. The checker ignores them in overrides, so pass
@@ -503,20 +463,5 @@ export function describeAnalysisCatalogParameter(resolution: KeplerParameterReso
 
 /** Restore editor state without weakening execution admission. */
 export function restoreAnalysisCatalogInvocation(text: string) {
-  const restored = parseCatalogInvocation(text, {deferParameterValidation: true});
-  try {
-    return {
-      ...restored,
-      invocation: {
-        ...restored.invocation,
-        parameters: canonicalizeAnalysisCatalogOverrides(
-          restored.binding,
-          restored.invocation.parameters
-        )
-      }
-    };
-  } catch {
-    // The form validates these original explicit spellings and displays a blocking named problem.
-    return restored;
-  }
+  return parseCatalogInvocation(text, {deferParameterValidation: true});
 }

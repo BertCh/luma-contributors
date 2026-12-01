@@ -28,7 +28,7 @@ import {
 import {
   GPUParameterBuffer,
   isGraphVectorView,
-  validateRequirement,
+  validateDisjointWritableViews,
   type GPUPackedGeometryPort,
   type GPUPolygonGeometryPort
 } from '@luma-contributors/analysis/analysis-core';
@@ -56,11 +56,20 @@ import {
   type KeplerPointWeightsBinding,
   type KeplerPointWeightsStatus
 } from './point-weights';
-import {getKeplerPointWeightsRowCount, getKeplerPointWeightsViews} from './point-weights-chunked';
+import {
+  getKeplerPointWeightsRowCount,
+  getKeplerPointWeightsViews,
+  isSameKeplerStatusView,
+  snapshotKeplerPointWeightsBinding,
+  snapshotKeplerWeights,
+  validateKeplerWeightsOutputs
+} from './point-weights-chunked';
+import {captureKeplerConstructionFields} from './construction-snapshot';
 import {addKeplerPointHotSpots, copyPointStatus} from './point-hotspots';
 import {
   addKeplerPointLocalMoran,
   addKeplerPolygonLocalMoran,
+  captureKeplerLocalMoranOutputs,
   type KeplerPointLocalMoranOutputs
 } from './point-local-moran';
 import {addKeplerPointBivariateLocalMoran} from './point-bivariate-local-moran';
@@ -71,6 +80,7 @@ import {
 } from './point-quantile-lisa';
 
 import {addKeplerPolygonQuantileLISA} from './polygon-quantile-lisa';
+import {captureKeplerQuantileLISAOutputs} from './weighted-quantile-lisa';
 
 import {addKeplerPointIDW, type KeplerPointIDWOutputs} from './point-idw';
 
@@ -133,6 +143,49 @@ export type KeplerAnalysisBindings = {
   };
 };
 
+function requirePointWeightsDiagnostics<
+  Binding extends {status: Partial<KeplerPointWeightsStatus>}
+>(
+  binding: Binding,
+  operation: string
+): asserts binding is Binding & {status: KeplerPointWeightsStatus} {
+  const {overflow, requiredCount, invalidCount} = binding.status;
+  if (!overflow || !requiredCount || !invalidCount)
+    throw new Error(`${operation} requires complete weights diagnostics`);
+}
+
+const POINT_DIAGNOSTIC_FIELDS = ['overflow', 'requiredCount', 'invalidCount'] as const;
+const POLYGON_DIAGNOSTIC_FIELDS = [
+  ...POINT_DIAGNOSTIC_FIELDS,
+  'candidateOverflow',
+  'count'
+] as const;
+
+function copyBorrowedWeightsDiagnostics<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  weights: ReturnType<typeof snapshotKeplerWeights>,
+  mask: Readonly<Record<string, GraphDataView<'uint32'>>>,
+  destinations: Partial<KeplerPolygonWeightsStatus>,
+  fields: readonly (keyof KeplerPolygonWeightsStatus)[]
+): void {
+  const copies = fields.flatMap(name => {
+    const input = weights.status[name];
+    const output = destinations[name];
+    return input && output && !isSameKeplerStatusView(input, output) ? [{name, input, output}] : [];
+  });
+  for (const {name, output} of copies) {
+    validatePackedView(output, ['uint32'], `${id} output.${name}`);
+    if (output.length !== 1 || output.buffer.graph !== graph)
+      throw new Error(`${id} output.${name} must be a scalar in the consumer graph`);
+  }
+  const outputs = Object.fromEntries(copies.map(({name, output}) => [name, output]));
+  validateDisjointWritableViews(id, outputs, {separateDispatches: true});
+  validateKeplerWeightsOutputs(id, weights, outputs, mask, {});
+  for (const {name, input, output} of copies)
+    copyPointStatus(graph, `${id}-${name}-copy`, input, output);
+}
+
 /** Resolves a saved recipe to actual contributor nodes, checking source/selection/weights revisions. */
 export function addKeplerAnalysisRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -159,6 +212,18 @@ export function addKeplerAnalysisRecipe<Parameters>(
   const mask = recipe.population === 'selected' ? bindings.mask : bindings.validityMask;
   const operation = recipe.operation;
   const id = recipe.id;
+  const outputBindings = bindings.outputs;
+  const readsCompleteness =
+    operation.kind === 'quantile-lisa-points' ||
+    operation.kind === 'quantile-lisa-polygons' ||
+    operation.kind === 'multivariate-local-geary-points' ||
+    ((operation.kind === 'local-moran-points' || operation.kind === 'local-moran-polygons') &&
+      operation.inference === 'permutation-conditional-two-sided');
+
+  function packedOutput() {
+    const values = outputBindings?.values;
+    return values && packed(values);
+  }
   function column(name: string): FloatColumn {
     const value = bindings.columns[name];
     if (!value || value.format !== 'float32')
@@ -167,8 +232,11 @@ export function addKeplerAnalysisRecipe<Parameters>(
   }
   function resolvePointWeights(settings: KeplerPointWeightsSettings, rowCount: number) {
     getKeplerPointWeightsCapacity(settings, rowCount);
-    const supplied = bindings.pointWeights;
-    if (supplied) {
+    const pointWeights = bindings.pointWeights;
+    const output = outputBindings?.pointWeights;
+    const status = output && captureKeplerConstructionFields(output, POINT_DIAGNOSTIC_FIELDS);
+    if (pointWeights) {
+      const supplied = snapshotKeplerPointWeightsBinding(id, pointWeights);
       const current = parseKeplerPointWeightsSettings(supplied.settings);
       if (
         supplied.source.datasetId !== recipe.source.datasetId ||
@@ -184,82 +252,56 @@ export function addKeplerAnalysisRecipe<Parameters>(
               (settings.permutationDegree ?? DEFAULT_KEPLER_PERMUTATION_DEGREE)))
       )
         throw new Error('Point weights source or settings are stale');
-      const isChunked = isGPUChunkedSpatialWeights(supplied.weights);
+      const {weights} = supplied;
+      const isChunked = isGPUChunkedSpatialWeights(weights);
       if (
         supplied.coordinateMask.length !== rowCount ||
-        getKeplerPointWeightsRowCount(supplied.weights) !== rowCount
+        getKeplerPointWeightsRowCount(weights) !== rowCount
       )
         throw new Error('Point weights rows do not match analysis rows');
-      const information = supplied.weights.information;
-      const context = supplied.weights.spatialContext;
+      const information = weights.information;
+      const context = weights.spatialContext;
       if (
         information?.rowCount !== rowCount ||
         information.transform !== 'binary' ||
         information.hasSelfWeights !== isChunked ||
         information.provenance?.source !== 'GPUNeighborSearch' ||
         information.provenance.criterion !== settings.kind ||
-        (settings.kind === 'knn' && information.provenance.k !== settings.k) ||
+        (settings.kind === 'knn' && information.provenance.neighborCount !== settings.k) ||
         (settings.kind === 'distance-band' &&
-          !isGPUChunkedSpatialWeights(supplied.weights) &&
-          supplied.weights.neighbors.length !== settings.neighborCapacity) ||
+          !isChunked &&
+          weights.neighbors.length !== settings.neighborCapacity) ||
         !matchesKeplerPointWeightSpatialContext(settings, context)
       )
         throw new Error('Point weights metadata does not match binary point settings');
       validatePackedView(supplied.coordinateMask, ['uint32'], 'Point coordinate mask');
-      for (const status of Object.values(supplied.status)) {
+      for (const status of Object.values(weights.status)) {
+        if (!status) continue;
         validatePackedView(status, ['uint32'], 'Point weights status');
         if (status.length !== 1) throw new Error('Point weights status must be scalar');
       }
       for (const view of [
         supplied.coordinateMask,
-        ...getKeplerPointWeightsViews(supplied.weights),
-        ...Object.values(supplied.status)
+        ...getKeplerPointWeightsViews(weights, readsCompleteness),
+        ...Object.values(weights.status)
       ])
         if (view && view.buffer.graph !== graph)
           throw new Error('Point weights must be imported into the consumer graph');
-      for (const name of ['overflow', 'requiredCount', 'invalidCount'] as const) {
-        const view = supplied.weights.status?.[name];
-        const destination = supplied.status[name];
-        validateRequirement(
-          id,
-          view === undefined ||
-            view === destination ||
-            (view.buffer === destination.buffer &&
-              view.byteOffset === destination.byteOffset &&
-              view.byteStride === destination.byteStride &&
-              view.length === destination.length &&
-              view.format === destination.format),
-          `weights.status.${name} and pointWeights.status.${name} must share the same view; received ${view?.buffer.id} and ${destination.buffer.id}`
-        );
-      }
       const result = {
         ...supplied,
         settings: current,
-        weights: {...supplied.weights, status: {...supplied.weights.status, ...supplied.status}},
         parameterByteLength: 0,
         destroyParameters() {}
       };
-      const status = bindings.outputs?.pointWeights;
-      if (status) {
-        copyPointStatus(
+      if (status)
+        copyBorrowedWeightsDiagnostics(
           graph,
-          `${id}-point-overflow-copy`,
-          supplied.status.overflow,
-          status.overflow
+          `${id}-point`,
+          weights,
+          {coordinateMask: supplied.coordinateMask},
+          status,
+          POINT_DIAGNOSTIC_FIELDS
         );
-        copyPointStatus(
-          graph,
-          `${id}-point-required-copy`,
-          supplied.status.requiredCount,
-          status.requiredCount
-        );
-        copyPointStatus(
-          graph,
-          `${id}-point-invalid-copy`,
-          supplied.status.invalidCount,
-          status.invalidCount
-        );
-      }
       return result;
     }
     const [firstColumn, secondColumn] = getKeplerPointWeightCoordinateColumns(settings);
@@ -275,33 +317,32 @@ export function addKeplerAnalysisRecipe<Parameters>(
         : {settings, longitude: firstCoordinate, latitude: secondCoordinate}),
       coordinateValidityMask:
         bindings.coordinateValidityMask && packed(bindings.coordinateValidityMask),
-      status: bindings.outputs?.pointWeights
+      status
     });
   }
   function resolvePolygonWeights(settings: KeplerPolygonWeightsSettings, rowCount: number) {
-    if (bindings.polygonWeights) {
-      const supplied = bindings.polygonWeights;
-      validateKeplerPolygonWeightsBinding(graph, supplied, recipe.source, rowCount, settings);
-      if (bindings.outputs?.polygonWeights)
-        for (const name of [
-          'overflow',
-          'requiredCount',
-          'candidateOverflow',
-          'invalidCount'
-        ] as const)
-          copyPointStatus(
-            graph,
-            `${id}-polygon-status-${name}`,
-            supplied.status[name],
-            bindings.outputs.polygonWeights[name]
-          );
-      return {
-        ...supplied,
-        settings,
-        weights: {...supplied.weights, status: supplied.status},
-        parameterByteLength: 0,
-        destroyParameters() {}
-      };
+    const polygonWeights = bindings.polygonWeights;
+    const output = outputBindings?.polygonWeights;
+    const status = output && captureKeplerConstructionFields(output, POLYGON_DIAGNOSTIC_FIELDS);
+    if (polygonWeights) {
+      const supplied = validateKeplerPolygonWeightsBinding(
+        graph,
+        polygonWeights,
+        recipe.source,
+        rowCount,
+        settings
+      );
+      getKeplerPointWeightsViews(supplied.weights, readsCompleteness);
+      if (status)
+        copyBorrowedWeightsDiagnostics(
+          graph,
+          `${id}-polygon`,
+          supplied.weights,
+          {geometryMask: supplied.geometryMask},
+          status,
+          POLYGON_DIAGNOSTIC_FIELDS
+        );
+      return {...supplied, parameterByteLength: 0, destroyParameters() {}};
     }
     if (
       !bindings.polygons ||
@@ -318,7 +359,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
       settings,
       polygons: bindings.polygons,
       geometryMask: bindings.geometryMask,
-      status: bindings.outputs?.polygonWeights
+      status
     });
   }
   function makePointMask(coordinateMask: GraphDataView<'uint32'>) {
@@ -358,6 +399,14 @@ export function addKeplerAnalysisRecipe<Parameters>(
           })
         );
       }
+      const output = captureKeplerConstructionFields(outputBindings?.dorling ?? {}, [
+        'positions',
+        'radii',
+        'sourceIds',
+        'metrics',
+        'status',
+        'effectiveMask'
+      ]);
       const result = addKeplerDorlingCartogram(graph, {
         ...provenance,
         id,
@@ -367,18 +416,25 @@ export function addKeplerAnalysisRecipe<Parameters>(
         values,
         validityMask,
         mask: recipe.population === 'selected' && bindings.mask ? packed(bindings.mask) : undefined,
-        effectiveMask: bindings.outputs?.dorling?.effectiveMask,
+        effectiveMask: output.effectiveMask,
         outputs: {
-          ...bindings.outputs?.dorling,
-          radii:
-            bindings.outputs?.dorling?.radii ??
-            (bindings.outputs?.values && packed(bindings.outputs.values))
+          ...output,
+          radii: output.radii ?? packedOutput()
         }
       });
       return {...result, recipe};
     }
     case 'ols': {
       const {kind, ...settings} = operation;
+      const output = captureKeplerConstructionFields(outputBindings?.ols ?? {}, [
+        'residuals',
+        'fitted',
+        'coefficients',
+        'standardErrors',
+        'tStatistics',
+        'summary',
+        'status'
+      ]);
       const result = addKeplerOLS(graph, {
         ...provenance,
         id,
@@ -387,16 +443,24 @@ export function addKeplerAnalysisRecipe<Parameters>(
         predictors: operation.predictorColumns.map(name => packed(column(name))),
         mask: mask && packed(mask),
         outputs: {
-          ...bindings.outputs?.ols,
-          residuals:
-            bindings.outputs?.ols?.residuals ??
-            (bindings.outputs?.values && packed(bindings.outputs.values))
+          ...output,
+          residuals: output.residuals ?? packedOutput(),
+          status: output.status && captureKeplerConstructionFields(output.status, ['code'])
         }
       });
       return {...result, recipe};
     }
     case 'dbscan-points': {
       const {kind, ...settings} = operation;
+      const output = captureKeplerConstructionFields(outputBindings?.dbscan ?? {}, [
+        'values',
+        'labels',
+        'coreDistances',
+        'reachability',
+        'predecessors',
+        'ordering',
+        'status'
+      ]);
       const result = addKeplerPointDBSCAN(graph, {
         ...provenance,
         id,
@@ -407,16 +471,23 @@ export function addKeplerAnalysisRecipe<Parameters>(
         coordinateValidityMask:
           bindings.coordinateValidityMask && packed(bindings.coordinateValidityMask),
         outputs: {
-          ...bindings.outputs?.dbscan,
-          values:
-            bindings.outputs?.dbscan?.values ??
-            (bindings.outputs?.values && packed(bindings.outputs.values))
+          ...output,
+          values: output.values ?? packedOutput(),
+          status:
+            output.status && captureKeplerConstructionFields(output.status, ['optics', 'summary'])
         }
       });
       return {...result, recipe};
     }
     case 'kriging-points': {
       const {kind, column: valueColumn, ...settings} = operation;
+      const output = captureKeplerConstructionFields(outputBindings?.kriging ?? {}, [
+        'values',
+        'variance',
+        'validity',
+        'crossValidation',
+        'status'
+      ]);
       const result = addKeplerPointKriging(graph, {
         ...provenance,
         id,
@@ -428,16 +499,32 @@ export function addKeplerAnalysisRecipe<Parameters>(
         coordinateValidityMask:
           bindings.coordinateValidityMask && packed(bindings.coordinateValidityMask),
         outputs: {
-          ...bindings.outputs?.kriging,
-          values:
-            bindings.outputs?.kriging?.values ??
-            (bindings.outputs?.values && packed(bindings.outputs.values))
+          ...output,
+          values: output.values ?? packedOutput(),
+          status:
+            output.status &&
+            captureKeplerConstructionFields(output.status, [
+              'validSourceCount',
+              'validCellCount',
+              'noDataCellCount',
+              'invalidCount',
+              'uncertainCount'
+            ]),
+          crossValidation:
+            output.crossValidation &&
+            captureKeplerConstructionFields(output.crossValidation, ['prediction', 'variance'])
         }
       });
       return {...result, recipe};
     }
     case 'idw-points': {
       const {kind, column: valueColumn, ...settings} = operation;
+      const output = captureKeplerConstructionFields(outputBindings?.idw ?? {}, [
+        'values',
+        'counts',
+        'validity',
+        'status'
+      ]);
       const result = addKeplerPointIDW(graph, {
         ...provenance,
         id,
@@ -449,10 +536,15 @@ export function addKeplerAnalysisRecipe<Parameters>(
         coordinateValidityMask:
           bindings.coordinateValidityMask && packed(bindings.coordinateValidityMask),
         outputs: {
-          ...bindings.outputs?.idw,
-          values:
-            bindings.outputs?.idw?.values ??
-            (bindings.outputs?.values && packed(bindings.outputs.values))
+          ...output,
+          values: output.values ?? packedOutput(),
+          status:
+            output.status &&
+            captureKeplerConstructionFields(output.status, [
+              'validSourceCount',
+              'validCellCount',
+              'noDataCellCount'
+            ])
         }
       });
       return {...result, recipe};
@@ -465,15 +557,14 @@ export function addKeplerAnalysisRecipe<Parameters>(
         });
       const pointWeights = resolvePointWeights(operation.weights, values.length);
       try {
-        const {overflow, requiredCount, invalidCount} = pointWeights.status;
-        if (!requiredCount || !invalidCount)
-          throw new Error('Point Quantile LISA requires complete weights diagnostics');
+        requirePointWeightsDiagnostics(pointWeights, 'Point Quantile LISA');
+        const output = captureKeplerQuantileLISAOutputs(outputBindings?.quantileLisa ?? {});
         const result = addKeplerPointQuantileLISA(graph, {
           ...provenance,
           id,
           values,
           mask: mask ? packed(mask) : pointWeights.coordinateMask,
-          pointWeights: {...pointWeights, status: {overflow, requiredCount, invalidCount}},
+          pointWeights,
           settings: {
             quantileCount: operation.quantileCount,
             selectedQuantile: operation.selectedQuantile,
@@ -486,10 +577,8 @@ export function addKeplerAnalysisRecipe<Parameters>(
             quantileMethod: operation.quantileMethod
           },
           outputs: {
-            ...bindings.outputs?.quantileLisa,
-            pseudoPValues:
-              bindings.outputs?.quantileLisa?.pseudoPValues ??
-              (bindings.outputs?.values && packed(bindings.outputs.values))
+            ...output,
+            pseudoPValues: output.pseudoPValues ?? packedOutput()
           }
         });
         return {
@@ -517,6 +606,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
         const {requiredCount, invalidCount} = polygonWeights.status;
         if (!requiredCount || !invalidCount)
           throw new Error('Polygon Quantile LISA requires complete weights diagnostics');
+        const output = captureKeplerQuantileLISAOutputs(outputBindings?.quantileLisa ?? {});
         const result = addKeplerPolygonQuantileLISA(graph, {
           ...provenance,
           id,
@@ -535,10 +625,8 @@ export function addKeplerAnalysisRecipe<Parameters>(
             quantileMethod: operation.quantileMethod
           },
           outputs: {
-            ...bindings.outputs?.quantileLisa,
-            pseudoPValues:
-              bindings.outputs?.quantileLisa?.pseudoPValues ??
-              (bindings.outputs?.values && packed(bindings.outputs.values))
+            ...output,
+            pseudoPValues: output.pseudoPValues ?? packedOutput()
           }
         });
         return {
@@ -568,19 +656,17 @@ export function addKeplerAnalysisRecipe<Parameters>(
         });
       const pointWeights = resolvePointWeights(operation.weights, values.length);
       try {
-        const {overflow, requiredCount, invalidCount} = pointWeights.status;
-        if (!requiredCount || !invalidCount)
-          throw new Error('Point local Moran requires complete weights diagnostics');
+        requirePointWeightsDiagnostics(pointWeights, 'Point local Moran');
+        const localMoranOutputs = captureKeplerLocalMoranOutputs(outputBindings?.localMoran ?? {});
         if (operation.secondColumn !== undefined) {
           const secondValues = packed(column(operation.secondColumn));
-          const localMoranOutputs = bindings.outputs?.localMoran;
           const bivariate = addKeplerPointBivariateLocalMoran(graph, {
             ...provenance,
             id,
             values,
             secondValues,
             mask: mask ? packed(mask) : pointWeights.coordinateMask,
-            pointWeights: {...pointWeights, status: {overflow, requiredCount, invalidCount}},
+            pointWeights,
             settings: {
               islands: operation.islands,
               multipleTesting: operation.multipleTesting,
@@ -589,13 +675,14 @@ export function addKeplerAnalysisRecipe<Parameters>(
               seed: operation.seed!
             },
             outputs: {
-              localI:
-                localMoranOutputs?.localI ??
-                (bindings.outputs?.values && packed(bindings.outputs.values)),
+              localI: localMoranOutputs?.localI ?? packedOutput(),
               pValues: localMoranOutputs?.pValues,
               adjustedPValues: localMoranOutputs?.adjustedPValues,
               quadrants: localMoranOutputs?.quadrants,
-              status: {inferenceOverflow: localMoranOutputs?.status?.inferenceOverflow}
+              status: {
+                inferenceOverflow: localMoranOutputs.status.inferenceOverflow,
+                weightsOverflow: localMoranOutputs.status.weightsOverflow
+              }
             }
           });
           return {
@@ -613,7 +700,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
           id,
           values,
           mask: mask ? packed(mask) : pointWeights.coordinateMask,
-          pointWeights: {...pointWeights, status: {overflow, requiredCount, invalidCount}},
+          pointWeights,
           settings: {
             minimumNeighbors: operation.minimumNeighbors,
             islands: operation.islands,
@@ -631,10 +718,8 @@ export function addKeplerAnalysisRecipe<Parameters>(
               : {})
           },
           outputs: {
-            ...bindings.outputs?.localMoran,
-            localI:
-              bindings.outputs?.localMoran?.localI ??
-              (bindings.outputs?.values && packed(bindings.outputs.values))
+            ...localMoranOutputs,
+            localI: localMoranOutputs.localI ?? packedOutput()
           }
         });
         return {
@@ -656,15 +741,17 @@ export function addKeplerAnalysisRecipe<Parameters>(
       const rowCount = variables[0].length;
       const pointWeights = resolvePointWeights(operation.weights, rowCount);
       try {
-        const {overflow, requiredCount, invalidCount} = pointWeights.status;
-        if (!requiredCount || !invalidCount)
-          throw new Error('Multivariate Local Geary requires complete weights diagnostics');
+        requirePointWeightsDiagnostics(pointWeights, 'Multivariate Local Geary');
+        const output = captureKeplerConstructionFields(outputBindings?.localMoran ?? {}, [
+          'pValues',
+          'quadrants'
+        ]);
         const geary = addKeplerPointMultivariateLocalGeary(graph, {
           ...provenance,
           id,
           variables,
           mask: mask ? packed(mask) : pointWeights.coordinateMask,
-          pointWeights: {...pointWeights, status: {overflow, requiredCount, invalidCount}},
+          pointWeights,
           settings: {
             permutationCount: operation.permutationCount,
             seed: operation.seed,
@@ -673,9 +760,9 @@ export function addKeplerAnalysisRecipe<Parameters>(
             tail: operation.tail
           },
           outputs: {
-            statistic: bindings.outputs?.values && packed(bindings.outputs.values),
-            pValues: bindings.outputs?.localMoran?.pValues,
-            classes: bindings.outputs?.localMoran?.quadrants
+            statistic: packedOutput(),
+            pValues: output.pValues,
+            classes: output.quadrants
           }
         });
         return {
@@ -706,7 +793,8 @@ export function addKeplerAnalysisRecipe<Parameters>(
       try {
         const {requiredCount, invalidCount} = polygonWeights.status;
         if (!requiredCount || !invalidCount)
-          throw new Error('Point local Moran requires complete weights diagnostics');
+          throw new Error('Polygon local Moran requires complete weights diagnostics');
+        const localMoranOutputs = captureKeplerLocalMoranOutputs(outputBindings?.localMoran ?? {});
         const result = addKeplerPolygonLocalMoran(graph, {
           ...provenance,
           id,
@@ -730,10 +818,8 @@ export function addKeplerAnalysisRecipe<Parameters>(
               : {})
           },
           outputs: {
-            ...bindings.outputs?.localMoran,
-            localI:
-              bindings.outputs?.localMoran?.localI ??
-              (bindings.outputs?.values && packed(bindings.outputs.values))
+            ...localMoranOutputs,
+            localI: localMoranOutputs.localI ?? packedOutput()
           }
         });
         return {
@@ -766,7 +852,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
           values,
           mask: effectiveMask,
           weights: pointWeights.weights,
-          outputs: bindings.outputs?.hotSpots
+          outputs: outputBindings?.hotSpots
         });
         return {
           ...result,
@@ -799,7 +885,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
           values,
           mask: effectiveMask,
           weights: polygonWeights.weights,
-          outputs: bindings.outputs?.hotSpots
+          outputs: outputBindings?.hotSpots
         });
         return {
           ...result,
@@ -845,7 +931,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
             selfWeight: operation.selfWeight,
             minimumNeighbors: operation.minimumNeighbors,
             multipleTesting: operation.multipleTesting,
-            output: bindings.outputs?.hotSpots
+            output: outputBindings?.hotSpots
           }
         });
         return {
@@ -868,7 +954,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
         mask,
         method: operation.method,
         variance: operation.variance,
-        output: bindings.outputs?.values
+        output: outputBindings?.values
       });
       return {...result, recipe, destroyParameters() {}};
     }
@@ -879,7 +965,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
         events: packed(column(operation.events)),
         populations: packed(column(operation.populations)),
         mask: mask && packed(mask),
-        output: bindings.outputs?.values && packed(bindings.outputs.values)
+        output: packedOutput()
       });
       return {...result, recipe, destroyParameters() {}};
     }
@@ -901,7 +987,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
           weightsSource: pointWeights.source,
           scale: operation.scale,
           islandPolicy: operation.islandPolicy,
-          output: bindings.outputs?.values && packed(bindings.outputs.values)
+          output: packedOutput()
         });
         return {
           ...result,
@@ -935,7 +1021,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
           weightsSource: polygonWeights.source,
           scale: operation.scale,
           islandPolicy: operation.islandPolicy,
-          output: bindings.outputs?.values && packed(bindings.outputs.values)
+          output: packedOutput()
         });
         return {
           ...result,
@@ -969,7 +1055,7 @@ export function addKeplerAnalysisRecipe<Parameters>(
         weightsSource: weights.source,
         scale: operation.scale,
         islandPolicy: operation.islandPolicy,
-        output: bindings.outputs?.values && packed(bindings.outputs.values)
+        output: packedOutput()
       });
       return {...result, recipe, destroyParameters() {}};
     }
@@ -991,13 +1077,13 @@ export function addKeplerAnalysisRecipe<Parameters>(
       try {
         const output = {
           breaks:
-            bindings.outputs?.breaks ??
+            outputBindings?.breaks ??
             createTransientView(graph, `${id}-breaks`, 'float32', operation.classCount + 1),
           classCount:
-            bindings.outputs?.classCount ??
+            outputBindings?.classCount ??
             createTransientView(graph, `${id}-class-count`, 'uint32', 1),
           classCounts:
-            bindings.outputs?.classCounts ??
+            outputBindings?.classCounts ??
             createTransientView(graph, `${id}-class-counts`, 'uint32', operation.classCount)
         };
         const result = addKeplerClassification(graph, {

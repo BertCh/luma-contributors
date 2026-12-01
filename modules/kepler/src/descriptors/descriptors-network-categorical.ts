@@ -7,7 +7,7 @@ import type {
   GPUAnalysisParameterCondition,
   GPUAnalysisPresentationSpec,
   GPUSpatialAnalysisDataKind
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {NETWORK_OPERATION_DESCRIPTORS} from './descriptors-network';
 import type {
   KeplerOperationDescriptor,

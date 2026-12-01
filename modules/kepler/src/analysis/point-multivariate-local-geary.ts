@@ -10,10 +10,15 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {GPUMultivariateLocalGearyPermutationTest} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {captureKeplerConstructionFields} from './construction-snapshot';
 import type {KeplerAnalysisProvenance} from './analysis-bindings';
 import {addKeplerLinearKernel, assertKeplerStorageBindingFits} from './analysis-scaling';
 import type {KeplerPointWeightsBinding} from './point-weights';
-import {getKeplerPointWeightsViews} from './point-weights-chunked';
+import {
+  getKeplerPointWeightsViews,
+  snapshotKeplerPointWeightsBinding,
+  validateKeplerWeightsOutputs
+} from './point-weights-chunked';
 
 /**
  * Bounds of the tiled GPU contributor. Up to 256 rows and 4096 permutations the exact baseline
@@ -68,20 +73,39 @@ export function addKeplerPointMultivariateLocalGeary<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: KeplerPointMultivariateLocalGearyProps
 ) {
-  const id = props.id ?? 'kepler-point-multivariate-local-geary';
-  const settings = Object.freeze({...props.settings});
-  const {variables, mask, pointWeights} = props;
+  const fields = captureKeplerConstructionFields(props, [
+    'id',
+    'source',
+    'population',
+    'selectionRevision',
+    'settings',
+    'variables',
+    'mask',
+    'pointWeights',
+    'outputs'
+  ]);
+  const id = fields.id ?? 'kepler-point-multivariate-local-geary';
+  const settings = captureKeplerConstructionFields(fields.settings, [
+    'permutationCount',
+    'seed',
+    'significanceLevel',
+    'correction',
+    'tail'
+  ]);
+  const {variables, mask} = fields;
+  const source = captureKeplerConstructionFields(fields.source, ['datasetId', 'revision']);
+  const pointWeights = snapshotKeplerPointWeightsBinding(id, fields.pointWeights);
   const rowCount = variables[0]?.length ?? 0;
   const variableCount = variables.length;
   if (
-    !props.source.datasetId ||
-    !Number.isSafeInteger(props.source.revision) ||
-    props.source.revision < 1 ||
-    pointWeights.source.datasetId !== props.source.datasetId ||
-    pointWeights.source.revision !== props.source.revision ||
-    (props.population === 'selected'
-      ? !Number.isSafeInteger(props.selectionRevision) || props.selectionRevision! < 1
-      : props.population !== 'all' || props.selectionRevision !== undefined) ||
+    !source.datasetId ||
+    !Number.isSafeInteger(source.revision) ||
+    source.revision < 1 ||
+    pointWeights.source.datasetId !== source.datasetId ||
+    pointWeights.source.revision !== source.revision ||
+    (fields.population === 'selected'
+      ? !Number.isSafeInteger(fields.selectionRevision) || fields.selectionRevision! < 1
+      : fields.population !== 'all' || fields.selectionRevision !== undefined) ||
     variableCount < MINIMUM_KEPLER_MULTIVARIATE_GEARY_VARIABLES ||
     variableCount > MAXIMUM_KEPLER_MULTIVARIATE_GEARY_VARIABLES ||
     rowCount < 2 ||
@@ -110,10 +134,12 @@ export function addKeplerPointMultivariateLocalGeary<Parameters>(
     validatePackedView(view, ['float32'], 'Multivariate Local Geary variables');
   for (const view of [mask, pointWeights.coordinateMask])
     validatePackedView(view, ['uint32'], 'Multivariate Local Geary mask');
-  const provided = props.outputs ?? {};
-  const suppliedViews = [provided.statistic, provided.pValues, provided.classes].filter(
-    view => view !== undefined
-  );
+  const provided = captureKeplerConstructionFields(fields.outputs ?? {}, [
+    'statistic',
+    'pValues',
+    'classes'
+  ]);
+  const suppliedViews = Object.values(provided).filter(view => view !== undefined);
   for (let first = 0; first < suppliedViews.length; first++)
     for (let second = first + 1; second < suppliedViews.length; second++)
       if (doGraphDataViewsOverlap(suppliedViews[first], suppliedViews[second]))
@@ -122,11 +148,15 @@ export function addKeplerPointMultivariateLocalGeary<Parameters>(
     ...variables,
     mask,
     pointWeights.coordinateMask,
-    ...getKeplerPointWeightsViews(pointWeights.weights),
+    ...getKeplerPointWeightsViews(pointWeights.weights, true),
     ...suppliedViews
   ])
     if (view.buffer.graph !== graph)
       throw new Error('Multivariate Local Geary views must belong to the consumer graph');
+  validateKeplerWeightsOutputs(id, pointWeights.weights, provided, {
+    mask,
+    coordinateMask: pointWeights.coordinateMask
+  });
   const statistic =
     provided.statistic ?? createTransientView(graph, `${id}-statistic`, 'float32', rowCount);
   const pValues =
@@ -170,7 +200,7 @@ export function addKeplerPointMultivariateLocalGeary<Parameters>(
   );
   const contributor = new GPUMultivariateLocalGearyPermutationTest({
     id: `${id}-geary`,
-    weights: {...pointWeights.weights, status: pointWeights.status},
+    weights: pointWeights.weights,
     values: interleaved,
     variableCount,
     mask: effectiveMask,
@@ -196,9 +226,11 @@ gated[gatedOffset + index] = select(0u, value, value < 3u);`
   );
   return {
     operation: 'multivariate-local-geary' as const,
-    source: Object.freeze({...props.source}),
-    population: props.population,
-    ...(props.selectionRevision === undefined ? {} : {selectionRevision: props.selectionRevision}),
+    source,
+    population: fields.population,
+    ...(fields.selectionRevision === undefined
+      ? {}
+      : {selectionRevision: fields.selectionRevision}),
     settings,
     variableCount,
     rowCount,

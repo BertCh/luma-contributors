@@ -123,7 +123,9 @@ defineLensScenario({
                 view: inputDisplay.boundaries,
                 role: 'input',
                 keySpace: 'inputBoundaryVertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'inputBoundaryOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'inputBoundaryOffsets'
+                }),
                 meaning:
                   '49 resolution-9 cells, two of them masked out; boundaries from GPUCellGeometry for display'
               },
@@ -156,7 +158,9 @@ defineLensScenario({
                 view: outputDisplay.boundaries,
                 role: 'output',
                 keySpace: 'boundaryVertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'boundaryOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'boundaryOffsets'
+                }),
                 meaning:
                   'compacted cells (resolutions 8 and 9); boundaries from GPUCellGeometry for display'
               }

@@ -51,8 +51,7 @@ const PARAMETERS: readonly CatalogParameterSpec[] = [
       1000,
       undefined,
       'integer'
-    ),
-    renamedFrom: 'minimumPoints'
+    )
   },
   COORDINATE_SYSTEM_PARAMETER
 ];

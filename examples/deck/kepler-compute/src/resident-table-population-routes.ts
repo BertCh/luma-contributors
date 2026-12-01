@@ -23,9 +23,9 @@ export type TableColumnOrderKind =
 
 /**
  * Sort routing. Float32, Int32 and Uint32 columns that exist as prepared GPU scalars sort on the GPU
- * at any row count. Dictionary strings (rank-remapped codes) and 64-bit/Float64 columns (two hi/lo
- * word passes) sort exactly on the bounded CPU path up to the bound and on the GPU above it. Other
- * ordered types stay CPU-bounded; above the bound they are refused with the reason.
+ * at any row count. Dictionary strings (rank-remapped codes) and 64-bit/Float64 columns (one GPU
+ * SQL query ordering hi/lo words) sort exactly on the bounded CPU path up to the bound and on the
+ * GPU above it. Other ordered types stay CPU-bounded, with a refusal reason above the bound.
  */
 export function chooseTableSortRoute(props: {
   orderKind: TableColumnOrderKind;
@@ -57,8 +57,8 @@ export function chooseTableSortRoute(props: {
       route: 'gpu',
       reason:
         orderKind === 'float64'
-          ? 'Two-pass stable GPU sort on order-preserving hi/lo words of the Float64 bits (NaN last).'
-          : 'Two-pass stable GPU sort on hi/lo 32-bit words of the 64-bit value.'
+          ? 'Stable GPU SQL sort on order-preserving hi/lo 32-bit words of the Float64 value (nulls and NaN last).'
+          : 'Stable GPU SQL sort on order-preserving hi/lo 32-bit words of the 64-bit value (nulls last).'
     };
   return {
     route: 'refused',

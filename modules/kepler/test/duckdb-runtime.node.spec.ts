@@ -7,6 +7,7 @@ import {NullDevice} from '@luma.gl/core/test-utils';
 import {expect, test, vi} from 'vitest';
 import {KeplerComputeSession} from '../src/session/compute-session';
 import {DuckDBRuntime} from '../../../examples/deck/kepler-compute/src/duckdb-runtime';
+import {ResidentSqlGpuRuntime} from '../../../examples/deck/kepler-compute/src/resident-sql-gpu-runtime';
 
 const makeTable = (value: number) => arrow.tableFromArrays({value: new Float32Array([value])});
 
@@ -19,13 +20,19 @@ function createDeferredTable() {
   return {promise, resolve};
 }
 
-async function createFixture() {
+async function createFixture(extraSources: Readonly<Record<string, number>> = {}) {
   const device = new NullDevice({});
   const session = new KeplerComputeSession({device, memoryBudgetBytes: 1024 * 1024});
   session.importArrowDataset({id: 'source', table: makeTable(1)});
+  for (const [id, value] of Object.entries(extraSources))
+    session.importArrowDataset({id, table: makeTable(value)});
   const connection = {
     query: vi.fn(async (_sql: string) => makeTable(2)),
-    insertArrowTable: vi.fn(async () => {}),
+    getTableNames: vi.fn(async (sql: string) => {
+      const name = /^SELECT value FROM "?([^"]+)"?$/.exec(sql)?.[1];
+      return name ? [name] : [];
+    }),
+    insertArrowTable: vi.fn(async (_table: arrow.Table, _options: {name: string}) => {}),
     destroy: vi.fn(async () => {})
   };
   const runtime = new DuckDBRuntime({
@@ -48,6 +55,76 @@ async function createFixture() {
   };
 }
 
+test('DuckDB and GPU SQL give the physical observations dataset priority over the active source', async () => {
+  const fixture = await createFixture({Observations: 7});
+  const {runtime, session, connection} = fixture;
+  const gpu = new ResidentSqlGpuRuntime(session);
+  try {
+    expect(gpu.getRegistration().tables).toContainEqual({
+      name: 'Observations',
+      datasetId: 'Observations',
+      columnCount: 1
+    });
+    const sql = 'SELECT value FROM "observations"';
+    await runtime.runSql(sql);
+    const registrations = connection.insertArrowTable.mock.calls.filter(
+      ([, options]) => options.name.toLowerCase() === 'observations'
+    );
+    expect(registrations.map(([table]) => table.getChild('value')?.get(0))).toEqual([7]);
+    expect(connection.query).toHaveBeenCalledExactlyOnceWith(sql);
+    session.importArrowDataset({id: 'Observations', table: makeTable(8)});
+    await expect(runtime.runSql(sql)).rejects.toThrow(/table observations changed/i);
+    expect(connection.query).toHaveBeenCalledTimes(1);
+  } finally {
+    gpu.destroy();
+    await fixture.destroy();
+  }
+});
+
+test('DuckDB refuses to reuse an active-source alias after a physical dataset claims it', async () => {
+  const fixture = await createFixture();
+  const gpu = new ResidentSqlGpuRuntime(fixture.session);
+  const observationsOwner = () =>
+    gpu.getRegistration().tables.find(table => table.name.toLowerCase() === 'observations')
+      ?.datasetId;
+  try {
+    expect(observationsOwner()).toBe('source');
+    fixture.session.importArrowDataset({id: 'observations', table: makeTable(7)});
+    expect(observationsOwner()).toBe('observations');
+    await expect(fixture.runtime.runSql('SELECT value FROM observations')).rejects.toThrow(
+      /table observations changed/i
+    );
+    expect(fixture.connection.query).not.toHaveBeenCalled();
+  } finally {
+    gpu.destroy();
+    await fixture.destroy();
+  }
+});
+
+test('a physical dataset name takes precedence over a colliding bare alias on both backends', async () => {
+  const fixture = await createFixture({'other-source': 9, other_source: 7, É: 5, é: 3});
+  const {session, runtime, connection} = fixture;
+  const gpu = new ResidentSqlGpuRuntime(session);
+  try {
+    for (const [name, value] of [
+      ['other_source', 7],
+      ['other-source', 9],
+      ['É', 5],
+      ['é', 3]
+    ] as const) {
+      expect(gpu.getRegistration().tables.find(table => table.name === name)?.datasetId).toBe(name);
+      await runtime.runSql(`SELECT value FROM "${name}"`);
+      const registrations = connection.insertArrowTable.mock.calls.filter(
+        ([, options]) => options.name === name
+      );
+      expect(registrations.map(([table]) => table.getChild('value')?.get(0))).toEqual([value]);
+    }
+  } finally {
+    gpu.destroy();
+    await fixture.destroy();
+  }
+});
+
 test('SQL preview exposes a stable borrowed generation without upload and import reuses its resident result', async () => {
   const fixture = await createFixture();
   const {runtime, device} = fixture;
@@ -57,6 +134,9 @@ test('SQL preview exposes a stable borrowed generation without upload and import
     const result = runtime.currentResult!;
     expect(result.generation).toBe(1);
     expect(result.source).toEqual({datasetId: 'source', revision: 1});
+    expect(result.relations).toEqual([{name: 'observations', datasetId: 'source', revision: 1}]);
+    expect(Object.isFrozen(result.relations)).toBe(true);
+    expect(Object.isFrozen(result.relations[0])).toBe(true);
     expect(result.sql).toBe('SELECT value FROM observations');
     expect(result.table).toBe(runtime.resultArrowTable);
     expect(Object.isFrozen(result)).toBe(true);

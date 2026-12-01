@@ -38,6 +38,20 @@ const table: ResidentSqlTableInfo = {
 };
 const find = (name: string) => (name === 'places' ? table : undefined);
 
+test('rewritten casts and their aliases distinguish Unicode identifiers', () => {
+  const rewrite = rewriteResidentSql(
+    'SELECT CAST("É" AS FLOAT) AS "À", CAST("é" AS FLOAT) AS "à" FROM places',
+    () => ({
+      name: 'places',
+      columns: {É: {format: 'sint32'}, é: {format: 'sint32'}}
+    })
+  );
+  expect(rewrite?.derived).toMatchObject([
+    {kind: 'cast', sourceColumn: 'É', name: 'À'},
+    {kind: 'cast', sourceColumn: 'é', name: 'à'}
+  ]);
+});
+
 /** Independent LIKE oracle: dynamic programming, no regular expressions. */
 function likeOracle(text: string, pattern: string, escapeCharacter?: string): boolean {
   const t = Array.from(text);

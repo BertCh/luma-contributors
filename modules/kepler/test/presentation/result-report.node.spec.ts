@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/catalog';
 
 import {
   describeGPUAnalysisPermutationResolution,
@@ -11,8 +11,8 @@ import {
   getGPUAnalysisSignificanceAttainability,
   getGPUAnalysisQuestion,
   summarizeGPUAnalysisResult
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
-import type {GPUAnalysisDefaultResolution} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
+import type {GPUAnalysisDefaultResolution} from '@luma-contributors/analysis/catalog';
 import {describe, expect, it} from 'vitest';
 import type {
   CatalogOperationBinding,

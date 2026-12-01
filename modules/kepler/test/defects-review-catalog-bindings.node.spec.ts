@@ -110,7 +110,11 @@ test('review 2: Gi star permutations map row-keyed GPU readback through canonica
     observed: new Float32Array(25),
     pValues: Float32Array.from({length: 25}, (_, index) => (index + 1) / 200),
     // At alpha 0.05, the first ten literal p-values are significant (p <= alpha).
-    significant: Uint32Array.from({length: 25}, (_, index) => Number(index < 10))
+    significant: Uint32Array.from({length: 25}, (_, index) => Number(index < 10)),
+    // Maintainer decision of 2026-12-01 (item 5): inferential columns are gated on per-row
+    // exceedances (every row tested here), and the summary carries ineligibleCount.
+    exceedances: new Uint32Array(25),
+    ineligibleCount: 0
   });
   try {
     const binding = getCatalogBinding('local-lisa-variants')!;

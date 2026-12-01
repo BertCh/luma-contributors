@@ -123,6 +123,32 @@ test('join projections and ordering retain reserved and escaped column names', (
   ]);
 });
 
+test.each([
+  ['"É".*', 'k, leftpayload, "É", "é"'],
+  ['"É"."É"', '"É"']
+])('composed join resolves %s without folding Unicode identifiers', (projection, expected) => {
+  const left = makeResidentSqlJoinSource(
+    makeSnapshot(
+      'É',
+      ['k', 'leftpayload', 'É', 'é'],
+      {k: 'uint32', leftpayload: 'float32', É: 'float32', é: 'float32'},
+      {},
+      1
+    )
+  );
+  const right = makeResidentSqlJoinSource(
+    makeSnapshot('é', ['k', 'rightpayload'], {k: 'uint32', rightpayload: 'float32'}, {}, 1)
+  );
+  const composed = planResidentSqlCompose({
+    statement: parse(`SELECT ${projection} FROM "É" JOIN "é" USING(k) LIMIT 1`),
+    findSource: name => (name === 'É' ? left : name === 'é' ? right : undefined),
+    policy: DEFAULT_RESIDENT_SQL_JOIN_POLICY,
+    resultId: 'joined'
+  });
+  expect(composed.outerSql).toBe(`SELECT ${expected} FROM luma_sql_joined LIMIT 1`);
+  expect(composed.joinPlan.outputs).not.toContainEqual(expect.objectContaining({side: 'right'}));
+});
+
 function parse(sql: string): ResidentSqlComposeStatement {
   const parsed = parseResidentSqlCompose(sql);
   if (!parsed || 'reason' in parsed) throw new Error(`not parsed: ${JSON.stringify(parsed)}`);

@@ -7,13 +7,9 @@ import {
   type CatalogOperationBinding,
   type CatalogParameterSpec
 } from './catalog-binding-types';
-import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {runPointCloudOperation} from './catalog-pointcloud-gpu';
 import {MAXIMUM_POINT_CLOUD_ROWS} from './catalog-pointcloud-input';
-import {
-  POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER,
-  REMOVED_POINT_CLOUD_ICP_ITERATIONS_MESSAGE
-} from './catalog-pointcloud-icp-parameters';
+import {POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER} from './catalog-pointcloud-icp-parameters';
 
 const numberParameter = (
   name: string,
@@ -275,15 +271,7 @@ export const POINT_CLOUD_BINDINGS: readonly CatalogOperationBinding[] = definiti
     limitation:
       definition.limitation ??
       'Bounded catalog readback and native Sources publication; no streaming, implicit unit/datum conversion, CPU numerical fallback or new numerical implementation. Raster dimensions are at least two cells.',
-    runGpu: (context, inputs, parameters) => {
-      if (definition.id === 'icp') {
-        validateRequirement(
-          'pointcloud-icp:',
-          !('iterations' in parameters),
-          REMOVED_POINT_CLOUD_ICP_ITERATIONS_MESSAGE
-        );
-      }
-      return runPointCloudOperation(context, definition.id, inputs, parameters);
-    }
+    runGpu: (context, inputs, parameters) =>
+      runPointCloudOperation(context, definition.id, inputs, parameters)
   })
 );

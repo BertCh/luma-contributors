@@ -92,7 +92,9 @@ defineLensScenario({
                 view: areas,
                 role: 'input',
                 keySpace: 'areaVertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'areaRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'areaRingOffsets'
+                }),
                 meaning:
                   'the 17 community areas whose edges (3184 directed segments, shuffled by a fixed stride) are the input'
               },
@@ -125,7 +127,9 @@ defineLensScenario({
                 view: output.positions,
                 role: 'output',
                 keySpace: 'ringVertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                }),
                 meaning:
                   'closed rings after shared borders cancel, UTM 16N metres; offsets past the ring count repeat the last one, so unused slots are empty'
               }

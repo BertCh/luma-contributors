@@ -100,7 +100,7 @@ defineLensScenario({
               role: 'output',
               keySpace: 'anchorages-display-vertex',
               geometry: {
-                kind: 'polygons',
+                kind: 'single-ring-polygons',
                 featureKeySpace: 'anchorages',
                 offsetsCapture: 'anchoragesDisplayOffsets',
                 valuesCapture: 'zoneDwell',

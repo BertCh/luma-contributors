@@ -165,10 +165,11 @@ export function QuantileLisaPanel({
       </p>
       <p className="hint">
         Only selected-quantile members with positive local joins are tested. Isolated points are
-        excluded from inference. Gray includes nonsignificant and untested rows; red denotes
-        significance under the chosen alternative; orange denotes isolated points. The table retains
-        membership, join count, pseudo p-value and tail count. A fixed seed is reproducible for the
-        same source and selection. More rows, neighbors and permutations increase computation time.
+        excluded from inference. Gray marks tested, nonsignificant rows, and blue-gray marks
+        untested rows with class code 0. Red marks significance under the chosen alternative, and
+        orange marks isolated points. The table retains membership, join count, pseudo p-value and
+        tail count. A fixed seed is reproducible for the same source and selection. More rows,
+        neighbors and permutations increase computation time.
       </p>
     </details>
   );

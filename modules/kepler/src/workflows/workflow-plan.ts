@@ -2,11 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  getCatalogParameterRenameMessage,
-  resolveCatalogParameterAliases
-} from '../analysis/catalog-parameter-constraints';
-import {getRemovedPointCloudIcpParameterMessage} from '../analysis/catalog-pointcloud-icp-parameters';
+import {getWorkflowParameterDefaults} from './workflow-parameters';
 import {parseCatalogFeatureCollection} from '../analysis/catalog-geojson';
 import {parseKeplerDatasetProfileDeclarations} from '../profile/dataset-profile-cache';
 import type {KeplerDatasetProfile} from '../profile/dataset-profile-types';
@@ -162,38 +158,7 @@ export function resolveWorkflowParameters(
           : undefined;
     if (value !== undefined) explicit[parameter.name] = Array.isArray(value) ? [...value] : value;
   }
-  let resolved = explicit;
-  try {
-    resolved = resolveCatalogParameterAliases(operation.parameters, explicit, (name, problem) => {
-      throw new WorkflowError('parameter-out-of-range', `${operation.id}: ${name} ${problem}`);
-    });
-  } catch (cause) {
-    if (!(cause instanceof WorkflowError)) throw cause;
-    // This is the raw inspector resolver: retain invalid edits so forms can render their
-    // named error. Planning, preflight and execution reject them in normalizeParameters.
-    // In particular, never replace a genuinely conflicting explicit pair with one spelling.
-  }
-  const defaults = resolveCatalogParameterAliases(
-    operation.parameters,
-    Object.fromEntries(
-      operation.parameters.flatMap(parameter =>
-        parameter.defaultValue === undefined
-          ? []
-          : [
-              [
-                parameter.name,
-                Array.isArray(parameter.defaultValue)
-                  ? [...parameter.defaultValue]
-                  : parameter.defaultValue
-              ]
-            ]
-      )
-    ),
-    (name, problem) => {
-      throw new WorkflowError('parameter-out-of-range', `${operation.id}: ${name} ${problem}`);
-    }
-  );
-  return {...defaults, ...resolved};
+  return {...getWorkflowParameterDefaults(operation.parameters), ...explicit};
 }
 
 /** Explicit values only: filling operation constants here would erase AX default provenance. */
@@ -615,10 +580,7 @@ export function planWorkflow(
     for (const name of Object.keys(step.parameters).sort(compareIds)) {
       const parameter = operation.parameters.find(specification => specification.name === name);
       if (!parameter) {
-        const problem =
-          getRemovedPointCloudIcpParameterMessage(step.operationId, name) ??
-          getCatalogParameterRenameMessage(operation.parameters, name) ??
-          `parameter "${name}" is not declared.`;
+        const problem = `parameter "${name}" is not declared.`;
         addIssue('unknown-parameter', 'error', problem, {parameter: name});
       }
       const binding = step.parameters[name];

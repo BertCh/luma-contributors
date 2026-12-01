@@ -7,8 +7,8 @@ import {profileKeplerFeatureCollection} from '../../src/profile/dataset-profile'
 import {profileKeplerDatasetNetwork} from '../../src/profile/dataset-network-profile';
 import {createKeplerCuratedAnalysisSample} from '../../src/curated/curated-analysis-samples';
 import {runCatalogOperationAsync} from '../../src/analysis/catalog-bindings';
-import type {GPUAnalysisColumnProfile} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
-import {describe, expect, it} from 'vitest';
+import type {GPUAnalysisColumnProfile} from '@luma-contributors/analysis/catalog';
+import {describe, expect, it, vi} from 'vitest';
 import type {CatalogOperationBinding} from '../../src/analysis/catalog-binding-types';
 import {
   getCatalogBinding,
@@ -1845,6 +1845,29 @@ describe('coordinates, engine and cost', () => {
     );
   });
 
+  it('uses an inherited execution engine once for applicability and its cache key', () => {
+    const binding = getCatalogBinding('pointcloud-ground')!;
+    const descriptor = deriveKeplerOperationDescriptor(binding);
+    const datasets = [buildSampleProfile('incidents')];
+    const readEngine = vi.fn().mockReturnValueOnce('cpu').mockReturnValue('gpu');
+    const options = Object.create(Object.defineProperty({}, 'executionEngine', {get: readEngine}));
+    const gpu = evaluateKeplerOperationApplicability(binding, descriptor, datasets);
+    const inheritedCpu = evaluateKeplerOperationApplicability(
+      binding,
+      descriptor,
+      datasets,
+      options
+    );
+    const ownCpu = evaluateKeplerOperationApplicability(binding, descriptor, datasets, {
+      executionEngine: 'cpu'
+    });
+    expect(readEngine).toHaveBeenCalledTimes(1);
+    expect(inheritedCpu).toBe(ownCpu);
+    expect(inheritedCpu).not.toBe(gpu);
+    expect(inheritedCpu.status).toBe('blocked');
+    expect(inheritedCpu.missing.map(item => item.what).join(' ')).toMatch(/needs a GPU device/);
+  });
+
   it('never suggests an operation with no inputs, and remembers an evaluation per profile object', () => {
     const noInputs: CatalogOperationBinding = {
       ...getCatalogBinding('kernel-density-grid')!,
@@ -1871,8 +1894,8 @@ describe('coordinates, engine and cost', () => {
     expect(evaluate('idw-grid', [gauges], {fieldBindings: {valueProperty: 'a'}})).not.toBe(
       evaluate('idw-grid', [gauges], {fieldBindings: {valueProperty: 'b'}})
     );
-    expect(evaluate('idw-grid', [gauges], {overrides: {cellSize: 1, padding: 2}})).toBe(
-      evaluate('idw-grid', [gauges], {overrides: {padding: 2, cellSize: 1}})
+    expect(evaluate('idw-grid', [gauges], {overrides: {cellSize: 1, power: 2}})).toBe(
+      evaluate('idw-grid', [gauges], {overrides: {power: 2, cellSize: 1}})
     );
   });
 });
@@ -1943,6 +1966,27 @@ describe('second review engine regressions', () => {
     });
     expect(chosen.status).toBe('ready');
     expect(chosen.inputAssignments).toEqual({facilities: 'beta', observations: 'alpha'});
+  });
+
+  it('includes inherited input assignments in evaluation and its cache key', () => {
+    const profiles = [makeProfile('alpha'), makeProfile('beta')];
+    const readFacilities = vi.fn().mockReturnValueOnce('beta').mockReturnValue('alpha');
+    const assignments = Object.create(
+      Object.defineProperty({}, 'facilities', {get: readFacilities}),
+      {observations: {value: 'alpha'}}
+    );
+    const automatic = evaluate('recipe-straight-line-catchments', profiles);
+    const assigned = evaluate('recipe-straight-line-catchments', profiles, {
+      inputAssignments: assignments
+    });
+    expect(readFacilities).toHaveBeenCalledTimes(1);
+    expect(assigned).not.toBe(automatic);
+    expect(assigned.inputAssignments).toEqual({facilities: 'beta', observations: 'alpha'});
+    expect(assigned).toBe(
+      evaluate('recipe-straight-line-catchments', profiles, {
+        inputAssignments: {facilities: 'beta', observations: 'alpha'}
+      })
+    );
   });
 
   it('uses curated whole-word slot names and evaluates chosen fields across complete assignments', async () => {

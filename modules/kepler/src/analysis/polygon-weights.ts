@@ -35,6 +35,9 @@ import {
   type KeplerPolygonWeightsSettings
 } from '../recipes/analysis-recipe';
 
+import {captureKeplerConstructionFields} from './construction-snapshot';
+import {snapshotKeplerWeights} from './point-weights-chunked';
+
 export type KeplerPolygonWeightsStatus = {
   /** Retained CSR entries; bounds the readable compact prefix. */
   count?: GraphDataView<'uint32'>;
@@ -78,13 +81,30 @@ export function getKeplerPolygonWeightsCapacity(
 /** Validate imported reusable topology before recording dependent work. */
 export function validateKeplerPolygonWeightsBinding<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  binding: KeplerPolygonWeightsBinding,
+  input: KeplerPolygonWeightsBinding,
   source: KeplerDatasetReference,
   rowCount: number,
-  expectedSettings: KeplerPolygonWeightsSettings = binding.settings
-): void {
-  const settings = parseKeplerPolygonWeightsSettings(binding.settings);
-  const expected = parseKeplerPolygonWeightsSettings(expectedSettings);
+  expectedSettings?: KeplerPolygonWeightsSettings
+) {
+  const fields = captureKeplerConstructionFields(input, [
+    'source',
+    'settings',
+    'weights',
+    'geometryMask',
+    'status'
+  ]);
+  const settings = parseKeplerPolygonWeightsSettings(fields.settings);
+  const expected = expectedSettings
+    ? parseKeplerPolygonWeightsSettings(expectedSettings)
+    : settings;
+  const weights = snapshotKeplerWeights('kepler-polygon-weights', fields.weights, fields.status);
+  const binding = Object.freeze({
+    ...fields,
+    source: captureKeplerConstructionFields(fields.source, ['datasetId', 'revision']),
+    settings,
+    weights,
+    status: weights.status
+  });
   const statusViews = Object.values(binding.status).filter(view => view !== undefined);
   const capacity = getKeplerPolygonWeightsCapacity(settings, rowCount);
   if (
@@ -138,6 +158,7 @@ export function validateKeplerPolygonWeightsBinding<Parameters>(
   ])
     if (view.buffer.graph !== graph)
       throw new Error('Polygon weights views must belong to the consumer graph');
+  return binding;
 }
 
 /** Source-wide queen/rook equality topology; no selection, snapping or metric transformation. */
@@ -148,13 +169,10 @@ export function addKeplerPolygonWeights<Parameters>(
   const id = props.id ?? 'kepler-polygon-weights';
   const settings = parseKeplerPolygonWeightsSettings(props.settings);
   const {polygons, geometryMask} = props;
+  const source = captureKeplerConstructionFields(props.source, ['datasetId', 'revision']);
   const rowCount = polygons.featureOffsets.length - 1;
   const capacity = getKeplerPolygonWeightsCapacity(settings, rowCount);
-  if (
-    !props.source.datasetId ||
-    !Number.isSafeInteger(props.source.revision) ||
-    props.source.revision < 1
-  )
+  if (!source.datasetId || !Number.isSafeInteger(source.revision) || source.revision < 1)
     throw new Error('Polygon weights require current source identity');
   if (
     polygons.positions.length > MAXIMUM_KEPLER_POLYGON_VERTICES ||
@@ -184,33 +202,53 @@ export function addKeplerPolygonWeights<Parameters>(
   ];
   if (inputViews.some(view => view.buffer.graph !== graph))
     throw new Error('Polygon topology belongs to another graph');
-  if (props.output && props.status) throw new Error('Provide polygon output or status, not both');
-  const status = props.output?.status ??
-    props.status ?? {
-      overflow: createTransientView(graph, `${id}-overflow`, 'uint32', 1),
-      requiredCount: createTransientView(graph, `${id}-required-count`, 'uint32', 1),
-      candidateOverflow: createTransientView(graph, `${id}-candidate-overflow`, 'uint32', 1),
-      invalidCount: createTransientView(graph, `${id}-invalid-count`, 'uint32', 1)
-    };
+  const outputPort = props.output;
+  const explicitStatus = props.status;
+  if (outputPort && explicitStatus) throw new Error('Provide polygon output or status, not both');
+  const capturedOutput =
+    outputPort &&
+    captureKeplerConstructionFields(outputPort, [
+      'offsets',
+      'neighbors',
+      'weights',
+      'distances',
+      'spatialContext',
+      'status'
+    ]);
+  const requestedStatus = capturedOutput?.status ?? explicitStatus;
   const supportedStatus = [
     'count',
     'overflow',
     'requiredCount',
     'candidateOverflow',
     'invalidCount'
-  ];
-  for (const [name, view] of Object.entries(status))
-    validateRequirement(
-      id,
-      view === undefined || supportedStatus.includes(name),
-      `output.status.${name} is unsupported; accepted fields are ${supportedStatus.join(', ')}`
-    );
-  const output: KeplerPolygonWeightsOutput = props.output ?? {
-    offsets: createTransientView(graph, `${id}-offsets`, 'uint32', rowCount + 1),
-    neighbors: createTransientView(graph, `${id}-neighbors`, 'uint32', capacity),
-    weights: createTransientView(graph, `${id}-weights`, 'float32', capacity),
-    status
-  };
+  ] as const;
+  if (requestedStatus) {
+    for (const name of Object.keys(requestedStatus)) {
+      if (supportedStatus.some(field => field === name)) continue;
+      validateRequirement(
+        id,
+        (requestedStatus as Record<string, unknown>)[name] === undefined,
+        `output.status.${name} is unsupported; accepted fields are ${supportedStatus.join(', ')}`
+      );
+    }
+  }
+  const status = requestedStatus
+    ? captureKeplerConstructionFields(requestedStatus, supportedStatus)
+    : {
+        overflow: createTransientView(graph, `${id}-overflow`, 'uint32', 1),
+        requiredCount: createTransientView(graph, `${id}-required-count`, 'uint32', 1),
+        candidateOverflow: createTransientView(graph, `${id}-candidate-overflow`, 'uint32', 1),
+        invalidCount: createTransientView(graph, `${id}-invalid-count`, 'uint32', 1)
+      };
+  const output: KeplerPolygonWeightsOutput = capturedOutput
+    ? {...capturedOutput, status}
+    : {
+        offsets: createTransientView(graph, `${id}-offsets`, 'uint32', rowCount + 1),
+        neighbors: createTransientView(graph, `${id}-neighbors`, 'uint32', capacity),
+        weights: createTransientView(graph, `${id}-weights`, 'float32', capacity),
+        status
+      };
   const information = {
     rowCount,
     transform: 'binary' as const,
@@ -219,14 +257,12 @@ export function addKeplerPolygonWeights<Parameters>(
     provenance: {source: 'GPUContiguityWeights', criterion: settings.criterion}
   };
   const weights: GPUSpatialWeights = {...output, information, status};
-  const binding = {
-    source: Object.freeze({...props.source}),
-    settings,
-    weights,
-    geometryMask,
-    status
-  };
-  validateKeplerPolygonWeightsBinding(graph, binding, props.source, rowCount);
+  const binding = validateKeplerPolygonWeightsBinding(
+    graph,
+    {source, settings, weights, geometryMask, status},
+    source,
+    rowCount
+  );
   const outputs = [
     output.offsets,
     output.neighbors,

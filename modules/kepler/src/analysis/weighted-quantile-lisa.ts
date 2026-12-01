@@ -12,8 +12,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {
   GPUParameterBuffer,
-  validateDisjointWritableViews,
-  validateRequirement
+  validateDisjointWritableViews
 } from '@luma-contributors/analysis/analysis-core';
 import {
   GPUQuantileLISA,
@@ -32,8 +31,12 @@ import type {KeplerAnalysisProvenance} from './analysis-bindings';
 import {copyPointStatus} from './point-hotspots';
 import {
   getKeplerPointWeightsRowCount,
+  isSameKeplerStatusView,
+  snapshotKeplerWeights,
+  validateKeplerWeightsOutputs,
   type KeplerPointWeightsStorage
 } from './point-weights-chunked';
+import {captureKeplerConstructionFields} from './construction-snapshot';
 
 export type WeightedQuantileLISAOutputs = Partial<Omit<GPUQuantileLISAOutput, 'status'>> & {
   status?: {
@@ -42,8 +45,10 @@ export type WeightedQuantileLISAOutputs = Partial<Omit<GPUQuantileLISAOutput, 's
     weightsOverflow?: GraphDataView<'uint32'>;
     candidateOverflow?: GraphDataView<'uint32'>;
     invalidInput?: GraphDataView<'uint32'>;
-    /** One when every row of the nonempty conditional-permutation analysis was tested. */
+    /** One when the nonempty analysis tested every eligible row and encountered no failure. */
     complete?: GraphDataView<'uint32'>;
+    /** Analysis rows untested by design, including nonmembers and zero local joins. */
+    ineligibleCount?: GraphDataView<'uint32'>;
     weightsRequiredCount?: GraphDataView<'uint32'>;
     weightsInvalidCount?: GraphDataView<'uint32'>;
   };
@@ -85,9 +90,10 @@ export type WeightedQuantileLISAProps = KeplerAnalysisProvenance & {
  * The greater and two-sided alternatives include ties and return 1 when all draws tie.
  * The resolved alternative is forwarded unchanged and retained in settings and inference provenance.
  *
- * Require invalidQuantile === 0 and conditional-permutation status.complete === 1 to publish
- * inference for the full analysis population. To publish individual rows, supply output.tested
- * and select the rows where tested === 1. Caller owns submission, input/output lifetimes, and
+ * Require invalidQuantile === 0 and conditional-permutation status.complete === 1 to certify
+ * inference for every eligible row. Status.ineligibleCount counts design exclusions in the
+ * analysis population. To publish individual rows, supply output.tested and select the rows
+ * where tested === 1. Caller owns submission, input/output lifetimes, and
  * destruction of the two parameter buffers after GPU completion. Omitted outputs and scratch
  * belong to the compiled graph.
  */
@@ -95,14 +101,15 @@ export function addWeightedQuantileLISA<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: WeightedQuantileLISAProps
 ) {
-  validateInputs(graph, props);
   const id = props.id ?? 'kepler-weighted-quantile-lisa';
   const alternative = resolveKeplerQuantileLISAAlternative(props.settings, id);
   const settings = Object.freeze({...props.settings, alternative});
   const source = Object.freeze({...props.source});
   const {values, topology} = props;
+  const weights = snapshotKeplerWeights(id, topology.weights, topology.status);
+  const provided = captureKeplerQuantileLISAOutputs(props.outputs ?? {});
+  validateInputs(graph, props, weights, provided);
   const rowCount = values.length;
-  const provided = props.outputs ?? {};
   const membership =
     provided.membership ??
     createTransientView(graph, `${id}-membership-output`, 'uint32', rowCount);
@@ -128,24 +135,26 @@ export function addWeightedQuantileLISA<Parameters>(
   const invalidQuantile =
     provided.invalidQuantile ??
     createTransientView(graph, `${id}-invalid-quantile-output`, 'uint32', 1);
+  const {status: diagnostics} = provided;
+  const {ineligibleCount} = diagnostics;
   const overflow =
-    provided.status?.overflow ?? createTransientView(graph, `${id}-overflow-output`, 'uint32', 1);
+    diagnostics.overflow ?? createTransientView(graph, `${id}-overflow-output`, 'uint32', 1);
   const weightsOverflow =
-    provided.status?.weightsOverflow ??
+    diagnostics.weightsOverflow ??
     createTransientView(graph, `${id}-weights-overflow-output`, 'uint32', 1);
   const candidateOverflow =
-    provided.status?.candidateOverflow ??
+    diagnostics.candidateOverflow ??
     createTransientView(graph, `${id}-candidate-overflow-output`, 'uint32', 1);
   const invalidInput =
-    provided.status?.invalidInput ??
+    diagnostics.invalidInput ??
     createTransientView(graph, `${id}-invalid-input-output`, 'uint32', 1);
   const complete =
-    provided.status?.complete ?? createTransientView(graph, `${id}-complete-output`, 'uint32', 1);
+    diagnostics.complete ?? createTransientView(graph, `${id}-complete-output`, 'uint32', 1);
   const weightsRequiredCount =
-    provided.status?.weightsRequiredCount ??
+    diagnostics.weightsRequiredCount ??
     createTransientView(graph, `${id}-weights-required-output`, 'uint32', 1);
   const weightsInvalidCount =
-    provided.status?.weightsInvalidCount ??
+    diagnostics.weightsInvalidCount ??
     createTransientView(graph, `${id}-weights-invalid-output`, 'uint32', 1);
   const effectiveMask = createTransientView(graph, `${id}-effective-mask`, 'uint32', rowCount);
   const quantileParameters = new GPUParameterBuffer(graph.device, {
@@ -178,7 +187,6 @@ export function addWeightedQuantileLISA<Parameters>(
       ...(provided.tested ? {tested: provided.tested} : {}),
       ...(provided.analysisCount ? {analysisCount: provided.analysisCount} : {})
     };
-    const weights = {...topology.weights, status: {...topology.weights.status, ...topology.status}};
     const permutationWeightsOverflow = createTransientView(
       graph,
       `${id}-permutation-weights-overflow`,
@@ -190,7 +198,8 @@ export function addWeightedQuantileLISA<Parameters>(
       weightsOverflow: permutationWeightsOverflow,
       candidateOverflow,
       invalidInput,
-      complete
+      complete,
+      ...(ineligibleCount ? {ineligibleCount} : {})
     };
     const contributor = new GPUQuantileLISA({
       id,
@@ -214,9 +223,7 @@ export function addWeightedQuantileLISA<Parameters>(
     graph.add(contributor);
     // Both views are one-row uint32 scalars, so they share storage exactly when they start at
     // the same byte of the same graph buffer.
-    const borrowsRootOverflow =
-      weightsOverflow.buffer === topology.status.overflow.buffer &&
-      weightsOverflow.byteOffset === topology.status.overflow.byteOffset;
+    const borrowsRootOverflow = isSameKeplerStatusView(weightsOverflow, weights.status.overflow);
     if (!borrowsRootOverflow)
       copyPointStatus(
         graph,
@@ -227,13 +234,13 @@ export function addWeightedQuantileLISA<Parameters>(
     copyPointStatus(
       graph,
       `${id}-copy-weights-required`,
-      topology.status.requiredCount,
+      weights.status.requiredCount,
       weightsRequiredCount
     );
     copyPointStatus(
       graph,
       `${id}-copy-weights-invalid`,
-      topology.status.invalidCount,
+      weights.status.invalidCount,
       weightsInvalidCount
     );
     const ownedParameters = parameters;
@@ -301,29 +308,45 @@ export function addWeightedQuantileLISA<Parameters>(
   }
 }
 
+export function captureKeplerQuantileLISAOutputs(output: WeightedQuantileLISAOutputs) {
+  const fields = captureKeplerConstructionFields(output, [
+    'membership',
+    'observed',
+    'exceedances',
+    'pseudoPValues',
+    'significant',
+    'classes',
+    'boundaries',
+    'validCount',
+    'islandCount',
+    'invalidQuantile',
+    'tested',
+    'analysisCount',
+    'status'
+  ]);
+  return {
+    ...fields,
+    status: captureKeplerConstructionFields(fields.status ?? {}, [
+      'overflow',
+      'weightsOverflow',
+      'candidateOverflow',
+      'invalidInput',
+      'complete',
+      'ineligibleCount',
+      'weightsRequiredCount',
+      'weightsInvalidCount'
+    ])
+  };
+}
+
 function validateInputs<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: WeightedQuantileLISAProps
+  props: WeightedQuantileLISAProps,
+  weights: ReturnType<typeof snapshotKeplerWeights>,
+  provided: ReturnType<typeof captureKeplerQuantileLISAOutputs>
 ): void {
   const {source, values, mask, topology, settings} = props;
   const id = props.id ?? 'kepler-weighted-quantile-lisa';
-  for (const [name, view] of Object.entries(topology.weights.status ?? {})) {
-    const destination = Object.entries(topology.status).find(([field]) => field === name)?.[1];
-    const sameDestination =
-      view === destination ||
-      (view !== undefined &&
-        destination !== undefined &&
-        view.buffer === destination.buffer &&
-        view.byteOffset === destination.byteOffset &&
-        view.byteStride === destination.byteStride &&
-        view.length === destination.length &&
-        view.format === destination.format);
-    validateRequirement(
-      id,
-      view === undefined || destination === undefined || sameDestination,
-      `weights.status.${name} and topology.status.${name} must share the same view; received ${view?.buffer.id} and ${destination?.buffer.id}`
-    );
-  }
   const rowCount = values.length;
   if (
     !source.datasetId ||
@@ -344,7 +367,7 @@ function validateInputs<Parameters>(
     rowCount >= 2 ** 24 ||
     mask.length !== rowCount ||
     topology.mask.length !== rowCount ||
-    getKeplerPointWeightsRowCount(topology.weights) !== rowCount
+    getKeplerPointWeightsRowCount(weights) !== rowCount
   )
     throw new KeplerAllocationError('capacity', {
       message: 'Quantile LISA requires matching source rows within capacity'
@@ -355,12 +378,12 @@ function validateInputs<Parameters>(
     topology.maximumNeighbors > 64
   )
     throw new Error('Quantile LISA maximum neighbors must be within 1 to 64');
-  const information = topology.weights.information;
+  const information = weights.information;
   if (
     information?.rowCount !== rowCount ||
     information.transform !== 'binary' ||
     // Streamed (chunked) weights keep one self slot per row; the kernels skip self slots.
-    information.hasSelfWeights !== isGPUChunkedSpatialWeights(topology.weights)
+    information.hasSelfWeights !== isGPUChunkedSpatialWeights(weights)
   )
     throw new Error('Quantile LISA requires source-aligned binary weights without self edges');
   if (
@@ -389,22 +412,12 @@ function validateInputs<Parameters>(
   validatePackedView(values, ['float32'], 'Quantile LISA values');
   for (const view of [mask, topology.mask])
     validatePackedView(view, ['uint32'], 'Quantile LISA mask');
-  for (const view of Object.values(topology.status)) {
+  for (const view of Object.values(weights.status)) {
+    if (!view) continue;
     validatePackedView(view, ['uint32'], 'Weights status');
     if (view.length !== 1) throw new Error('Weights status must be scalar');
   }
-  const provided = props.outputs ?? {};
-  const status = provided.status;
-  const diagnostics = {
-    ...status,
-    overflow: status?.overflow,
-    weightsOverflow: status?.weightsOverflow,
-    candidateOverflow: status?.candidateOverflow,
-    invalidInput: status?.invalidInput,
-    complete: status?.complete,
-    weightsRequiredCount: status?.weightsRequiredCount,
-    weightsInvalidCount: status?.weightsInvalidCount
-  };
+  const diagnostics = provided.status;
   const outputViews = {
     membership: provided.membership,
     observed: provided.observed,
@@ -426,8 +439,8 @@ function validateInputs<Parameters>(
     values,
     mask,
     topology.mask,
-    ...getGPUSpatialWeightsOrChunksViews(topology.weights, true),
-    ...Object.values(topology.status),
+    ...getGPUSpatialWeightsOrChunksViews(weights, true),
+    ...Object.values(weights.status),
     ...Object.values(outputViews)
   ])
     if (view && view.buffer.graph !== graph)
@@ -438,4 +451,5 @@ function validateInputs<Parameters>(
     if (view.length !== 1) throw new Error('Quantile LISA status must be scalar');
   }
   validateDisjointWritableViews(id, outputViews, {separateDispatches: true});
+  validateKeplerWeightsOutputs(id, weights, outputViews, {mask, 'topology.mask': topology.mask});
 }

@@ -5,7 +5,7 @@
 import {
   getGPUAnalysisOperatorCatalog,
   getGPUAnalysisCapabilityCatalog
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import type {CatalogOperationBinding} from './catalog-binding-types';
 import type {CatalogEntry} from './catalog-bindings';
 import {getCatalogIdentityKey} from './catalog-identity';

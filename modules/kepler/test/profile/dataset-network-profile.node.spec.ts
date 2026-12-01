@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {evaluateGPUAnalysisRequirement} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {evaluateGPUAnalysisRequirement} from '@luma-contributors/analysis/catalog';
 import {describe, expect, it, vi} from 'vitest';
 import {
   getNetworkParameters,
@@ -465,7 +465,13 @@ describe('network capacity requirements', () => {
     'gpu'
   ] as const)('checks the forced snap splitting on %s before authorizing capacity', executionEngine => {
     const lines = collection([line(Array.from({length: 50002}, (_, index) => [index % 2, 0]))]);
-    const parameters = {...PARAMETERS, splitAtSharedVertices: false, maximumSnapDistance: 1};
+    const parameters = {
+      coordinateSystem: 'planar',
+      snapTolerance: 0,
+      splitAtSharedVertices: false,
+      crossings: 'not-noded',
+      maximumSnapDistance: 1
+    };
     const source = {
       ...profile(),
       vertexCount: 50002,

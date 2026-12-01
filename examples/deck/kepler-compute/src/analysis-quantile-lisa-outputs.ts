@@ -5,7 +5,6 @@
 import {Buffer} from '@luma.gl/core';
 import type {GPUVector} from '@luma.gl/graph/gpu-data';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {packGPUColor} from '@luma-contributors/analysis/dataframe-analysis';
 import type {GPUQuantileLISAOutput} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import type {KeplerComputeSession, KeplerMemoryReservation} from '@luma-contributors/kepler';
 import {makeAnalysisOutputVector} from './analysis-hotspot-outputs';
@@ -18,7 +17,6 @@ export class AnalysisQuantileLisaOutputs {
   readonly exceedances: GPUVector<'uint32'>;
   readonly significant: GPUVector<'uint32'>;
   readonly tested: GPUVector<'uint32'>;
-  readonly palette: Buffer;
   readonly diagnostics: readonly Buffer[];
   private readonly buffers = new Map<string, Buffer>();
   private readonly reservation: KeplerMemoryReservation;
@@ -26,7 +24,7 @@ export class AnalysisQuantileLisaOutputs {
   constructor(session: KeplerComputeSession, chunkLengths: readonly number[]) {
     const rowCount = chunkLengths.reduce((total, length) => total + length, 0);
     this.reservation = session.registry.reserveMemory(
-      Math.max(1, rowCount) * 24 + 56,
+      Math.max(1, rowCount) * 24 + 44,
       'gpu',
       'output'
     );
@@ -65,17 +63,9 @@ export class AnalysisQuantileLisaOutputs {
         allocate('weights-overflow', 1),
         allocate('candidate-overflow', 1),
         allocate('invalid-input', 1),
-        allocate('complete', 1)
+        allocate('complete', 1),
+        allocate('ineligible-count', 1)
       ];
-      this.palette = allocate('palette', 4);
-      this.palette.write(
-        new Uint32Array([
-          packGPUColor(150, 150, 150), // 0: not significant or not tested
-          packGPUColor(215, 25, 28), // 1: significant under the recipe's explicit p-value alternative
-          packGPUColor(65, 65, 65), // 2: undefined
-          packGPUColor(253, 174, 97) // 3: isolated
-        ])
-      );
     } catch (error) {
       for (const buffer of this.buffers.values()) buffer.destroy();
       this.reservation.release();
@@ -119,7 +109,8 @@ export class AnalysisQuantileLisaOutputs {
         weightsOverflow: view('weights-overflow', 'uint32', 1),
         candidateOverflow: view('candidate-overflow', 'uint32', 1),
         invalidInput: view('invalid-input', 'uint32', 1),
-        complete: view('complete', 'uint32', 1)
+        complete: view('complete', 'uint32', 1),
+        ineligibleCount: view('ineligible-count', 'uint32', 1)
       }
     };
   }

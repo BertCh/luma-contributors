@@ -12,8 +12,14 @@ import {requireTestDevice} from '../../analysis/test/utils/require-test-device';
 import {KeplerComputeSession, type KeplerSessionExplorer} from '../src/session/compute-session';
 import type {KeplerArrowDataset} from '../src/session/compute-session';
 import type {KeplerDatasetSnapshot} from '../src/runtime/dataset-registry';
-import {ResidentTableGPUSorter} from '../../../examples/deck/kepler-compute/src/resident-table-gpu-sorter';
-import {getPublishedTableSortMemoryBudgetBytes} from '../../../examples/deck/kepler-compute/src/resident-table-sort-keys';
+import {
+  readWideWords,
+  ResidentTableGPUSorter
+} from '../../../examples/deck/kepler-compute/src/resident-table-gpu-sorter';
+import {
+  getPublishedTableSortMemoryBudgetBytes,
+  type WideSortKind
+} from '../../../examples/deck/kepler-compute/src/resident-table-sort-keys';
 
 const USAGE = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;
 
@@ -152,11 +158,15 @@ test.each([
   }
 });
 
-test.each([
-  'float64',
-  'signed',
-  'unsigned'
-] as const)('one SQL query matches the two-pass %s row IDs above the CPU threshold', async kind => {
+const WIDE_SORT_KINDS = ['float64', 'wide-int64', 'wide-uint64'] as const;
+
+test.each(WIDE_SORT_KINDS)(
+  'GPU SQL sort matches CPU word ordering for %s pages above the CPU threshold',
+  checkWideSortPages,
+  120_000
+);
+
+async function checkWideSortPages(kind: WideSortKind) {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const rowCount = 300_000;
@@ -171,10 +181,10 @@ test.each([
         )
       : arrow.vectorFromArray(
           Array.from({length: rowCount}, (_, row) => {
-            const words = kind === 'signed' ? signed : unsigned;
+            const words = kind === 'wide-int64' ? signed : unsigned;
             return words[row % words.length];
           }),
-          kind === 'signed' ? new arrow.Int64() : new arrow.Uint64()
+          kind === 'wide-int64' ? new arrow.Int64() : new arrow.Uint64()
         );
   // Arrow validity hides these payloads from host consumers. The two-word sort still orders
   // the low words within the invalid high-word class.
@@ -222,45 +232,62 @@ test.each([
     ]
   });
   const explorer = makeExplorer(dataset, mask, selectedCount);
-  const props = {
+  const sorter = new ResidentTableGPUSorter({
     session,
     explorer,
     memoryBudgetBytes: getPublishedTableSortMemoryBudgetBytes(rowCount)
-  };
-  const legacy = new ResidentTableGPUSorter(props);
-  const candidate = new ResidentTableGPUSorter(props);
-  Reflect.set(candidate, 'useSingleQueryWideSort', true);
+  });
   const compile = vi.spyOn(GPUCommandGraph.prototype, 'compile');
   const compiledWideSqlGraphs = () =>
     compile.mock.contexts.filter(
       graph => (graph as GPUCommandGraph).id === 'kepler-table-wide-sort'
     ).length;
   try {
-    expect(legacy.planSort('wide', selectedCount).route).toBe('gpu');
-    expect(candidate.planSort('wide', selectedCount).route).toBe('gpu');
+    expect(sorter.planSort('wide', selectedCount).route).toBe('gpu');
+    const words = readWideWords(dataset.value.source.getChild('wide')!, kind, rowCount);
     for (const [directionIndex, direction] of (['ascending', 'descending'] as const).entries()) {
       const request = {
         column: 'wide',
         direction,
         population: 'selected' as const
       };
-      for (const offset of [0, 130, Math.floor(selectedCount / 2), selectedCount - 63]) {
-        const page = {...request, offset, limit: 130};
-        const beforeLegacy = compiledWideSqlGraphs();
-        const expected = await legacy.readSortedRows(page);
-        expect(compiledWideSqlGraphs()).toBe(beforeLegacy);
-        const actual = await candidate.readSortedRows(page);
+      const directionSign = direction === 'ascending' ? 1 : -1;
+      // The high-word pass treats invalid high words as equal, preserving low-word order.
+      // Equal words retain source row order in both directions.
+      const ordered = Uint32Array.from(maskWords.keys())
+        .filter(row => maskWords[row] === 1)
+        .sort(
+          (first, second) =>
+            words.valid[second] - words.valid[first] ||
+            (words.valid[first] ? directionSign * (words.hi[first] - words.hi[second]) : 0) ||
+            directionSign * (words.lo[first] - words.lo[second]) ||
+            first - second
+        );
+      const pageSize = 130;
+      const offsets = [0, pageSize, Math.floor(selectedCount / 2), selectedCount - 63];
+      if (kind === 'float64') {
+        const firstZero = ordered.findIndex(row => values.get(row) === 0);
+        const zeroOffset = firstZero + pageSize;
+        const zeroRows = ordered.subarray(zeroOffset, zeroOffset + pageSize);
+        expect(zeroRows.every(row => values.get(row) === 0)).toBe(true);
+        expect(zeroRows.some(row => Object.is(values.get(row), 0))).toBe(true);
+        expect(zeroRows.some(row => Object.is(values.get(row), -0))).toBe(true);
+        offsets.push(zeroOffset);
+      }
+      for (const offset of offsets) {
+        const page = {...request, offset, limit: pageSize};
+        const actual = await sorter.readSortedRows(page);
         expect(compiledWideSqlGraphs()).toBe(directionIndex + 1);
-        expect(expected?.totalCount).toBe(selectedCount);
-        expect(expected?.rows.length).toBe(Math.min(130, selectedCount - offset));
-        expect(actual).toEqual(expected);
+        expect(actual).toEqual({
+          rows: ordered.slice(offset, offset + page.limit),
+          totalCount: selectedCount
+        });
       }
     }
   } finally {
     compile.mockRestore();
-    await legacy.destroy();
-    await candidate.destroy();
+    await sorter.destroy();
     mask.destroy();
     await session.destroy(Promise.resolve());
   }
-}, 120_000);
+}

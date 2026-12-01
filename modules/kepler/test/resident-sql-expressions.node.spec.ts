@@ -32,6 +32,9 @@ import {
   type ResidentSqlTableInfo
 } from '../../../examples/deck/kepler-compute/src/resident-sql-strings';
 
+import {addResidentJoinPass} from '../../../examples/deck/kepler-compute/src/resident-join-gpu-kernels';
+import {SqlExecutionRefusal} from '../../../examples/deck/kepler-compute/src/sql-backend-router';
+
 const NAMES = [' Bob ', 'alice', 'Carol', 'carol', '', 'dave smith', 'Zoë'];
 const CITIES = ['Paris', 'Rome', 'Oslo'];
 const table: ResidentSqlTableInfo = {
@@ -54,53 +57,87 @@ const labelsOf = (derived: ResidentSqlDerivedColumn, codes: number[]) =>
   gather(derived, codes).map(word => (derived as {dictionary: readonly string[]}).dictionary[word]);
 const ALL_NAMES = NAMES.map((_, code) => code);
 
-test('known limitation: distinct admits a non-word-aligned view but loads from word zero', async () => {
+test.each([
+  'values',
+  'validity',
+  'empty'
+] as const)('resident distinct preflights %s views before GPU work', async layout => {
   const device = new NullDevice({});
   Object.defineProperty(device, 'type', {value: 'webgpu'});
-  Object.defineProperty(device.limits, 'maxComputeWorkgroupsPerDimension', {
-    value: 65535
-  });
+  Object.defineProperty(device.limits, 'maxComputeWorkgroupsPerDimension', {value: 65535});
   Object.defineProperty(device.limits, 'maxBufferSize', {value: 2 ** 30});
-  Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {
-    value: 2 ** 28
-  });
-  Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {
-    value: 16
-  });
-  const input = new Uint8Array([0, 1, 0, 0, 0, 0, 0, 0]);
+  Object.defineProperty(device.limits, 'maxStorageBufferBindingSize', {value: 2 ** 28});
+  Object.defineProperty(device.limits, 'maxStorageBuffersPerShaderStage', {value: 16});
   const buffer = device.createBuffer({
-    data: input,
+    data: new Uint8Array([0, 1, 0, 0, 0, 0, 0, 0]),
     usage: Buffer.STORAGE | Buffer.COPY_SRC
   });
-  const vector = new GPUVector({
-    name: 'key',
-    type: 'data',
-    format: 'uint32',
-    data: [new GPUData({format: 'uint32', buffer, byteOffset: 1, length: 1})]
-  });
-  const declared = new Error('Distinct graph declared');
+  const makeVector = (name: string, byteOffset: number) =>
+    new GPUVector({
+      name,
+      type: 'data',
+      format: 'uint32',
+      data: [
+        new GPUData({
+          format: 'uint32',
+          buffer,
+          byteOffset,
+          length: layout === 'empty' ? 0 : 1,
+          ownsBuffer: false
+        })
+      ]
+    });
+  const vector = makeVector('key', layout === 'validity' ? 0 : 1);
+  const validity = layout === 'values' ? undefined : makeVector('validity', 1);
   const compile = vi.spyOn(GPUCommandGraph.prototype, 'compile');
-  let source: string | undefined;
-  const createShader = device.createShader.bind(device);
-  const shader = vi.spyOn(device, 'createShader').mockImplementation(props => {
-    if (!props.source.includes('let word = source[')) return createShader(props);
-    source = props.source;
-    throw declared;
+  const shader = vi.spyOn(device, 'createShader').mockImplementation(() => {
+    throw new Error('Distinct shader created');
   });
+  const allocations = vi.spyOn(device, 'createBuffer');
   try {
-    await expect(findResidentSqlDistinctKeys({device, vector, format: 'uint32'})).rejects.toBe(
-      declared
-    );
-    expect(compile).toHaveBeenCalledTimes(1);
-    expect(source).toContain('let word = source[sourceBase + index]');
-    const sourceBase = Number(source?.match(/const sourceBase: u32 = (\d+)u;/)?.[1]);
-    expect(sourceBase).toBe(0);
-    const words = new DataView(input.buffer);
-    expect(words.getUint32(vector.data[0].byteOffset, true)).toBe(1);
-    expect(words.getUint32(sourceBase * Uint32Array.BYTES_PER_ELEMENT, true)).toBe(256);
+    const result = findResidentSqlDistinctKeys({device, vector, validity, format: 'uint32'});
+    if (layout === 'empty') {
+      await expect(result).resolves.toEqual([]);
+    } else {
+      await expect(result).rejects.toBeInstanceOf(SqlExecutionRefusal);
+      await expect(result).rejects.toMatchObject({
+        reason: /Column "key".*uint32-aligned/
+      });
+    }
+    expect(allocations).not.toHaveBeenCalled();
+    expect(compile).not.toHaveBeenCalled();
+    expect(shader).not.toHaveBeenCalled();
   } finally {
+    allocations.mockRestore();
     shader.mockRestore();
     compile.mockRestore();
+    buffer.destroy();
+    device.destroy();
+  }
+});
+
+test('resident join passes retain the empty binding and reject a nonempty unaligned view', () => {
+  const device = new NullDevice({});
+  Object.defineProperty(device, 'type', {value: 'webgpu'});
+  const buffer = device.createBuffer({byteLength: 8, usage: Buffer.STORAGE});
+  const graph = new GPUCommandGraph<undefined>(device);
+  const handle = graph.importBuffer({id: 'source', byteLength: 8, usage: Buffer.STORAGE}, buffer);
+  const add = (length: number) =>
+    addResidentJoinPass(graph, {
+      id: `pass-${length}`,
+      count: length,
+      bindings: {
+        source: {
+          view: graph.createDataView(handle, {format: 'uint32', byteOffset: 1, length}),
+          access: 'read'
+        }
+      },
+      body: ''
+    });
+  try {
+    expect(() => add(0)).not.toThrow();
+    expect(() => add(1)).toThrow('GraphDataView storage binding must be uint32-aligned');
+  } finally {
     buffer.destroy();
     device.destroy();
   }

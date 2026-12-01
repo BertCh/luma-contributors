@@ -124,10 +124,6 @@ export type WorkflowParameterSpec = {
   description?: string;
   /** Physical unit; `crs` when it follows the declared coordinate system. */
   unit?: string;
-  /** Canonical name of a retained saved spelling. */
-  aliasFor?: string;
-  /** Retired name of this parameter, used in validation messages. */
-  renamedFrom?: string;
   nonzero?: boolean;
   /** The unscaled value and its product with this scale must each remain finite and nonzero as Float32. */
   nonzeroFloat32Scale?: number;

@@ -89,7 +89,9 @@ defineLensScenario({
                 view: zones.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                })
               },
               ringOffsets: {view: zones.ringOffsets, role: 'intermediate'},
               ringFlags: {
@@ -109,7 +111,9 @@ defineLensScenario({
                 view: output.prepared,
                 role: 'output',
                 keySpace: 'preparedVertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'preparedRingOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'preparedRingOffsets'
+                }),
                 meaning:
                   'zones densified to 0.005 degrees; main rings then empty east copies (no zone crosses the antimeridian)'
               }

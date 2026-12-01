@@ -9,6 +9,7 @@ import {
   type ResidentJoinSourceMetadata,
   type ResidentJoinType
 } from './resident-join-plan';
+import {foldResidentSqlIdentifier, resolveResidentSqlColumnName} from './resident-sql-relations';
 import {decodeResidentSqlIdentifier, tokenizeResidentSql} from './resident-sql-strings';
 
 /**
@@ -75,7 +76,7 @@ function readReference(text: string): ColumnReference {
     decodeResidentSqlIdentifier
   );
   if (parts.length === 1) return {name: parts[0]};
-  return {qualifier: parts[0].toLowerCase(), name: parts[1]};
+  return {qualifier: foldResidentSqlIdentifier(parts[0]), name: parts[1]};
 }
 
 /**
@@ -106,7 +107,7 @@ export function parseResidentSqlJoin(
     ) {
       items.push({
         star: true,
-        qualifier: decodeResidentSqlIdentifier(tokens[cursor].text).toLowerCase()
+        qualifier: foldResidentSqlIdentifier(decodeResidentSqlIdentifier(tokens[cursor].text))
       });
       cursor += 3;
     } else if (tokens[cursor].kind === 'word' && tokens[cursor + 1]?.text !== '(') {
@@ -223,22 +224,21 @@ export function planResidentSqlJoin(props: {
   resultId: string;
 }): ResidentSqlJoinPlan {
   const {statement, policy} = props;
-  const sqlLeft = props.findSource(statement.left.table.toLowerCase());
-  const sqlRight = props.findSource(statement.right.table.toLowerCase());
+  const sqlLeft = props.findSource(foldResidentSqlIdentifier(statement.left.table));
+  const sqlRight = props.findSource(foldResidentSqlIdentifier(statement.right.table));
   if (!sqlLeft) throw new Error(`Table "${statement.left.table}" is not registered`);
   if (!sqlRight) throw new Error(`Table "${statement.right.table}" is not registered`);
   const qualifiersOf = (table: {table: string; alias?: string}) =>
-    new Set([table.table.toLowerCase(), ...(table.alias ? [table.alias.toLowerCase()] : [])]);
+    new Set([
+      foldResidentSqlIdentifier(table.table),
+      ...(table.alias ? [foldResidentSqlIdentifier(table.alias)] : [])
+    ]);
   const sides = {
     left: {qualifiers: qualifiersOf(statement.left), source: sqlLeft},
     right: {qualifiers: qualifiersOf(statement.right), source: sqlRight}
   };
-  const findColumn = (source: ResidentSqlJoinSource, name: string) => {
-    const matches = source.columnNames.filter(
-      candidate => candidate.toLowerCase() === name.toLowerCase()
-    );
-    return matches.length === 1 ? matches[0] : undefined;
-  };
+  const findColumn = (source: ResidentSqlJoinSource, name: string) =>
+    resolveResidentSqlColumnName(source.columnNames, name);
   const locate = (reference: ColumnReference): {side: 'left' | 'right'; column: string} => {
     if (reference.qualifier) {
       for (const side of ['left', 'right'] as const) {
@@ -292,7 +292,7 @@ export function planResidentSqlJoin(props: {
   const policyDropsKey = (side: 'left' | 'right', column: string) =>
     side === 'right' &&
     column === keyB.column &&
-    keyB.column.toLowerCase() === keyA.column.toLowerCase() &&
+    foldResidentSqlIdentifier(keyB.column) === foldResidentSqlIdentifier(keyA.column) &&
     (statement.using || policy.dropRightKey);
   for (const item of statement.items) {
     if (item.star) {

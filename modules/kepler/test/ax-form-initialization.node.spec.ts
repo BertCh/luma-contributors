@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {afterEach, expect, test, vi} from 'vitest';
 import * as arrow from 'apache-arrow';
@@ -31,7 +32,13 @@ import {PointWeightsPanel} from '../../../examples/deck/kepler-compute/src/analy
 import {PointHotspotPanel} from '../../../examples/deck/kepler-compute/src/analysis-point-hotspot-panel';
 import {LocalMoranPanel} from '../../../examples/deck/kepler-compute/src/analysis-local-moran-panel';
 import {QuantileLisaPanel} from '../../../examples/deck/kepler-compute/src/analysis-quantile-lisa-panel';
-import {PolygonPanel} from '../../../examples/deck/kepler-compute/src/analysis-polygon-panel';
+import {AnalysisQuantileLisaOutputs} from '../../../examples/deck/kepler-compute/src/analysis-quantile-lisa-outputs';
+import {
+  getPolygonSheetOperation,
+  makePolygonSheetDefaults,
+  PolygonPanel
+} from '../../../examples/deck/kepler-compute/src/analysis-polygon-panel';
+import {PolygonQuantileControls} from '../../../examples/deck/kepler-compute/src/analysis-polygon-quantile-controls';
 import {CartogramPanel} from '../../../examples/deck/kepler-compute/src/analysis-cartogram-panel';
 import {OLSPanel} from '../../../examples/deck/kepler-compute/src/analysis-ols-panel';
 import {HotspotPanel} from '../../../examples/deck/kepler-compute/src/analysis-hotspot-panel';
@@ -651,6 +658,112 @@ test('the shared numeric field remains selectable after DBSCAN for the next poin
     expect(analysis.settings.mode).toBe('dbscan-points');
   } finally {
     await analysis.destroy(Promise.resolve());
+    await session.destroy(Promise.resolve());
+    device.destroy();
+  }
+});
+
+test('the Quantile LISA card reports design exclusions and null tail counts', () => {
+  const analysis = makePanelRuntime();
+  Object.assign(analysis, {
+    settings: {...analysis.settings, mode: 'quantile-lisa-points', population: 'all'},
+    summary: {
+      count: 2,
+      breaks: [],
+      nullCount: 4,
+      quantileLisa: {
+        boundaries: [3, Infinity],
+        validCount: 6,
+        islandCount: 1,
+        ineligibleCount: 4,
+        complete: 1
+      }
+    }
+  });
+  const markup = renderToStaticMarkup(createElement(AnalysisPanel, {analysis}));
+  expect(markup).toMatch(/4(?:<!-- -->)? untested by design/);
+  expect(markup).toContain('Untested tail counts are null in the table.');
+});
+
+test.each([
+  [
+    'point panel',
+    () =>
+      createElement(QuantileLisaPanel, {
+        columns: COLUMNS,
+        rowCount: 6,
+        coordinateInitialization: makeInitialization().coordinates,
+        onApply: () => {}
+      })
+  ],
+  [
+    'polygon panel',
+    () => {
+      const analysis = makePanelRuntime();
+      const polygon = getPolygonSheetOperation(
+        {
+          ...makePolygonSheetDefaults(undefined, 'shape', 'population', analysis.rowCount),
+          kind: 'quantile-lisa-polygons'
+        },
+        analysis.settings.column,
+        analysis.rowCount
+      );
+      Object.assign(analysis, {settings: {...analysis.settings, polygon}});
+      return createElement(PolygonPanel, {analysis});
+    }
+  ],
+  [
+    'polygon quantile controls',
+    () =>
+      createElement(PolygonQuantileControls, {
+        rowCount: 6,
+        value: {
+          quantileCount: '2',
+          selectedQuantile: '2',
+          seed: '314159',
+          permutationCount: '199',
+          significanceLevel: '0.05'
+        },
+        onChange: () => {}
+      })
+  ]
+] as const)('the Quantile LISA %s describes distinct tested and untested map colors', (_, render) => {
+  const markup = renderToStaticMarkup(render());
+  expect(markup).toContain(
+    'Gray marks tested, nonsignificant rows, and blue-gray marks untested rows with class code 0.'
+  );
+});
+
+test('the Quantile LISA guide describes null table tail counts and the design exclusions diagnostic', () => {
+  const guide = readFileSync(
+    new URL('../../../examples/deck/kepler-compute/README.md', import.meta.url),
+    'utf-8'
+  );
+  const quantileLisa = guide
+    .split('\n\n')
+    .find(paragraph => paragraph.startsWith('Quantile LISA counts joins'));
+  expect(quantileLisa).toMatch(/Untested tail counts are null in the table/);
+  expect(quantileLisa).toMatch(/`ineligibleCount` counts rows untested by design/);
+  expect(quantileLisa).not.toContain('4294967295');
+});
+
+test('Quantile LISA outputs allocate and reserve only row vectors and diagnostics', async () => {
+  // Six two-row vectors and eleven diagnostic words.
+  const reservedBytes = (6 * 2 + 11) * Uint32Array.BYTES_PER_ELEMENT;
+  const device = new NullDevice({});
+  const session = new KeplerComputeSession({device, memoryBudgetBytes: 1024});
+  const createBuffer = vi.spyOn(device, 'createBuffer');
+  const outputs = new AnalysisQuantileLisaOutputs(session, [1, 1]);
+  try {
+    const allocatedBytes = createBuffer.mock.results.reduce(
+      (total, result) => total + (result.type === 'return' ? result.value.byteLength : 0),
+      0
+    );
+    expect(allocatedBytes).toBe(reservedBytes);
+    expect(session.registry.memoryUsage.reservedBytes.gpu).toBe(reservedBytes);
+  } finally {
+    outputs.destroy();
+    createBuffer.mockRestore();
     await session.destroy(Promise.resolve());
     device.destroy();
   }

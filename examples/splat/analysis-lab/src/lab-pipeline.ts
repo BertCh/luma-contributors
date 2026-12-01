@@ -178,7 +178,7 @@ function addObservation(context: LabGraphContext) {
     expected: depthRaster(),
     median: depthRaster(),
     firstSurface: depthRaster(),
-    status: buffers.status('candidateOverflow', 'invalidCount')
+    status: buffers.status('candidateOverflow', 'invalidCount', 'precisionCullCount')
   };
   const depthContributor = new GPUSplatDepth({
     frame,
@@ -192,7 +192,7 @@ function addObservation(context: LabGraphContext) {
   const coverage = {
     opacity: buffers.view('float32', pixels),
     validity: buffers.view('uint32', pixels),
-    status: buffers.status('candidateOverflow')
+    status: buffers.status('candidateOverflow', 'precisionCullCount')
   };
   graph.add(
     new GPUSplatCoverage({
@@ -379,8 +379,8 @@ function addDepthPoints(
       depthRaster: observation.depthPort,
       colors: observation.color.values,
       colorValidity: observation.color.valueValidity,
-      // The input type currently requires overflow. Pass the RGB frame's loss evidence too.
-      colorStatus: {...observation.color.status, overflow: observation.frame.status.overflow},
+      // The RGB raster already combines frame capacity, precision and tile walk loss.
+      colorStatus: observation.color.status,
       output
     })
   );
@@ -438,8 +438,14 @@ export function createLabPipeline(device: Device, host: LabScene, size: LabSize,
       const output = {
         records: buffers.view('float32', rows * GPU_SPLAT_FRAME_RECORD_STRIDE),
         tileOffsets: buffers.view('uint32', tileCount + 1),
-        pairRows: buffers.view('uint32', pairCapacity),
-        status: buffers.status('count', 'requiredCount', 'overflow', 'invalidCount')
+        sceneRows: buffers.view('uint32', pairCapacity),
+        status: buffers.status(
+          'count',
+          'requiredCount',
+          'overflow',
+          'invalidCount',
+          'precisionCullCount'
+        )
       };
       const frame = new GPUSplatFrame({
         id,

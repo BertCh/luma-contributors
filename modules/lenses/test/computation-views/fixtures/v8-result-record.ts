@@ -23,10 +23,10 @@ export function makeV8Capture(
 
 /** Final polygons, raster, and recorded/unrecorded graph layout cases. */
 export function makeV8ResultRecord(
-  kind: 'polygons' | 'raster' | 'graph' | 'layout' = 'polygons'
+  kind: 'single-ring-polygons' | 'raster' | 'graph' | 'layout' = 'single-ring-polygons'
 ): LensRecord {
   let snapshots: GPUComputationCapture[];
-  if (kind === 'polygons') {
+  if (kind === 'single-ring-polygons') {
     snapshots = [
       makeV8Capture('input', [-88, 41, -87, 41, -87, 42, -88, 42, -86, 41, -86, 42], {
         components: 2,
@@ -38,7 +38,7 @@ export function makeV8ResultRecord(
         iteration: 3,
         role: 'output',
         geometry: {
-          kind: 'polygons',
+          kind: 'single-ring-polygons',
           coordinateModel: 'geographic',
           offsetsCapture: 'offsets-id',
           valuesCapture: 'values'

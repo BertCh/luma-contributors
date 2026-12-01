@@ -100,7 +100,9 @@ defineLensScenario({
                 view: output.positions,
                 role: 'output',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'circleOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'circleOffsets'
+                }),
                 meaning: `${SEGMENT_COUNT}-segment circle rings of ${RADIUS} m; capacity past the written vertices is not drawn`
               }
             };

@@ -64,7 +64,7 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate'},
               reversedRings: {
@@ -84,7 +84,7 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'output',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {
+                geometry: projectedGeometry('single-ring-polygons', {
                   offsetsCapture: 'ringOffsets',
                   valuesCapture: 'reversedRings'
                 }),

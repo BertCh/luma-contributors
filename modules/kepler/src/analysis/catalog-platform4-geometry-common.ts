@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {describeOutputs} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {describeOutputs} from '@luma-contributors/analysis/catalog';
 import {iterateCatalogPositions} from './catalog-geojson';
 import type {GPUCommandNodeProducer, GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPULineGeometryOutput} from '@luma-contributors/analysis/gpu-spatial-analysis';

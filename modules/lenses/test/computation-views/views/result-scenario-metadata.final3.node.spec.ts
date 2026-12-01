@@ -281,7 +281,10 @@ test.each([
   const {specifications} = await buildMetadata(scenario);
   for (const [name, spec] of Object.entries(specifications)) {
     const geometry = spec.geometry;
-    if (geometry?.kind !== 'polygons' || !geometry.offsetsCapture?.endsWith('DisplayOffsets'))
+    if (
+      geometry?.kind !== 'single-ring-polygons' ||
+      !geometry.offsetsCapture?.endsWith('DisplayOffsets')
+    )
       continue;
     const domain = geometry.offsetsCapture.slice(0, -'DisplayOffsets'.length);
     expect(spec.keySpace, name).toBe(`${domain}-display-vertex`);

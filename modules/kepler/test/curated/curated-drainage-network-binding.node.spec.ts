@@ -519,9 +519,6 @@ describe('curated drainage mapping and publication', () => {
         }).summary;
       expect(publish({})['recipeStatus']).not.toContain('unresolvedCount');
       expect(publish({})).not.toHaveProperty('unresolvedCount');
-      expect(() => publish({uncertainCount: 0})).toThrow(
-        /uncertainCount was removed; use unresolvedCount/
-      );
       expect(publish({unresolvedCount: 0})['recipeStatus']).toContain('"unresolvedCount":0');
     }
   });

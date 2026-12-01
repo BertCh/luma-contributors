@@ -211,7 +211,9 @@ test('point spatial rates preserve source nearest neighbors through filtering an
       weightsOverflow: 0,
       candidateOverflow: 0,
       invalidInput: 0,
-      complete: 0
+      // Design exclusions preserve completeness under the maintainer decision of 2026-12-01 (item 5).
+      complete: 1,
+      ineligibleCount: 3
     });
     expect(analysis.summary?.count).toBe(1);
     for (const row of [0, 1, 2]) expect(await analysis.readRow(row)).toBeNull();
@@ -219,13 +221,30 @@ test('point spatial rates preserve source nearest neighbors through filtering an
     expect(quantileProbability).toBeGreaterThanOrEqual(0.05);
     expect(quantileProbability).toBeLessThanOrEqual(0.55);
     expect(Array.from(await colors.readAsync(0, 16))).toEqual([
-      150, 150, 150, 255, 150, 150, 150, 255, 150, 150, 150, 255, 215, 25, 28, 255
+      117, 145, 177, 255, 117, 145, 177, 255, 117, 145, 177, 255, 215, 25, 28, 255
     ]);
     const quantileSnapshot = analysis.getTableColumns()!;
     expect(Object.keys(quantileSnapshot.columns)).toHaveLength(6);
     for (const vector of Object.values(quantileSnapshot.columns))
       expect(vector.data.map(chunk => chunk.length)).toEqual([3, 4]);
     expect(analysis.pointWeightsCacheStats).toMatchObject({buildCount: 1, encodeCount: 1});
+    analysis.configureQuantileLisa({
+      ...analysis.settings.quantileLisa!,
+      alternative: 'greater',
+      significanceLevel: 0.01
+    });
+    await render();
+    // The first three rows are untested; the fourth was tested and has p >= 1/20.
+    expect(Array.from(await colors.readAsync(0, 16))).toEqual([
+      117, 145, 177, 255, 117, 145, 177, 255, 117, 145, 177, 255, 150, 150, 150, 255
+    ]);
+    const classes =
+      analysis.getTableColumns()!.columns['analysis_quantile_lisa_class'].data[0].buffer;
+    if (!(classes instanceof Buffer))
+      throw new Error('Expected the published Quantile LISA class buffer');
+    expect(Array.from(new Uint32Array((await classes.readAsync(0, 16)).buffer))).toEqual([
+      0, 0, 0, 0
+    ]);
     analysis.setMode('off');
     analysis.restoreRecipe(quantileLisaRecipe);
     await render();
@@ -240,12 +259,14 @@ test('point spatial rates preserve source nearest neighbors through filtering an
     expect(analysis.summary?.quantileLisa).toMatchObject({
       boundaries: [85, Infinity],
       validCount: 2,
-      islandCount: 1
+      islandCount: 1,
+      complete: 1,
+      ineligibleCount: 1
     });
     expect(analysis.summary?.count).toBe(0);
     // Source row2 loses its original neighbor1, so it stays isolated instead of adopting row3.
     expect(Array.from(await colors.readAsync(8, 8))).toEqual([
-      253, 174, 97, 255, 150, 150, 150, 255
+      253, 174, 97, 255, 117, 145, 177, 255
     ]);
     expect(analysis.pointWeightsCacheStats).toMatchObject({buildCount: 1, encodeCount: 1});
     analysis.restoreRecipe(quantileLisaRecipe);

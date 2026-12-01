@@ -91,6 +91,6 @@ export const GROUPS_JOINS_OPERATORS: DataFrameFamilyOperators = {
       matched: {level: 'nominal'},
       matchCounts: {level: 'ratio', extent: 'extensive'}
     },
-    sourceFiles: ['modules/analysis/src/dataframe-analysis/key-join/gpu-key-join.ts']
+    sourceFiles: ['modules/analysis/src/dataframe-analysis/key-join/gpu-key-lookup.ts']
   }
 };

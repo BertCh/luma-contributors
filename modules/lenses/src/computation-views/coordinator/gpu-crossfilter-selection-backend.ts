@@ -283,13 +283,18 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
         throw new Error(
           `Relation ${relationId} needs persistent output matching its target key space`
         );
-      const nodes = relation.transfer.getCommandNodes(graph);
+      const {nodes, recordAnnotations} = relation.transfer.prepareCommandNodes(graph);
       const target = nodes[0]?.resources?.[0];
       if (!target || !('buffer' in target) || target.buffer !== relation.output)
         throw new Error(`Relation ${relationId} output differs from its transfer target`);
       // GPUTransferMask's scatter reads sourceMask first, followed by the relation buffers.
       const source = nodes[1]?.resources?.[0];
-      return {relationId, nodes, source: source && 'buffer' in source ? source.buffer : undefined};
+      return {
+        relationId,
+        nodes,
+        source: source && 'buffer' in source ? source.buffer : undefined,
+        recordAnnotations
+      };
     });
     const transferIds = new Set<string>();
     const endPreflight = new Error();
@@ -315,13 +320,23 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
         transferIds.add(id);
       }
     }
-    const keySpaces = Object.keys(this.props.keySpaces);
+    const keySpaces = Object.keys(this.props.keySpaces).map(keySpace => ({
+      keySpace,
+      reductionId: `${this.props.crossfilter.id}-selection-count-${keySpace}`
+    }));
+    for (const {keySpace, reductionId} of keySpaces) {
+      // luma.gl 10.0.0 uses a single clear node for an empty reduction.
+      if (this.getSpace(keySpace).keyCount !== 0) continue;
+      const clearId = `${reductionId}-clear`;
+      if (transferIds.has(clearId))
+        throw new Error(`GPUCommandGraph node id "${clearId}" is already in use`);
+    }
     if (allRowsKeySpace !== undefined) this.getAllRows(allRowsKeySpace);
-    // Claim the fixed buffer IDs before appending nodes to the caller's graph. Reuse any
-    // successful import if a subsequent one fails so a retry can reach the original failure.
+    // Published luma.gl checks resource IDs at insertion. Reuse successful imports so a retry
+    // can reach the original failure if a later import collides.
     this.counts ??= this.importValues('counts', new Uint32Array(keySpaces.length));
     const packed = this.counts.view;
-    const reductions = keySpaces.map((keySpace, index) => {
+    const reductions = keySpaces.map(({keySpace, reductionId}, index) => {
       const space = this.getSpace(keySpace);
       const mask = this.resolveMask(keySpace);
       // The crossfilter mask is canonical 0/1, so its sum is the count. A relation target may
@@ -329,7 +344,7 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
       const isCrossfilterMask = Object.keys(space.dimensions).length > 0;
       if (this.needsAllRows(keySpace, isCrossfilterMask)) this.getAllRows(keySpace);
       return new GPUReduction({
-        id: `${this.props.crossfilter.id}-selection-count-${keySpace}`,
+        id: reductionId,
         input: isCrossfilterMask ? mask : this.getAllRows(keySpace),
         mask: isCrossfilterMask ? undefined : mask,
         output: graph.createDataView(packed.buffer, {
@@ -340,26 +355,25 @@ export class GPUCrossfilterSelectionBackend implements GPUSelectionBackend {
         operation: 'sum'
       });
     });
-    // The published reductions claim scratch while producing nodes. Finish all declarations
-    // before appending any commands, but keep the transfer-before-reduction command order.
-    let reductionNodes;
+    // Reductions reserve scratch while generating node IDs. A public graph declaration
+    // transaction upstream would make the imports, scratch and node reservations atomic.
     try {
-      reductionNodes = reductions.map(reduction => reduction.getCommandNodes(graph));
+      const reductionNodes = reductions.map(reduction => reduction.getCommandNodes(graph));
+      for (const {relationId, nodes, source} of relations) {
+        graph.add(nodes);
+        this.relationSources.set(relationId, source);
+      }
+      for (const nodes of reductionNodes) graph.add(nodes);
     } catch (error) {
-      // A later scratch claim can fail after earlier claims have succeeded. The graph has no
-      // removal API, so replaying those claims could mask the original error with a new collision.
+      // Replaying a partial declaration could mask the original collision with a new one.
       if (
         error instanceof Error &&
-        /^GPUCommandGraph resource id ".*" is already in use$/s.test(error.message)
+        /^GPUCommandGraph (?:resource|node) id ".*" is already in use$/s.test(error.message)
       )
         this.reductionDeclarationCollision = error;
       throw error;
     }
-    for (const {relationId, nodes, source} of relations) {
-      graph.add(nodes);
-      this.relationSources.set(relationId, source);
-    }
-    for (const nodes of reductionNodes) graph.add(nodes);
+    for (const {recordAnnotations} of relations) recordAnnotations();
     this.compiled = graph.compile();
   }
 

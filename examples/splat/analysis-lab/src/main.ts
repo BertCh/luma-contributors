@@ -54,6 +54,7 @@ const DEFAULT_DEVICE_MINIMUM_BINDING = 32 * 1024 * 1024;
 const STATUS_LOSS = new Set([
   'overflow',
   'candidateOverflow',
+  'precisionCullCount',
   'invalidCount',
   'invalidDepthCount',
   'unresolvedCount',
@@ -201,6 +202,7 @@ const OBSERVATION_STATUS: Partial<Record<LabLensId, string[]>> = {
 const SHARED_STATUS = new Set(Object.values(OBSERVATION_STATUS).flat());
 const STATUS_LABELS: Record<string, string> = {
   candidateOverflow: 'candidate loss',
+  precisionCullCount: 'projection precision culls',
   invalidCount: 'invalid',
   invalidDepthCount: 'invalid depths',
   unresolvedCount: 'unresolved',

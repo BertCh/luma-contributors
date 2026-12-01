@@ -111,7 +111,7 @@ export function tagSpatialCaptures(
       keySpace: tags[vertices.name]?.keySpace,
       meaning: tag.meaning,
       geometry: {
-        kind: 'polygons',
+        kind: 'single-ring-polygons',
         featureKeySpace: tag.keySpace,
         coordinateModel: 'geographic',
         offsetsCapture: offsets.id,
@@ -689,7 +689,11 @@ export async function runTractWeightsScenario(props: {
       ...(props.presentation === 'graph' && {
         vertices: {
           role: 'input',
-          geometry: {kind: 'polygons', coordinateModel: 'geographic', offsetsCapture: 'ringOffsets'}
+          geometry: {
+            kind: 'single-ring-polygons',
+            coordinateModel: 'geographic',
+            offsetsCapture: 'ringOffsets'
+          }
         },
         neighborCounts: {
           role: 'output',
@@ -705,7 +709,11 @@ export async function runTractWeightsScenario(props: {
       ...(props.presentation === 'coloring' && {
         vertices: {
           role: 'input',
-          geometry: {kind: 'polygons', coordinateModel: 'geographic', offsetsCapture: 'ringOffsets'}
+          geometry: {
+            kind: 'single-ring-polygons',
+            coordinateModel: 'geographic',
+            offsetsCapture: 'ringOffsets'
+          }
         }
       })
     });

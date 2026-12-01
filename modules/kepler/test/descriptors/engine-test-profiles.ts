@@ -7,7 +7,7 @@ import {
   type GPUAnalysisColumnProfile,
   type GPUAnalysisCoordinateModel,
   type GPUAnalysisRowSemantics
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {
   countCollectionVertices,
   type CatalogFeature,

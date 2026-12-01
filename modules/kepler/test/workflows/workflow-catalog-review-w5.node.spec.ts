@@ -347,21 +347,24 @@ test('B10 a serialized retired parameter is rejected and can be removed', async 
     inputs: {}
   });
   expect(() => parseCatalogInvocation(text)).toThrow(
-    /iterations was removed; use maximumIterations/
+    /Unknown parameter "iterations"|parameter "iterations" is not declared|iterations is an unknown parameter/i
   );
   const restored = restoreAnalysisCatalogInvocation(text);
   await expect(
     runCatalogOperationAsync(binding, restored.invocation.parameters, {})
-  ).rejects.toThrow(/iterations was removed; use maximumIterations/);
+  ).rejects.toThrow(
+    /Unknown parameter "iterations"|parameter "iterations" is not declared|iterations is an unknown parameter/i
+  );
   const blocked = createAnalysisCatalogFormModel(
     restored.binding,
     {},
     {overrides: restored.invocation.parameters}
   );
   expect(blocked.runDisabled).toBe(true);
-  expect(blocked.problems.join(' ')).toMatch(/iterations was removed; use maximumIterations/);
+  expect(blocked.problems.join(' ')).toMatch(
+    /Unknown parameter "iterations"|parameter "iterations" is not declared|iterations is an unknown parameter/i
+  );
   const corrected = editAnalysisCatalogOverride(
-    binding,
     restored.invocation.parameters,
     'iterations',
     undefined

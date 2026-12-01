@@ -276,7 +276,9 @@ test('polygon analysis keeps original rows, rejects incomplete topology and reus
       weightsOverflow: 0,
       candidateOverflow: 0,
       invalidInput: 0,
-      complete: 0
+      // Design exclusions preserve completeness under the maintainer decision of 2026-12-01 (item 5).
+      complete: 1,
+      ineligibleCount: 1
     });
     expect(analysis.summary?.count).toBe(2);
     const quantileTable = analysis.getTableColumns()!;
@@ -314,7 +316,9 @@ test('polygon analysis keeps original rows, rejects incomplete topology and reus
     expect(analysis.summary?.quantileLisa).toMatchObject({
       boundaries: [-Infinity, 15],
       validCount: 2,
-      islandCount: 0
+      islandCount: 0,
+      complete: 1,
+      ineligibleCount: 2
     });
     expect(analysis.summary?.polygonWeights?.weightsRequiredCount).toBe(4);
     expect(analysis.summary?.count).toBe(0);

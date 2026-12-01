@@ -187,7 +187,7 @@ defineLensScenario({
                 role: 'context',
                 keySpace: 'area',
                 geometry: {
-                  kind: 'polygons',
+                  kind: 'single-ring-polygons',
                   offsetsCapture: 'studyAreaDisplayOffsets',
                   coordinateModel: 'geographic'
                 }

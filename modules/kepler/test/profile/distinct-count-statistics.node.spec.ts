@@ -12,7 +12,7 @@ import {
   profileKeplerColumnTable,
   profileKeplerFeatureCollection
 } from '../../src/profile/dataset-profile';
-import {evaluateGPUAnalysisRequirement} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {evaluateGPUAnalysisRequirement} from '@luma-contributors/analysis/catalog';
 
 const PROFILE_OPTIONS = {datasetId: 'bounded-distinct', label: 'Bounded distinct'};
 

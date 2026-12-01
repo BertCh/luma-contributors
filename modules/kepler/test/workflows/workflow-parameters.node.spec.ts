@@ -12,7 +12,7 @@ test('workflow ICP admission accepts canonical budgets and the FTLE nonzero cons
   const operation = makeWorkflowOperationFromCatalogBinding(getCatalogBinding('pointcloud-icp')!);
   expect(operation.normalizeParameters({maximumIterations: 4})['maximumIterations']).toBe(4);
   expect(() => operation.normalizeParameters({maximumIterations: 4, iterations: 5})).toThrow(
-    /iterations was removed; use maximumIterations/
+    /Unknown parameter "iterations"|parameter "iterations" is not declared|iterations is an unknown parameter/i
   );
   const ftle = getCatalogBinding('raster-lagrangian-ftle')!.parameters[0];
   expect(getWorkflowParameterProblem(ftle, 0)).toContain('must be nonzero');

@@ -77,7 +77,7 @@ defineLensScenario({
                 view: areas.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: areas.ringOffsets, role: 'intermediate'},
               labels: {
@@ -103,7 +103,9 @@ defineLensScenario({
               dissolved: {
                 view: output.dissolved,
                 role: 'output',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'dissolvedOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'dissolvedOffsets'
+                }),
                 meaning:
                   'GPU-assembled boundary rings per band label; GPU offsets exclude unused capacity'
               }

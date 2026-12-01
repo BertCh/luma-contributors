@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getGPUAnalysisOperatorCatalog} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {getGPUAnalysisOperatorCatalog} from '@luma-contributors/analysis/catalog';
 import {expect, test} from 'vitest';
 import '../../lenses/src/computation-lenses/scenarios/gpu-network';
 import '../../lenses/src/computation-lenses/scenarios/gpu-spatial-analysis/urban-ecology.lens';

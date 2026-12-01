@@ -94,7 +94,9 @@ defineLensScenario({
                 view: polygons.positions,
                 role: 'output',
                 keySpace: 'faceVertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'polygonRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'polygonRingOffsets'
+                }),
                 meaning:
                   'bounded faces of the street network (city blocks), UTM 16N metres; GPU ring offsets repeat past the last face, so unused slots are empty'
               }

@@ -201,11 +201,15 @@ export class GPUKeplerTableInspector {
    */
   planColumnStatistics(column: string): GPUColumnStatisticsRoute {
     const derived = this.getDerivedColumns?.();
-    const vector = derived?.columns[column] ?? this.lease.dataset.value.columns[column];
-    if (!vector) return {supported: false, reason: 'Unknown table column.'};
+    const source = this.lease.dataset.value;
+    const values = derived?.columns[column] ?? source.columns[column];
+    if (!values) return {supported: false, reason: 'Unknown table column.'};
     return planGPUColumnStatistics({
-      format: vector.format,
-      rowCount: this.lease.dataset.value.source.numRows
+      format: values.format,
+      rowCount: source.source.numRows,
+      values,
+      validity: derived?.validity?.[column] ?? source.analytics.validity[column],
+      selection: this.explorer.selectionMask
     });
   }
 
@@ -247,6 +251,18 @@ export class GPUKeplerTableInspector {
           revision: selection.revision
         };
       }
+      const validity =
+        derived?.validity?.[request.column] ?? source.analytics.validity[request.column];
+      const selectionMask =
+        request.population === 'selected' ? this.explorer.selectionMask : undefined;
+      const route = planGPUColumnStatistics({
+        format: values.format,
+        rowCount: source.source.numRows,
+        values,
+        validity,
+        selection: selectionMask
+      });
+      if (!route.supported) throw new Error(route.reason);
       const histogramBinCount = request.histogramBinCount ?? DEFAULT_GPU_COLUMN_STATISTICS_BINS;
       const reservation = this.session.registry.reserveMemory(
         getGPUColumnStatisticsByteLength(source.source.numRows, histogramBinCount),
@@ -257,9 +273,8 @@ export class GPUKeplerTableInspector {
         const statistics = await readGPUColumnStatistics({
           device: this.session.device,
           values: values as GPUVector<'float32'>,
-          validity:
-            derived?.validity?.[request.column] ?? source.analytics.validity[request.column],
-          selection: request.population === 'selected' ? this.explorer.selectionMask : undefined,
+          validity,
+          selection: selectionMask,
           populationRows,
           histogramBinCount,
           isCurrent: () =>

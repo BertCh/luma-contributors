@@ -120,7 +120,7 @@ defineLensScenario({
                 keySpace: 'hull-vertex',
                 meaning: 'Convex hull vertices of each cluster, counter-clockwise (m)',
                 geometry: {
-                  kind: 'polygons',
+                  kind: 'single-ring-polygons',
                   offsetsCapture: 'offsets',
                   valuesCapture: 'groupIds',
                   coordinateModel: 'projected',

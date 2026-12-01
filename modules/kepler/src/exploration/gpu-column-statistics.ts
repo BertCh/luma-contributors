@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer, type CommandEncoder, type Device} from '@luma.gl/core';
-import {GPUData, type GPUVector} from '@luma.gl/graph/gpu-data';
+import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {GPUCommandGraph, GPUMask, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {
   GPUColumnProfile,
@@ -13,6 +13,8 @@ import {
 
 /** Largest column the fused GPU profile accepts: row counts are exact in float32 up to 2^24. */
 export const MAXIMUM_GPU_COLUMN_STATISTICS_ROWS = 2 ** 24;
+/** Maximum number of individual strided-row copies recorded in one profile. */
+export const MAXIMUM_GPU_COLUMN_STATISTICS_STRIDED_ROWS = 65_536;
 export const DEFAULT_GPU_COLUMN_STATISTICS_BINS = 20;
 
 /** Exact moments plus an equal-width histogram of one Float32 column, reduced on the GPU. */
@@ -36,23 +38,116 @@ export type GPUColumnStatistics = {
 
 export type GPUColumnStatisticsRoute = {supported: true} | {supported: false; reason: string};
 
-/** Decides, without touching the GPU, whether the fused profile can reduce this column. */
-export function planGPUColumnStatistics(props: {
+const VALUE_BYTE_LENGTH = Float32Array.BYTES_PER_ELEMENT;
+
+type GPUColumnStatisticsPlanProps = {
   format: string | undefined;
   rowCount: number;
-}): GPUColumnStatisticsRoute {
-  if (props.format !== 'float32')
+  values?: GPUVector;
+  validity?: GPUVector<'uint32'>;
+  selection?: GPUVector<'uint32'>;
+};
+
+type ColumnCopy = {
+  sourceBuffer: Buffer;
+  sourceOffset: number;
+  byteStride: number;
+  length: number;
+};
+
+type ProfileLayout =
+  | {supported: true; copies: ColumnCopy[]}
+  | Extract<GPUColumnStatisticsRoute, {supported: false}>;
+
+function hasUnsupportedMaskLayout(chunk: GPUData<'uint32'>): boolean {
+  return (
+    chunk.byteOffset % VALUE_BYTE_LENGTH !== 0 ||
+    chunk.byteStride !== VALUE_BYTE_LENGTH ||
+    chunk.rowByteLength !== VALUE_BYTE_LENGTH
+  );
+}
+
+function planColumnStatisticsLayout(props: GPUColumnStatisticsPlanProps): ProfileLayout {
+  const {format, rowCount, values} = props;
+  if (format !== 'float32')
     return {
       supported: false,
       reason: 'GPU statistics reduce Float32 columns; this column format uses the bounded CPU path.'
     };
-  if (props.rowCount < 1) return {supported: false, reason: 'The table has no rows.'};
-  if (props.rowCount > MAXIMUM_GPU_COLUMN_STATISTICS_ROWS)
+  if (rowCount < 1) return {supported: false, reason: 'The table has no rows.'};
+  if (rowCount > MAXIMUM_GPU_COLUMN_STATISTICS_ROWS)
     return {
       supported: false,
       reason: 'GPU statistics support at most 16,777,216 rows; narrow the selection.'
     };
-  return {supported: true};
+
+  for (const [label, mask] of [
+    ['validity', props.validity],
+    ['selection', props.selection]
+  ] as const) {
+    if (!mask) continue;
+    if (mask.data.some(chunk => chunk.length > 0 && hasUnsupportedMaskLayout(chunk)))
+      return {
+        supported: false,
+        reason: `GPU statistics ${label} mask must be packed and 32-bit-aligned.`
+      };
+    if (mask.length !== rowCount)
+      return {supported: false, reason: `GPU statistics require a ${label} mask for every row.`};
+  }
+
+  const attributes = values?.bufferLayout?.attributes ?? [];
+  const named = attributes.find(attribute => attribute.attribute === values?.name);
+  const scalarAttributes = attributes.filter(attribute => attribute.format === 'float32');
+  if (!named && scalarAttributes.length > 1)
+    return {
+      supported: false,
+      reason: 'GPU statistics cannot resolve an ambiguous Float32 attribute.'
+    };
+  if (named && named.format !== values?.format)
+    return {
+      supported: false,
+      reason: 'GPU statistics require the named attribute to match the column format.'
+    };
+  const attributeOffset = (named ?? scalarAttributes[0])?.byteOffset ?? 0;
+  const copies: ColumnCopy[] = [];
+  let stridedRows = 0;
+  for (const data of values?.data ?? []) {
+    if (!data.length) continue;
+    const sourceBuffer = data.buffer instanceof Buffer ? data.buffer : data.buffer.buffer;
+    const sourceOffset = data.byteOffset + attributeOffset;
+    const byteStride = data.length === 1 ? VALUE_BYTE_LENGTH : data.byteStride;
+    if (
+      sourceOffset % VALUE_BYTE_LENGTH !== 0 ||
+      byteStride < VALUE_BYTE_LENGTH ||
+      byteStride % VALUE_BYTE_LENGTH !== 0
+    )
+      return {
+        supported: false,
+        reason: 'GPU statistics require 32-bit-aligned Float32 attribute starts and row strides.'
+      };
+    const sourceEnd = sourceOffset + (data.length - 1) * byteStride + VALUE_BYTE_LENGTH;
+    if (sourceOffset < 0 || sourceEnd > sourceBuffer.byteLength)
+      return {
+        supported: false,
+        reason: 'GPU statistics attribute range is outside the source buffer.'
+      };
+    if (byteStride !== VALUE_BYTE_LENGTH) stridedRows += data.length;
+    copies.push({sourceBuffer, sourceOffset, byteStride, length: data.length});
+  }
+  if (stridedRows > MAXIMUM_GPU_COLUMN_STATISTICS_STRIDED_ROWS)
+    return {
+      supported: false,
+      reason: `GPU statistics limit strided packing to ${MAXIMUM_GPU_COLUMN_STATISTICS_STRIDED_ROWS.toLocaleString('en-US')} rows.`
+    };
+  return {supported: true, copies};
+}
+
+/** Decides, without touching the GPU, whether the fused profile can reduce this column. */
+export function planGPUColumnStatistics(
+  props: GPUColumnStatisticsPlanProps
+): GPUColumnStatisticsRoute {
+  const plan = planColumnStatisticsLayout(props);
+  return plan.supported ? {supported: true} : plan;
 }
 
 /** Bytes the profile needs: packed values, combined mask, and small outputs. */
@@ -70,54 +165,24 @@ export function getGPUColumnStatisticsByteLength(rowCount: number, histogramBinC
 function packVector(
   device: Device,
   encoder: CommandEncoder,
-  vector: GPUVector<'float32'>,
+  copies: readonly ColumnCopy[],
+  rowCount: number,
   id: string
 ): Buffer {
-  const valueByteLength = Float32Array.BYTES_PER_ELEMENT;
-  const scalarAttributes = vector.bufferLayout?.attributes?.filter(
-    attribute => attribute.format === 'float32'
-  );
-  const attributeOffset = scalarAttributes?.length === 1 ? scalarAttributes[0].byteOffset : 0;
-  const chunks = vector.data.map(data => {
-    const sourceBuffer = data.buffer instanceof Buffer ? data.buffer : data.buffer.buffer;
-    const attributeStart = data.byteOffset + attributeOffset;
-    const attributeEnd = attributeStart + (data.length - 1) * data.byteStride + valueByteLength;
-    const sourceOffset =
-      attributeStart >= 0 && attributeEnd <= sourceBuffer.byteLength
-        ? attributeStart
-        : data.byteOffset;
-    return {data, sourceBuffer, sourceOffset};
-  });
-  // Preserve the original chunk sizes and offsets if WebGPU cannot copy individual rows.
-  const useLegacyCopies = chunks.some(
-    ({data, sourceOffset}) =>
-      data.length > 0 &&
-      (sourceOffset % valueByteLength !== 0 || data.byteStride % valueByteLength !== 0)
-  );
   const destination = device.createBuffer({
     id,
-    byteLength: Math.max(
-      valueByteLength,
-      chunks.reduce(
-        (total, {data}) =>
-          total + data.length * (useLegacyCopies ? data.rowByteLength : valueByteLength),
-        0
-      )
-    ),
+    byteLength: Math.max(1, rowCount) * VALUE_BYTE_LENGTH,
     usage: Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST
   });
   let offset = 0;
   try {
-    for (const {data, sourceBuffer, sourceOffset} of chunks) {
-      const rowsPerCopy = useLegacyCopies || data.byteStride === valueByteLength ? data.length : 1;
-      const size = rowsPerCopy * (useLegacyCopies ? data.rowByteLength : valueByteLength);
-      if (!size) continue;
-      const firstSourceOffset = useLegacyCopies ? data.byteOffset : sourceOffset;
-      const sourceStride = useLegacyCopies ? 0 : data.byteStride;
-      for (let row = 0; row < data.length; row += rowsPerCopy) {
+    for (const {sourceBuffer, sourceOffset, byteStride, length} of copies) {
+      const rowsPerCopy = byteStride === VALUE_BYTE_LENGTH ? length : 1;
+      const size = rowsPerCopy * VALUE_BYTE_LENGTH;
+      for (let row = 0; row < length; row += rowsPerCopy) {
         encoder.copyBufferToBuffer({
           sourceBuffer,
-          sourceOffset: firstSourceOffset + row * sourceStride,
+          sourceOffset: sourceOffset + row * byteStride,
           destinationBuffer: destination,
           destinationOffset: offset,
           size
@@ -152,13 +217,19 @@ export async function readGPUColumnStatistics(props: {
   const {device, values} = props;
   const histogramBinCount = props.histogramBinCount ?? DEFAULT_GPU_COLUMN_STATISTICS_BINS;
   const rowCount = values.data.reduce((total, data) => total + data.length, 0);
-  const route = planGPUColumnStatistics({format: values.format, rowCount});
+  const route = planColumnStatisticsLayout({
+    format: values.format,
+    rowCount,
+    values,
+    validity: props.validity,
+    selection: props.selection
+  });
   if (!route.supported) throw new Error(route.reason);
   const buffers: Buffer[] = [];
   let compiled: CompiledGPUCommandGraph | undefined;
   try {
     const encoder = device.createCommandEncoder();
-    const packed = packVector(device, encoder, values, 'column-statistics-values');
+    const packed = packVector(device, encoder, route.copies, rowCount, 'column-statistics-values');
     buffers.push(packed);
     const makeOutput = (id: string, length: number) => {
       const buffer = device.createBuffer({
@@ -174,9 +245,29 @@ export async function readGPUColumnStatistics(props: {
       'values',
       new GPUData({buffer: packed, format: 'float32', length: rowCount, ownsBuffer: false})
     );
+    const importMask = (name: string, vector: GPUVector<'uint32'>) => {
+      // GPUMask validates empty chunk layouts too. Preserve the topology with an aligned empty view.
+      const chunks = vector.data.map(chunk =>
+        chunk.length === 0 && hasUnsupportedMaskLayout(chunk)
+          ? new GPUData({format: 'uint32', buffer: chunk.buffer, length: 0, ownsBuffer: false})
+          : chunk
+      );
+      return graph.importGPUVector(
+        name,
+        chunks.every((chunk, index) => chunk === vector.data[index])
+          ? vector
+          : new GPUVector({
+              name: vector.name,
+              format: 'uint32',
+              type: 'data',
+              data: chunks,
+              ownsData: false
+            })
+      );
+    };
     const maskInputs = [
-      props.selection && graph.importGPUVector('selection', props.selection),
-      props.validity && graph.importGPUVector('validity', props.validity)
+      props.selection && importMask('selection', props.selection),
+      props.validity && importMask('validity', props.validity)
     ].filter(input => input !== undefined);
     let mask;
     if (maskInputs.length) {

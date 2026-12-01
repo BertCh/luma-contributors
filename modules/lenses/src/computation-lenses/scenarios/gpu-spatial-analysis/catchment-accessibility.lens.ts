@@ -110,7 +110,7 @@ defineLensScenario({
               role: 'output',
               keySpace: 'tracts-display-vertex',
               geometry: {
-                kind: 'polygons',
+                kind: 'single-ring-polygons',
                 featureKeySpace: 'tracts',
                 offsetsCapture: 'tractsDisplayOffsets',
                 valuesCapture: 'accessibility',

@@ -93,7 +93,7 @@ export async function runS3Lens(
 
 /** Geometry tag for coordinates in a dataset's projected frame (metres). */
 export function projectedGeometry(
-  kind: 'points' | 'lines' | 'polygons',
+  kind: 'points' | 'lines' | 'single-ring-polygons',
   options: {offsetsCapture?: string; valuesCapture?: string; featureKeySpace?: string} = {}
 ): GPUComputationCaptureGeometry {
   return {kind, coordinateModel: 'projected', unit: 'm', ...options};
@@ -101,7 +101,7 @@ export function projectedGeometry(
 
 /** Geometry tag for lon/lat coordinates in degrees. */
 export function geographicGeometry(
-  kind: 'points' | 'lines' | 'polygons',
+  kind: 'points' | 'lines' | 'single-ring-polygons',
   options: {offsetsCapture?: string; valuesCapture?: string; featureKeySpace?: string} = {}
 ): GPUComputationCaptureGeometry {
   return {kind, coordinateModel: 'geographic', ...options};

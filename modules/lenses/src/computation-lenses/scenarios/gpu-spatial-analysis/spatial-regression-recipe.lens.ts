@@ -63,7 +63,7 @@ defineLensScenario({
             });
             uploads.own(result.parameters);
             const polygonGeometry = (valuesCapture: string) => ({
-              kind: 'polygons' as const,
+              kind: 'single-ring-polygons' as const,
               featureKeySpace: 'tracts',
               offsetsCapture: 'tractsDisplayOffsets',
               valuesCapture,

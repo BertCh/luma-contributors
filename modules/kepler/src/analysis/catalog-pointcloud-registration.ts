@@ -3,15 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
-import {
-  getCatalogNumberProblem,
-  getCatalogValidationIdentity
-} from './catalog-parameter-constraints';
-import {
-  POINT_CLOUD_ICP_ID,
-  POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER,
-  REMOVED_POINT_CLOUD_ICP_ITERATIONS_MESSAGE
-} from './catalog-pointcloud-icp-parameters';
+import {getCatalogNumberProblem} from './catalog-parameter-constraints';
+import {POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER} from './catalog-pointcloud-icp-parameters';
 import {
   GPUPointCloudICP,
   GPUPointCloudChange,
@@ -28,11 +21,6 @@ import {
 
 /** Kepler keeps its 10-iteration default and 1–30 route limit, independently of producer defaults. */
 export function resolvePointCloudIcpMaximumIterations(parameters: PointCloudParameters): number {
-  validateRequirement(
-    getCatalogValidationIdentity(POINT_CLOUD_ICP_ID),
-    !('iterations' in parameters),
-    REMOVED_POINT_CLOUD_ICP_ITERATIONS_MESSAGE
-  );
   const parameter = POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER;
   const maximumIterations = Number(parameters['maximumIterations'] ?? parameter.defaultValue);
   const problem = getCatalogNumberProblem(parameter, maximumIterations);

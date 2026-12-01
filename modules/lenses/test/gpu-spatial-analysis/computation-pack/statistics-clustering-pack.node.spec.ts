@@ -5,7 +5,7 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {createNullWebGPUDevice} from '@luma-contributors/analysis/testing';
 import {expect, test} from 'vitest';
-import {GPUHDBSCAN} from '../../../../analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hierarchical-density-clustering';
+import {GPUHDBSCAN} from '../../../../analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan';
 import * as hierarchicalDensityKernels from '../../../../analysis/src/gpu-spatial-analysis/spatial-clustering/hierarchical-density-clustering-kernels';
 import {STATISTICS_CLUSTERING_OPERATORS} from '../../../src/gpu-spatial-analysis/computation-pack/operators/statistics-clustering';
 import {

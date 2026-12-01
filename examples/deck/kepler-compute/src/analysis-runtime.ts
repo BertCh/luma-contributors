@@ -32,7 +32,7 @@ import {
   packGPUColor,
   type GPUVariableStandardizationMethod
 } from '@luma-contributors/analysis/dataframe-analysis';
-import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {createWGSLKernelNode, GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   addKeplerAnalysisRecipe,
   parseKeplerIDWSettings,
@@ -56,7 +56,10 @@ import {
 } from '@luma-contributors/kepler';
 
 import type {KeplerTableDerivedSnapshot} from '@luma-contributors/kepler';
-import {GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH} from '@luma-contributors/analysis/gpu-spatial-analysis';
+import {
+  GPU_QUANTILE_LISA_CLASS,
+  GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
   getAnalysisRecipeSettings,
   isPolygonAnalysisOperation,
@@ -115,6 +118,7 @@ import {
   type QuantileLisaSettings
 } from './analysis-quantile-lisa-inference';
 import {AnalysisQuantileLisaOutputs} from './analysis-quantile-lisa-outputs';
+import {QUANTILE_LISA_PALETTE, QUANTILE_LISA_UNTESTED_INDEX} from './analysis-legend';
 import {getPointCoordinateColumns} from './analysis-point-coordinate-settings';
 export type {QuantileLisaSettings} from './analysis-quantile-lisa-inference';
 import {
@@ -166,6 +170,37 @@ export function isStandardizationMode(mode: string): mode is GPUVariableStandard
   return ['deviation-from-mean', 'z-score', 'mad', 'range-adjust', 'range-standardize'].includes(
     mode
   );
+}
+
+const QUANTILE_LISA_PALETTE_OFFSET = 72;
+
+function addQuantileLisaColorIndices(
+  graph: GPUCommandGraph,
+  classes: GraphDataView<'uint32'>,
+  tested: GraphDataView<'uint32'>
+): GraphDataView<'uint32'> {
+  const indices = createTransientView(
+    graph,
+    'quantile-lisa-color-indices',
+    'uint32',
+    classes.length
+  );
+  graph.add(
+    createWGSLKernelNode(graph, {
+      id: 'quantile-lisa-color-indices',
+      operation: 'Quantile LISA result colors',
+      bindings: [
+        {name: 'classes', view: classes, type: 'u32', access: 'read'},
+        {name: 'tested', view: tested, type: 'u32', access: 'read'},
+        {name: 'indices', view: indices, type: 'u32', access: 'read_write'}
+      ],
+      invocationCount: classes.length,
+      body: `let classCode = classes[classesOffset + index];
+    let untested = classCode == ${GPU_QUANTILE_LISA_CLASS.notSignificant}u && tested[testedOffset + index] == 0u;
+    indices[indicesOffset + index] = select(classCode, ${QUANTILE_LISA_UNTESTED_INDEX}u, untested);`
+    })
+  );
+  return indices;
 }
 
 function isQuantileLisaMode(mode: string): boolean {
@@ -242,8 +277,9 @@ export type AnalysisSummary = {
     weightsOverflow: number;
     candidateOverflow: number;
     invalidInput: number;
-    /** One certifies inference for the full analysis population. */
+    /** One certifies inference for every eligible analysis row. */
     complete: number;
+    ineligibleCount: number;
   };
   hotspot?: {weightsOverflow: number; weightsRequiredCount: number; invalidCount: number};
   pointWeights?: {weightsOverflow: number; weightsRequiredCount: number; invalidCount: number};
@@ -467,11 +503,12 @@ export class AnalysisRuntime {
       this.counts = allocate('counts', 2);
       this.palette = allocate(
         'palette',
-        72,
+        QUANTILE_LISA_PALETTE_OFFSET + QUANTILE_LISA_PALETTE.length,
         new Uint32Array([
           ...getAnalysisRampPalette(),
           ...getAnalysisHotspotColors().map(color => packGPUColor(...color)),
-          0
+          0,
+          ...QUANTILE_LISA_PALETTE.map(({color}) => packGPUColor(...color))
         ])
       );
       this.releaseDatasetContext = analysisDatasetContext.subscribe(() => {
@@ -972,6 +1009,12 @@ export class AnalysisRuntime {
     if (this.requestedSettings.mode === 'dbscan-points' && !dbscan) return undefined;
     const ols = this.requestedSettings.mode === 'ols' ? this.olsOutputs : undefined;
     if (this.requestedSettings.mode === 'ols' && !ols) return undefined;
+    const quantileInferenceColumns = quantileLisa
+      ? {
+          [this.getResultColumnName('analysis_quantile_lisa_tail_count')]: quantileLisa.exceedances,
+          [this.getResultColumnName('analysis_quantile_lisa_significant')]: quantileLisa.significant
+        }
+      : {};
     const extraColumns = ols
       ? {[this.getResultColumnName('analysis_ols_fitted')]: ols.fitted}
       : dbscan
@@ -989,10 +1032,7 @@ export class AnalysisRuntime {
               [this.getResultColumnName('analysis_quantile_lisa_membership')]:
                 quantileLisa.membership,
               [this.getResultColumnName('analysis_quantile_lisa_class')]: quantileLisa.classes,
-              [this.getResultColumnName('analysis_quantile_lisa_tail_count')]:
-                quantileLisa.exceedances,
-              [this.getResultColumnName('analysis_quantile_lisa_significant')]:
-                quantileLisa.significant
+              ...quantileInferenceColumns
             }
           : localMoran
             ? {
@@ -1019,7 +1059,15 @@ export class AnalysisRuntime {
       columns: {[name]: floatingResult ? this.tableValues : this.tableClasses, ...extraColumns},
       validity: Object.fromEntries([
         [name, quantileLisa?.tested ?? this.tableValidity],
-        ...Object.keys(extraColumns).map(column => [column, this.tableValidity] as const)
+        ...Object.keys(extraColumns).map(
+          column =>
+            [
+              column,
+              quantileLisa && Object.hasOwn(quantileInferenceColumns, column)
+                ? quantileLisa.tested
+                : this.tableValidity
+            ] as const
+        )
       ]),
       isCurrent: () =>
         this.isEncodedCurrent() &&
@@ -1524,7 +1572,8 @@ export class AnalysisRuntime {
               weightsOverflow: unsignedValues(bytes[7])[0],
               candidateOverflow: unsignedValues(bytes[8])[0],
               invalidInput: unsignedValues(bytes[9])[0],
-              complete: unsignedValues(bytes[10])[0]
+              complete: unsignedValues(bytes[10])[0],
+              ineligibleCount: unsignedValues(bytes[11])[0]
             }
           : undefined;
         if (
@@ -1533,7 +1582,8 @@ export class AnalysisRuntime {
             quantileLisaStatus.overflow ||
             quantileLisaStatus.weightsOverflow ||
             quantileLisaStatus.candidateOverflow ||
-            quantileLisaStatus.invalidInput)
+            quantileLisaStatus.invalidInput ||
+            quantileLisaStatus.complete !== 1)
         ) {
           this.currentSummary = null;
           this.currentError = quantileLisaStatus.invalidQuantile
@@ -1542,7 +1592,9 @@ export class AnalysisRuntime {
               ? 'Quantile LISA permutation inputs are invalid'
               : quantileLisaStatus.weightsOverflow || quantileLisaStatus.candidateOverflow
                 ? 'Quantile LISA weights are incomplete; results are unavailable'
-                : 'Quantile LISA inference capacity was exceeded; results are unavailable';
+                : quantileLisaStatus.overflow
+                  ? 'Quantile LISA inference capacity was exceeded; results are unavailable'
+                  : 'Quantile LISA inference is unavailable because a weights certificate failed, the analysis population is empty, or an eligible test failed';
           this.notify();
           this.requestUpdate();
           return;
@@ -2075,7 +2127,8 @@ export class AnalysisRuntime {
         recipe.operation.kind === 'local-moran-polygons' ||
         isQuantileLisaMode(recipe.operation.kind)
           ? this.rowCount * 64
-          : 0),
+          : 0) +
+        (isQuantileLisaMode(recipe.operation.kind) ? this.rowCount * 4 : 0),
       'gpu',
       'scratch'
     );
@@ -2528,7 +2581,16 @@ export class AnalysisRuntime {
               false
             )
           : undefined;
-      const rampPalettes = importBuffer(graph, 'palette', this.palette, 'uint32', 72);
+      const quantileLisaColorIndices = quantileLisaViews
+        ? addQuantileLisaColorIndices(graph, quantileLisaViews.classes, quantileLisaViews.tested!)
+        : undefined;
+      const rampPalettes = importBuffer(
+        graph,
+        'palette',
+        this.palette,
+        'uint32',
+        QUANTILE_LISA_PALETTE_OFFSET + QUANTILE_LISA_PALETTE.length
+      );
       const activePalette = classified
         ? addAnalysisRampPalette(graph, rampPalettes, classCount)
         : graph.createDataView(rampPalettes.buffer, {
@@ -2560,7 +2622,7 @@ export class AnalysisRuntime {
             : dbscanViews
               ? 16
               : quantileLisaViews
-                ? 4
+                ? QUANTILE_LISA_PALETTE.length
                 : localMoranViews
                   ? 6
                   : classified
@@ -2579,7 +2641,7 @@ export class AnalysisRuntime {
           values:
             inferenceColorIndices ??
             dbscanColorIndices ??
-            quantileLisaViews?.classes ??
+            quantileLisaColorIndices ??
             localMoranViews?.quadrants ??
             profileValues,
           mask: effectiveMask,
@@ -2590,13 +2652,11 @@ export class AnalysisRuntime {
             (dbscanViews
               ? importBuffer(graph, 'dbscan-palette', this.dbscanOutputs!.palette, 'uint32', 16)
               : quantileLisaViews
-                ? importBuffer(
-                    graph,
-                    'quantile-lisa-palette',
-                    this.quantileLisaOutputs!.palette,
-                    'uint32',
-                    4
-                  )
+                ? graph.createDataView(rampPalettes.buffer, {
+                    format: 'uint32',
+                    byteOffset: QUANTILE_LISA_PALETTE_OFFSET * 4,
+                    length: QUANTILE_LISA_PALETTE.length
+                  })
                 : localMoranViews
                   ? importBuffer(
                       graph,
@@ -2613,7 +2673,7 @@ export class AnalysisRuntime {
             : dbscanViews
               ? 16
               : quantileLisaViews
-                ? 4
+                ? QUANTILE_LISA_PALETTE.length
                 : localMoranViews
                   ? 6
                   : 8,

@@ -4,7 +4,7 @@
 
 import {validateFiniteNumber, validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {getMultipleTestingAdjustedPValues} from '@luma-contributors/analysis/gpu-spatial-analysis';
-import {summarizeGPUAnalysisResult} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {summarizeGPUAnalysisResult} from '@luma-contributors/analysis/catalog';
 import type {CatalogOperationBinding, CatalogRunResult} from '../analysis/catalog-binding-types';
 import type {KeplerOperationDescriptor} from '../descriptors/operation-descriptor-types';
 import {getKeplerBindingResultPresentations, getKeplerResultToneColor} from './result-presentation';

@@ -59,27 +59,9 @@ test('ICP catalog uses maximumIterations for explicit budgets and defaults', () 
     expect(result).not.toHaveProperty('iterations');
   }
   expect(normalizeCatalogParameters(binding, {})['maximumIterations']).toBe(10);
-  const retiredParameters: Record<string, number>[] = [
-    {iterations: 4},
-    {maximumIterations: 4, iterations: 4}
-  ];
-  for (const retired of retiredParameters) {
-    expect(() => normalizeCatalogParameters(binding, retired)).toThrow(
-      /iterations was removed; use maximumIterations/
-    );
-    expect(() => resolvePointCloudIcpMaximumIterations(retired)).toThrow(
-      /iterations was removed; use maximumIterations/
-    );
-    expect(() => normalizeCatalogParameters({parameters: binding.parameters}, retired)).toThrow(
-      /iterations was removed; use maximumIterations/
-    );
-  }
   expect(resolvePointCloudIcpMaximumIterations({maximumIterations: 4})).toBe(4);
   expect(resolvePointCloudIcpMaximumIterations({})).toBe(10);
   expect(() => normalizeCatalogParameters(binding, {maximumIterations: 31})).toThrow('at most 30');
-  expect(() => binding.runGpu!({} as never, {}, {iterations: 4})).toThrow(
-    'iterations was removed; use maximumIterations'
-  );
 });
 
 for (const binding of POINT_CLOUD_BINDINGS) {

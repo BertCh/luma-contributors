@@ -520,7 +520,7 @@ export function AnalysisCatalogPanel({
       return;
     invalidateConfiguration();
     lastApply.current = apply;
-    setOverrides(current => editAnalysisCatalogOverride(binding, current, name, value));
+    setOverrides(current => editAnalysisCatalogOverride(current, name, value));
   };
   const createResultIdentityForSensitivity = createResultIdentity().isCurrent;
   const renderParameter = (row: (typeof sheet.rows)[number]) => (

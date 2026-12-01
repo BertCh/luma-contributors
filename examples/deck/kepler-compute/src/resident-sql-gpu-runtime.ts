@@ -39,6 +39,7 @@ import {
   type ResidentSqlBatchGather
 } from './resident-sql-plan';
 import type {SqlPlanner} from './sql-backend-router';
+import {foldResidentSqlIdentifier, getResidentSqlRelations} from './resident-sql-relations';
 import {
   findResidentSqlDistinctKeys,
   MAXIMUM_RESIDENT_SQL_DISTINCT_VALUES,
@@ -50,6 +51,7 @@ import {
   assembleSqlFrame,
   buildResidentSqlDerivedFrame,
   estimateResidentSqlDerivedByteLength,
+  makeResidentSqlDerivedPlanningFrame,
   type ResidentSqlDerivedFrame
 } from './resident-sql-derived';
 import {
@@ -77,8 +79,10 @@ import {
 } from './resident-sql-aggregate-tail';
 import {
   decodeResidentSqlIdentifier,
+  getResidentSqlIdentifierParts,
   quoteResidentSqlIdentifier,
   RESIDENT_SQL_HIDDEN_PREFIX,
+  resolveResidentSqlReadableColumn,
   rewriteResidentSql,
   rewriteResidentSqlBetween,
   tokenizeResidentSql,
@@ -90,12 +94,6 @@ const RESIDENT_SQL_JOIN_REFUSAL_PATTERN =
   /^Join (produced no rows|Float32 keys must|output exceeds|key has an invalid)/;
 
 const STORAGE_USAGE = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST | Buffer.VERTEX;
-
-/** Names a resident dataset can be queried by: its id, plus a bare identifier form of the id. */
-export function getResidentSqlTableNames(datasetId: string): readonly string[] {
-  const bare = datasetId.replace(/[^A-Za-z0-9_]/g, '_');
-  return bare === datasetId ? [datasetId] : [datasetId, bare];
-}
 
 /** Statement planning over registered frames; the one method the runtime needs from GPUSQLContext. */
 export type ResidentSqlContext = Pick<GPUSQLContext, 'query'>;
@@ -118,7 +116,7 @@ export function assignResidentSqlTableNames(names: readonly string[]): Map<strin
     let bare = base;
     for (let suffix = 2; usedNames.has(bare.toLowerCase()); suffix++) bare = `${base}_${suffix}`;
     usedNames.add(bare.toLowerCase());
-    quotedToBare.set(name.toLowerCase(), bare);
+    quotedToBare.set(foldResidentSqlIdentifier(name), bare);
   }
   return quotedToBare;
 }
@@ -133,9 +131,11 @@ export function createResidentSqlContext(
 ): ResidentSqlContext {
   const registered: Record<string, GPUDataFrame> = Object.create(null);
   const quotedToBare = assignResidentSqlTableNames(Object.keys(tables));
+  const internalNames = new Set(Array.from(quotedToBare.values(), name => name.toLowerCase()));
   for (const [name, frame] of Object.entries(tables))
-    registered[GPU_SQL_IDENTIFIER.test(name) ? name : quotedToBare.get(name.toLowerCase())!] =
-      frame;
+    registered[
+      GPU_SQL_IDENTIFIER.test(name) ? name : quotedToBare.get(foldResidentSqlIdentifier(name))!
+    ] = frame;
   const context = new GPUSQLContext(registered);
   return {
     query: (sql, options) => {
@@ -143,7 +143,10 @@ export function createResidentSqlContext(
       const statement = sql.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'|--[^\r\n]*/g, token =>
         token.startsWith('--') ? ' '.repeat(token.length) : token
       );
-      const text = rewriteQuotedResidentTableNames(statement, quotedToBare);
+      const text = rewriteQuotedResidentTableNames(statement, quotedToBare, name => {
+        if (internalNames.has(name) && !Object.hasOwn(tables, name))
+          throw new SqlExecutionRefusal(`No GPU SQL relation named "${name}"`);
+      });
       const query = context.query(text, options);
       return query.explain().execution === 'dense-grouping'
         ? context.query(filterResidentSqlDenseGroups(text), options)
@@ -158,7 +161,8 @@ export function createResidentSqlContext(
  */
 export function rewriteQuotedResidentTableNames(
   sql: string,
-  quotedToBare: ReadonlyMap<string, string>
+  quotedToBare: ReadonlyMap<string, string>,
+  checkSourceName?: (name: string) => void
 ): string {
   let tokens: ReturnType<typeof tokenizeResidentSql>;
   try {
@@ -169,23 +173,26 @@ export function rewriteQuotedResidentTableNames(
   const edits: {start: number; end: number; text: string}[] = [];
   const rewritePart = (part: string, start: number) => {
     const text = part.startsWith('"')
-      ? quotedToBare.get(decodeResidentSqlIdentifier(part).toLowerCase())
+      ? quotedToBare.get(foldResidentSqlIdentifier(decodeResidentSqlIdentifier(part)))
       : quoteResidentSqlIdentifier(part);
     if (text && text !== part) edits.push({start, end: start + part.length, text});
   };
   tokens.forEach((token, index) => {
     if (token.kind !== 'word') return;
-    const parts = token.text.match(/"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*/g) ?? [];
-    if (!parts.length) return;
+    const parts = getResidentSqlIdentifierParts(token.text);
+    const [first, second] = parts;
+    if (!first) return;
     const previous = tokens[index - 1];
     const followsTableKeyword = previous?.kind === 'word' && /^(from|join)$/i.test(previous.text);
-    const [first, second] = parts;
+    // GPUSQL's internal names must not silently bind a different or absent logical relation.
+    if (followsTableKeyword)
+      checkSourceName?.(foldResidentSqlIdentifier(decodeResidentSqlIdentifier(first)));
     if (second !== undefined) {
-      rewritePart(first!, token.start);
+      rewritePart(first, token.start);
       if (followsTableKeyword || !second.startsWith('"'))
         rewritePart(second, token.end - second.length);
     } else if (followsTableKeyword) {
-      rewritePart(first!, token.start);
+      rewritePart(first, token.start);
     }
   });
   let result = '';
@@ -195,6 +202,111 @@ export function rewriteQuotedResidentTableNames(
     cursor = edit.end;
   }
   return result + sql.slice(cursor);
+}
+
+const SQL_SOURCE_ALIAS_STOP =
+  /^(WHERE|JOIN|INNER|LEFT|RIGHT|FULL|OUTER|SEMI|ANTI|CROSS|ON|USING|GROUP|HAVING|ORDER|LIMIT|OFFSET|UNION)$/i;
+
+type ExcludedColumns = ReadonlyMap<string, string>;
+
+/** Binds qualified references before derived columns exist and collects unqualified diagnostics. */
+function getExcludedColumnReasons(
+  text: string,
+  excludedByTable: ReadonlyMap<string, ExcludedColumns>
+): {required?: string; named?: string} {
+  if (!excludedByTable.size) return {};
+  const tokens = tokenizeResidentSql(text);
+  const keyword = (index: number) =>
+    tokens[index]?.kind === 'word' ? tokens[index].text.toUpperCase() : '';
+  const identifier = (index: number) =>
+    foldResidentSqlIdentifier(decodeResidentSqlIdentifier(tokens[index].text));
+  const branches = [];
+  let branchStart = 0;
+  let depth = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (token.text === '(') depth++;
+    else if (token.text === ')') depth--;
+    else if (depth === 0 && keyword(index) === 'UNION' && keyword(index + 1) === 'ALL') {
+      branches.push([branchStart, index]);
+      branchStart = index + 2;
+    }
+  }
+  branches.push([branchStart, tokens.length]);
+
+  let named: string | undefined;
+  for (const [start, end] of branches) {
+    const wildcardQualifiers = new Set<string>();
+    const sources: {table: string; alias?: string; leftOnlyJoin: boolean}[] = [];
+    let projection = keyword(start) === 'SELECT';
+    depth = 0;
+    for (let index = start + 1; index < end; index++) {
+      const token = tokens[index];
+      if (token.text === '(') depth++;
+      else if (token.text === ')') depth--;
+      if (depth !== 0) continue;
+      const word = keyword(index);
+      if (
+        (word === 'FROM' || word === 'JOIN') &&
+        tokens[index - 1]?.text !== '.' &&
+        tokens[index + 1]?.kind === 'word'
+      ) {
+        projection = false;
+        const explicitAlias = keyword(index + 2) === 'AS';
+        const aliasIndex = index + (explicitAlias ? 3 : 2);
+        const aliasToken = tokens[aliasIndex];
+        const alias =
+          aliasIndex < end &&
+          aliasToken?.kind === 'word' &&
+          (explicitAlias || !SQL_SOURCE_ALIAS_STOP.test(aliasToken.text))
+            ? identifier(aliasIndex)
+            : undefined;
+        sources.push({
+          table: identifier(index + 1),
+          alias,
+          leftOnlyJoin: word === 'JOIN' && /^(SEMI|ANTI)$/.test(keyword(index - 1))
+        });
+      } else if (projection && (index === start + 1 || tokens[index - 1].text === ',')) {
+        if (token.text === '*') wildcardQualifiers.add('');
+        else if (
+          token.kind === 'word' &&
+          tokens[index + 1]?.text === '.' &&
+          tokens[index + 2]?.text === '*'
+        )
+          wildcardQualifiers.add(identifier(index));
+      }
+    }
+    const names = new Set<string>();
+    const qualifiedColumns = new Map<string, Set<string>>();
+    for (let index = start; index < end; index++) {
+      const token = tokens[index];
+      if (token.kind !== 'word') continue;
+      const parts = getResidentSqlIdentifierParts(token.text).map(part =>
+        foldResidentSqlIdentifier(decodeResidentSqlIdentifier(part))
+      );
+      for (const part of parts) names.add(part);
+      const [qualifier, column] =
+        parts.length === 1 && tokens[index + 1]?.text === '.' && tokens[index + 2]?.kind === 'word'
+          ? [parts[0], identifier(index + 2)]
+          : parts;
+      if (!column) continue;
+      const columns = qualifiedColumns.get(qualifier) ?? new Set<string>();
+      columns.add(column);
+      qualifiedColumns.set(qualifier, columns);
+    }
+    for (const {table, alias, leftOnlyJoin} of sources) {
+      for (const [column, reason] of excludedByTable.get(table) ?? []) {
+        if (
+          (wildcardQualifiers.has('') && !leftOnlyJoin) ||
+          wildcardQualifiers.has(table) ||
+          (alias && wildcardQualifiers.has(alias)) ||
+          qualifiedColumns.get(alias ?? table)?.has(foldResidentSqlIdentifier(column))
+        )
+          return {required: reason, named};
+        if (names.has(foldResidentSqlIdentifier(column))) named ??= reason;
+      }
+    }
+  }
+  return {named};
 }
 
 export type ResidentSqlRegistration = {
@@ -299,6 +411,7 @@ export class ResidentSqlGpuRuntime {
   private resultSequence = 0;
   private tables: Record<string, GPUDataFrame> = Object.create(null);
   private registeredByName = new Map<string, Registered>();
+  private excludedByTable = new Map<string, ExcludedColumns>();
   private pendingRelease: (() => void) | null = null;
   /** Distinct-value dictionaries of numeric columns for CAST to VARCHAR, per resident frame. */
   private valueDictionaries = new WeakMap<GPUDataFrame, Map<string, ResidentSqlValueDictionary>>();
@@ -321,12 +434,29 @@ export class ResidentSqlGpuRuntime {
 
   /** Plans one statement: resident join, string/CAST rewrite plus GPUSQL, or plain GPUSQL. */
   private planStatement(sql: string): ResidentSqlQuery {
-    this.refresh();
-    if (!this.context) throw new Error('No resident dataset has columns GPU SQL can read');
+    const relations = getResidentSqlRelations(this.session);
+    this.refresh(relations);
     // A planned but never executed statement must not hold derived scratch.
     this.pendingRelease?.();
     this.pendingRelease = null;
-    const text = rewriteResidentSqlBetween(inlineResidentSqlCtes(sql));
+    const inlined = inlineResidentSqlCtes(sql, name =>
+      relations.get(name)?.dataset.value.source.schema.fields.map(field => field.name)
+    );
+    if (tokenizeResidentSql(inlined)[0]?.text.toUpperCase() === 'WITH')
+      throw new SqlExecutionRefusal('CTE source bindings require DuckDB for this statement');
+    const text = rewriteResidentSqlBetween(inlined);
+    const reasons = getExcludedColumnReasons(text, this.excludedByTable);
+    if (reasons.required) throw new SqlExecutionRefusal(reasons.required);
+    try {
+      return this.planRegisteredStatement(sql, text);
+    } catch (error) {
+      if (reasons.named) throw new SqlExecutionRefusal(reasons.named);
+      throw error;
+    }
+  }
+
+  private planRegisteredStatement(sql: string, text: string): ResidentSqlQuery {
+    if (!this.context) throw new Error('No resident dataset has columns GPU SQL can read');
     const wide = planResidentSqlWideAggregate(
       this.session,
       text,
@@ -354,7 +484,8 @@ export class ResidentSqlGpuRuntime {
     try {
       return this.planDataframe(sql, text);
     } catch (error) {
-      if (reason && error instanceof Error) throw new Error(`${error.message} (${reason})`);
+      if (reason && error instanceof Error && !(error instanceof SqlExecutionRefusal))
+        throw new Error(`${error.message} (${reason})`);
       throw error;
     }
   }
@@ -395,7 +526,7 @@ export class ResidentSqlGpuRuntime {
           new GPUData({
             format,
             buffer: vector.data[0].buffer,
-            byteOffset: vector.data[0].byteOffset,
+            byteOffset: vector.data[0].length ? vector.data[0].byteOffset : 0,
             length: 1,
             ownsBuffer: false
           })
@@ -436,7 +567,7 @@ export class ResidentSqlGpuRuntime {
     const aggregateText =
       splitResidentSqlAggregateTail(composed.outerSql)?.aggregateSql ?? composed.outerSql;
     const rewrite = rewriteResidentSql(aggregateText, name =>
-      name.toLowerCase() === composed.tableName ? info : undefined
+      foldResidentSqlIdentifier(name) === composed.tableName ? info : undefined
     );
     // Derived columns are built at execution; their statements are parsed then.
     if (!rewrite || !rewrite.derived.length) {
@@ -454,9 +585,24 @@ export class ResidentSqlGpuRuntime {
   ): Promise<ResidentSqlExecution> {
     const {session} = this;
     const {composed} = planned;
-    const revisions = this.registered
-      .map(entry => `${entry.datasetId}@${entry.revision}`)
-      .join('|');
+    const {plan} = composed.joinPlan;
+    const getCurrentSources = () => {
+      const left = session.registry.getDataset<KeplerArrowDataset>(plan.left.datasetId);
+      const right = session.registry.getDataset<KeplerArrowDataset>(plan.right.datasetId);
+      if (
+        !left ||
+        left.revision !== plan.left.revision ||
+        left.rowCount !== plan.left.rowCount ||
+        !right ||
+        right.revision !== plan.right.revision ||
+        right.rowCount !== plan.right.rowCount
+      )
+        throw new SqlExecutionRefusal('Resident SQL join sources changed after planning');
+      return {left, right};
+    };
+    getCurrentSources();
+    // The registration signature names every relation, dataset ID and revision.
+    const revisions = this.signature;
     const registered = this.registered.slice();
     // Numeric multi-column keys become exact ranks when they fit; otherwise an INNER join runs
     // hashed and verified, and every other join type is answered by DuckDB.
@@ -467,11 +613,7 @@ export class ResidentSqlGpuRuntime {
         device: session.device,
         plan: compositeKey,
         getColumn: (side, column) => {
-          const source = session.registry.getDataset<KeplerArrowDataset>(
-            side === 'left'
-              ? composed.joinPlan.plan.left.datasetId
-              : composed.joinPlan.plan.right.datasetId
-          )!;
+          const source = getCurrentSources()[side];
           return {
             vector: source.value.columns[column] as GPUVector,
             validity: getOwnMetadata(source.value.analytics.validity, column) as
@@ -496,9 +638,10 @@ export class ResidentSqlGpuRuntime {
         outerSql = composed.outerSql;
       }
     }
+    getCurrentSources();
     const joined = await executeResidentJoin({
       session,
-      plan: composed.joinPlan.plan,
+      plan,
       ...(compositeKey ? {compositeKey} : {}),
       isCurrent: () =>
         registered.every(
@@ -586,7 +729,7 @@ export class ResidentSqlGpuRuntime {
     if (denseKey) return this.planDenseGroupKey(sql, text, scope, denseKey);
     const rewrite = rewriteResidentSql(text, name => scope.findEntry(name)?.info, {
       resolveValueDictionary: (columnName, tableName) => {
-        const frame = scope.findEntry(tableName.toLowerCase())?.frame;
+        const frame = scope.findEntry(foldResidentSqlIdentifier(tableName))?.frame;
         return frame ? this.valueDictionaries.get(frame)?.get(columnName) : undefined;
       }
     });
@@ -601,7 +744,7 @@ export class ResidentSqlGpuRuntime {
         ? {
             refine: async () => {
               planned();
-              const entryToResolve = scope.findEntry(rewrite.tableName.toLowerCase())!;
+              const entryToResolve = scope.findEntry(foldResidentSqlIdentifier(rewrite.tableName))!;
               let cache = this.valueDictionaries.get(entryToResolve.frame);
               if (!cache) {
                 cache = new Map();
@@ -636,7 +779,19 @@ export class ResidentSqlGpuRuntime {
         ...metadata,
         ...refine(() => {})
       };
-    const entry = scope.findEntry(rewrite.tableName.toLowerCase())!;
+    const entry = scope.findEntry(foldResidentSqlIdentifier(rewrite.tableName))!;
+    const withDerivedFrame = (derivedFrame: GPUDataFrame) => {
+      const frames = {...scope.tables};
+      for (const [name, frame] of Object.entries(scope.tables))
+        if (frame === entry.frame) frames[name] = derivedFrame;
+      return createResidentSqlContext(frames);
+    };
+    // With excluded columns, bind the rewritten statement against its final schema before
+    // constructing any derived GPU columns. The stand-in columns only borrow source buffers.
+    if (this.excludedByTable.has(foldResidentSqlIdentifier(rewrite.tableName)))
+      withDerivedFrame(makeResidentSqlDerivedPlanningFrame(entry.frame, rewrite.derived)).query(
+        rewrite.sql
+      );
     const reservation = this.session.registry.reserveMemory(
       estimateResidentSqlDerivedByteLength(rewrite.derived, entry.rowCount),
       'gpu',
@@ -649,10 +804,7 @@ export class ResidentSqlGpuRuntime {
         base: entry.frame,
         specs: rewrite.derived
       });
-      const frames = {...scope.tables};
-      for (const [name, frame] of Object.entries(scope.tables))
-        if (frame === entry.frame) frames[name] = derived.frame;
-      const query = createResidentSqlContext(frames).query(rewrite.sql);
+      const query = withDerivedFrame(derived.frame).query(rewrite.sql);
       const built = derived;
       let released = false;
       const release = () => {
@@ -684,40 +836,62 @@ export class ResidentSqlGpuRuntime {
   }
 
   /** Rebuilds frames only when the set of dataset revisions changed. */
-  private refresh(): void {
-    const footprints = this.session.registry.getDatasetFootprints();
-    const snapshots = footprints
-      .map(({id}) => this.session.registry.getDataset<KeplerArrowDataset>(id))
-      .filter((snapshot): snapshot is KeplerDatasetSnapshot<KeplerArrowDataset> =>
-        Boolean(snapshot)
-      );
-    const signature = snapshots.map(snapshot => `${snapshot.id}@${snapshot.revision}`).join('|');
+  private refresh(relations = getResidentSqlRelations(this.session)): void {
+    const signature = JSON.stringify(
+      Array.from(relations.values(), ({name, dataset}) => [name, dataset.id, dataset.revision])
+    );
     if (signature === this.signature) return;
     this.signature = signature;
     this.registered = [];
     this.registeredByName = new Map();
+    this.excludedByTable = new Map();
     const tables: Record<string, GPUDataFrame> = Object.create(null);
     const registeredTables: {name: string; datasetId: string; columnCount: number}[] = [];
     const skipped: {datasetId: string; reason: string}[] = [];
-    for (const snapshot of snapshots) {
-      const built = makeSqlFrame(snapshot.value);
+    const namesByDataset = new Map<KeplerDatasetSnapshot<KeplerArrowDataset>, string[]>();
+    for (const {name, dataset} of relations.values()) {
+      const names = namesByDataset.get(dataset) ?? [];
+      names.push(name);
+      namesByDataset.set(dataset, names);
+    }
+    for (const [snapshot, names] of namesByDataset) {
+      const excluded = new Map<string, string>();
+      const built = makeSqlFrame(snapshot.value, excluded);
+      if (excluded.size)
+        for (const name of names)
+          this.excludedByTable.set(foldResidentSqlIdentifier(name), excluded);
       if (typeof built === 'string') {
         skipped.push({datasetId: snapshot.id, reason: built});
         continue;
       }
+      const source = makeResidentSqlJoinSource(snapshot);
+      // Keep names for binding and ambiguity checks. Missing storage disqualifies keys/payloads.
+      const joinSource = excluded.size
+        ? {
+            ...source,
+            metadata: {
+              ...source.metadata,
+              columns: Object.fromEntries(
+                Object.entries(source.metadata.columns).filter(([name]) => !excluded.has(name))
+              )
+            }
+          }
+        : source;
       const registeredEntry: Registered = {
         frame: built,
         datasetId: snapshot.id,
         revision: snapshot.revision,
         rowCount: snapshot.rowCount,
-        info: makeSqlTableInfo(snapshot.id, built),
-        joinSource: makeResidentSqlJoinSource(snapshot)
+        info: {
+          ...makeSqlTableInfo(snapshot.id, built),
+          sourceColumnNames: snapshot.value.source.schema.fields.map(field => field.name)
+        },
+        joinSource
       };
       this.registered.push(registeredEntry);
-      for (const name of getResidentSqlTableNames(snapshot.id)) {
-        if (tables[name.toLowerCase()]) continue;
-        tables[name.toLowerCase()] = built;
-        this.registeredByName.set(name.toLowerCase(), registeredEntry);
+      for (const name of names) {
+        tables[foldResidentSqlIdentifier(name)] = built;
+        this.registeredByName.set(foldResidentSqlIdentifier(name), registeredEntry);
         registeredTables.push({name, datasetId: snapshot.id, columnCount: built.numCols});
       }
     }
@@ -762,9 +936,8 @@ export class ResidentSqlGpuRuntime {
   ): Promise<ResidentSqlExecution> {
     const {session} = this;
     const {plan} = planned.joinPlan;
-    const revisions = this.registered
-      .map(entry => `${entry.datasetId}@${entry.revision}`)
-      .join('|');
+    // The registration signature names every relation, dataset ID and revision.
+    const revisions = this.signature;
     const result = await executeResidentJoin({
       session,
       plan,
@@ -801,16 +974,23 @@ export class ResidentSqlGpuRuntime {
     if (groupIndex < 0 || fromIndex < 0 || tokens[groupIndex + 2]?.kind !== 'word') return null;
     if (tokens[groupIndex + 3]?.text === ',') return null;
     const entry = scope.findEntry(
-      decodeResidentSqlIdentifier(tokens[fromIndex + 1].text).toLowerCase()
+      foldResidentSqlIdentifier(decodeResidentSqlIdentifier(tokens[fromIndex + 1].text))
     );
     if (!entry) return null;
-    const requested = decodeResidentSqlIdentifier(
-      tokens[groupIndex + 2].text.split('.').pop() ?? tokens[groupIndex + 2].text
-    ).toLowerCase();
-    const column = Object.keys(entry.info.columns).find(name => name.toLowerCase() === requested);
+    const parts = getResidentSqlIdentifierParts(tokens[groupIndex + 2].text);
+    if (!parts.length) return null;
+    const column = resolveResidentSqlReadableColumn(
+      entry.info,
+      decodeResidentSqlIdentifier(parts[parts.length - 1])
+    );
     const info = column ? entry.info.columns[column] : undefined;
     return column && info?.format === 'uint32' && !info.dictionary
-      ? {tableName: decodeResidentSqlIdentifier(tokens[fromIndex + 1].text).toLowerCase(), column}
+      ? {
+          tableName: foldResidentSqlIdentifier(
+            decodeResidentSqlIdentifier(tokens[fromIndex + 1].text)
+          ),
+          column
+        }
       : null;
   }
 
@@ -1109,6 +1289,7 @@ export class ResidentSqlGpuRuntime {
           scratch.push(output);
           retained.add(output);
           if (useCopy) {
+            // Planning checked borrowed inputs; computed columns already use packed words.
             const sourceData = source.data[0];
             copyEncoder.copyBufferToBuffer({
               sourceBuffer: getBuffer(sourceData),
@@ -1238,12 +1419,26 @@ function getBuffer(data: GPUData): Buffer {
 }
 
 /** Wraps a resident dataset's prepared scalar columns as a borrowed GPU dataframe, or a reason. */
-function makeSqlFrame(source: KeplerArrowDataset): GPUDataFrame | string {
+function makeSqlFrame(
+  source: KeplerArrowDataset,
+  excluded = new Map<string, string>()
+): GPUDataFrame | string {
   const vectors: Record<string, GPUVector> = Object.create(null);
   const validity: Record<string, GPUVector<'uint32'>> = Object.create(null);
   const dictionaries: Record<string, readonly unknown[]> = Object.create(null);
   for (const [name, vector] of Object.entries(source.columns)) {
-    if (!vector || !RESIDENT_SQL_FORMATS.has(vector.format ?? '')) continue;
+    if (!vector) continue;
+    const columnValidity = getOwnMetadata(source.analytics.validity, name);
+    const unaligned = vector.data.some(chunk => chunk.byteOffset % 4 !== 0)
+      ? 'values'
+      : columnValidity?.data.some(chunk => chunk.byteOffset % 4 !== 0)
+        ? 'validity'
+        : undefined;
+    if (unaligned) {
+      excluded.set(name, `Column "${name}" ${unaligned} must be uint32-aligned`);
+      continue;
+    }
+    if (!RESIDENT_SQL_FORMATS.has(vector.format ?? '')) continue;
     vectors[name] = new GPUVector({
       name,
       type: 'data',
@@ -1251,12 +1446,12 @@ function makeSqlFrame(source: KeplerArrowDataset): GPUDataFrame | string {
       data: vector.data,
       ownsData: false
     });
-    const columnValidity = getOwnMetadata(source.analytics.validity, name);
     if (columnValidity) validity[name] = columnValidity;
     const dictionary = getOwnMetadata(source.prepared.dictionaries, name);
     if (dictionary) dictionaries[name] = dictionary.values;
   }
-  if (!Object.keys(vectors).length) return 'No scalar resident columns';
+  if (!Object.keys(vectors).length)
+    return excluded.values().next().value ?? 'No scalar resident columns';
   return assembleSqlFrame(vectors, validity, dictionaries);
 }
 

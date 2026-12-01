@@ -471,10 +471,11 @@ export function PolygonPanel({analysis}: {analysis: AnalysisRuntime}) {
           two-sided error-control guarantee and no multiple-testing correction. Tied or constant
           memberships can appear significant. Only selected-quantile members with positive local
           joins are tested; islands are excluded from inference but can remain in the quantile
-          distribution. More than 64 active neighbors makes inference unavailable. Gray includes
-          nonsignificant and untested rows, red marks significance under the chosen alternative,
-          orange marks islands. The table retains membership, join count, pseudo p-value and tail
-          count. A fixed seed reproduces this implementation, without GeoDa random-stream parity.
+          distribution. More than 64 active neighbors makes inference unavailable. Gray marks
+          tested, nonsignificant rows, and blue-gray marks untested rows with class code 0. Red
+          marks significance under the chosen alternative, and orange marks islands. The table
+          retains membership, join count, pseudo p-value and tail count. A fixed seed reproduces
+          results in this implementation. GeoDa uses a different random stream.
         </p>
       ) : (
         <p className="hint">

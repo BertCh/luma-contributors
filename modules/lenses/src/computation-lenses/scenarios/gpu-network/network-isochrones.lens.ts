@@ -141,7 +141,7 @@ const scenario: NetworkElementScenario = {
         meaning:
           'output: isoband triangles of the 48 x 48 sampled cost raster, coloured by travel-time band (local metre frame)',
         geometry: {
-          kind: 'polygons',
+          kind: 'single-ring-polygons',
           coordinateModel: 'projected',
           unit: 'm',
           offsetsCapture: 'triangle-offsets',

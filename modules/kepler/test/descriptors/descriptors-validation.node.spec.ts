@@ -78,7 +78,12 @@ function assess(
     {
       executionEngine: 'gpu',
       inputAssignments: Object.fromEntries(Object.keys(profilesByInput).map(name => [name, name])),
-      overrides: {coordinateSystem: 'planar', ...overrides},
+      overrides: {
+        ...(binding.parameters.some(parameter => parameter.name === 'coordinateSystem')
+          ? {coordinateSystem: 'planar'}
+          : {}),
+        ...overrides
+      },
       fieldBindings
     }
   );

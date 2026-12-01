@@ -4,7 +4,7 @@
 
 import {describe, expect, it} from 'vitest';
 import * as arrow from 'apache-arrow';
-import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/catalog';
 import {TRAJECTORY_BINDINGS} from '../../src/analysis/catalog-trajectory-bindings';
 import {
   getCatalogDefaultParameters,
@@ -553,6 +553,17 @@ describe('trajectory descriptors on the integrated registry', () => {
   it('names existing columns on CPU outputs and records censoring and method limitations', () => {
     for (const binding of TRAJECTORY_BINDINGS.filter(candidate => candidate.run)) {
       const descriptor = getDescriptor(binding.id);
+      const runSettings = {
+        coordinateSystem: 'planar',
+        distanceThreshold: 1,
+        timeThreshold: 15,
+        activityMinimumDuration: 15
+      };
+      const overrides = Object.fromEntries(
+        Object.entries(runSettings).filter(([name]) =>
+          binding.parameters.some(parameter => parameter.name === name)
+        )
+      );
       const resolved = resolveKeplerOperationParameters(
         binding,
         descriptor,
@@ -562,12 +573,7 @@ describe('trajectory descriptors on the integrated registry', () => {
             ...FIELD_BINDINGS,
             ...(binding.id === 'trajectory-split' ? {valueProperty: 'behavior'} : {})
           },
-          overrides: {
-            coordinateSystem: 'planar',
-            distanceThreshold: 1,
-            timeThreshold: 15,
-            activityMinimumDuration: 15
-          }
+          overrides
         }
       );
       const output = runCatalogOperation(binding, resolved.parameters, {

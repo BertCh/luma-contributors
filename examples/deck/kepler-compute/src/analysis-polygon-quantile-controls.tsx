@@ -101,11 +101,11 @@ export function PolygonQuantileControls({
         graph fits its storage capacity.
       </p>
       <p className="hint">
-        Gray includes nonsignificant and untested rows, red marks significance under the legacy
-        rule, and orange marks islands. The table retains membership, join count, pseudo p-value and
-        legacy tail count. A fixed seed reproduces this implementation for the same source and
-        population; GeoDa random-stream parity is not claimed. Significance must remain strictly
-        between 0 and 1 in Float32.
+        Gray marks tested, nonsignificant rows, and blue-gray marks untested rows with class code 0.
+        Red marks significance under the legacy rule, and orange marks islands. The table retains
+        membership, join count, pseudo p-value and legacy tail count. A fixed seed reproduces
+        results for the same source and population. GeoDa uses a different random stream.
+        Significance must remain strictly between 0 and 1 in Float32.
       </p>
     </fieldset>
   );

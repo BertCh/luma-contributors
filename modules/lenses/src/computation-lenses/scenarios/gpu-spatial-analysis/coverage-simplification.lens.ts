@@ -68,7 +68,7 @@ defineLensScenario({
                 view: areas.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: areas.ringOffsets, role: 'intermediate'},
               simplifiedOffsets: {view: output.ringOffsets, role: 'intermediate'},
@@ -90,7 +90,9 @@ defineLensScenario({
               simplifiedAreas: {
                 view: output.simplifiedAreas,
                 role: 'output',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'simplifiedOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'simplifiedOffsets'
+                }),
                 meaning: 'GPU-kept vertices of each ring; GPU offsets exclude unused capacity'
               }
             };

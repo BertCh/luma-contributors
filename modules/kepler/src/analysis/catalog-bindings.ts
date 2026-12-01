@@ -6,10 +6,8 @@ import {listQualifiedCatalogEntries} from './catalog-qualified-entries';
 import {KeplerAllocationError} from '../runtime/dataset-registry';
 import {
   getCatalogNumberProblem,
-  getCatalogParameterRenameMessage,
   getCatalogValidationIdentity,
-  parseCatalogParameterNumber,
-  resolveCatalogParameterAliases
+  parseCatalogParameterNumber
 } from './catalog-parameter-constraints';
 export {resolveCatalogParameterUnit} from './catalog-parameter-constraints';
 import type {Device} from '@luma.gl/core';
@@ -46,11 +44,6 @@ import {
 import {validateGeometryOutputCapacity} from './catalog-extra-geometry';
 import {EXTRA_CPU_BINDINGS} from './catalog-extra-bindings';
 import {POINT_CLOUD_BINDINGS} from './catalog-pointcloud-bindings';
-import {
-  POINT_CLOUD_ICP_ID,
-  POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER,
-  REMOVED_POINT_CLOUD_ICP_ITERATIONS_MESSAGE
-} from './catalog-pointcloud-icp-parameters';
 import {PLATFORM3_A_BINDINGS} from './catalog-platform3-a-bindings';
 import {PLATFORM3_B_BINDINGS} from './catalog-platform3-b-bindings';
 import {PLATFORM4_GEOMETRY_GPU_RUNNERS} from './catalog-platform4-geometry-gpu';
@@ -567,71 +560,24 @@ export function getCatalogBinding(operationId: string): CatalogOperationBinding 
 export function getCatalogDefaultParameters(
   binding: Pick<CatalogOperationBinding, 'parameters'>
 ): Record<string, CatalogParameterValue> {
-  const defaults: Record<string, CatalogParameterValue> = Object.fromEntries(
+  return Object.fromEntries(
     binding.parameters.flatMap(spec => {
       const value = spec.defaultValue;
       return value === undefined ? [] : [[spec.name, Array.isArray(value) ? [...value] : value]];
     })
   );
-  return resolveCatalogParameterAliases(binding.parameters, defaults, (name, problem) => {
-    validateRequirement(getCatalogValidationIdentity('catalog'), false, `${name} ${problem}`);
-    throw new Error('unreachable');
-  });
 }
 
-/** Coerces and range-checks raw values; obsolete topology parameters in saved workflows are ignored. */
+/** Coerces and range-checks values for declared catalog parameters. */
 export function normalizeCatalogParameters(
   binding: Pick<CatalogOperationBinding, 'parameters'> &
     Partial<Pick<CatalogOperationBinding, 'id'>>,
   raw: Readonly<Record<string, unknown>>
 ): Record<string, CatalogParameterValue> {
-  if (
-    binding.id === 'trajectory-modal-split' ||
-    (binding.id === undefined &&
-      binding.parameters.some(parameter => parameter.name === 'modeSpeedUpperBoundsFloat32'))
-  ) {
-    validateRequirement(
-      getCatalogValidationIdentity('trajectory-modal-split'),
-      !('modeSpeedBreaks' in raw),
-      'modeSpeedBreaks was removed; use modeSpeedUpperBoundsFloat32'
-    );
-  }
-  if (
-    binding.id === POINT_CLOUD_ICP_ID ||
-    (binding.id === undefined &&
-      binding.parameters.includes(POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER))
-  ) {
-    validateRequirement(
-      getCatalogValidationIdentity(POINT_CLOUD_ICP_ID),
-      !('iterations' in raw),
-      REMOVED_POINT_CLOUD_ICP_ITERATIONS_MESSAGE
-    );
-  }
-  const explicit = resolveCatalogParameterAliases(binding.parameters, raw, (name, problem) => {
-    const spec = binding.parameters.find(candidate => candidate.name === name);
-    validateRequirement(
-      getCatalogValidationIdentity(binding.id ?? 'catalog'),
-      false,
-      `${name} ${problem}`,
-      {
-        code: spec?.kind === 'integer' ? 'INTEGER_RANGE' : 'NUMBER_RANGE',
-        path: name,
-        received: raw[name],
-        expected: problem
-      }
-    );
-    throw new Error('unreachable');
-  });
+  const explicit = {...raw};
   for (const name of Object.keys(raw)) {
-    const obsoleteTopologyParameter =
-      ['network-structure', 'network-line-graph', 'network-snap-points'].includes(
-        binding.id ?? ''
-      ) &&
-      ['costMode', 'forwardCostProperty', 'reverseCostProperty', 'onewayProperty'].includes(name);
-    if (!binding.parameters.some(spec => spec.name === name) && !obsoleteTopologyParameter) {
-      const problem =
-        getCatalogParameterRenameMessage(binding.parameters, name) ??
-        `${name} is an unknown parameter; use a declared parameter.`;
+    if (!binding.parameters.some(spec => spec.name === name)) {
+      const problem = `${name} is an unknown parameter; use a declared parameter.`;
       throw new Error(`${binding.id ?? 'catalog'}: ${problem}`);
     }
   }

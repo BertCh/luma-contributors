@@ -8,7 +8,7 @@ import {
   GPU_SPATIAL_ANALYSIS_DATA_KINDS,
   matchGPUAnalysisFieldRole,
   type GPUAnalysisQuestion
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {
   createWorkflowAnalysisTemplateFromDocument,
   exportWorkflowAnalysisTemplateJSON,

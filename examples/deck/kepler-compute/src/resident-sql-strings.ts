@@ -32,6 +32,8 @@ import {
   type ResidentSqlNumericPlan
 } from './resident-sql-expressions';
 
+import {foldResidentSqlIdentifier, resolveResidentSqlColumnName} from './resident-sql-relations';
+
 /** Prefix for derived columns that must never reach a published result. */
 export const RESIDENT_SQL_HIDDEN_PREFIX = '__luma_sql_';
 
@@ -44,6 +46,8 @@ export type ResidentSqlColumnInfo = {
 export type ResidentSqlTableInfo = {
   readonly name: string;
   readonly columns: Readonly<Record<string, ResidentSqlColumnInfo>>;
+  /** Physical names still reserved when some columns are unavailable to GPU SQL. */
+  readonly sourceColumnNames?: readonly string[];
 };
 export type ResidentSqlCastTarget = ResidentSqlScalarFormat | 'bool' | 'date' | 'timestamp';
 
@@ -512,32 +516,52 @@ function layoutStatement(
   }
   if (selectEnd < 0 || tokens[selectEnd + 1]?.kind !== 'word') return null;
   const tableToken = tokens[selectEnd + 1];
-  const tableInfo = findTable(decodeResidentSqlIdentifier(tableToken.text).toLowerCase());
+  const tableInfo = findTable(
+    foldResidentSqlIdentifier(decodeResidentSqlIdentifier(tableToken.text))
+  );
   if (!tableInfo) return null;
-  const qualifiers = new Set([decodeResidentSqlIdentifier(tableToken.text).toLowerCase()]);
+  const qualifiers = new Set([
+    foldResidentSqlIdentifier(decodeResidentSqlIdentifier(tableToken.text))
+  ]);
   let aliasIndex = selectEnd + 2;
   if (isWord(aliasIndex, 'AS')) aliasIndex++;
   const aliasToken = tokens[aliasIndex];
   if (aliasToken?.kind === 'word' && !NON_ALIAS_WORDS.test(aliasToken.text))
-    qualifiers.add(decodeResidentSqlIdentifier(aliasToken.text).toLowerCase());
+    qualifiers.add(foldResidentSqlIdentifier(decodeResidentSqlIdentifier(aliasToken.text)));
   return {tokens, depth, selectEnd, tableToken, tableInfo, qualifiers, clauseStart};
+}
+
+/** Splits a word token at its qualifier separator, preserving quoted dots and escapes. */
+export function getResidentSqlIdentifierParts(text: string): string[] {
+  return text.match(/"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*/g) ?? [];
+}
+
+/** Resolves against the full source schema before checking for readable GPU storage. */
+export function resolveResidentSqlReadableColumn(
+  table: ResidentSqlTableInfo,
+  requested: string
+): string | undefined {
+  const name = resolveResidentSqlColumnName(
+    table.sourceColumnNames ?? Object.keys(table.columns),
+    requested
+  );
+  return name !== undefined && Object.hasOwn(table.columns, name) ? name : undefined;
 }
 
 /** Resolves a (possibly qualified) word token to a table column name. */
 function resolveColumn(layout: StatementLayout, token: Token | undefined): string | undefined {
   if (token?.kind !== 'word') return undefined;
-  const parts = token.text.match(/"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*/g) ?? [];
+  const parts = getResidentSqlIdentifierParts(token.text);
   if (parts.length === 0 || parts.length > 2) return undefined;
   if (
     parts.length === 2 &&
-    !layout.qualifiers.has(decodeResidentSqlIdentifier(parts[0]).toLowerCase())
+    !layout.qualifiers.has(foldResidentSqlIdentifier(decodeResidentSqlIdentifier(parts[0])))
   )
     return undefined;
-  const requested = decodeResidentSqlIdentifier(parts[parts.length - 1]).toLowerCase();
-  const matches = Object.keys(layout.tableInfo.columns).filter(
-    name => name.toLowerCase() === requested
+  return resolveResidentSqlReadableColumn(
+    layout.tableInfo,
+    decodeResidentSqlIdentifier(parts[parts.length - 1])
   );
-  return matches.length === 1 ? matches[0] : undefined;
 }
 
 type SelectItem = {start: number; end: number};
@@ -911,18 +935,14 @@ function rewriteExpressions(
   derived: ResidentSqlDerivedColumn[],
   extra: Record<string, ResidentSqlColumnInfo>,
   options: ResidentSqlRewriteOptions,
-  pendingValueColumns: string[]
+  pendingValueColumns: string[],
+  usedNames: Set<string>
 ): Edit[] {
   const roots = findExpressionRoots(layout);
   if (!roots.length) return [];
   const {tokens} = layout;
   const edits: Edit[] = [];
   const items = splitSelectItems(layout);
-  const usedNames = new Set(
-    [...Object.keys(layout.tableInfo.columns), ...derived.map(spec => spec.name)].map(name =>
-      name.toLowerCase()
-    )
-  );
   type Group = {
     plan: ExpressionPlan;
     ownerStart: number;
@@ -934,7 +954,7 @@ function rewriteExpressions(
   const placed = roots.map(root => {
     const key = tokens
       .slice(root.start, root.end)
-      .map(token => token.text.toLowerCase())
+      .map(token => (token.kind === 'word' ? foldResidentSqlIdentifier(token.text) : token.text))
       .join(' ');
     const item = items.find(candidate => candidate.start === root.start);
     const trailing = item ? tokens.slice(root.end, item.end) : [];
@@ -978,14 +998,14 @@ function rewriteExpressions(
       const aliasName = entry.aliasToken
         ? decodeResidentSqlIdentifier(entry.aliasToken.text)
         : undefined;
-      if (aliasName && usedNames.has(aliasName.toLowerCase()))
+      if (aliasName && usedNames.has(foldResidentSqlIdentifier(aliasName)))
         throw new Error(
           `Output name "${aliasName}" collides with a source column; use a different AS alias`
         );
       let name = aliasName ?? plan.baseName;
-      for (let counter = 2; !aliasName && usedNames.has(name.toLowerCase()); counter++)
+      for (let counter = 2; !aliasName && usedNames.has(foldResidentSqlIdentifier(name)); counter++)
         name = `${plan.baseName}_${counter}`;
-      usedNames.add(name.toLowerCase());
+      usedNames.add(foldResidentSqlIdentifier(name));
       group.visibleName = name;
     }
   }
@@ -995,7 +1015,7 @@ function rewriteExpressions(
     const plan = group.plan;
     if (!group.built) {
       group.built = true;
-      group.name = group.visibleName ?? `${RESIDENT_SQL_HIDDEN_PREFIX}expr_${derived.length}`;
+      group.name = group.visibleName ?? reserveHiddenColumnName('expr', derived.length, usedNames);
       derived.push(plan.build(group.name, group.visibleName === undefined));
       extra[group.name] = plan.info;
     }
@@ -1007,9 +1027,9 @@ function rewriteExpressions(
         const aliasName = entry.aliasToken
           ? decodeResidentSqlIdentifier(entry.aliasToken.text)
           : `${group.name}_${derived.length}`;
-        if (usedNames.has(aliasName.toLowerCase()))
+        if (usedNames.has(foldResidentSqlIdentifier(aliasName)))
           throw new Error(`Output name "${aliasName}" collides with another column`);
-        usedNames.add(aliasName.toLowerCase());
+        usedNames.add(foldResidentSqlIdentifier(aliasName));
         derived.push({kind: 'alias', name: aliasName, hidden: false, sourceColumn: group.name!});
         extra[aliasName] = plan.info;
         name = aliasName;
@@ -1074,12 +1094,24 @@ const FLIPPED: Readonly<Record<StringComparison, StringComparison>> = {
   '>=': '<='
 };
 
+function reserveHiddenColumnName(kind: string, index: number, usedNames: Set<string>): string {
+  const baseName = `${RESIDENT_SQL_HIDDEN_PREFIX}${kind}_${index}`;
+  let name = baseName;
+  for (let suffix = 2; usedNames.has(name); suffix++) name = `${baseName}_${suffix}`;
+  usedNames.add(name);
+  return name;
+}
+
 /** Rewrites string predicates, dictionary aliases and string ORDER BY (second stage). */
-function rewriteStrings(layout: StatementLayout, derived: ResidentSqlDerivedColumn[]): Edit[] {
+function rewriteStrings(
+  layout: StatementLayout,
+  derived: ResidentSqlDerivedColumn[],
+  usedNames: Set<string>
+): Edit[] {
   const {tokens} = layout;
   const edits: Edit[] = [];
   const consumed = new Set<number>();
-  const makeMaskName = () => `${RESIDENT_SQL_HIDDEN_PREFIX}mask_${derived.length}`;
+  const makeMaskName = () => reserveHiddenColumnName('mask', derived.length, usedNames);
   const dictionaryOf = (token: Token | undefined) => {
     const name = resolveColumn(layout, token);
     if (!name) return undefined;
@@ -1363,12 +1395,35 @@ export function rewriteResidentSql(
   const extra: Record<string, ResidentSqlColumnInfo> = Object.create(null);
   const findTable = (name: string): ResidentSqlTableInfo | undefined => {
     const base = findBaseTable(name);
-    return base ? {name: base.name, columns: {...base.columns, ...extra}} : undefined;
+    if (!base) return undefined;
+    return {
+      ...base,
+      columns: {...base.columns, ...extra},
+      sourceColumnNames: [
+        ...(base.sourceColumnNames ?? Object.keys(base.columns)),
+        ...Object.keys(extra)
+      ]
+    };
   };
   const betweenText = rewriteResidentSqlBetween(sql);
   let working = betweenText;
   let layout = layoutStatement(working, findTable);
   if (!layout) return null;
+  for (const [index, token] of layout.tokens.entries()) {
+    if (token.kind !== 'word' || token === layout.tableToken) continue;
+    const parts = getResidentSqlIdentifierParts(token.text);
+    const next = layout.tokens[index + 1];
+    const column = layout.tokens[index + 2];
+    const qualified =
+      parts.length === 1 && next?.text === '.' && column?.kind === 'word'
+        ? {...token, text: `${token.text}.${column.text}`}
+        : parts.length === 2
+          ? token
+          : undefined;
+    // A qualified reference must already name a source column before any aliases are introduced.
+    if (qualified && !resolveColumn(layout, qualified))
+      throw new Error(`No GPU SQL source column "${qualified.text}"`);
+  }
   const promotionEdits = promoteMixedArithmetic(layout);
   if (promotionEdits.length) {
     working = applyResidentSqlEdits(working, promotionEdits);
@@ -1376,17 +1431,28 @@ export function rewriteResidentSql(
   }
   const tableName = layout.tableInfo.name;
   const baseColumns = layout.tableInfo.columns;
+  const usedNames = new Set(
+    [...Object.keys(baseColumns), ...(layout.tableInfo.sourceColumnNames ?? [])].map(
+      foldResidentSqlIdentifier
+    )
+  );
   const pendingValueColumns: string[] = [];
   // Stage 1: CAST, string functions and ||.
-  const castEdits = rewriteExpressions(layout, derived, extra, options, pendingValueColumns);
+  const castEdits = rewriteExpressions(
+    layout,
+    derived,
+    extra,
+    options,
+    pendingValueColumns,
+    usedNames
+  );
   if (castEdits.length) {
     working = applyResidentSqlEdits(working, castEdits);
     layout = layoutStatement(working, findTable)!;
   }
-  const edits = rewriteStrings(layout, derived);
+  const edits = rewriteStrings(layout, derived, usedNames);
   // Dictionary aliases in the select list.
   const items = splitSelectItems(layout);
-  const sourceNames = Object.keys(layout.tableInfo.columns).map(name => name.toLowerCase());
   const aliasSource = new Map<string, string>();
   for (const item of items) {
     const itemTokens = layout.tokens.slice(item.start, item.end);
@@ -1394,11 +1460,13 @@ export function rewriteResidentSql(
       const column = resolveColumn(layout, itemTokens[0]);
       if (!column || !layout.tableInfo.columns[column].dictionary) continue;
       const alias = decodeResidentSqlIdentifier(itemTokens[2].text);
-      if (alias.toLowerCase() === column.toLowerCase()) continue;
-      if (sourceNames.includes(alias.toLowerCase()))
+      const foldedAlias = foldResidentSqlIdentifier(alias);
+      if (foldedAlias === foldResidentSqlIdentifier(column)) continue;
+      if (usedNames.has(foldedAlias))
         throw new Error(`Alias "${alias}" collides with a source column`);
+      usedNames.add(foldedAlias);
       derived.push({kind: 'alias', name: alias, hidden: false, sourceColumn: column});
-      aliasSource.set(alias.toLowerCase(), column);
+      aliasSource.set(foldedAlias, column);
       edits.push({
         start: itemTokens[0].start,
         end: itemTokens[2].end,
@@ -1412,10 +1480,11 @@ export function rewriteResidentSql(
     const orderToken = layout.tokens[layout.clauseStart.order + 2];
     const orderName =
       orderToken?.kind === 'word' ? decodeResidentSqlIdentifier(orderToken.text) : '';
-    const column = aliasSource.get(orderName.toLowerCase()) ?? resolveColumn(layout, orderToken);
+    const column =
+      aliasSource.get(foldResidentSqlIdentifier(orderName)) ?? resolveColumn(layout, orderToken);
     const info = column ? layout.tableInfo.columns[column] : undefined;
     if (column && info?.dictionary && !isResidentSqlDictionarySorted(info.dictionary)) {
-      const name = `${RESIDENT_SQL_HIDDEN_PREFIX}rank_${derived.length}`;
+      const name = reserveHiddenColumnName('rank', derived.length, usedNames);
       derived.push({
         kind: 'lookup',
         name,

@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
-
 /** Raster-native catalog: these bindings consume time stacks, never feature collections. */
 export const RASTER_TIMESERIES_BINDINGS = [
   {
@@ -167,11 +165,6 @@ export function getRasterTimeSeriesBinding(
   operation: RasterTimeSeriesOperation,
   settings?: RasterTimeSeriesSettings
 ) {
-  validateRequirement(
-    `raster-timeseries-${operation}`,
-    settings === undefined || !('zeroInflated' in settings),
-    'zeroInflated was removed; use zeroAtom'
-  );
   const binding = RASTER_TIMESERIES_BINDINGS.find(candidate => candidate.id === operation);
   if (!binding) throw new Error(`Unknown raster time-series operation: ${operation}`);
   return binding;

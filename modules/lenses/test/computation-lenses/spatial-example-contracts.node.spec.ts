@@ -119,6 +119,7 @@ it('NAM-04 dot-density consumers author named mask placement in every parameter 
     const source = readFileSync(path, 'utf8');
     expect(source.includes('maskPlacement'), path).toBe(true);
     expect(source.includes('maskExtent'), path).toBe(false);
+    expect(source, path).toMatch(/\bslotStarts\s*:/);
     const calls = [...source.matchAll(/getGPUDotDensityParameterValues\(\s*\{([^}]*)\}/g)];
     expect(calls.length, path).toBeGreaterThan(0);
     for (const call of calls) {
@@ -200,8 +201,4 @@ it('NAM-04 named mask placement selects the southward source row', () => {
     const row = Math.floor((180 - packed[3]) / packed[5]);
     expect(row * 2 + column).toBe(5);
   }
-  const legacySettings = {seed: 7, maskPlacement, maskExtent: [100, 170, 20, 20]};
-  expect(() => getGPUDotDensityParameterValues(legacySettings)).toThrow(
-    /maskExtent.*maskPlacement/
-  );
 });

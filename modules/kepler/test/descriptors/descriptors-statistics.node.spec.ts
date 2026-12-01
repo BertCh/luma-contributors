@@ -5,7 +5,7 @@
 import {
   validateGPUAnalysisResultEncoding,
   type GPUAnalysisCoordinateModel
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {describe, expect, it} from 'vitest';
 import {
   getCatalogBinding,

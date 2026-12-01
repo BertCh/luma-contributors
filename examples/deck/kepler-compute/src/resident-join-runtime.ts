@@ -38,6 +38,7 @@ import {
   addResidentJoinRunPass,
   addResidentJoinSummaryPass,
   addResidentJoinUnmatchedPass,
+  assertResidentColumnAlignment,
   RESIDENT_JOIN_SUMMARY_WORDS
 } from './resident-join-gpu-kernels';
 import {
@@ -76,6 +77,34 @@ export type ResidentJoinResult = {
 };
 
 const STORAGE_USAGE = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST | Buffer.VERTEX;
+
+/** The join reads its keys (including composite keys) and gathers the projected payloads. */
+export function assertResidentJoinAlignment(
+  plan: ResidentJoinPlan,
+  left: KeplerArrowDataset,
+  right: KeplerArrowDataset,
+  composite?: ResidentJoinCompositeKeyPlan
+): void {
+  const columns = {left: new Set([plan.leftKey]), right: new Set([plan.rightKey])};
+  for (const component of composite?.components ?? []) {
+    columns.left.add(component.leftColumn);
+    columns.right.add(component.rightColumn);
+  }
+  for (const column of plan.columns) columns[column.side].add(column.sourceColumn);
+  for (const [side, source] of [
+    ['left', left],
+    ['right', right]
+  ] as const) {
+    for (const column of columns[side])
+      assertResidentColumnAlignment(
+        column,
+        source.columns[column],
+        Object.hasOwn(source.analytics.validity, column)
+          ? source.analytics.validity[column]
+          : undefined
+      );
+  }
+}
 
 /**
  * Two-input attribute join with no row cap. Keys are copied GPU-to-GPU, canonicalized, and joined
@@ -122,6 +151,7 @@ export async function executeResidentJoin(props: {
     session.registry.getRecoverySources().some(source => source.id === plan.resultId)
   )
     throw new Error('Join result ID is already occupied');
+  assertResidentJoinAlignment(plan, left.value, right.value, composite);
   const request = session.registry.beginRequest(`resident-join:${plan.resultId}`, [
     left.id,
     right.id

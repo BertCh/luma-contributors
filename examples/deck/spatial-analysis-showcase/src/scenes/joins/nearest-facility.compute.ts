@@ -5,7 +5,6 @@
 import {getWebMercatorMetersPerPixel} from '../../engine/web-mercator';
 import type {Layer} from '@deck.gl/core';
 import type {Buffer} from '@luma.gl/core';
-import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {
   GPUNearestFeatureJoin,
   GPUNearestFeatureWeights,
@@ -120,11 +119,6 @@ type Variant = {
 export async function createNearestFacility(
   ctx: SceneContext<NearestFacilityOptions>
 ): Promise<SceneInstance<NearestFacilityOptions>> {
-  validateRequirement(
-    'nearest-facility',
-    (ctx.options.ties as unknown) !== 'lowest-id',
-    "ties 'lowest-id' was renamed; use 'lowest-row'"
-  );
   const {device} = ctx;
   const placesData = ctx.datasets.get('chicago-places');
   const facilitiesData = ctx.datasets.get('chicago-facilities');

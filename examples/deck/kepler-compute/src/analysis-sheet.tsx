@@ -278,7 +278,6 @@ export function AnalysisSheetParameter({
   useEffect(() => {
     if (spec.name === 'coordinateSystem') setCoordinateSystem(String(value));
   }, [spec.name, value, setCoordinateSystem]);
-  if (spec.aliasFor) return null;
   return (
     <div data-ax-parameter={row.specification.name} data-apply={row.apply}>
       <small data-testid="ax-parameter-apply">

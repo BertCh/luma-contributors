@@ -4,6 +4,7 @@
 
 import {expect, test, vi} from 'vitest';
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPU_LOCAL_PERMUTATION_NOT_TESTED} from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {createNullWebGPUDevice} from '../../analysis/src/testing/gpu-contributor-test-utils';
 import {CatalogGpuSession} from '../src/analysis/catalog-gpu-session';
 import {PLATFORM5_LISA_BINDINGS} from '../src/analysis/catalog-platform5-lisa';
@@ -13,8 +14,8 @@ test.each([
   {
     probability: 0.05,
     significant: [1, 0, 0, 1],
-    probabilities: [0.05, 0.9, 0.9, 0.05],
-    expected: [true, true, false, false]
+    probabilities: [0.05, 0.9, NaN, 0.05],
+    expected: [true, true, null, false]
   },
   {
     probability: 0.04,
@@ -40,7 +41,14 @@ test.each([
   const add = vi.spyOn(GPUCommandGraph.prototype, 'add');
   // Only submission/readback are substituted. The contributor and graph wiring are real.
   const run = vi.spyOn(CatalogGpuSession.prototype, 'run').mockImplementation(() => {});
-  const scalar = vi.spyOn(CatalogGpuSession.prototype, 'readScalar').mockResolvedValue(0);
+  const ineligibleCount = probabilities.filter(Number.isNaN).length;
+  const scalar = vi
+    .spyOn(CatalogGpuSession.prototype, 'readScalar')
+    .mockImplementation(async output => {
+      if (output.buffer.id === 'catalog-local-lisa-complete') return 1;
+      if (output.buffer.id === 'catalog-local-lisa-ineligible-count') return ineligibleCount;
+      return 0;
+    });
   const floats = vi
     .spyOn(CatalogGpuSession.prototype, 'readFloat32')
     .mockImplementation(async output =>
@@ -51,6 +59,10 @@ test.each([
   const integers = vi
     .spyOn(CatalogGpuSession.prototype, 'readUint32')
     .mockImplementation(async output => {
+      if (output.buffer.id === 'catalog-local-lisa-exceedances')
+        return Uint32Array.from(probabilities, value =>
+          Number.isNaN(value) ? GPU_LOCAL_PERMUTATION_NOT_TESTED : 1
+        );
       expect(output.buffer.id).toBe('catalog-local-lisa-significant');
       return Uint32Array.from(significant);
     });
@@ -73,16 +85,25 @@ test.each([
     // Exact rational expectations: 1/20 < float32(.05)=.05000000074505806,
     // while 1/25 > float32(.04)=.03999999910593033. Readback rounding cannot decide these.
     expect(result.tables[0].columns['p_value']).toEqual(
-      [probabilities[3], probabilities[0], probabilities[2], probabilities[1]].map(Math.fround)
+      [probabilities[3], probabilities[0], probabilities[2], probabilities[1]].map(value =>
+        Number.isFinite(value) ? Math.fround(value) : null
+      )
     );
     expect(result.tables[0].columns['significant']).toEqual(expected);
     expect(result.tables[0].columns['source_index']).toEqual([0, 1, 2, 3]);
     expect(result.tables[0].columns['statistic']).toEqual([45, 42, 44, 43]);
-    expect(integers).toHaveBeenCalledOnce();
+    expect(result.summary).toMatchObject({ineligibleCount});
+    expect(integers).toHaveBeenCalledTimes(2);
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({
         props: expect.objectContaining({
-          output: expect.objectContaining({significant: expect.anything()})
+          output: expect.objectContaining({
+            significant: expect.anything(),
+            status: expect.objectContaining({
+              complete: expect.anything(),
+              ineligibleCount: expect.anything()
+            })
+          })
         })
       })
     );

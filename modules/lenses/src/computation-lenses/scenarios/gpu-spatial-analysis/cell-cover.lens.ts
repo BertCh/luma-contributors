@@ -79,7 +79,9 @@ defineLensScenario({
                 view: areas.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'ringOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                }),
                 meaning: '17 adjacent Chicago community areas, one ring each'
               },
               ringOffsets: {view: areas.ringOffsets, role: 'intermediate', keySpace: 'ring'},
@@ -105,7 +107,7 @@ defineLensScenario({
                 view: display.boundaries,
                 role: 'output',
                 keySpace: 'boundaryVertex',
-                geometry: geographicGeometry('polygons', {
+                geometry: geographicGeometry('single-ring-polygons', {
                   offsetsCapture: 'boundariesOffsets',
                   valuesCapture: 'featureIds'
                 }),

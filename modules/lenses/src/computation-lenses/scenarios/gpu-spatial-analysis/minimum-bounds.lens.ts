@@ -64,7 +64,7 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate', keySpace: 'ring'},
               rectangleOffsets: {view: rectangleOffsets, role: 'intermediate'},
@@ -72,7 +72,9 @@ defineLensScenario({
                 view: output.rectangleCorners,
                 role: 'output',
                 keySpace: 'corner',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'rectangleOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'rectangleOffsets'
+                }),
                 meaning: 'minimum-area rotated rectangle, 4 corners per park'
               },
               rectangleSizes: {

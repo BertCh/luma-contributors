@@ -92,7 +92,9 @@ defineLensScenario({
               clipArea: {
                 view: polygons.positions,
                 role: 'input',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                }),
                 meaning: 'West Town, Chicago community area 24'
               },
               ringOffsets: {view: polygons.ringOffsets, role: 'intermediate'},

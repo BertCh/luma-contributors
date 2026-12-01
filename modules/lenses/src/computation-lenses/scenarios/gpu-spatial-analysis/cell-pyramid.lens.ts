@@ -128,7 +128,9 @@ defineLensScenario({
                 view: finestDisplay.boundaries,
                 role: 'input',
                 keySpace: 'finestBoundaryVertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'finestBoundaryOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'finestBoundaryOffsets'
+                }),
                 meaning:
                   'occupied zoom-18 cells (pyramid level 0); boundaries from GPUCellGeometry for display'
               },
@@ -168,7 +170,7 @@ defineLensScenario({
                 view: coarsestDisplay.boundaries,
                 role: 'output',
                 keySpace: 'boundaryVertex',
-                geometry: geographicGeometry('polygons', {
+                geometry: geographicGeometry('single-ring-polygons', {
                   offsetsCapture: 'boundaryOffsets',
                   valuesCapture: 'level2Counts'
                 }),

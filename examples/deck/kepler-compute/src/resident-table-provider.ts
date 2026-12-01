@@ -124,7 +124,23 @@ export function withOriginalSourceTable(
     isGPUScalarSortType(type) ||
     (Boolean(resident) &&
       ['wide-int64', 'wide-uint64', 'float64'].includes(classifyTableSortType(type)));
-  const richSorter = createOriginalRichSorter({source, provider, isCurrent, resident});
+  // The CPU sort only needs source row IDs and may be serving a field the GPU cannot gather.
+  const identityProvider: ResidentTableProvider = {
+    datasetId: provider.datasetId,
+    sourceRevision: provider.sourceRevision,
+    maximumPageSize: provider.maximumPageSize,
+    fields: [],
+    getRevision: () => provider.getRevision(),
+    subscribe: listener => provider.subscribe(listener),
+    readPage: request => provider.readPage(request),
+    readRows: provider.readRows && ((rows, columns) => provider.readRows!(rows, columns))
+  };
+  const richSorter = createOriginalRichSorter({
+    source,
+    provider: identityProvider,
+    isCurrent,
+    resident
+  });
   const columnReader = createColumnStatisticsReader({
     source,
     provider,
@@ -247,22 +263,25 @@ export function withOriginalSourceTable(
       // Dictionary strings and 64-bit/Float64 columns above the CPU bound sort on the GPU.
       let populationRows = source.numRows;
       if (richSort && gpuSorter && provider.readRows && request.population === 'selected') {
-        const identityColumn = provider.fields.find(field => !field.derived)?.name;
-        const countPage =
-          identityColumn &&
-          (await provider.readPage({
-            offset: 0,
-            limit: 1,
-            population: 'selected',
-            columns: [identityColumn],
-            view: 'prepared'
-          }));
-        if (countPage) populationRows = countPage.totalCount;
+        const countPage = await provider.readPage({
+          offset: 0,
+          limit: 1,
+          population: 'selected',
+          columns: [],
+          view: 'prepared'
+        });
+        if (!countPage || capturedRevision !== requestRevision || !isCurrent()) return null;
+        populationRows = countPage.totalCount;
       }
       const gpuRoute =
         richSort && gpuSorter && provider.readRows
           ? gpuSorter.planSort(request.sort!.column, populationRows)
           : undefined;
+      if (
+        gpuRoute?.route === 'refused' &&
+        classifyTableSortType(sourceFields.get(request.sort!.column)!.type) === 'dictionary-string'
+      )
+        throw new Error(gpuRoute.reason);
       let gpuPage: ResidentTablePage | null | undefined;
       if (gpuRoute?.route === 'gpu') {
         const sorted = await gpuSorter!.readSortedRows({

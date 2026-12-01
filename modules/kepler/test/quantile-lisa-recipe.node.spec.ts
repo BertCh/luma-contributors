@@ -73,7 +73,7 @@ test('Quantile LISA recipes preserve exact seed, membership and limited inferenc
   ).toThrow('selection');
 });
 
-test('Quantile LISA point and polygon recipes reject the retired inference option and resolve explicit alternatives', () => {
+test('Quantile LISA point and polygon recipes resolve explicit alternatives', () => {
   for (const kind of ['quantile-lisa-points', 'quantile-lisa-polygons']) {
     if (recipe.operation.kind !== 'quantile-lisa-points') throw new Error('point fixture');
     const weights =
@@ -88,12 +88,6 @@ test('Quantile LISA point and polygon recipes reject the retired inference optio
             pairCapacity: 128
           };
     const saved = {...recipe, operation: {...recipe.operation, kind, weights}};
-    expect(() =>
-      parseKeplerAnalysisRecipe({
-        ...saved,
-        operation: {...saved.operation, inference: 'legacy-directed-pseudo'}
-      })
-    ).toThrow(/inference was removed.*alternative/);
     for (const alternative of ['greater', 'two-sided', 'geoda-legacy']) {
       const explicit = parseKeplerAnalysisRecipe({
         ...saved,
@@ -139,7 +133,7 @@ test('point and polygon UI settings preserve explicit p-value alternatives', () 
   }
 });
 
-test('Quantile LISA host rejects the retired inference key before applying its default', () => {
+test('Quantile LISA host defaults to the GeoDa alternative', () => {
   const settings = {
     kind: 'knn' as const,
     longitudeColumn: 'longitude',
@@ -152,19 +146,9 @@ test('Quantile LISA host rejects the retired inference key before applying its d
     significanceLevel: 0.05
   };
   expect(normalizeQuantileLisaSettings(settings, 12).alternative).toBe('geoda-legacy');
-  const retired = {...settings, inference: 'legacy-directed-pseudo'};
-  for (const input of [
-    retired,
-    {...retired, alternative: 'greater' as const},
-    Object.assign(Object.create({inference: 'legacy-directed-pseudo'}), settings)
-  ]) {
-    expect(() => normalizeQuantileLisaSettings(input, 12)).toThrow(
-      "inference was removed; use alternative: 'geoda-legacy'"
-    );
-  }
 });
 
-test('Quantile LISA rejects unsupported inference, invalid classes and unrepresentable controls', () => {
+test('Quantile LISA rejects invalid classes and unrepresentable controls', () => {
   for (const changes of [
     {quantileCount: 1},
     {selectedQuantile: 0},
@@ -175,7 +159,6 @@ test('Quantile LISA rejects unsupported inference, invalid classes and unreprese
     {permutationCount: MAXIMUM_KEPLER_QUANTILE_LISA_PERMUTATIONS + 1},
     {significanceLevel: Number.MIN_VALUE},
     {significanceLevel: 1 - Number.EPSILON},
-    {inference: 'two-sided'},
     {alternative: undefined},
     {multipleTesting: 'benjamini-hochberg'},
     {islands: 'keep'},

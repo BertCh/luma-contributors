@@ -95,7 +95,9 @@ defineLensScenario({
                 view: coverage.positions,
                 role: 'context',
                 keySpace: 'area-vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'coverageRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'coverageRingOffsets'
+                }),
                 meaning: '17 community areas'
               },
               coverageRingOffsets: {view: coverage.ringOffsets, role: 'intermediate'},
@@ -103,13 +105,15 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate'},
               uptown: {
                 view: area.positions,
                 role: 'input',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'areaRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'areaRingOffsets'
+                }),
                 meaning: 'Uptown, Chicago community area 3'
               },
               areaRingOffsets: {view: area.ringOffsets, role: 'intermediate'},
@@ -145,7 +149,9 @@ defineLensScenario({
               overlayPositions: {
                 view: output.overlap.positions,
                 role: 'output',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'overlayRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'overlayRingOffsets'
+                }),
                 meaning:
                   'parks clipped to Uptown; ring offsets are padded past the used rings, so unused rings are empty'
               }

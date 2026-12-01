@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getGPUAnalysisOperator} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {getGPUAnalysisOperator} from '@luma-contributors/analysis/catalog';
 import {expect, test} from 'vitest';
 import {
   KEPLER_CATALOG_BINDINGS,

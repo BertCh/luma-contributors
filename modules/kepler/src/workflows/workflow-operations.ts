@@ -212,8 +212,7 @@ export function makeWorkflowOperationFromCatalogBinding(
     parameters,
     normalizeParameters: raw => {
       const normalized = normalizeWorkflowParameters(parameters, raw, {
-        operationTitle: binding.title,
-        operationId: binding.id
+        operationTitle: binding.title
       });
       try {
         return normalizeCatalogParameters(binding, normalized);

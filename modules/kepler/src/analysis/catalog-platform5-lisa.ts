@@ -5,6 +5,7 @@
 import {
   GPUGlobalSpatialStatistics,
   GPULocalPermutationTest,
+  GPU_LOCAL_PERMUTATION_NOT_TESTED,
   GPU_GLOBAL_JOIN_COUNT_FIELD,
   GPU_GLOBAL_SPATIAL_STATISTIC_FIELD,
   GPU_GLOBAL_SPATIAL_STATISTICS_LAYOUT,
@@ -213,6 +214,8 @@ async function runLocalLisaVariants(
       const significant = session.output('significant', 'uint32', rowCount);
       const overflow = session.output('overflow', 'uint32', 1);
       const invalidCount = session.output('invalid-count', 'uint32', 1);
+      const complete = session.output('complete', 'uint32', 1);
+      const ineligibleCount = session.output('ineligible-count', 'uint32', 1);
       session.graph.add(
         new GPULocalPermutationTest({
           id: 'catalog-local-lisa',
@@ -240,7 +243,12 @@ async function runLocalLisaVariants(
             pseudoPValues: pseudo.view,
             observed: observed.view,
             significant: significant.view,
-            status: {overflow: overflow.view, invalidCount: invalidCount.view}
+            status: {
+              overflow: overflow.view,
+              invalidCount: invalidCount.view,
+              complete: complete.view,
+              ineligibleCount: ineligibleCount.view
+            }
           }
         })
       );
@@ -252,10 +260,16 @@ async function runLocalLisaVariants(
         );
       if ((await session.readScalar(overflow)) !== 0)
         throw new CatalogGpuUnsupportedError('Permutation test capacity exceeded');
+      if ((await session.readScalar(complete)) !== 1)
+        throw new CatalogGpuUnsupportedError(
+          'Permutation weights are incomplete, the analysis is empty, or an eligible test failed'
+        );
       return {
         observed: await session.readFloat32(observed),
         pValues: await session.readFloat32(pseudo),
-        significant: await session.readUint32(significant)
+        exceedances: await session.readUint32(exceedances),
+        significant: await session.readUint32(significant),
+        ineligibleCount: await session.readScalar(ineligibleCount)
       };
     }
   );
@@ -278,22 +292,22 @@ async function runLocalLisaVariants(
     .map((_, row) => row)
     .sort((first, second) => set.sourceIndex[first] - set.sourceIndex[second]);
   for (const row of sourceOrder) {
-    const pValue = result.pValues[row];
+    const tested = result.exceedances[row] !== GPU_LOCAL_PERMUTATION_NOT_TESTED;
     appendCatalogRow(table, {
       source_index: set.sourceIndex[row],
       source_id: getFeatureIdentity(collection.features[set.sourceIndex[row]]),
       value: set.values[row],
       neighbor_count: set.weights.neighbors[row].length,
       statistic: finiteOrNull(result.observed[row]),
-      p_value: finiteOrNull(pValue),
-      significant: result.significant[row] !== 0,
+      p_value: tested ? finiteOrNull(result.pValues[row]) : null,
+      significant: tested ? result.significant[row] !== 0 : null,
       geometry: getFeatureGeometryText(collection.features[set.sourceIndex[row]])
     });
   }
   return {
     tables: [table],
     diagnostics: [],
-    summary: {featureCount: rowCount, permutations},
+    summary: {featureCount: rowCount, permutations, ineligibleCount: result.ineligibleCount},
     dispatchedContributors: ['GPULocalPermutationTest']
   };
 }
@@ -365,7 +379,7 @@ const LOCAL_LISA_BINDING: CatalogOperationBinding = {
     'G and G* and the bivariate Moran use row-standardized weights; local join counts use binary weights and need a 0/1 property.',
     'p-values are two-sided conditional-permutation pseudo p-values from GPULocalPermutationTest (a Philox stream keyed by seed), with no multiple-testing correction; rows with more than 32 neighbors fall back (the operation then fails: there is no CPU engine).',
     'Significance uses the exact permutation-count comparison from the producer against the packed float32 significance level; displayed p-values are rounded float32 values.',
-    'Islands stay in the moments and are not tested (null p-value).',
+    'The certificate covers every eligible row in a nonempty analysis. The summary counts rows untested by design, including kept islands and zero local joins, whose p-values are null.',
     'Local G and G* need non-negative values; a negative value fails the operation with a CatalogGpuUnsupportedError (there is no CPU engine to fall back to).'
   ],
   limitation:

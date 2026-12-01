@@ -1345,8 +1345,7 @@ const DBSCAN_PARAMETERS: CatalogParameterSpec[] = [
       1000,
       undefined,
       'integer'
-    ),
-    renamedFrom: 'minimumPoints'
+    )
   },
   CRS
 ];

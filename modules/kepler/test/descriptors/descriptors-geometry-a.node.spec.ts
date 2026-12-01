@@ -6,7 +6,7 @@ import {
   GPU_ANALYSIS_DEFAULT_RULES,
   resolveGPUAnalysisDefault,
   validateGPUAnalysisResultEncoding
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {
   GPU_GEOMETRY_ORIENTATION_PARAMETER_LENGTH,
   GPU_LINE_SIMPLIFICATION_PARAMETER_LENGTH,

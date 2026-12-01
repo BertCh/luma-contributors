@@ -514,15 +514,15 @@ function AnalysisControls({analysis}: {analysis: AnalysisRuntime}) {
                     {settings.mode === 'quantile-lisa-polygons'
                       ? 'polygon-valid'
                       : 'coordinate-valid'}{' '}
-                    observations · {summary.quantileLisa.islandCount.toLocaleString()} isolated
+                    observations · {summary.quantileLisa.islandCount.toLocaleString()} isolated ·{' '}
+                    {summary.quantileLisa.ineligibleCount.toLocaleString()} untested by design
                   </div>
                   <p>
                     Reported pseudo p-values use{' '}
-                    {summary.quantileLisa.alternative ?? 'geoda-legacy'} without correction.
-                    Undefined values include nonmembers, zero local joins, excluded observations and
-                    islands. Class 0 combines nonsignificant and untested rows; class 1 is
-                    significant under this rule; class 2 is undefined input; class 3 is isolated.
-                    Untested tail counts use 4294967295.
+                    {summary.quantileLisa.alternative ?? 'geoda-legacy'} without correction. The map
+                    distinguishes tested nonsignificant rows from untested rows. In the table, class
+                    0 includes both, class 1 is significant, class 2 is undefined and class 3 is
+                    isolated. Untested tail counts are null in the table.
                   </p>
                 </>
               )}

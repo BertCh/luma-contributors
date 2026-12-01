@@ -28,7 +28,7 @@ import type {
   KeplerSessionExplorer
 } from '@luma-contributors/kepler';
 import type * as arrow from 'apache-arrow';
-import type {OriginalSortDirection} from './original-table-sort';
+import {MAXIMUM_ORIGINAL_SORT_ROWS, type OriginalSortDirection} from './original-table-sort';
 import {MeteredCommandGraph} from '@luma-contributors/kepler';
 import {chooseTableSortRoute, type TableOperationRoute} from './resident-table-population-routes';
 import {
@@ -42,7 +42,12 @@ import {
 import {clamp} from '@math.gl/core/matrix';
 
 type KeyColumns = {value: 'uint32'; selected: 'uint32'};
-type PassColumns = {value: 'uint32'};
+
+type DictionarySortSource = {
+  codes: GPUVector<'uint32'>;
+  validity?: GPUVector<'uint32'>;
+  dictionary: readonly string[];
+};
 
 type SortProgram = {
   key: string;
@@ -66,8 +71,8 @@ export type ResidentTableGPUSortRequest = {
 
 /**
  * Exact GPU sorting for columns beyond Int32/Uint32/Float32: dictionary strings through a rank
- * table (one stable pass over remapped codes) and 64-bit/Float64 columns through two stable passes
- * over order-preserving hi/lo words. Only the requested page of sorted row IDs returns to the CPU.
+ * table (one stable pass over remapped codes) and 64-bit/Float64 columns through one GPU SQL query
+ * ordering by the high and low words. Only the requested page of sorted row IDs returns to the CPU.
  * Wide words come from the retained Arrow column (GPU-only resident datasets do not retain them).
  */
 export class ResidentTableGPUSorter {
@@ -77,8 +82,6 @@ export class ResidentTableGPUSorter {
   private tail: Promise<void> = Promise.resolve();
   private destroyed = false;
   private destruction?: Promise<void>;
-  // Keep the production route until the headless row-ID parity test qualifies the SQL route.
-  private useSingleQueryWideSort = false;
 
   constructor(
     private readonly props: {
@@ -100,11 +103,21 @@ export class ResidentTableGPUSorter {
     const field = value.source.schema.fields.find(candidate => candidate.name === columnName);
     if (!field) return {route: 'refused', reason: 'Unknown column.'};
     const orderKind = classifyTableSortType(field.type);
+    const dictionarySource =
+      orderKind === 'dictionary-string' ? this.getDictionarySortSource(columnName) : undefined;
+    if (dictionarySource) {
+      const reason = getDictionaryAlignmentReason(columnName, dictionarySource);
+      if (reason)
+        return populationRows <= MAXIMUM_ORIGINAL_SORT_ROWS
+          ? {route: 'cpu', reason}
+          : {
+              route: 'refused',
+              reason: `${reason} Narrow the selection to at most ${MAXIMUM_ORIGINAL_SORT_ROWS.toLocaleString()} rows for the CPU sort.`
+            };
+    }
     const route = chooseTableSortRoute({
       orderKind,
-      hasPreparedGPUColumn: Boolean(
-        value.columns[columnName] && value.prepared.dictionaries[columnName]
-      ),
+      hasPreparedGPUColumn: Boolean(dictionarySource),
       populationRows,
       hasRetainedWideData: !value.resident
     });
@@ -207,6 +220,13 @@ export class ResidentTableGPUSorter {
     const rowCount = value.source.numRows;
     const field = value.source.schema.fields.find(candidate => candidate.name === request.column)!;
     const orderKind = classifyTableSortType(field.type);
+    const dictionarySource =
+      orderKind === 'dictionary-string' ? this.getDictionarySortSource(request.column) : undefined;
+    if (orderKind === 'dictionary-string') {
+      if (!dictionarySource) throw new Error('GPU table sort requires a prepared dictionary');
+      const reason = getDictionaryAlignmentReason(request.column, dictionarySource);
+      if (reason) throw new Error(reason);
+    }
     const passes = orderKind === 'dictionary-string' ? 1 : 2;
     const estimatedBytes = estimateWideSortBytes(rowCount, passes);
     const admissionBytes = Math.min(
@@ -220,12 +240,9 @@ export class ResidentTableGPUSorter {
     const reservation = this.props.session.registry.reserveMemory(admissionBytes, 'gpu', 'scratch');
     const owned: {destroy(): void}[] = [];
     try {
-      const program =
-        orderKind === 'dictionary-string'
-          ? this.makeDictionaryProgram(key, request, reservation, owned)
-          : this.useSingleQueryWideSort
-            ? this.makeWideSqlProgram(key, request, orderKind as WideSortKind, reservation, owned)
-            : this.makeWideProgram(key, request, orderKind as WideSortKind, reservation, owned);
+      const program = dictionarySource
+        ? this.makeDictionaryProgram(key, request, dictionarySource, reservation, owned)
+        : this.makeWideSqlProgram(key, request, orderKind as WideSortKind, reservation, owned);
       if (program.accountedByteLength > admissionBytes)
         throw new Error(
           `GPU table sort needs ${program.accountedByteLength} bytes including compiled scratch, exceeding its working memory budget of ${admissionBytes} bytes`
@@ -263,17 +280,17 @@ export class ResidentTableGPUSorter {
     return {vector, buffer};
   }
 
-  private makeQuery<Columns extends PassColumns | KeyColumns>(
+  private makeQuery(
     id: string,
     vectors: Record<string, GPUVector<'uint32'>>,
     validity: GPUVector<'uint32'> | undefined,
     request: ResidentTableGPUSortRequest,
     selectedFilter: boolean,
     owned: {destroy(): void}[]
-  ): CompiledGPUDataFrameGlobalSort<Columns> & {
+  ): CompiledGPUDataFrameGlobalSort<KeyColumns> & {
     readonly transientByteLength: number;
   } {
-    const table = new GPUTable<Columns>({
+    const table = new GPUTable<KeyColumns>({
       vectors: Object.fromEntries(
         Object.entries(vectors).map(([name, vector]) => [
           name,
@@ -291,7 +308,7 @@ export class ResidentTableGPUSorter {
       const valueField = schema.fields.find(candidate => candidate.name === 'value');
       if (valueField) valueField.nullable = Boolean(validity);
     }
-    const frame = new GPUDataFrame<Columns>({
+    const frame = new GPUDataFrame<KeyColumns>({
       table,
       ...(validity ? {validity: {value: validity}} : {})
     } as never);
@@ -311,7 +328,7 @@ export class ResidentTableGPUSorter {
         }
       )
         .sortByGlobal('value', {direction: request.direction, nulls: 'last', nans: 'last'})
-        .compile(graph) as CompiledGPUDataFrameGlobalSort<Columns>;
+        .compile(graph) as CompiledGPUDataFrameGlobalSort<KeyColumns>;
       owned.push(query);
       return Object.assign(query, {transientByteLength: graph.transientByteLength});
     } finally {
@@ -339,17 +356,26 @@ export class ResidentTableGPUSorter {
     }
   }
 
+  private getDictionarySortSource(columnName: string): DictionarySortSource | undefined {
+    const value = this.lease.dataset.value;
+    const codes = value.columns[columnName];
+    const dictionary = value.prepared.dictionaries[columnName]?.values;
+    if (!codes || codes.format !== 'uint32' || !dictionary) return undefined;
+    return {
+      codes: codes as GPUVector<'uint32'>,
+      dictionary,
+      validity: value.analytics.validity[columnName]
+    };
+  }
+
   private makeDictionaryProgram(
     key: string,
     request: ResidentTableGPUSortRequest,
+    {codes, dictionary, validity}: DictionarySortSource,
     reservation: KeplerMemoryReservation,
     owned: {destroy(): void}[]
   ): SortProgram {
-    const value = this.lease.dataset.value;
-    const rowCount = value.source.numRows;
-    const codes = value.columns[request.column] as GPUVector<'uint32'>;
-    const dictionary = value.prepared.dictionaries[request.column]!.values;
-    const validity = value.analytics.validity[request.column];
+    const rowCount = this.lease.dataset.value.source.numRows;
     const keys = this.makeFlatVector('table-sort-rank-keys', rowCount, owned);
     const selected = this.makeFlatVector('table-sort-selected', rowCount, owned);
     const flatValidity = validity
@@ -369,7 +395,7 @@ export class ResidentTableGPUSorter {
       dictionary.length
     );
     owned.push(remap);
-    const query = this.makeQuery<KeyColumns>(
+    const query = this.makeQuery(
       'dictionary-sort',
       {value: keys.vector, selected: selected.vector},
       flatValidity?.vector,
@@ -478,79 +504,19 @@ export class ResidentTableGPUSorter {
       frame.destroy();
     }
   }
+}
 
-  private makeWideProgram(
-    key: string,
-    request: ResidentTableGPUSortRequest,
-    kind: WideSortKind,
-    reservation: KeplerMemoryReservation,
-    owned: {destroy(): void}[]
-  ): SortProgram {
-    const value = this.lease.dataset.value;
-    const rowCount = value.source.numRows;
-    const words = readWideWords(value.source.getChild(request.column)!, kind, rowCount);
-    const lo = this.makeFlatVector('table-sort-lo', rowCount, owned, words.lo);
-    const hi = this.makeFlatVector('table-sort-hi', rowCount, owned, words.hi);
-    const valid = this.makeFlatVector('table-sort-valid', rowCount, owned, words.valid);
-    const selected = this.makeFlatVector('table-sort-selected', rowCount, owned);
-    const hiPermuted = this.makeFlatVector('table-sort-hi-permuted', rowCount, owned);
-    const validPermuted = this.makeFlatVector('table-sort-valid-permuted', rowCount, owned);
-    const final = this.makeFlatVector('table-sort-final', rowCount, owned);
-    // Pass 1 orders every selected row by the low word; stable pass 2 orders by the high word.
-    const first = this.makeQuery<KeyColumns>(
-      'wide-sort-lo',
-      {value: lo.vector, selected: selected.vector},
-      undefined,
-      request,
-      request.population === 'selected',
-      owned
-    );
-    const second = this.makeQuery<PassColumns>(
-      'wide-sort-hi',
-      {value: hiPermuted.vector},
-      validPermuted.vector,
-      request,
-      false,
-      owned
-    );
-    const gather = makeWideGatherGraph(this.props.session.device, {
-      permutation: first.globalRowIndices,
-      count: first.globalSelectedCount,
-      hi: hi.vector,
-      valid: valid.vector,
-      hiPermuted: hiPermuted.vector,
-      validPermuted: validPermuted.vector,
-      rowCount
-    });
-    owned.push(gather);
-    const resolve = makeWideResolveGraph(this.props.session.device, {
-      permutation: first.globalRowIndices,
-      secondPermutation: second.globalRowIndices,
-      output: final.vector,
-      rowCount
-    });
-    owned.push(resolve);
-    return {
-      key,
-      revision: -1,
-      accountedByteLength:
-        estimateWideSortBytes(rowCount, 2) + first.transientByteLength + second.transientByteLength,
-      rows: final.buffer,
-      rowsOffset: 0,
-      reservation,
-      encode: encoder => {
-        if (request.population === 'selected')
-          this.encodeFlatCopy(encoder, this.props.explorer.selectionMask, selected.buffer);
-        first.encode(encoder);
-        gather.encode(encoder, {parameters: undefined});
-        second.encode(encoder);
-        resolve.encode(encoder, {parameters: undefined});
-      },
-      destroy: () => {
-        for (const resource of owned.reverse()) resource.destroy();
-      }
-    };
-  }
+function getDictionaryAlignmentReason(
+  columnName: string,
+  {codes, validity}: DictionarySortSource
+): string | undefined {
+  const hasUnalignedChunk = (vector: GPUVector | undefined) =>
+    vector?.data.some(chunk => chunk.length > 0 && chunk.byteOffset % 4 !== 0);
+  if (hasUnalignedChunk(codes))
+    return `Dictionary column "${columnName}" codes must be uint32-aligned.`;
+  if (hasUnalignedChunk(validity))
+    return `Dictionary column "${columnName}" validity must be uint32-aligned.`;
+  return undefined;
 }
 
 function getBuffer(data: GPUData): Buffer {
@@ -588,66 +554,6 @@ export function readWideWords(
     outputOffset += data.length;
   }
   return {lo, hi, valid};
-}
-
-function makeComputeGraph(
-  device: ConstructorParameters<typeof GPUCommandGraph>[0],
-  id: string,
-  rowCount: number,
-  inputs: readonly {name: string; vector: GPUVector}[],
-  outputs: readonly {name: string; vector: GPUVector}[],
-  body: string
-): CompiledGPUCommandGraph {
-  const graph = new GPUCommandGraph(device, {id});
-  const imported = [...inputs, ...outputs].map(({name, vector}) => ({
-    name,
-    output: outputs.some(candidate => candidate.name === name),
-    data: graph.importGPUVector(name, vector).data[0]
-  }));
-  const dispatch = getBoundedDispatchLayout(
-    id,
-    rowCount,
-    256,
-    device.limits.maxComputeWorkgroupsPerDimension
-  );
-  graph.addComputePass({
-    id,
-    resources: imported.map(({data, output}) => ({
-      buffer: data,
-      usage: output ? ('storage-write' as const) : ('storage-read' as const)
-    })),
-    compile: ({device: compileDevice}) => {
-      const kernel = new Kernel(compileDevice, {
-        source: `
-${imported.map(({name, output}, location) => `@group(0) @binding(${location}) var<storage,${output ? 'read_write' : 'read'}> ${name}: array<u32>;`).join('\n')}
-@compute @workgroup_size(256) fn main(@builtin(local_invocation_index) localInvocationIndex: u32, @builtin(workgroup_id) workgroupId: vec3<u32>) {
-  ${getBoundedInvocationIndexSource(dispatch, 256)}
-  if (index >= ${rowCount}u) {return;}
-${imported.map(({name, data}) => `  let ${name}Base = ${data.byteOffset / 4}u;`).join('\n')}
-${body}
-}`,
-        shaderLayout: {
-          bindings: imported.map(({name}, location) => ({
-            name,
-            location,
-            group: 0,
-            type: 'storage' as const
-          }))
-        }
-      });
-      return {
-        encode: ({computePass, getBuffer: resolve}) =>
-          kernel.dispatch(computePass, {
-            bindings: Object.fromEntries(
-              imported.map(({name, data}) => [name, resolve(data.buffer)])
-            ),
-            ...dispatch
-          }),
-        destroy: () => kernel.destroy()
-      };
-    }
-  });
-  return graph.compile();
 }
 
 /** keys[i] = rank[codes[i]] for each source chunk, chunk-preserving input and a flat output. */
@@ -717,64 +623,4 @@ function makeRemapGraph(
     });
   }
   return graph.compile();
-}
-
-/** Applies the pass-1 permutation to the high word and validity; rows past the pass-1 count are invalid. */
-function makeWideGatherGraph(
-  device: ConstructorParameters<typeof GPUCommandGraph>[0],
-  props: {
-    permutation: GPUVector<'uint32'>;
-    count: GPUVector<'uint32'>;
-    hi: GPUVector<'uint32'>;
-    valid: GPUVector<'uint32'>;
-    hiPermuted: GPUVector<'uint32'>;
-    validPermuted: GPUVector<'uint32'>;
-    rowCount: number;
-  }
-): CompiledGPUCommandGraph {
-  return makeComputeGraph(
-    device,
-    'table-sort-wide-gather',
-    props.rowCount,
-    [
-      {name: 'permutation', vector: props.permutation},
-      {name: 'count', vector: props.count},
-      {name: 'hi', vector: props.hi},
-      {name: 'valid', vector: props.valid}
-    ],
-    [
-      {name: 'hiPermuted', vector: props.hiPermuted},
-      {name: 'validPermuted', vector: props.validPermuted}
-    ],
-    `  let source = permutation[permutationBase + index];
-  let present = index < count[countBase] && source < ${props.rowCount}u;
-  let safe = select(0u, source, present);
-  hiPermuted[hiPermutedBase + index] = select(0u, hi[hiBase + safe], present);
-  validPermuted[validPermutedBase + index] = select(0u, valid[validBase + safe], present);`
-  );
-}
-
-/** final[k] = pass1[pass2[k]]: the exact source row at sorted position k. */
-function makeWideResolveGraph(
-  device: ConstructorParameters<typeof GPUCommandGraph>[0],
-  props: {
-    permutation: GPUVector<'uint32'>;
-    secondPermutation: GPUVector<'uint32'>;
-    output: GPUVector<'uint32'>;
-    rowCount: number;
-  }
-): CompiledGPUCommandGraph {
-  return makeComputeGraph(
-    device,
-    'table-sort-wide-resolve',
-    props.rowCount,
-    [
-      {name: 'permutation', vector: props.permutation},
-      {name: 'secondPermutation', vector: props.secondPermutation}
-    ],
-    [{name: 'output', vector: props.output}],
-    `  let position = secondPermutation[secondPermutationBase + index];
-  let present = position < ${props.rowCount}u;
-  output[outputBase + index] = select(0xffffffffu, permutation[permutationBase + select(0u, position, present)], present);`
-  );
 }

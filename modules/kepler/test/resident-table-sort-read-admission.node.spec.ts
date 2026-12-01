@@ -7,12 +7,145 @@ import {Buffer} from '@luma.gl/core';
 import {NullDevice} from '@luma.gl/core/test-utils';
 import {expect, test, vi} from 'vitest';
 import {GPUResidentExplorer} from '../src/exploration/gpu-resident-explorer';
+import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {
   KeplerComputeSession,
   KeplerSessionExplorer,
   type KeplerArrowDataset
 } from '../src/session/compute-session';
 import {ResidentTableGPUSorter} from '../../../examples/deck/kepler-compute/src/resident-table-gpu-sorter';
+import {MAXIMUM_ORIGINAL_SORT_ROWS} from '../../../examples/deck/kepler-compute/src/original-table-sort';
+import {withOriginalSourceTable} from '../../../examples/deck/kepler-compute/src/resident-table-provider';
+import {estimateKeplerResidentRowCacheByteLength} from '../src/session/resident-dataset';
+
+test.each([
+  'codes',
+  'validity'
+] as const)('unaligned dictionary %s in a later chunk use only the bounded CPU route', async unaligned => {
+  const device = new NullDevice({});
+  const session = new KeplerComputeSession({device, memoryBudgetBytes: 16 * 1024 * 1024});
+  const schema = [{name: 'label', format: 'uint32', dictionary: ['b', 'a']}] as const;
+  const chunkLengths = [1, MAXIMUM_ORIGINAL_SORT_ROWS];
+  const buffers: Buffer[] = [];
+  const makeVector = (name: string, lastOffset: number) =>
+    new GPUVector({
+      name,
+      type: 'data',
+      format: 'uint32',
+      data: chunkLengths.map((length, index) => {
+        const byteOffset = index === 0 ? 0 : lastOffset;
+        const data = new Uint8Array(length * 4 + 4);
+        new DataView(data.buffer).setUint32(byteOffset, name === 'label' ? index : 1, true);
+        const buffer = device.createBuffer({
+          data,
+          usage: Buffer.STORAGE | Buffer.COPY_SRC
+        });
+        buffers.push(buffer);
+        return new GPUData({format: 'uint32', length, buffer, byteOffset, ownsBuffer: false});
+      })
+    });
+  const request = session.registry.beginRequest('dictionary-sort-test', []);
+  let sorter: ResidentTableGPUSorter | undefined;
+  try {
+    const dataset = session.adoptResidentDataset({
+      id: 'dictionary-sort',
+      schema,
+      columns: {label: makeVector('label', unaligned === 'codes' ? 1 : 0)},
+      validity: {label: makeVector('label-validity', unaligned === 'validity' ? 1 : 0)},
+      request,
+      cpuReservation: session.registry.reserveMemory(
+        estimateKeplerResidentRowCacheByteLength(schema, chunkLengths),
+        'cpu',
+        'scratch'
+      ),
+      gpuReservation: session.registry.reserveMemory(
+        buffers.reduce((total, buffer) => total + buffer.byteLength, 0),
+        'gpu',
+        'scratch'
+      ),
+      destroy: () => buffers.forEach(buffer => buffer.destroy())
+    });
+    if (!dataset) throw new Error('Expected an adopted dictionary dataset');
+    const codes = dataset.value.columns['label'];
+    const validity = dataset.value.analytics.validity['label'];
+    const readCodes = vi.fn(() => codes);
+    const readValidity = vi.fn(() => validity);
+    Object.defineProperty(dataset.value.columns, 'label', {get: readCodes, enumerable: false});
+    Object.defineProperty(dataset.value.analytics.validity, 'label', {
+      get: readValidity,
+      enumerable: false
+    });
+    const explorer = {
+      dataset,
+      isCurrent: true,
+      readReadyRevision: async () => 1
+    } as KeplerSessionExplorer;
+    sorter = new ResidentTableGPUSorter({session, explorer, memoryBudgetBytes: 8 * 1024 * 1024});
+    expect(sorter.planSort('label', MAXIMUM_ORIGINAL_SORT_ROWS)).toMatchObject({route: 'cpu'});
+    expect(readCodes).toHaveBeenCalledOnce();
+    expect(readValidity).toHaveBeenCalledOnce();
+    expect(sorter.planSort('label', dataset.rowCount)).toEqual({
+      route: 'refused',
+      reason: expect.stringMatching(new RegExp(`${unaligned}.*uint32-aligned`))
+    });
+    await expect(
+      sorter.readSortedRows({
+        column: 'label',
+        direction: 'ascending',
+        population: 'all',
+        offset: 0,
+        limit: 1
+      })
+    ).rejects.toThrow(/uint32-aligned/);
+    expect(readCodes).toHaveBeenCalledTimes(3);
+    expect(readValidity).toHaveBeenCalledTimes(3);
+    const page = {
+      revision: 1,
+      datasetRevision: dataset.revision,
+      totalCount: 2,
+      sourceRowIndices: Uint32Array.of(0, 1),
+      columns: {},
+      validity: {}
+    };
+    const provider = withOriginalSourceTable(
+      {
+        datasetId: dataset.id,
+        sourceRevision: dataset.revision,
+        maximumPageSize: 2,
+        fields: [{name: 'label', sortable: true}],
+        getRevision: () => '1',
+        subscribe: () => () => {},
+        async readPage({offset, limit, columns}) {
+          expect(columns).toEqual([]);
+          return {...page, sourceRowIndices: page.sourceRowIndices.slice(offset, offset + limit)};
+        },
+        async readRows(rows) {
+          return {...page, sourceRowIndices: Uint32Array.from(rows)};
+        }
+      },
+      dataset.value.source,
+      () => true,
+      dataset.value.resident,
+      undefined,
+      sorter
+    );
+    const result = await provider.readPage({
+      view: 'original',
+      population: 'selected',
+      offset: 0,
+      limit: 2,
+      columns: ['label'],
+      sort: {column: 'label', direction: 'ascending'}
+    });
+    expect(result?.sourceRowIndices).toEqual(Uint32Array.of(1, 0));
+    expect(result?.columns['label']).toEqual(['a', 'b']);
+  } finally {
+    await sorter?.destroy();
+    request.cancel();
+    await session.destroy(Promise.resolve());
+    device.destroy();
+  }
+});
 
 test('all-row pages share read admission and skip the selected-count transfer', async () => {
   const device = new NullDevice({});

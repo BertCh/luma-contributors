@@ -45,6 +45,24 @@ test('aggregate tail emits quoted ordering references to result aliases', () => 
   }
 });
 
+test('aggregate ordering distinguishes Unicode output names', () => {
+  const tail = splitResidentSqlAggregateTail(
+    'SELECT SUM(x) AS "É", MAX(x) AS "é" FROM trips ORDER BY "É" DESC LIMIT 2'
+  )!;
+  expect(makeResidentSqlAggregateTailSql(tail, 'stage')).toBe(
+    'SELECT * FROM stage ORDER BY "É" DESC LIMIT 2'
+  );
+});
+
+test('aggregate ordering retains a dot inside a quoted alias', () => {
+  const tail = splitResidentSqlAggregateTail(
+    'SELECT SUM(x) AS "total.value" FROM trips ORDER BY "total.value" LIMIT 2'
+  )!;
+  expect(makeResidentSqlAggregateTailSql(tail, 'stage')).toBe(
+    'SELECT * FROM stage ORDER BY "total.value" ASC LIMIT 2'
+  );
+});
+
 test('mixed float and integer arithmetic promotes the integer column', () => {
   const table: ResidentSqlTableInfo = {
     name: 'trips',

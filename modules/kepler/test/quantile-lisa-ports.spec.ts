@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {requireTestDevice} from '../../analysis/src/testing/require-test-device';
 import {CatalogGpuSession} from '../src/analysis/catalog-gpu-session';
@@ -66,7 +66,7 @@ test.each([
           transform: 'binary',
           hasSelfWeights: false,
           symmetric: true,
-          provenance: {source: 'GPUNeighborSearch', criterion: 'knn', k: 1}
+          provenance: {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: 1}
         }
       }
     };
@@ -89,6 +89,7 @@ test.each([
     const candidateOverflow = session.output('permutation-candidate-overflow', 'uint32', 1);
     const invalidInput = session.output('permutation-invalid-input', 'uint32', 1);
     const complete = session.output('permutation-complete', 'uint32', 1);
+    const ineligibleCount = session.output('ineligible-count', 'uint32', 1);
     const outputs = {
       tested: tested.view,
       analysisCount: analysisCount.view,
@@ -98,7 +99,8 @@ test.each([
         weightsOverflow: weightsOverflow.view,
         candidateOverflow: candidateOverflow.view,
         invalidInput: invalidInput.view,
-        complete: complete.view
+        complete: complete.view,
+        ineligibleCount: ineligibleCount.view
       }
     };
     const values = session.input('values', Float32Array.of(1, 2, 3, 4, 5, 6), 'float32');
@@ -140,7 +142,9 @@ test.each([
     expect(await session.readScalar(weightsOverflow)).toBe(0);
     expect(await session.readScalar(candidateOverflow)).toBe(Number(candidateLoss));
     expect(await session.readScalar(invalidInput)).toBe(0);
-    expect(await session.readScalar(complete)).toBe(0);
+    // Zero joins preserve completeness under the maintainer decision of 2026-12-01 (item 5).
+    expect(await session.readScalar(complete)).toBe(Number(!candidateLoss));
+    expect(await session.readScalar(ineligibleCount)).toBe(candidateLoss ? 0 : 4);
     const probabilities = await session.readFloat32(pseudoPValues);
     expect(probabilities).toHaveLength(6);
     for (const row of [0, 1, 2, 3]) expect(probabilities[row]).toBeNaN();
@@ -175,6 +179,7 @@ test('point Quantile LISA publishes the inference certificate on every submissio
     const rootCertificate = session.output('root-certificate', 'uint32', 1);
     const childCertificate = session.output('child-certificate', 'uint32', 1);
     const rootOverflow = session.output('root-overflow', 'uint32', 1);
+    const readCertificate = vi.fn(() => rootCertificate.view);
     const pointWeights: KeplerPointWeightsBinding = {
       source,
       settings: weightsSettings,
@@ -186,14 +191,18 @@ test('point Quantile LISA publishes the inference certificate on every submissio
       },
       weights: {
         rowCount: 6,
-        status: {complete: rootCertificate.view},
+        status: Object.create({
+          get complete() {
+            return readCertificate();
+          }
+        }),
         spatialContext: getKeplerPointWeightSpatialContext(weightsSettings),
         information: {
           rowCount: 6,
           transform: 'binary',
           hasSelfWeights: true,
           symmetric: false,
-          provenance: {source: 'GPUNeighborSearch', criterion: 'knn', k: 1}
+          provenance: {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: 1}
         },
         chunks: [
           {
@@ -229,6 +238,7 @@ test('point Quantile LISA publishes the inference certificate on every submissio
     const candidateOverflow = session.output('candidate-overflow', 'uint32', 1);
     const invalidInput = session.output('invalid-input', 'uint32', 1);
     const complete = session.output('complete', 'uint32', 1);
+    const ineligibleCount = session.output('ineligible-count', 'uint32', 1);
     const invalidQuantile = session.output('invalid-quantile', 'uint32', 1);
     result = addKeplerPointQuantileLISA(session.graph, {
       source,
@@ -257,14 +267,20 @@ test('point Quantile LISA publishes the inference certificate on every submissio
           weightsOverflow: rootOverflow.view,
           candidateOverflow: candidateOverflow.view,
           invalidInput: invalidInput.view,
-          complete: complete.view
+          complete: complete.view,
+          ineligibleCount: ineligibleCount.view
         }
       }
     });
+    const weightsStage = result.status.stages.find(({stage}) => stage === 'weights');
+    expect(weightsStage?.status).toHaveProperty('complete', rootCertificate.view);
+    expect(readCertificate).toHaveBeenCalledTimes(1);
     expect(result.status.weightsOverflow).toBe(rootOverflow.view);
     expect(result.status.complete).toBe(complete.view);
+    expect(result.status.ineligibleCount).toBe(ineligibleCount.view);
     const stage = result.status.stages.find(({stage}) => stage === 'conditional-permutation');
     expect(stage?.status).toHaveProperty('complete', complete.view);
+    expect(stage?.status).toHaveProperty('ineligibleCount', ineligibleCount.view);
     for (const [rootComplete, childComplete] of [
       [1, 1],
       [0, 1],
@@ -277,6 +293,7 @@ test('point Quantile LISA publishes the inference certificate on every submissio
       session.run();
       const publishable = rootComplete === 1 && childComplete === 1;
       expect(await session.readScalar(complete)).toBe(Number(publishable));
+      expect(await session.readScalar(ineligibleCount)).toBe(0);
       expect(await session.readScalar(analysisCount)).toBe(publishable ? 3 : 0);
       for (const word of [overflow, rootOverflow, candidateOverflow, invalidInput, invalidQuantile])
         expect(await session.readScalar(word)).toBe(0);

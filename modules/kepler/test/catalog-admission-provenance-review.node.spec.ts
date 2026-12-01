@@ -90,7 +90,7 @@ test('B2 a retired ICP parameter blocks the workflow plan', () => {
     expect.objectContaining({
       code: 'unknown-parameter',
       parameter: 'iterations',
-      message: expect.stringMatching(/iterations was removed; use maximumIterations/)
+      message: expect.stringMatching(/parameter "iterations" is not declared/)
     })
   );
 });
@@ -268,7 +268,7 @@ test('B9 explicit stage evidence preserves CPU work and reconciles only a codec 
   ]);
 });
 
-test('B10 scalar and list numeric grammar agrees and retired ICP parameters are rejected', () => {
+test('B10 scalar and list numeric grammar agrees', () => {
   expect(() =>
     normalizeCatalogParameters(getCatalogBinding('idw-grid')!, {cellSize: '0x10'})
   ).toThrow();
@@ -277,19 +277,6 @@ test('B10 scalar and list numeric grammar agrees and retired ICP parameters are 
     parameters: [{name: 'values', label: 'Values', kind: 'number-list'}]
   };
   expect(() => normalizeCatalogParameters(list, {values: '0x10,2'})).toThrow();
-  const binding = getCatalogBinding('pointcloud-icp')!;
-  for (const iterations of [true, [1], null, '0x1']) {
-    expect(() => normalizeCatalogParameters(binding, {maximumIterations: 1, iterations})).toThrow(
-      /iterations was removed; use maximumIterations/
-    );
-    expect(() =>
-      normalizeWorkflowParameters(
-        binding.parameters,
-        {maximumIterations: 1, iterations},
-        {operationTitle: binding.title}
-      )
-    ).toThrow(/iterations was removed; use maximumIterations/);
-  }
 });
 
 test('S2 validation identity is unpunctuated and integer failures have integer codes', () => {

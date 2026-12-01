@@ -52,7 +52,7 @@ test.each([
           transform: 'binary',
           symmetric: true,
           hasSelfWeights: true,
-          provenance: {source: 'GPUNeighborSearch', criterion: 'knn', k: 1}
+          provenance: {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: 1}
         },
         chunks: [0, 2].map(rowStart => ({
           rowStart,
@@ -132,6 +132,88 @@ test.each([
       expect(
         (await session.readFloat32(pValues)).every(expectedLoss ? Number.isNaN : Number.isFinite)
       ).toBe(true);
+      await session.waitForCompletion();
+    }
+  } finally {
+    await session.dispose();
+    result?.destroyParameters();
+  }
+});
+
+test('analytic point Local Moran follows root candidate loss on each submission', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const session = new CatalogGpuSession(device, 'analytic-root-candidate-loss');
+  let result: ReturnType<typeof addKeplerPointLocalMoran> | undefined;
+  try {
+    const source = {datasetId: 'four-points', revision: 1};
+    const settings = {
+      kind: 'knn',
+      longitudeColumn: 'longitude',
+      latitudeColumn: 'latitude',
+      k: 1,
+      coordinateSpace: 'longitude-latitude',
+      metric: 'great-circle',
+      units: 'meters'
+    } as const;
+    const mask = session.input('mask', Uint32Array.of(1, 1, 1, 1), 'uint32');
+    const candidateLoss = session.output('candidate-loss', 'uint32', 1);
+    let candidateReads = 0;
+    const pValues = session.output('p-values', 'float32', 4);
+    const quadrants = session.output('quadrants', 'uint32', 4);
+    result = addKeplerPointLocalMoran(session.graph, {
+      source,
+      population: 'all',
+      values: session.input('values', Float32Array.of(-2, -1, 1, 3), 'float32'),
+      mask,
+      settings: {
+        minimumNeighbors: 1,
+        islands: 'exclude',
+        multipleTesting: 'none',
+        significanceLevel: 0.99,
+        quadrantGating: 'analytic'
+      },
+      pointWeights: {
+        source,
+        settings,
+        coordinateMask: mask,
+        status: {
+          overflow: session.input('root-overflow', Uint32Array.of(0), 'uint32'),
+          requiredCount: session.input('required-count', Uint32Array.of(4), 'uint32'),
+          invalidCount: session.input('invalid-count', Uint32Array.of(0), 'uint32')
+        },
+        weights: {
+          offsets: session.input('offsets', Uint32Array.of(0, 1, 2, 3, 4), 'uint32'),
+          neighbors: session.input('neighbors', Uint32Array.of(1, 0, 3, 2), 'uint32'),
+          weights: session.input('weights', Float32Array.of(1, 1, 1, 1), 'float32'),
+          status: Object.defineProperty({}, 'candidateOverflow', {
+            get() {
+              candidateReads++;
+              return candidateLoss.view;
+            }
+          }),
+          spatialContext: getKeplerPointWeightSpatialContext(settings),
+          information: {
+            rowCount: 4,
+            transform: 'binary',
+            symmetric: true,
+            hasSelfWeights: false,
+            provenance: {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: 1}
+          }
+        }
+      },
+      outputs: {pValues: pValues.view, quadrants: quadrants.view}
+    });
+    expect(candidateReads).toBe(1);
+    for (const loss of [0, 1, 0]) {
+      candidateLoss.buffer.write(Uint32Array.of(loss));
+      session.run();
+      expect(
+        (await session.readFloat32(pValues)).every(loss ? Number.isNaN : Number.isFinite)
+      ).toBe(true);
+      expect((await session.readUint32(quadrants)).some(quadrant => quadrant !== 0)).toBe(
+        loss === 0
+      );
       await session.waitForCompletion();
     }
   } finally {

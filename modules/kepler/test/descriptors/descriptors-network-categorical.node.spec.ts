@@ -421,7 +421,7 @@ describe('AX-80 network/categorical descriptors', () => {
     const assess = (costMode: string) =>
       evaluateKeplerOperationApplicability(getCatalogBinding(identifier)!, descriptor, [profile], {
         fieldBindings: {forwardCostProperty: 'cost'},
-        overrides: {costMode, slopeProperty: ''},
+        overrides: {costMode},
         executionEngine: 'gpu'
       });
     expect(

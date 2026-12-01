@@ -67,7 +67,9 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                }),
                 meaning:
                   '51 Chicago parks, one ring each; none self-crosses (checked), so they are already valid'
               },
@@ -98,7 +100,7 @@ defineLensScenario({
                 view: polygons.positions,
                 role: 'output',
                 keySpace: 'faceVertex',
-                geometry: projectedGeometry('polygons', {
+                geometry: projectedGeometry('single-ring-polygons', {
                   offsetsCapture: 'polygonRingOffsets',
                   valuesCapture: 'polygonSourceIds'
                 }),

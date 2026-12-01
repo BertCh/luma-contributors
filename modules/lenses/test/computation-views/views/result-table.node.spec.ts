@@ -33,7 +33,8 @@ describe('result table row domains', () => {
     {
       scenario: 'geometry-validity',
       capture: 'resultParks',
-      geometry: 'polygons',
+      geometry: 'single-ring-polygons',
+      noun: 'polygons',
       mark: 'path',
       values: undefined,
       diagnostics: ['intersectionCount', 'overflow']
@@ -42,6 +43,7 @@ describe('result table row domains', () => {
       scenario: 'segment-intersection',
       capture: 'intersections',
       geometry: 'points',
+      noun: 'points',
       mark: 'circle',
       values: 'kinds',
       diagnostics: ['uncertainCount', 'overflow']
@@ -49,7 +51,8 @@ describe('result table row domains', () => {
     {
       scenario: 'spatial-predicate-join',
       capture: 'joinedTracts',
-      geometry: 'polygons',
+      geometry: 'single-ring-polygons',
+      noun: 'polygons',
       mark: 'path',
       values: 'tractMatches',
       diagnostics: ['pairCount', 'pairOverflow']
@@ -58,6 +61,7 @@ describe('result table row domains', () => {
     scenario,
     capture,
     geometry,
+    noun,
     mark,
     values,
     diagnostics
@@ -91,7 +95,7 @@ describe('result table row domains', () => {
       expect(twin.disabled).toBeUndefined();
       // Alt text is length-limited; the full subject retains the output after a long input list.
       expect(twin.llms).toContain(`→ ${capture}`);
-      expect(twin.keyNumber.label).toBe(geometry);
+      expect(twin.keyNumber.label).toBe(noun);
       if (scenario === 'segment-intersection')
         expect(twin.keyNumber).toEqual({label: 'points', value: '1,802'});
       expect(twin.figure.html).toContain('<svg');

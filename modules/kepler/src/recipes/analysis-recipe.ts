@@ -98,11 +98,6 @@ export function resolveKeplerQuantileLISAAlternative(
   id = 'kepler-quantile-lisa',
   defaultAlternative?: KeplerQuantileLISASettings['alternative']
 ): KeplerQuantileLISASettings['alternative'] {
-  validateRequirement(
-    id,
-    !('inference' in settings),
-    "inference was removed; use alternative: 'geoda-legacy'"
-  );
   const suppliedAlternative = settings.alternative;
   const alternative = suppliedAlternative === undefined ? defaultAlternative : suppliedAlternative;
   validateRequirement(

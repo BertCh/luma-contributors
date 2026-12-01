@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getGPUAnalysisParameterComparisons} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {getGPUAnalysisParameterComparisons} from '@luma-contributors/analysis/catalog';
 
 import {describe, expect, it} from 'vitest';
 import {
@@ -15,7 +15,7 @@ import type {
   CatalogRunResult
 } from '../../src/analysis/catalog-binding-types';
 import type {CatalogFeature, CatalogFeatureCollection} from '../../src/analysis/catalog-geojson';
-import {validateGPUAnalysisResultEncoding} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {validateGPUAnalysisResultEncoding} from '@luma-contributors/analysis/catalog';
 import type {KeplerOperationDescriptor} from '../../src/descriptors/operation-descriptor-types';
 import {GEOMETRY_B_OPERATION_DESCRIPTORS} from '../../src/descriptors/descriptors-geometry-b';
 import {evaluateKeplerOperationApplicability} from '../../src/descriptors/applicability';

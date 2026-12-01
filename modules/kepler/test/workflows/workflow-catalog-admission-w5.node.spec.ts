@@ -15,7 +15,6 @@ import {readCatalogNativeInput} from '../../../../examples/deck/kepler-compute/s
 import {
   createAnalysisCatalogFormModel,
   profileAnalysisCatalogInput,
-  canonicalizeAnalysisCatalogOverrides,
   editAnalysisCatalogOverride
 } from '../../../../examples/deck/kepler-compute/src/analysis-catalog-form-model';
 import {
@@ -75,7 +74,7 @@ test('W3-01 resolves explicit ICP budgets and defaults', () => {
     expect(operation.normalizeParameters(values)['maximumIterations']).toBe(expected);
   }
   expect(() => operation.normalizeParameters({iterations: 6})).toThrow(
-    /iterations was removed; use maximumIterations/
+    /Unknown parameter "iterations"|parameter "iterations" is not declared|iterations is an unknown parameter/i
   );
 });
 
@@ -87,7 +86,9 @@ test('W5-01 retired parameter keys become form problems instead of throwing duri
     {overrides: {maximumIterations: 8, iterations: 6}}
   );
   expect(model.status).toBe('blocked');
-  expect(model.problems.join(' ')).toMatch(/iterations was removed; use maximumIterations/);
+  expect(model.problems.join(' ')).toMatch(
+    /Unknown parameter "iterations"|parameter "iterations" is not declared|iterations is an unknown parameter/i
+  );
 });
 
 test('UCO-13 column-score adapters admit table and feature alternatives', async () => {
@@ -201,10 +202,10 @@ test('W5-01 restore then edit/reset keeps one rendered ICP control and an execut
       }
     )
   );
-  const restored = canonicalizeAnalysisCatalogOverrides(binding, saved.invocation.parameters);
+  const restored = saved.invocation.parameters;
   expect(restored['maximumIterations']).toBe(6);
   expect(restored).not.toHaveProperty('iterations');
-  const edited = editAnalysisCatalogOverride(binding, restored, 'maximumIterations', 8);
+  const edited = editAnalysisCatalogOverride(restored, 'maximumIterations', 8);
   const form = createAnalysisCatalogFormModel(binding, {}, {overrides: edited});
   expect(form.problems).toEqual([]);
   const sheet = createAnalysisSheetModel(binding, form, {});
@@ -227,12 +228,7 @@ test('W5-01 restore then edit/reset keeps one rendered ICP control and an execut
   expect(markup).toContain('catalog-parameter-maximumIterations');
   expect(markup).not.toContain('catalog-parameter-iterations');
   expect(normalizeCatalogParameters(binding, form.parameters)['maximumIterations']).toBe(8);
-  const reset = editAnalysisCatalogOverride(
-    binding,
-    {maximumIterations: 8},
-    'maximumIterations',
-    undefined
-  );
+  const reset = editAnalysisCatalogOverride({maximumIterations: 8}, 'maximumIterations', undefined);
   expect(normalizeCatalogParameters(binding, reset)['maximumIterations']).toBe(10);
 });
 

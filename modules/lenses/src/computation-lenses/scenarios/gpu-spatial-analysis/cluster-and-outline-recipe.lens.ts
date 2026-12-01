@@ -70,7 +70,7 @@ defineLensScenario({
                 role: 'output',
                 keySpace: 'cluster',
                 geometry: {
-                  kind: 'polygons',
+                  kind: 'single-ring-polygons',
                   offsetsCapture: 'hullOffsets',
                   valuesCapture: 'areas',
                   coordinateModel: 'projected',

@@ -397,7 +397,7 @@ export function uploadS2JoinPolygons(
       role: 'input',
       keySpace: `${name}-display-vertex`,
       geometry: {
-        kind: 'polygons',
+        kind: 'single-ring-polygons',
         offsetsCapture: `${name}DisplayOffsets`,
         featureKeySpace: name,
         coordinateModel: 'projected',
@@ -476,7 +476,7 @@ export function uploadS2CountyShapes(
     {id: 'county-offset', label: 'ring offset', size: offsets.length, indexSpace: '1d'}
   ];
   const geometry = (valuesCapture?: string): GPUComputationCaptureGeometry => ({
-    kind: 'polygons',
+    kind: 'single-ring-polygons',
     offsetsCapture: 'countyOffsets',
     featureKeySpace: 'county',
     coordinateModel: 'geographic',

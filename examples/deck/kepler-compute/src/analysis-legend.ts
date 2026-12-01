@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {getGPUAnalysisResultClasses} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {getGPUAnalysisResultClasses} from '@luma-contributors/analysis/catalog';
 import {getKeplerResultRampColors, getKeplerResultToneColor} from '@luma-contributors/kepler';
 
 /** Color stops mirror the fixed palettes allocated by the analysis output classes (RGB, 0-255). */
@@ -34,11 +34,15 @@ const MORAN_ENTRIES: readonly AnalysisLegendEntry[] = getGPUAnalysisResultClasse
 const HOTSPOT_ENTRIES: readonly AnalysisLegendEntry[] = getGPUAnalysisResultClasses(
   'hot-spot-confidence-bins'
 ).map(entry => ({label: entry.label, color: getKeplerResultToneColor(entry.tone)}));
-const QUANTILE_LISA_ENTRIES: readonly AnalysisLegendEntry[] = [
-  {color: [215, 25, 28], label: 'Significant'},
+export const QUANTILE_LISA_UNTESTED_INDEX = 4;
+
+/** Class codes 0–3 followed by the display index for untested class-zero rows. */
+export const QUANTILE_LISA_PALETTE: readonly AnalysisLegendEntry[] = [
   {color: [150, 150, 150], label: 'Not significant'},
+  {color: [215, 25, 28], label: 'Significant'},
+  {color: [65, 65, 65], label: 'Undefined'},
   {color: [253, 174, 97], label: 'Isolated'},
-  {color: [65, 65, 65], label: 'Undefined'}
+  {color: [117, 145, 177], label: 'Untested'}
 ];
 const DBSCAN_COLORS: readonly (readonly [number, number, number])[] = [
   [31, 119, 180],
@@ -86,7 +90,9 @@ export function getAnalysisLegendModel(
     return {
       title: 'Quantile LISA',
       kind: 'categorical',
-      entries: QUANTILE_LISA_ENTRIES,
+      entries: [1, 0, QUANTILE_LISA_UNTESTED_INDEX, 3, 2].map(
+        index => QUANTILE_LISA_PALETTE[index]
+      ),
       missingCount: summary?.quantileLisa?.invalidQuantile ?? null
     };
   if (mode === 'dbscan-points') {

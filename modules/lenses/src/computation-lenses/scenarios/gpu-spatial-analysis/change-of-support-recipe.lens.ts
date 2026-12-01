@@ -73,7 +73,7 @@ defineLensScenario({
               offsetsCapture: string,
               featureKeySpace: string
             ) => ({
-              kind: 'polygons' as const,
+              kind: 'single-ring-polygons' as const,
               featureKeySpace,
               offsetsCapture,
               valuesCapture,

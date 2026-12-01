@@ -47,6 +47,14 @@ it('real worker SQL returns Arrow before an explicit resident GPU import', async
     const bytes = await chunk.buffer.readAsync(chunk.byteOffset, 8);
     expect(Array.from(new Float32Array(bytes.buffer, bytes.byteOffset, 2))).toEqual([2, 15]);
     session.importArrowDataset({
+      id: 'É',
+      table: arrow.tableFromArrays({value: new Float32Array([42])})
+    });
+    // The browser worker must discover a relation that has not been installed by registerSource.
+    await runtime.runSql('SELECT value FROM É');
+    expect(runtime.previewRows()).toEqual([{value: 42}]);
+    expect(runtime.currentResult?.relations).toEqual([{name: 'É', datasetId: 'É', revision: 1}]);
+    session.importArrowDataset({
       id: 'observations',
       table: arrow.tableFromArrays({value: new Float32Array([8])})
     });

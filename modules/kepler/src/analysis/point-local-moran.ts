@@ -51,8 +51,12 @@ import {
 } from './point-weights';
 import {
   getKeplerPointWeightsRowCount,
+  snapshotKeplerPointWeightsBinding,
+  snapshotKeplerWeights,
+  validateKeplerWeightsOutputs,
   type KeplerPointWeightsStorage
 } from './point-weights-chunked';
+import {captureKeplerConstructionFields} from './construction-snapshot';
 import {
   validateKeplerPolygonWeightsBinding,
   type KeplerPolygonWeightsBinding
@@ -130,10 +134,23 @@ export function addKeplerPointLocalMoran<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: KeplerPointLocalMoranProps
 ) {
-  validatePointTopology(props);
-  const {pointWeights} = props;
+  const fields = captureKeplerConstructionFields(props, [
+    'id',
+    'source',
+    'population',
+    'selectionRevision',
+    'settings',
+    'values',
+    'mask',
+    'outputs',
+    'pointWeights'
+  ]);
+  const id = fields.id ?? 'kepler-point-local-moran';
+  const pointWeights = snapshotKeplerPointWeightsBinding(id, fields.pointWeights);
+  validatePointTopology(pointWeights, fields.values.length);
   const result = addWeightedLocalMoran(graph, {
-    ...props,
+    ...fields,
+    id,
     topology: {
       source: pointWeights.source,
       weights: pointWeights.weights,
@@ -149,10 +166,25 @@ export function addKeplerPolygonLocalMoran<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: KeplerPolygonLocalMoranProps
 ) {
-  const {polygonWeights} = props;
-  validateKeplerPolygonWeightsBinding(graph, polygonWeights, props.source, props.values.length);
+  const fields = captureKeplerConstructionFields(props, [
+    'id',
+    'source',
+    'population',
+    'selectionRevision',
+    'settings',
+    'values',
+    'mask',
+    'outputs',
+    'polygonWeights'
+  ]);
+  const polygonWeights = validateKeplerPolygonWeightsBinding(
+    graph,
+    fields.polygonWeights,
+    fields.source,
+    fields.values.length
+  );
   const result = addWeightedLocalMoran(graph, {
-    ...props,
+    ...fields,
     topology: {
       source: polygonWeights.source,
       weights: polygonWeights.weights,
@@ -168,14 +200,14 @@ function addWeightedLocalMoran<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: WeightedLocalMoranProps
 ) {
-  validateInputs(graph, props);
   const id = props.id ?? 'kepler-point-local-moran';
   const settings = Object.freeze({...props.settings});
   const source = Object.freeze({...props.source});
   const {values, topology} = props;
-  const weights = {...topology.weights, status: topology.status};
+  const weights = snapshotKeplerWeights(id, topology.weights, topology.status);
+  const provided = captureKeplerLocalMoranOutputs(props.outputs ?? {});
+  validateInputs(graph, props, weights, provided);
   const rowCount = values.length;
-  const provided = props.outputs ?? {};
   const localI =
     provided.localI ?? createTransientView(graph, `${id}-local-i`, 'float32', rowCount);
   const zScores =
@@ -255,31 +287,35 @@ function addWeightedLocalMoran<Parameters>(
       neighborCounts,
       globalStatistics
     };
-    // The analytic companion requires root capacity flags and cannot take child certificates.
+    // The analytic companion accepts root capacity flags and cannot read certificates.
     // The permutation stage receives the original evidence and qualifies the published inference.
-    const analyticWeights =
-      permutation && isGPUChunkedSpatialWeights(weights)
-        ? {
-            ...weights,
-            chunks: weights.chunks.map(chunk => {
-              const status = chunk.weights.status;
-              if (!status?.complete && !status?.overflow && !status?.candidateOverflow)
-                return chunk;
-              return {
-                ...chunk,
-                weights: {
-                  ...chunk.weights,
-                  status: {
-                    ...status,
-                    complete: undefined,
-                    overflow: undefined,
-                    candidateOverflow: undefined
-                  }
-                }
-              };
-            })
-          }
-        : weights;
+    const analyticWeights = permutation
+      ? {
+          ...weights,
+          status: {...weights.status, complete: undefined},
+          ...(isGPUChunkedSpatialWeights(weights)
+            ? {
+                chunks: weights.chunks.map(chunk => {
+                  const status = chunk.weights.status;
+                  if (!status?.complete && !status?.overflow && !status?.candidateOverflow)
+                    return chunk;
+                  return {
+                    ...chunk,
+                    weights: {
+                      ...chunk.weights,
+                      status: {
+                        ...status,
+                        complete: undefined,
+                        overflow: undefined,
+                        candidateOverflow: undefined
+                      }
+                    }
+                  };
+                })
+              }
+            : {})
+        }
+      : weights;
     const contributor = new GPULocalMoran({
       id,
       values,
@@ -314,7 +350,7 @@ function addWeightedLocalMoran<Parameters>(
       const permutationContributor = new GPULocalPermutationTest({
         id: `${id}-permutation`,
         values,
-        weights: {...weights, status: {...topology.weights.status, ...weights.status}},
+        weights,
         mask: effectiveMask,
         statistic: 'localMoran',
         alternative: 'two-sided',
@@ -352,17 +388,17 @@ function addWeightedLocalMoran<Parameters>(
     } else {
       addInferenceOverflowReset(graph, `${id}-inference-overflow-reset`, inferenceOverflow);
     }
-    copyPointStatus(graph, `${id}-copy-overflow`, topology.status.overflow, weightsOverflow);
+    copyPointStatus(graph, `${id}-copy-overflow`, weights.status.overflow, weightsOverflow);
     copyPointStatus(
       graph,
       `${id}-copy-required-count`,
-      topology.status.requiredCount,
+      weights.status.requiredCount,
       weightsRequiredCount
     );
     copyPointStatus(
       graph,
       `${id}-copy-coordinate-invalid-count`,
-      topology.status.invalidCount,
+      weights.status.invalidCount,
       weightsInvalidCount
     );
     addUndefinedTally(
@@ -399,7 +435,7 @@ function addWeightedLocalMoran<Parameters>(
         invalidCount,
         inferenceOverflow,
         stages: [
-          {stage: 'weights', status: topology.status},
+          {stage: 'weights', status: weights.status},
           {
             stage: permutation ? 'permutation-inference' : 'analytic-inference',
             status: {invalidCount, inferenceOverflow}
@@ -420,9 +456,35 @@ function addWeightedLocalMoran<Parameters>(
   }
 }
 
+export function captureKeplerLocalMoranOutputs(output: KeplerPointLocalMoranOutputs) {
+  const fields = captureKeplerConstructionFields(output, [
+    'localI',
+    'zScores',
+    'spatialLag',
+    'pValues',
+    'adjustedPValues',
+    'quadrants',
+    'neighborCounts',
+    'globalStatistics',
+    'status'
+  ]);
+  return {
+    ...fields,
+    status: captureKeplerConstructionFields(fields.status ?? {}, [
+      'weightsOverflow',
+      'weightsRequiredCount',
+      'weightsInvalidCount',
+      'invalidCount',
+      'inferenceOverflow'
+    ])
+  };
+}
+
 function validateInputs<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: WeightedLocalMoranProps
+  props: WeightedLocalMoranProps,
+  weights: ReturnType<typeof snapshotKeplerWeights>,
+  provided: ReturnType<typeof captureKeplerLocalMoranOutputs>
 ): void {
   const {source, values, mask, topology, settings} = props;
   const rowCount = values.length;
@@ -445,7 +507,7 @@ function validateInputs<Parameters>(
     rowCount >= 2 ** 24 ||
     mask.length !== rowCount ||
     topology.mask.length !== rowCount ||
-    getKeplerPointWeightsRowCount(topology.weights) !== rowCount
+    getKeplerPointWeightsRowCount(weights) !== rowCount
   )
     throw new KeplerAllocationError('capacity', {
       message: 'Local Moran requires matching source rows within capacity'
@@ -486,26 +548,21 @@ function validateInputs<Parameters>(
   validatePackedView(values, ['float32'], 'Local Moran values');
   for (const view of [mask, topology.mask])
     validatePackedView(view, ['uint32'], 'Local Moran mask');
-  for (const view of Object.values(topology.status)) {
+  for (const view of Object.values(weights.status)) {
+    if (!view) continue;
     validatePackedView(view, ['uint32'], 'Point weights status');
     if (view.length !== 1) throw new Error('Point weights status must be scalar');
   }
-  const provided = props.outputs ?? {};
   const weightsViews = getGPUSpatialWeightsOrChunksViews(
-    topology.weights,
+    weights,
     settings.quadrantGating === 'permutation'
   );
-  const outputViews = [
-    provided.localI,
-    provided.zScores,
-    provided.spatialLag,
-    provided.pValues,
-    provided.adjustedPValues,
-    provided.quadrants,
-    provided.neighborCounts,
-    provided.globalStatistics,
-    ...Object.values(provided.status ?? {})
-  ];
+  const {status, ...rowOutputs} = provided;
+  const outputs = {
+    ...rowOutputs,
+    ...Object.fromEntries(Object.entries(status).map(([name, view]) => [`status.${name}`, view]))
+  };
+  const outputViews = Object.values(outputs);
   for (let first = 0; first < outputViews.length; first++) {
     const firstView = outputViews[first];
     if (!firstView) continue;
@@ -525,7 +582,7 @@ function validateInputs<Parameters>(
       mask,
       topology.mask,
       ...weightsViews,
-      ...Object.values(topology.status)
+      ...Object.values(weights.status)
     ]) {
       if (view && view !== provided.quadrants && doGraphDataViewsOverlap(provided.quadrants, view))
         throw new Error('Local Moran quadrant output must not overlap other ports');
@@ -536,20 +593,23 @@ function validateInputs<Parameters>(
     mask,
     topology.mask,
     ...weightsViews,
-    ...Object.values(topology.status),
+    ...Object.values(weights.status),
     ...outputViews
   ])
     if (view && view.buffer.graph !== graph)
       throw new Error('Local Moran views must belong to the consumer graph');
-  for (const view of Object.values(provided.status ?? {})) {
+  for (const view of Object.values(status)) {
+    if (!view) continue;
     validatePackedView(view, ['uint32'], 'Local Moran status');
     if (view.length !== 1) throw new Error('Local Moran status must be scalar');
   }
+  validateKeplerWeightsOutputs(props.id ?? 'kepler-point-local-moran', weights, outputs, {
+    mask,
+    'topology.mask': topology.mask
+  });
 }
 
-function validatePointTopology(props: KeplerPointLocalMoranProps): void {
-  const {pointWeights} = props;
-  const rowCount = props.values.length;
+function validatePointTopology(pointWeights: KeplerPointWeightsBinding, rowCount: number): void {
   const weightsSettings = parseKeplerPointWeightsSettings(pointWeights.settings);
   getKeplerPointWeightsCapacity(weightsSettings, rowCount);
   const information = pointWeights.weights.information;
@@ -560,7 +620,8 @@ function validatePointTopology(props: KeplerPointLocalMoranProps): void {
     information.hasSelfWeights !== isGPUChunkedSpatialWeights(pointWeights.weights) ||
     information.provenance?.source !== 'GPUNeighborSearch' ||
     information.provenance.criterion !== weightsSettings.kind ||
-    (weightsSettings.kind === 'knn' && information.provenance.k !== weightsSettings.k) ||
+    (weightsSettings.kind === 'knn' &&
+      information.provenance.neighborCount !== weightsSettings.k) ||
     (weightsSettings.kind === 'distance-band' &&
       !isGPUChunkedSpatialWeights(pointWeights.weights) &&
       pointWeights.weights.neighbors.length !== weightsSettings.neighborCapacity) ||

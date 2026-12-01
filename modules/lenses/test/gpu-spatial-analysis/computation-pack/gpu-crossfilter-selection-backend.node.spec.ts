@@ -4,7 +4,11 @@
 
 import {Buffer} from '@luma.gl/core';
 import {GPUCommandGraph, type CompiledGPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {GPUTransferMask} from '@luma-contributors/analysis/computation-record';
+import {
+  describeGPUCommandGraph,
+  GPUComputationRecorder,
+  GPUTransferMask
+} from '@luma-contributors/analysis/computation-record';
 import {describe, expect, test, vi} from 'vitest';
 import type {GPUCrossfilter} from '@luma.gl/graph/gpu-crossfilter';
 import {GPUCrossfilterSelectionBackend} from '../../../src/computation-views/coordinator/gpu-crossfilter-selection-backend';
@@ -65,6 +69,21 @@ function makeFixture(keyCount = 8) {
       device.destroy();
     }
   };
+}
+
+function useRealCompilation(fixture: ReturnType<typeof makeFixture>): void {
+  Object.defineProperty(fixture.device, 'props', {
+    value: {...fixture.device.props, _cacheShaders: false, _cachePipelines: false}
+  });
+  vi.spyOn(fixture.device, 'createComputePipeline').mockReturnValue({
+    hash: '',
+    destroy: vi.fn()
+  } as unknown as ReturnType<typeof fixture.device.createComputePipeline>);
+  fixture.compile.mockImplementation(() => {
+    const compiled = GPUCommandGraph.prototype.compile.call(fixture.graph);
+    vi.spyOn(compiled, 'encode').mockImplementation(fixture.compiled.encode);
+    return compiled;
+  });
 }
 
 describe('GPUCrossfilterSelectionBackend', () => {
@@ -213,6 +232,8 @@ test.each([
   const fixture = makeFixture(3);
   const target = fixture.importValues('target', new Uint32Array(2));
   const indices = fixture.importValues('indices', Uint32Array.of(0, 1, 0));
+  const recorder = new GPUComputationRecorder();
+  const readRecorder = vi.fn(() => recorder);
   const createBackend = (id: string) =>
     new GPUCrossfilterSelectionBackend({
       crossfilter: fixture.crossfilter,
@@ -225,12 +246,18 @@ test.each([
         groups: {
           from: 'row',
           to: 'group',
-          transfer: new GPUTransferMask({
-            id,
-            source: fixture.output.view,
-            target: target.view,
-            relation: {layout: 'index', targets: indices.view}
-          }),
+          transfer: new GPUTransferMask(
+            Object.defineProperty(
+              {
+                id,
+                source: fixture.output.view,
+                target: target.view,
+                relation: {layout: 'index' as const, targets: indices.view}
+              },
+              'recorder',
+              {get: readRecorder}
+            )
+          ),
           output: target.view
         }
       }
@@ -238,25 +265,21 @@ test.each([
   const rejected = createBackend('t');
   try {
     const nodeId = `t-${phase}`;
-    fixture.graph.addComputePass({id: nodeId, compile: () => ({encode() {}})});
+    recorder.addNode(
+      fixture.graph,
+      {id: nodeId, type: 'compute', compile: () => ({encode() {}})},
+      {op: 'caller-original'}
+    );
     const collision = `GPUCommandGraph node id "${nodeId}" is already in use`;
     expect(() => rejected.getMask('row')).toThrow(collision);
     expect(() => rejected.getMask('row')).toThrow(collision);
     expect(() => rejected.getMask('row', {excludeSource: 'map'})).toThrow(collision);
+    expect(recorder.getNodeRecord(nodeId)?.op).toBe('caller-original');
+    expect(recorder.getNodeRecord(phase === 'clear' ? 't-scatter' : 't-clear')).toBeUndefined();
+    expect(readRecorder).toHaveBeenCalledTimes(1);
     rejected.destroy();
     expect(fixture.compile).not.toHaveBeenCalled();
-    Object.defineProperty(fixture.device, 'props', {
-      value: {...fixture.device.props, _cacheShaders: false, _cachePipelines: false}
-    });
-    vi.spyOn(fixture.device, 'createComputePipeline').mockReturnValue({
-      hash: '',
-      destroy: vi.fn()
-    } as unknown as ReturnType<typeof fixture.device.createComputePipeline>);
-    fixture.compile.mockImplementation(() => {
-      const compiled = GPUCommandGraph.prototype.compile.call(fixture.graph);
-      vi.spyOn(compiled, 'encode').mockImplementation(fixture.compiled.encode);
-      return compiled;
-    });
+    useRealCompilation(fixture);
     const corrected = createBackend('s');
     try {
       expect(corrected.getMask('group').buffer).toBe(target.view);
@@ -265,6 +288,169 @@ test.each([
       const {nodeOrder} = compiled.stats;
       expect(nodeOrder.filter(id => id.startsWith('t-') || id.startsWith('s-'))).toEqual([
         nodeId,
+        's-clear',
+        's-scatter'
+      ]);
+      const {graph: description} = describeGPUCommandGraph(compiled, {recorder});
+      expect(description.nodes.find(node => node.id === nodeId)?.op).toBe('caller-original');
+      expect(recorder.getNodeRecord('s-clear')).toMatchObject({
+        op: 'GPUTransferMask',
+        source: {moduleId: 'GPUTransferMask/clear'}
+      });
+      expect(recorder.getNodeRecord('s-scatter')).toMatchObject({
+        op: 'GPUTransferMask',
+        source: {moduleId: 'GPUTransferMask/scatter'},
+        dependsOn: ['s-clear']
+      });
+      expect(readRecorder).toHaveBeenCalledTimes(2);
+    } finally {
+      corrected.destroy();
+    }
+  } finally {
+    rejected.destroy();
+    fixture.cleanup();
+  }
+});
+
+function makeRelationFixture(targetCount = 2) {
+  const fixture = makeFixture(3);
+  const target = fixture.importValues('target', new Uint32Array(targetCount));
+  const indices = fixture.importValues('indices', Uint32Array.of(0, 1, 0));
+  const recorder = new GPUComputationRecorder();
+  const createBackend = (crossfilterId: string, keySpace: string, transferId: string) =>
+    new GPUCrossfilterSelectionBackend({
+      crossfilter: {...fixture.crossfilter, id: crossfilterId} as GPUCrossfilter,
+      minimumKeyCount: 0,
+      keySpaces: {
+        row: {keyCount: 3, dimensions: {map: 'brush'}},
+        [keySpace]: {keyCount: targetCount, dimensions: {}}
+      },
+      relations: {
+        groups: {
+          from: 'row',
+          to: keySpace,
+          transfer: new GPUTransferMask({
+            id: transferId,
+            source: fixture.output.view,
+            target: target.view,
+            relation: {layout: 'index', targets: indices.view},
+            recorder
+          }),
+          output: target.view
+        }
+      }
+    });
+  return {fixture, target, createBackend, recorder};
+}
+
+test.each([
+  'cf-selection-count-old-x',
+  'cf-selection-count-old'
+])('compiles transfer %s for a nonempty key space', transferId => {
+  const {fixture, target, createBackend} = makeRelationFixture();
+  const backend = createBackend('cf', 'old', transferId);
+  try {
+    useRealCompilation(fixture);
+    expect(backend.getMask('old').buffer).toBe(target.view);
+    expect(fixture.compile).toHaveBeenCalledTimes(1);
+    const compiled: CompiledGPUCommandGraph = fixture.compile.mock.results[0].value;
+    expect(compiled.stats.nodeOrder).toEqual([
+      `${transferId}-clear`,
+      'cf-selection-count-row-level-0',
+      `${transferId}-scatter`,
+      'cf-selection-count-row-finalize',
+      'cf-selection-count-old-level-0',
+      'cf-selection-count-old-finalize'
+    ]);
+  } finally {
+    backend.destroy();
+    fixture.cleanup();
+  }
+});
+
+test.each([
+  {
+    label: 'known limitation: a generated finalize collision leaves counts reserved',
+    nodeId: 'cf-selection-count-old-finalize',
+    leakedImports: ['cf-selection-counts', 'cf-selection-all-row', 'cf-selection-all-old']
+  },
+  {
+    label: 'known limitation: an all-rows collision leaves counts reserved',
+    resourceId: 'cf-selection-all-old',
+    leakedImports: ['cf-selection-counts', 'cf-selection-all-row']
+  },
+  {
+    label: 'known limitation: a generated scratch collision leaves counts reserved',
+    resourceId: 'cf-selection-count-old-level-0-values',
+    leakedImports: ['cf-selection-counts', 'cf-selection-all-row', 'cf-selection-all-old']
+  },
+  {
+    label: 'known limitation: a counts collision leaves the requested self-excluding mask reserved',
+    resourceId: 'cf-selection-counts',
+    excludeSource: 'map',
+    leakedImports: ['cf-selection-all-row'],
+    correctedCrossfilterId: 'cf-corrected'
+  },
+  {
+    label: 'an empty reduction clear collision leaves the graph usable',
+    transferId: 'cf-selection-count-old',
+    transferNodeId: 'cf-selection-count-old-clear',
+    targetCount: 0
+  }
+])('$label', testCase => {
+  const {fixture, target, createBackend, recorder} = makeRelationFixture(testCase.targetCount);
+  const transferId = testCase.transferId ?? 't';
+  const rejected = createBackend('cf', 'old', transferId);
+  try {
+    if (testCase.nodeId)
+      fixture.graph.addComputePass({id: testCase.nodeId, compile: () => ({encode() {}})});
+    if (testCase.resourceId) fixture.importValues(testCase.resourceId, new Uint32Array(2));
+    const importBuffer = vi.spyOn(fixture.graph, 'importBuffer');
+    const createTransientBuffer = vi.spyOn(fixture.graph, 'createTransientBuffer');
+    const addComputePass = vi.spyOn(fixture.graph, 'addComputePass');
+    const diagnostic = new Error(
+      testCase.resourceId
+        ? `GPUCommandGraph resource id "${testCase.resourceId}" is already in use`
+        : `GPUCommandGraph node id "${testCase.nodeId ?? testCase.transferNodeId}" is already in use`
+    );
+    const getMask = () => rejected.getMask('row', {excludeSource: testCase.excludeSource});
+    expect(getMask).toThrow(diagnostic);
+    expect(getMask).toThrow(diagnostic);
+    expect(recorder.getNodeRecord(`${transferId}-clear`)).toBeUndefined();
+    expect(recorder.getNodeRecord(`${transferId}-scatter`)).toBeUndefined();
+    expect(fixture.compile).not.toHaveBeenCalled();
+    rejected.destroy();
+    const importedIds = importBuffer.mock.results.flatMap(result =>
+      result.type === 'return' ? [result.value.id] : []
+    );
+    expect(importedIds).toEqual(testCase.leakedImports ?? []);
+    if (testCase.transferNodeId) {
+      expect(createTransientBuffer).not.toHaveReturned();
+      expect(addComputePass).not.toHaveReturned();
+    }
+    if (testCase.excludeSource) {
+      expect(() =>
+        fixture.graph.importBuffer({
+          id: 'cf-selection-all-row',
+          byteLength: 12,
+          usage: Buffer.STORAGE
+        })
+      ).toThrow('GPUCommandGraph resource id "cf-selection-all-row" is already in use');
+    }
+
+    useRealCompilation(fixture);
+    const corrected = createBackend(testCase.correctedCrossfilterId ?? 'cf', 'new', 's');
+    try {
+      if (testCase.leakedImports?.includes('cf-selection-counts')) {
+        expect(() => corrected.getMask('new')).toThrow(
+          'GPUCommandGraph resource id "cf-selection-counts" is already in use'
+        );
+        expect(fixture.compile).not.toHaveBeenCalled();
+        return;
+      }
+      expect(corrected.getMask('new').buffer).toBe(target.view);
+      const compiled: CompiledGPUCommandGraph = fixture.compile.mock.results[0].value;
+      expect(compiled.stats.nodeOrder.filter(id => id.startsWith('s-'))).toEqual([
         's-clear',
         's-scatter'
       ]);

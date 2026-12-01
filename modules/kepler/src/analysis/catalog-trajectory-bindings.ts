@@ -356,7 +356,6 @@ export const TRAJECTORY_BINDINGS: readonly CatalogOperationBinding[] = [
       enumParameter('metric', 'Modal split metric', ['count', 'distance', 'duration']),
       {
         name: 'modeSpeedUpperBoundsFloat32',
-        renamedFrom: 'modeSpeedBreaks',
         label: 'Mode speed upper bounds',
         kind: 'number-list',
         defaultValue: [1.5, 8, 50],

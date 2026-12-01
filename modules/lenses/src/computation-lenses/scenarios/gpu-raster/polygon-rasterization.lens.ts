@@ -69,7 +69,7 @@ export async function run(device: Device): Promise<LensScenarioResult> {
         role: 'input',
         components: 2,
         geometry: {
-          kind: 'polygons',
+          kind: 'single-ring-polygons',
           coordinateModel: data.coordinateModel,
           unit: data.unit,
           offsetsCapture: 'perimeterRingOffsets'

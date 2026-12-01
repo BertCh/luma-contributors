@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {EMERGING_HOT_SPOTS_LIMITS} from '../curated/bindings/curated-emerging-hot-spots-binding';
-import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/catalog';
 
 import {
   guessGPUAnalysisMeasurementLevel,
@@ -13,7 +13,7 @@ import {
   type GPUAnalysisDefaultResolution,
   type GPUAnalysisDefaultRule,
   type GPUAnalysisMeasurementLevel
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {
   getVecchiaNuggetFloor,
   VECCHIA_NUGGET_FLOOR_FRACTION
@@ -27,12 +27,6 @@ import {
   getCatalogDefaultParameters,
   normalizeCatalogParameters
 } from '../analysis/catalog-bindings';
-import {
-  getCatalogParameterRenameMessage,
-  getCatalogValidationIdentity,
-  resolveCatalogParameterAliases
-} from '../analysis/catalog-parameter-constraints';
-import {validateRequirement} from '@luma-contributors/analysis/analysis-core';
 import {makeLocalFrame} from '../analysis/catalog-local-frame';
 import {applyKeplerDatasetProfileDeclarations} from '../profile/dataset-profile';
 import type {KeplerDatasetProfile} from '../profile/dataset-profile-types';
@@ -519,6 +513,31 @@ function getCatchmentGridProfile(
   };
 }
 
+/** Validate explicit overrides before defaults or inferred parameters enter resolution. */
+export function captureKeplerOperationOverrides(
+  binding: Pick<CatalogOperationBinding, 'id' | 'parameters'>,
+  overrides: Readonly<Record<string, CatalogParameterValue>> = {}
+): Record<string, CatalogParameterValue> {
+  const names = new Set<string>();
+  for (
+    let owner: object | null = overrides;
+    owner && owner !== Object.prototype;
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    for (const name of Object.getOwnPropertyNames(owner)) {
+      if (owner === overrides || name !== 'constructor') names.add(name);
+    }
+  }
+  for (const name of names) {
+    if (!binding.parameters.some(parameter => parameter.name === name)) {
+      throw new Error(
+        `resolveKeplerOperationParameters ${binding.id}: ${name} is an unknown parameter; use a declared parameter.`
+      );
+    }
+  }
+  return Object.fromEntries(Array.from(names, name => [name, overrides[name]]));
+}
+
 /**
  * Resolves every parameter of a binding.
  *
@@ -538,8 +557,8 @@ function getCatchmentGridProfile(
  * with a reason. Neither rule knows the cap: 250 cells on the shorter side of an elongated extent,
  * or a tight cluster that sets the spacing for a wide extent, exceeds a 40,000-cell cap.
  *
- * @throws Error when `fieldBindings` names a parameter that is not a string parameter of the
- * binding, or a joined column list longer than the parameter's `maximumLength`.
+ * @throws Error for undeclared overrides, field bindings that do not name a string parameter,
+ * or a joined column list longer than the parameter's `maximumLength`.
  */
 export function resolveKeplerOperationParameters(
   binding: CatalogOperationBinding,
@@ -555,19 +574,8 @@ export function resolveKeplerOperationParameters(
       ? KEPLER_GRID_CELL_CAPS[binding.id]?.maximumCellCount
       : undefined);
   const fieldBindings = options.fieldBindings ?? {};
-  for (const name of Object.keys(options.overrides ?? {})) {
-    const message = getCatalogParameterRenameMessage(binding.parameters, name);
-    if (message) validateRequirement(getCatalogValidationIdentity(binding.id), false, message);
-  }
   const staticDefaults = getCatalogDefaultParameters(binding);
-  const overrides = resolveCatalogParameterAliases(
-    binding.parameters,
-    options.overrides ?? {},
-    (name, problem) => {
-      validateRequirement(getCatalogValidationIdentity(binding.id), false, `${name} ${problem}`);
-      throw new Error('unreachable');
-    }
-  );
+  const overrides = captureKeplerOperationOverrides(binding, options.overrides);
   const specificationsByName = new Map(
     binding.parameters.map(parameter => [parameter.name, parameter])
   );
@@ -682,7 +690,7 @@ export function resolveKeplerOperationParameters(
         ...(ruleResolution ? {resolution: ruleResolution} : {})
       });
 
-    if (name in overrides) {
+    if (Object.hasOwn(overrides, name)) {
       set(overrides[name], {source: 'override'});
       return;
     }
@@ -945,7 +953,7 @@ export function resolveKeplerOperationParameters(
   // The public Vecchia packers enforce a model-specific numerical floor. Adjust only the
   // generated nugget, after the selected model and sill resolve; explicit settings stay intact
   // and applicability reports any incompatibility before execution.
-  if (binding.id.startsWith('validation-vecchia-') && !('nugget' in overrides)) {
+  if (binding.id.startsWith('validation-vecchia-') && !Object.hasOwn(overrides, 'nugget')) {
     const spatialFloor = getVecchiaNuggetFloor({
       model: parameters['model'] as 'exponential' | 'matern-3/2',
       sill: parameters['sill'] as number
@@ -984,7 +992,7 @@ export function resolveKeplerOperationParameters(
         ['componentBandwidths', 'bandwidth'],
         ['componentTimeScales', 'timeScale']
       ] as const) {
-        if (name in overrides) continue;
+        if (Object.hasOwn(overrides, name)) continue;
         const value = parameters[scalar] as number;
         parameters[name] = Array(predictorNames.length + 1).fill(value);
         resolutionsByName.set(name, {

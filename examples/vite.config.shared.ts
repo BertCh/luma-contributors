@@ -76,8 +76,13 @@ export function getModuleAliases(): Alias[] {
       continue;
     }
     // Unlisted deep imports keep resolving to source, as they did with the former prefix aliases.
+    // The catalog deliberately retired its former public path and all descendants.
+    const retiredSubpaths =
+      packageJson.name === '@luma-contributors/analysis'
+        ? '(?!gpu-spatial-analysis/ontology(?:[/?#]|$))'
+        : '';
     fallbackAliases.push({
-      find: new RegExp(`^${escapeRegExp(packageJson.name)}/(.+)$`),
+      find: new RegExp(`^${escapeRegExp(packageJson.name)}/${retiredSubpaths}(.+)$`),
       replacement: `${join(packageDirectory, 'src')}/$1`
     });
     for (const [exportKey, exportTarget] of Object.entries(packageJson.exports)) {

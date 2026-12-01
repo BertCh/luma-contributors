@@ -356,7 +356,7 @@ export function createWeightsCore(props: {
             symmetric: 'unknown',
             provenance:
               config.source === 'knn'
-                ? {source: 'GPUNeighborSearch', criterion: 'knn', k: config.k}
+                ? {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: config.k}
                 : {source: 'GPUNeighborSearch', criterion: config.source}
           }
         },

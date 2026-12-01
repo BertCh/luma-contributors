@@ -88,7 +88,9 @@ defineLensScenario({
               triangleCorners: {
                 view: output.triangleCorners,
                 role: 'output',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'triangleCornerOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'triangleCornerOffsets'
+                }),
                 meaning: 'triangle corners gathered on the GPU for display'
               }
             };

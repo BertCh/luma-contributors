@@ -76,7 +76,9 @@ defineLensScenario({
                 view: areaVertices,
                 role: 'context',
                 keySpace: 'area-vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'areaRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'areaRingOffsets'
+                }),
                 meaning: 'community-area boundaries, whose vertices are the snap references'
               },
               areaRingOffsets: {view: areaRingOffsets, role: 'intermediate'},
@@ -84,7 +86,7 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate', keySpace: 'ring'},
               referenceRows: {
@@ -98,7 +100,9 @@ defineLensScenario({
                 view: output.snappedParks,
                 role: 'output',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                }),
                 meaning: 'park vertices after snapping to area vertices closer than 50 m'
               }
             };

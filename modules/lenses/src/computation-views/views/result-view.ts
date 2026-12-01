@@ -188,7 +188,7 @@ function buildPanel(capture: GPUComputationCapture, context: ViewContext): Resul
   const panel: ResultPanel = {
     capture,
     keySpace:
-      geometry?.kind === 'lines' || geometry?.kind === 'polygons'
+      geometry?.kind === 'lines' || geometry?.kind === 'single-ring-polygons'
         ? geometry.featureKeySpace
         : capture.keySpace,
     geometry,
@@ -216,7 +216,9 @@ function buildPanel(capture: GPUComputationCapture, context: ViewContext): Resul
         ? 'cells'
         : geometry.kind === 'graph'
           ? 'nodes'
-          : geometry.kind,
+          : geometry.kind === 'single-ring-polygons'
+            ? 'polygons'
+            : geometry.kind,
     blockSize: 1,
     notes: pixelSpace
       ? ['Ground affine recorded; rectangular or rotated placement is shown in pixel space.']
@@ -272,7 +274,7 @@ function buildPanel(capture: GPUComputationCapture, context: ViewContext): Resul
     );
     if (!geometry.origin) panel.notes.push('Raster pixel grid; origin not recorded');
   }
-  if ((geometry.kind === 'lines' || geometry.kind === 'polygons') && !offsets)
+  if ((geometry.kind === 'lines' || geometry.kind === 'single-ring-polygons') && !offsets)
     panel.unknown = 'offsets capture missing';
   if ('valuesCapture' in geometry && geometry.valuesCapture && !values)
     panel.notes.push('unknown — values capture missing');
@@ -385,7 +387,7 @@ export function buildResultViewModel(context: ViewContext): ResultViewModel {
   const candidates = snapshots.map(capture => buildPanel(capture, context));
   if (snapshots.length >= 2 && snapshots.at(-1)?.id !== outputCapture.id) candidates.push(output);
   const signature = (panel: ResultPanel) => {
-    if (panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'polygons') {
+    if (panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'single-ring-polygons') {
       if (panel.unknown) return ['unknown', panel.unknown];
       return getDrawablePanelFeatures(panel).flatMap(feature => [
         feature.row,
@@ -431,7 +433,7 @@ export function buildResultViewModel(context: ViewContext): ResultViewModel {
   );
   const points = spatialPanels.flatMap(panel => {
     const geometry = panel.geometry!;
-    if (geometry.kind === 'lines' || geometry.kind === 'polygons')
+    if (geometry.kind === 'lines' || geometry.kind === 'single-ring-polygons')
       return getDrawablePanelFeatures(panel).flatMap(feature => feature.vertices);
     if (geometry.kind !== 'raster') return panel.points;
     const {columns, rows} = getRasterPlacement(geometry);
@@ -470,7 +472,7 @@ export function buildResultViewModel(context: ViewContext): ResultViewModel {
     if (
       !panel.unknown &&
       panel.offsets &&
-      (panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'polygons')
+      (panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'single-ring-polygons')
     ) {
       panel.featureSample = samplePanelFeatures(panel, model, context);
       panel.notes.push(panel.featureSample.note);
@@ -544,7 +546,7 @@ function getPointStride(panel: ResultPanel, model: ResultViewModel): number {
 
 /** Only offset-delimited, finite, drawable spans contribute to the projection or sampling. */
 function getDrawablePanelFeatures(panel: ResultPanel): DrawableGeometryFeature[] {
-  const polygons = panel.geometry?.kind === 'polygons';
+  const polygons = panel.geometry?.kind === 'single-ring-polygons';
   const candidates: DrawableGeometryFeature[] = [];
   if (panel.unknown || !panel.offsets) return [];
   const offsets = panel.offsets.values;
@@ -633,7 +635,7 @@ function getPanelSelection(panel: ResultPanel, context: ViewContext) {
   return panel.keySpace
     ? (context.selections?.get(panel.keySpace) ??
         (panel.keySpace === getDatumKeySpace(context) ? context.selection : undefined))
-    : panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'polygons'
+    : panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'single-ring-polygons'
       ? undefined
       : context.selection;
 }
@@ -644,7 +646,7 @@ function samplePanelFeatures(
   model: ResultViewModel,
   context: ViewContext
 ): GeometryFeatureSample {
-  const polygons = panel.geometry?.kind === 'polygons';
+  const polygons = panel.geometry?.kind === 'single-ring-polygons';
   const candidates = getDrawablePanelFeatures(panel);
   const featureCount = Math.max(0, panel.offsets!.values.length - 1);
   const reservedRows = new Set([
@@ -773,7 +775,7 @@ function drawMark(
   const interactive =
     style['data-role'] !== 'context' &&
     role !== 'highlight' &&
-    (!(panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'polygons') ||
+    (!(panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'single-ring-polygons') ||
       Boolean(panel.keySpace));
   const mark = h(tag, {
     ...style,
@@ -844,7 +846,7 @@ function drawPanel(
   ];
   if (panel.unknown)
     return !highlightOnly &&
-      (panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'polygons')
+      (panel.geometry?.kind === 'lines' || panel.geometry?.kind === 'single-ring-polygons')
       ? renderFallback(`unknown — ${panel.unknown}`)
       : [];
   const project = (horizontal: number, vertical: number) =>
@@ -882,7 +884,7 @@ function drawPanel(
     if (highlightOnly && !model.thumbnail) {
       const point =
         panel.points[
-          geometry.kind === 'lines' || geometry.kind === 'polygons'
+          geometry.kind === 'lines' || geometry.kind === 'single-ring-polygons'
             ? Number(panel.offsets?.values[key - getCaptureFirstKey(panel.offsets!)]) -
               getCaptureFirstKey(panel.capture)
             : key - (geometry.kind === 'points' ? getCaptureFirstKey(panel.capture) : 0)
@@ -1025,7 +1027,7 @@ function drawPanel(
       const path =
         vertices
           .map((point, index) => `${index ? 'L' : 'M'}${project(...point).join(',')}`)
-          .join(' ') + (geometry.kind === 'polygons' ? ' Z' : '');
+          .join(' ') + (geometry.kind === 'single-ring-polygons' ? ' Z' : '');
       addMark(
         'path',
         {
@@ -1677,7 +1679,8 @@ function renderMotion(model: ResultViewModel, context: ViewContext): ViewElement
         if (
           !smallFrame.unknown &&
           smallFrame.offsets &&
-          (smallFrame.geometry?.kind === 'lines' || smallFrame.geometry?.kind === 'polygons')
+          (smallFrame.geometry?.kind === 'lines' ||
+            smallFrame.geometry?.kind === 'single-ring-polygons')
         )
           smallFrame.featureSample = samplePanelFeatures(smallFrame, smallModel, frameContext);
         return h(

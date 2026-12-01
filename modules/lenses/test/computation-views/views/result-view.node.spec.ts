@@ -44,7 +44,10 @@ import {
 import {LensController} from '../../../src/computation-views/hosts/lens-controller';
 import {ViewRegistry} from '../../../src/computation-views/registry/view-registry';
 
-function render(kind: Parameters<typeof makeV8ResultRecord>[0] = 'polygons', options = {}) {
+function render(
+  kind: Parameters<typeof makeV8ResultRecord>[0] = 'single-ring-polygons',
+  options = {}
+) {
   const context = createViewContext(makeV8ResultRecord(kind), {idPrefix: 'v8', ...options});
   const model = buildResultViewModel(context);
   const tree = renderResultView(model, context);
@@ -350,7 +353,9 @@ describe('result view', () => {
     });
   });
   test('shares extent and projection, counts features and describes output provenance', () => {
-    const {tree, model, context, html} = render('polygons', {options: {layout: 'side-by-side'}});
+    const {tree, model, context, html} = render('single-ring-polygons', {
+      options: {layout: 'side-by-side'}
+    });
     const figures = findViewNodes(tree, node => node.tag === 'figure');
     expect(figures.map(figure => figure.attributes['data-role'])).toEqual(['input', 'output']);
     const drawings = findViewNodes(
@@ -389,7 +394,7 @@ describe('result view', () => {
     expect(model.output.count).toBe(2);
   });
   test('overlay keeps full input role styling below the output', () => {
-    const {tree, model} = render('polygons', {options: {layout: 'overlay'}});
+    const {tree, model} = render('single-ring-polygons', {options: {layout: 'overlay'}});
     expect(model.width).toBe(640);
     const input = findViewNodes(
       tree,
@@ -411,7 +416,7 @@ describe('result view', () => {
     // Both marks intentionally refer to row one of the same declared domain.
     record.captures!.snapshots[0].keySpace = 'features';
     const geometry = record.captures!.snapshots[1].geometry!;
-    if (geometry.kind !== 'polygons') throw new Error('Expected polygon fixture');
+    if (geometry.kind !== 'single-ring-polygons') throw new Error('Expected polygon fixture');
     record.captures!.snapshots[1].geometry = {
       ...geometry,
       featureKeySpace: 'features'
@@ -531,7 +536,7 @@ describe('result view', () => {
     expect(getViewNodeText(tree)).toContain('stride');
   });
   test('large point and path captures stay within total figure budgets and disclose sampling', () => {
-    for (const kind of ['points', 'lines', 'polygons'] as const) {
+    for (const kind of ['points', 'lines', 'single-ring-polygons'] as const) {
       const coordinates = Array.from({length: 12000}, (_, index) => index % 97);
       const record = makeY2Record([
         makeY2Capture('geometry', coordinates, {

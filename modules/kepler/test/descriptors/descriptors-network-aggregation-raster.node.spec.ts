@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/catalog';
 
 import {
   computeGPUAnalysisSpacingStatistics,
@@ -10,8 +10,8 @@ import {
   resolveGPUAnalysisDefault,
   tokenizeGPUAnalysisColumnName,
   validateGPUAnalysisResultEncoding
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
-import type {GPUAnalysisDataProfile} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
+import type {GPUAnalysisDataProfile} from '@luma-contributors/analysis/catalog';
 import {describe, expect, it} from 'vitest';
 import {
   getCatalogBinding,
@@ -1034,10 +1034,15 @@ describe('network, aggregation and raster descriptors: what each requirement res
 
   it('network structure: costs cannot change it, so no cost requirement is declared', () => {
     const testCase = getCase('network-structure');
-    const lengthMode = observe(() => runCase(testCase, {}, {costMode: 'length'}));
-    const propertyMode = observe(() => runCase(testCase, testCase.columns));
-    const tablesOf = (text: string) => JSON.parse(text).tables;
-    expect(tablesOf(propertyMode)).toEqual(tablesOf(lengthMode));
+    const changedCosts = makeCollection(
+      STREETS.features.map(feature => ({
+        ...feature,
+        properties: {...feature.properties, travel_time: -5}
+      }))
+    );
+    expect(runCase({...testCase, inputs: {lines: changedCosts}}, {}).tables).toEqual(
+      runCase(testCase, {}).tables
+    );
     for (const id of ['network-structure', 'network-line-graph']) {
       expect(
         getDescriptor(id).requirements.some(requirement => requirement.role !== undefined),
@@ -1535,22 +1540,15 @@ describe('network, aggregation and raster descriptors: fix round', () => {
     );
   });
 
-  it.each(
-    INERT_IDS
-  )('%s: topology exposes no cost roles and ignores obsolete saved parameters', id => {
+  it.each(INERT_IDS)('%s: topology exposes no cost roles and rejects undeclared settings', id => {
     const descriptor = getDescriptor(id);
     const street = descriptor.inputs.find(input => input.name === 'lines')!;
     expect(street.fields).toEqual([]);
     expect(getBinding(id).parameters.map(parameter => parameter.name)).not.toContain('costMode');
     expect(descriptor.requirements.some(requirement => requirement.role !== undefined)).toBe(false);
-    expect(descriptor.notes?.some(note => /obsolete saved parameters are ignored/.test(note))).toBe(
-      true
+    expect(() => runCase(getCase(id), {}, {costMode: 'property'})).toThrow(
+      `${id}: costMode is an unknown parameter`
     );
-    // The claim holds in the binding: switching to property costs does not change the output.
-    const testCase = getCase(id);
-    const tables = (extra: Values, columns: Record<string, string>) =>
-      JSON.stringify(runCase(testCase, columns, extra).tables);
-    expect(tables({costMode: 'property'}, NETWORK_COLUMNS)).toBe(tables({costMode: 'length'}, {}));
   });
 
   it('the roles of structure and the others stay required in property mode where costs matter', () => {

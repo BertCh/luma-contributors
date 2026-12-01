@@ -52,13 +52,14 @@ test('Quantile LISA publishes tested rows with their population certificate and 
     const {status, tested} = outputs.importToGraph(graph, pseudoPValues);
     expect(tested?.length).toBe(2);
     const diagnostics = outputs.diagnostics.slice(4);
-    expect(diagnostics.map(buffer => buffer.byteLength)).toEqual([4, 4, 4, 4, 4]);
+    expect(diagnostics.map(buffer => buffer.byteLength)).toEqual([4, 4, 4, 4, 4, 4]);
     for (const word of [
       'overflow',
       'weightsOverflow',
       'candidateOverflow',
       'invalidInput',
-      'complete'
+      'complete',
+      'ineligibleCount'
     ] as const)
       expect(status?.[word]?.length).toBe(1);
 
@@ -66,32 +67,58 @@ test('Quantile LISA publishes tested rows with their population certificate and 
       diagnostics: [0, 12, 3].map(value => readWords(new Uint32Array([value]))),
       retain: () => () => {}
     };
-    const partial = makeRuntime('quantile-lisa-points');
-    Object.assign(partial, {quantileLisaOutputs: outputs, program: {pointWeights}});
-    expect(partial.getTableColumns()).toBeUndefined();
-    await partial.readSummary();
-    expect(partial.summary?.quantileLisa).toMatchObject({
+    const certified = makeRuntime('quantile-lisa-points');
+    Object.assign(certified, {
+      quantileLisaOutputs: outputs,
+      tableValidity: outputs.membership,
+      program: {pointWeights}
+    });
+    expect(certified.getTableColumns()).toBeUndefined();
+    diagnostics[4].write(Uint32Array.of(1));
+    diagnostics[5].write(Uint32Array.of(1));
+    await certified.readSummary();
+    // An ineligible row leaves the run complete under the maintainer decision of 2026-12-01 (item 5).
+    expect(certified.summary?.quantileLisa).toMatchObject({
       overflow: 0,
       weightsOverflow: 0,
       candidateOverflow: 0,
       invalidInput: 0,
-      complete: 0
+      complete: 1,
+      ineligibleCount: 1
     });
-    expect(partial.summary?.pointWeights).toEqual({
+    expect(certified.summary?.pointWeights).toEqual({
       weightsOverflow: 0,
       weightsRequiredCount: 12,
       invalidCount: 3
     });
-    expect(partial.getTableColumns()?.validity?.[partial.resultColumn]).toBe(outputs.tested);
-    await expect(partial.readRow(0)).resolves.toMatchObject({value: 0.25});
-    await expect(partial.readRow(1)).resolves.toBeNull();
+    const columns = certified.getTableColumns()!;
+    expect(columns.validity?.[certified.resultColumn]).toBe(outputs.tested);
+    for (const [column, vector] of Object.entries(columns.columns)) {
+      if (vector === outputs.exceedances || vector === outputs.significant)
+        expect(columns.validity?.[column]).toBe(outputs.tested);
+      if (
+        vector === outputs.observed ||
+        vector === outputs.membership ||
+        vector === outputs.classes
+      )
+        expect(columns.validity?.[column]).toBe(outputs.membership);
+    }
+    expect(
+      Object.values(columns.validity ?? {}).filter(mask => mask === outputs.tested)
+    ).toHaveLength(3);
+    await expect(certified.readRow(0)).resolves.toMatchObject({value: 0.25});
+    await expect(certified.readRow(1)).resolves.toBeNull();
+    diagnostics[4].write(Uint32Array.of(0));
+    diagnostics[5].write(Uint32Array.of(0));
 
-    const certified = makeRuntime('quantile-lisa-points');
-    Object.assign(certified, {quantileLisaOutputs: outputs});
-    diagnostics[4].write(new Uint32Array([1]));
-    await certified.readSummary();
-    expect(certified.summary?.quantileLisa?.complete).toBe(1);
-    diagnostics[4].write(new Uint32Array([0]));
+    const failedCertificate = makeRuntime('quantile-lisa-points');
+    Object.assign(failedCertificate, {quantileLisaOutputs: outputs});
+    await failedCertificate.readSummary();
+    expect(failedCertificate.summary).toBeNull();
+    expect(failedCertificate.error).toMatch(
+      /weights certificate failed.*population is empty.*eligible test failed/
+    );
+    expect(failedCertificate.getTableColumns()).toBeUndefined();
 
     for (const [index, message] of [
       [0, /inference capacity/],

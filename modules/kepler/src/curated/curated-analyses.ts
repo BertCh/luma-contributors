@@ -11,7 +11,7 @@ import {CURATED_DRAINAGE_NETWORK_ANALYSIS} from './samples/drainage-network';
 import type {
   GPUAnalysisFieldRoleSpec,
   GPUAnalysisQuestion
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import type {KeplerCuratedAnalysis, KeplerCuratedAnalysisSlot} from './curated-analysis-types';
 import {CURATED_DASYMETRIC_REDISTRIBUTION_ANALYSIS} from './bindings/curated-dasymetric-redistribution-binding';
 

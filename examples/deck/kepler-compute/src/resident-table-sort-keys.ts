@@ -12,7 +12,7 @@ import type {TableColumnOrderKind} from './resident-table-population-routes';
  *   (UTF-16 code unit) order, so code order afterwards equals string order. Equal strings share a rank.
  * - 64-bit values (Int64, Uint64, Timestamp, Time64, Date64) and Float64 are split into hi/lo
  *   32-bit words. The words are transformed so unsigned lexicographic (hi, lo) order equals the
- *   value order, then sorted by two stable single-key GPU passes (lo first, then hi).
+ *   value order. One GPU SQL query orders by hi with NULLS LAST, then by lo.
  */
 export type WideSortKind = 'wide-int64' | 'wide-uint64' | 'float64';
 
@@ -127,15 +127,14 @@ export function isDictionarySorted(values: readonly string[]): boolean {
   return true;
 }
 
-/** Bytes of GPU scratch for one sort program: keys, selection copy, two permutations, gathered pass. */
+/** Coarse GPU memory estimate for dictionary and wide sorts before compiling the query. */
 export function estimateWideSortBytes(rows: number, passes: 1 | 2): number {
   return rows * 4 * (passes === 1 ? 5 : 9) + 65536;
 }
 
 /**
- * Publication ceiling for scalar and exact wide sorts. Two compiled stable word passes need
- * about 124 bytes per source row at 300k rows, including keys and compiled scratch. Allow 128
- * bytes per row plus 8 MiB of fixed overhead; measured compilation must still fit this ceiling.
+ * Publication ceiling for scalar and exact wide sorts. Allow 128 bytes per row plus 8 MiB of
+ * fixed overhead. The accounted bytes of the compiled program must fit this ceiling.
  */
 export function getPublishedTableSortMemoryBudgetBytes(rowCount: number): number {
   return 8 * 1024 * 1024 + rowCount * 128;

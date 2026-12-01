@@ -2,19 +2,19 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {evaluateGPUAnalysisParameterCondition} from '@luma-contributors/analysis/catalog';
 
 import {
   assignGPUAnalysisFieldRoles,
   matchGPUAnalysisFieldRole,
   tokenizeGPUAnalysisColumnName,
   getGPUAnalysisCatalogGeometryForDataKind
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import type {
   GPUAnalysisColumnProfile,
   GPUAnalysisFieldRoleSpec,
   GPUSpatialAnalysisDataKind
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {isKeplerDatasetCompatibleWithInput} from '../descriptors/applicability';
 import type {CatalogParameterValue} from '../analysis/catalog-binding-types';
 import {getCatalogBinding} from '../analysis/catalog-bindings';

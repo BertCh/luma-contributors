@@ -92,7 +92,9 @@ defineLensScenario({
                 view: anchorages,
                 role: 'input',
                 keySpace: 'zone',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'anchorageOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'anchorageOffsets'
+                })
               },
               zoneVisits: {
                 view: result.zoneVisits,
@@ -113,7 +115,7 @@ defineLensScenario({
               dwellAnchorages: {
                 view: anchorages,
                 role: 'output',
-                geometry: projectedGeometry('polygons', {
+                geometry: projectedGeometry('single-ring-polygons', {
                   offsetsCapture: 'anchorageOffsets',
                   valuesCapture: 'zoneDwell'
                 })

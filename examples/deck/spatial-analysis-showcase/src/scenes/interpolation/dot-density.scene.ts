@@ -247,7 +247,7 @@ graph.add(new GPUDotDensity({
   parameters: parameters.importToGraph(graph),
   mask: {weights: maskWeights, width: 480, height: 576},   // dasymetric raster, row 0 = south
   output: {
-    positions, categories, slotCounts, slotOffsets,
+    positions, categories, slotCounts, slotStarts: slotOffsets,
     dots: {ids, status: {count: graph.importGPUData('count', drawCommands.getInstanceCountData(0)),
                          overflow, requiredCount}},
     status: {failedCount}

@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
+import type {GPUVector} from '@luma.gl/graph/gpu-data';
 import {Kernel} from '@luma.gl/graph';
 import {
   getBoundedDispatchLayout,
@@ -14,6 +15,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {RESIDENT_JOIN_NO_KEY, RESIDENT_JOIN_NO_ROW} from './resident-join-plan';
 import type {ResidentJoinKeyMode} from './resident-join-gpu-reference';
+import {SqlExecutionRefusal} from './sql-backend-router';
 
 /**
  * Small WGSL passes for the GPU Join. Sorting, scans and gathers reuse @luma.gl/graph primitives
@@ -34,6 +36,21 @@ export type ResidentJoinPassBindings = Record<
 
 const literal = (value: number) => `${value}u`;
 
+/** Resident SQL and joins address the values and validity words of each source column. */
+export function assertResidentColumnAlignment(
+  column: string,
+  values?: GPUVector,
+  validity?: GPUVector
+): void {
+  for (const [label, vector] of [
+    ['values', values],
+    ['validity', validity]
+  ] as const) {
+    if (vector?.data.some(chunk => chunk.length > 0 && chunk.byteOffset % 4 !== 0))
+      throw new SqlExecutionRefusal(`Column "${column}" ${label} must be uint32-aligned`);
+  }
+}
+
 /** Adds a pass over `count` rows. Index each binding with its own `<name>Base` plus a logical index. */
 export function addResidentJoinPass(
   graph: GPUCommandGraph<undefined>,
@@ -46,10 +63,7 @@ export function addResidentJoinPass(
   }
 ): void {
   const names = Object.keys(props.bindings);
-  // Resident admission permits byte offsets that a WGSL u32 array cannot address.
-  // Keep the original whole-buffer route for those views and for empty operands.
-  const usesViewBinding = (view: GraphDataView<'uint32'>) =>
-    view.length > 0 && view.byteOffset % Uint32Array.BYTES_PER_ELEMENT === 0;
+  const usesViewBinding = (view: GraphDataView<'uint32'>) => view.length > 0;
   const declarations = names
     .map((name, location) => {
       const {access, view} = props.bindings[name];

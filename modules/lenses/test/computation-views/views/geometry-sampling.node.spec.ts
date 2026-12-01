@@ -24,7 +24,7 @@ import {
   twinKey
 } from '../../computation-docs/lens-directives';
 
-function makeGeometryRecord(kind: 'lines' | 'polygons', features: number[][]) {
+function makeGeometryRecord(kind: 'lines' | 'single-ring-polygons', features: number[][]) {
   let vertexCount = 0;
   const offsets = [0];
   for (const feature of features) {
@@ -77,13 +77,14 @@ function getPathVertices(path: {attributes: Record<string, unknown>}): [number, 
 
 test.each([
   'lines',
-  'polygons'
+  'single-ring-polygons'
 ] as const)('%s use the offsets feature origin independently of the vertex origin', kind => {
   for (const first of [0, 2]) {
     const record = makeGeometryRecord(kind, [[0, 0, 1, 0, 0, 1]]);
     record.captures!.snapshots[1].meaning = `first:${first}`;
     const geometry = record.captures!.snapshots[0].geometry!;
-    if (geometry.kind !== 'lines' && geometry.kind !== 'polygons') throw new Error('fixture');
+    if (geometry.kind !== 'lines' && geometry.kind !== 'single-ring-polygons')
+      throw new Error('fixture');
     geometry.valuesCapture = 'feature-values-id';
     Object.freeze(record.captures!.snapshots);
     record.captures!.snapshots = [
@@ -164,7 +165,7 @@ test.each([
 
 test.each([
   'lines',
-  'polygons'
+  'single-ring-polygons'
 ] as const)('AMG-65 %s playback retains changing feature keys', kind => {
   const record = makeGeometryRecord(kind, [[0, 0, 1, 0, 0, 1]]);
   const [coordinates, offsets] = record.captures!.snapshots;
@@ -208,7 +209,7 @@ test.each([
   false,
   true
 ])('R1 spare vertex capacity leaves projected output unchanged; thumbnail=%s', thumbnail => {
-  const record = makeGeometryRecord('polygons', [[0, 0, 1, 0, 0, 1]]);
+  const record = makeGeometryRecord('single-ring-polygons', [[0, 0, 1, 0, 0, 1]]);
   const before = renderGeometry(record, thumbnail);
   record.captures!.snapshots[0].values = [0, 0, 1, 0, 0, 1, 3.402823e38, 3.402823e38];
   const after = renderGeometry(record, thumbnail);
@@ -219,7 +220,7 @@ test.each([
 });
 
 test('R1 projection contains both positions of an animated triangle', () => {
-  const record = makeGeometryRecord('polygons', [[0, 0, 1, 0, 0, 1]]);
+  const record = makeGeometryRecord('single-ring-polygons', [[0, 0, 1, 0, 0, 1]]);
   const capture = record.captures!.snapshots[0];
   record.captures!.snapshots = [
     {...capture, id: 'earlier', iteration: 0, values: [100, 100, 101, 100, 100, 101]},
@@ -249,7 +250,7 @@ test('R1 projection contains both positions of an animated triangle', () => {
 
 test.each([false, true])('R2 sampling retains a non-collinear corner; thumbnail=%s', thumbnail => {
   const record = makeGeometryRecord(
-    'polygons',
+    'single-ring-polygons',
     Array.from({length: 201}, (_, feature) => [
       feature * 3,
       0,
@@ -278,7 +279,7 @@ test.each([false, true])('R2 sampling retains a non-collinear corner; thumbnail=
 
 test('R3 a linked pick reserves its unpinned output feature', () => {
   const record = makeGeometryRecord(
-    'polygons',
+    'single-ring-polygons',
     Array.from({length: 201}, (_, feature) => [feature, 0, feature + 1, 0, feature, 1])
   );
   record.axes = {
@@ -315,14 +316,14 @@ test('R3 a linked pick reserves its unpinned output feature', () => {
 });
 
 test('unkeyed polygon features do not inherit their coordinate capture selection domain', () => {
-  const record = makeGeometryRecord('polygons', [
+  const record = makeGeometryRecord('single-ring-polygons', [
     [0, 0, 1, 0, 0, 1],
     [2, 0, 3, 0, 2, 1],
     [4, 0, 5, 0, 4, 1]
   ]);
   const capture = record.captures!.snapshots[0];
   const geometry = capture.geometry!;
-  if (geometry.kind !== 'polygons') throw new Error('Expected polygon fixture');
+  if (geometry.kind !== 'single-ring-polygons') throw new Error('Expected polygon fixture');
   delete geometry.featureKeySpace;
   capture.keySpace = 'vertex';
   record.axes.axes[0].keySpace = 'vertex';
@@ -356,13 +357,17 @@ test('unkeyed polygon features do not inherit their coordinate capture selection
 });
 
 test('R7 side-by-side SVGs describe their own capture and count', () => {
-  const record = makeGeometryRecord('polygons', [[0, 0, 1, 0, 0, 1]]);
+  const record = makeGeometryRecord('single-ring-polygons', [[0, 0, 1, 0, 0, 1]]);
   record.captures!.snapshots = [
     ...record.captures!.snapshots,
     makeY2Capture('input-shapes', [10, 0, 11, 0, 10, 1, 12, 0, 13, 0, 12, 1], {
       role: 'input',
       components: 2,
-      geometry: {kind: 'polygons', offsetsCapture: 'input-offsets-id', coordinateModel: 'projected'}
+      geometry: {
+        kind: 'single-ring-polygons',
+        offsetsCapture: 'input-offsets-id',
+        coordinateModel: 'projected'
+      }
     }),
     makeY2Capture('input-offsets', [0, 3, 6])
   ];
@@ -380,7 +385,7 @@ test('R7 side-by-side SVGs describe their own capture and count', () => {
 });
 
 test('R7 animation key-frame SVGs describe their displayed frame', () => {
-  const record = makeGeometryRecord('polygons', [
+  const record = makeGeometryRecord('single-ring-polygons', [
     [0, 0, 1, 0, 0, 1],
     [2, 0, 3, 0, 2, 1]
   ]);
@@ -392,7 +397,7 @@ test('R7 animation key-frame SVGs describe their displayed frame', () => {
       iteration: 0,
       values: [10, 0, 11, 0, 10, 1],
       geometry: {
-        kind: 'polygons',
+        kind: 'single-ring-polygons',
         coordinateModel: 'projected',
         offsetsCapture: 'earlier-offsets-id'
       }
@@ -415,7 +420,7 @@ test('R7 animation key-frame SVGs describe their displayed frame', () => {
 
 test.each([false, true])('samples drawable triangles before vertices; thumbnail=%s', thumbnail => {
   const record = makeGeometryRecord(
-    'polygons',
+    'single-ring-polygons',
     Array.from({length: 201}, (_, feature) => [feature, 0, feature + 1, 0, feature, 1])
   );
   const {context, model, tree, paths} = renderGeometry(record, thumbnail);
@@ -439,7 +444,7 @@ test.each([
   true
 ])('reserves pinned and highlighted polygon rows; thumbnail=%s', thumbnail => {
   const record = makeGeometryRecord(
-    'polygons',
+    'single-ring-polygons',
     Array.from({length: 201}, (_, feature) => [feature, 0, feature + 1, 0, feature, 1])
   );
   record.captures!.snapshots[0].highlight = {key: 4, label: 'reserved highlight'};
@@ -476,7 +481,7 @@ test.each([
   true
 ])('closed triangles retain three distinct vertices; thumbnail=%s', thumbnail => {
   const record = makeGeometryRecord(
-    'polygons',
+    'single-ring-polygons',
     Array.from({length: 201}, (_, feature) => [feature, 0, feature + 1, 0, feature, 1, feature, 0])
   );
   const {paths} = renderGeometry(record, thumbnail);
@@ -492,7 +497,7 @@ test.each([
   false,
   true
 ])('reports an explicit fallback for undrawable output; thumbnail=%s', thumbnail => {
-  const record = makeGeometryRecord('polygons', [
+  const record = makeGeometryRecord('single-ring-polygons', [
     [0, 0, 1, 0],
     [0, 0, NaN, 1, 2, 0]
   ]);
@@ -543,7 +548,7 @@ test.each([
 
 test('retains both reservations when a thumbnail panel has only its minimum allocation', () => {
   const record = makeGeometryRecord(
-    'polygons',
+    'single-ring-polygons',
     Array.from({length: 201}, (_, feature) => [feature, 0, feature + 1, 0, feature, 1])
   );
   record.captures!.snapshots[0].highlight = {key: 4, label: 'reserved highlight'};
@@ -576,7 +581,7 @@ test('invalid offsets do not hide the next valid line feature', () => {
 
 test.each([false, true])('static twins show sampled output polygons; thumbnail=%s', thumbnail => {
   const record = makeGeometryRecord(
-    'polygons',
+    'single-ring-polygons',
     Array.from({length: 201}, (_, feature) => [feature, 0, feature + 1, 0, feature, 1])
   );
   const file = toRecordedLensFile(record, {
@@ -608,7 +613,7 @@ test('each archived line or polygon result has drawable marks or an explicit fal
       const capture = getFinalStateCapture(record, name)!;
       if (
         capture.role !== 'output' ||
-        !['lines', 'polygons'].includes(capture.geometry?.kind ?? '')
+        !['lines', 'single-ring-polygons'].includes(capture.geometry?.kind ?? '')
       )
         continue;
       for (const thumbnail of [false, true]) {
@@ -649,7 +654,7 @@ test('each archived line or polygon result has drawable marks or an explicit fal
               expect(vertical, file).toBeGreaterThanOrEqual(0);
               expect(vertical, file).toBeLessThanOrEqual(Number(svg.attributes['height']));
             }
-            if (capture.geometry!.kind === 'polygons') {
+            if (capture.geometry!.kind === 'single-ring-polygons') {
               const area = getPolygonArea(vertices);
               expect(Number.isFinite(area), `${file}, ${name}`).toBe(true);
               expect(area, `${file}, ${name}, thumbnail=${thumbnail}`).toBeGreaterThan(0);
@@ -749,7 +754,7 @@ test('R8 archived result-view twins correspond to declared result directives', (
 
 test('live controllers rebuild feature reservations and discard samples on record replacement', () => {
   const record = makeGeometryRecord(
-    'polygons',
+    'single-ring-polygons',
     Array.from({length: 201}, (_, feature) => [feature, 0, feature + 1, 0, feature, 1])
   );
   const registry = new ViewRegistry();
@@ -791,7 +796,7 @@ test('animation frames share the geometry budget and retain complete polygons', 
     feature,
     1
   ]);
-  const record = makeGeometryRecord('polygons', features);
+  const record = makeGeometryRecord('single-ring-polygons', features);
   const capture = record.captures!.snapshots[0];
   record.captures!.snapshots = [
     {...capture, id: 'earlier', iteration: 0, values: features.flat().map(value => value + 1)},
@@ -833,7 +838,7 @@ test('saved Local Moran twins contain polygon marks in both sizes', () => {
 
 test.each([
   'lines',
-  'polygons'
+  'single-ring-polygons'
 ] as const)('B2 %s playback preserves missing-offset fallback', kind => {
   const record = makeGeometryRecord(kind, [[0, 0, 1, 0, 0, 1]]);
   const [coordinates] = record.captures!.snapshots;
@@ -846,7 +851,10 @@ test.each([
   expect(getViewNodeText(tree)).toContain('unknown');
 });
 
-test.each(['lines', 'polygons'] as const)('Earlier AMG-65 %s ignores unused vertex tails', kind => {
+test.each([
+  'lines',
+  'single-ring-polygons'
+] as const)('Earlier AMG-65 %s ignores unused vertex tails', kind => {
   const record = makeGeometryRecord(kind, [[0, 0, 1, 0, 0, 1]]);
   const [coordinates, offsets] = record.captures!.snapshots;
   record.captures!.snapshots = [

@@ -68,14 +68,16 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate', keySpace: 'ring'},
               transformedParks: {
                 view: output.transformedParks,
                 role: 'output',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                }),
                 meaning: 'park vertices rotated 30 degrees and scaled by 0.6 about each centroid'
               }
             };

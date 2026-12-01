@@ -479,7 +479,7 @@ for (const [distribution, zeroAtom] of [
     expect(evaluation.props.zeroAtom).toBe(calibration.props.zeroAtom);
   });
 }
-test('W5-18 rejects invalid atom choices and the removed zeroInflated prop', async () => {
+test('W5-18 rejects invalid zeroAtom choices', async () => {
   for (const zeroAtom of ['yes', 1, null]) {
     await expect(
       runRasterTimeSeries(device, makeStack([0, 1, 2]), 'standardized-index', {
@@ -488,13 +488,6 @@ test('W5-18 rejects invalid atom choices and the removed zeroInflated prop', asy
       } as never)
     ).rejects.toThrow(/zeroAtom.*boolean/);
   }
-  await expect(
-    runRasterTimeSeries(device, makeStack([0, 1, 2]), 'standardized-index', {
-      calibrationSliceCount: 3,
-      zeroAtom: true,
-      zeroInflated: false
-    })
-  ).rejects.toThrow(/zeroInflated was removed; use zeroAtom/);
 });
 
 test('SCL-06 retains sticky count status and suppresses only affected published slots', async () => {

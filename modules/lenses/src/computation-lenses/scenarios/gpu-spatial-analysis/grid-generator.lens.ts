@@ -118,7 +118,9 @@ defineLensScenario({
                 view: area.positions,
                 role: 'input',
                 keySpace: 'areaVertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'areaRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'areaRingOffsets'
+                }),
                 meaning: 'community area 24 (West Town), the extent the mask tests against'
               },
               areaRingOffsets: {view: area.ringOffsets, role: 'intermediate'},
@@ -139,7 +141,7 @@ defineLensScenario({
                 view: output.positions,
                 role: 'output',
                 keySpace: 'corner',
-                geometry: projectedGeometry('polygons', {
+                geometry: projectedGeometry('single-ring-polygons', {
                   offsetsCapture: 'cornerOffsets',
                   valuesCapture: 'intersects'
                 }),

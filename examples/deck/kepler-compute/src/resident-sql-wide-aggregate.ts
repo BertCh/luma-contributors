@@ -3,6 +3,9 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {KeplerArrowDataset, KeplerComputeSession} from '@luma-contributors/kepler';
+import {foldResidentSqlIdentifier, resolveResidentSqlColumnName} from './resident-sql-relations';
+import {decodeResidentSqlIdentifier, tokenizeResidentSql} from './resident-sql-strings';
+import {SqlExecutionRefusal} from './sql-backend-router';
 import {
   executeWideSqlAggregate,
   listWideIntegerColumns,
@@ -29,15 +32,33 @@ export function planResidentSqlWideAggregate(
 ): ResidentSqlWideAggregate | null {
   let datasetId: string | undefined;
   const plan = parseWideSqlAggregate(sql, tableName => {
-    datasetId = findDatasetId(tableName.toLowerCase());
+    datasetId = findDatasetId(foldResidentSqlIdentifier(tableName));
     const snapshot = datasetId ? session.registry.getDataset<KeplerArrowDataset>(datasetId) : null;
     // Lazily paged GPU results have null cells in `source`; only complete tables are scanned.
     return snapshot && !snapshot.value.resident
       ? listWideIntegerColumns(snapshot.value.source)
       : undefined;
   });
-  const snapshot = plan && datasetId ? session.registry.getDataset(datasetId) : null;
-  return plan && datasetId && snapshot ? {plan, datasetId, revision: snapshot.revision} : null;
+  const snapshot =
+    plan && datasetId ? session.registry.getDataset<KeplerArrowDataset>(datasetId) : null;
+  if (!plan || !datasetId || !snapshot) return null;
+  // The numeric parser uses only the wide columns. Check each admitted operand against
+  // the full schema before a different or missing column can acquire a wide-column binding.
+  const names = snapshot.value.source.schema.fields.map(field => field.name);
+  const aggregateColumns = plan.items.flatMap(item => (item.column === null ? [] : [item.column]));
+  const tokens = tokenizeResidentSql(sql);
+  let operandIndex = 0;
+  for (const [index, token] of tokens.entries()) {
+    if (token.kind !== 'word') continue;
+    const isOperand = tokens[index - 1]?.text === '(' && tokens[index + 1]?.text === ')';
+    const isFilter = /^(>=|<=|=|>|<)$/.test(tokens[index + 1]?.text ?? '');
+    if (!isOperand && !isFilter) continue;
+    const planned = isOperand ? aggregateColumns[operandIndex++] : plan.filter?.column;
+    const actual = resolveResidentSqlColumnName(names, decodeResidentSqlIdentifier(token.text));
+    if (actual === undefined || actual !== planned)
+      throw new SqlExecutionRefusal(`Wide SQL could not bind column ${token.text} to its source`);
+  }
+  return {plan, datasetId, revision: snapshot.revision};
 }
 
 export async function executeResidentSqlWideAggregate(

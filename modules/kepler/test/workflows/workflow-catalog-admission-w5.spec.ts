@@ -35,7 +35,7 @@ test('W5-01 restored and edited ICP budget executes eight GPU history rows', asy
       }
     })
   ).invocation.parameters;
-  const edited = editAnalysisCatalogOverride(binding, restored, 'maximumIterations', 8);
+  const edited = editAnalysisCatalogOverride(restored, 'maximumIterations', 8);
   const inputs = createCatalogIcpWorkflowInputs();
   const result = await operation.run(
     {

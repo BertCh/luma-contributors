@@ -94,7 +94,7 @@ defineLensScenario({
                 role: 'context',
                 keySpace: 'contextVertex',
                 geometry: {
-                  kind: 'polygons',
+                  kind: 'single-ring-polygons',
                   coordinateModel: 'projected',
                   unit: 'm',
                   offsetsCapture: 'ringOffsets'

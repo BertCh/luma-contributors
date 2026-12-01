@@ -10,6 +10,7 @@ import * as arrow from 'apache-arrow';
 import {expect, test, vi} from 'vitest';
 import {KeplerComputeSession} from '../src/session/compute-session';
 import {ResidentSqlGpuRuntime} from '../../../examples/deck/kepler-compute/src/resident-sql-gpu-runtime';
+import {SqlExecutionRefusal} from '../../../examples/deck/kepler-compute/src/sql-backend-router';
 import * as distinct from '../../../examples/deck/kepler-compute/src/resident-sql-distinct';
 
 class PlanningPipeline extends ComputePipeline {
@@ -154,6 +155,70 @@ test('plain uint32 grouping retains the dense plan under a 100 KiB allowance', a
   } finally {
     headroom?.release();
     readDistinct.mockRestore();
+    runtime.destroy();
+    await session.destroy(Promise.resolve());
+    device.destroy();
+  }
+});
+
+test('dense grouping prepares the specific Unicode group column', async () => {
+  const device = createPlanningDevice();
+  const session = new KeplerComputeSession({device, memoryBudgetBytes: 16 * 1024 * 1024});
+  const runtime = new ResidentSqlGpuRuntime(session);
+  try {
+    session.importArrowDataset({
+      id: 'keys',
+      table: arrow.tableFromArrays({É: new Uint32Array([0, 0]), é: new Uint32Array([0, 1])})
+    });
+    const plan = runtime.planner.query('SELECT "é", COUNT(*) AS n FROM keys GROUP BY "é"');
+    expect(plan).toMatchObject({
+      kind: 'dataframe',
+      syntheticDictionaryColumns: new Set(['é'])
+    });
+  } finally {
+    runtime.destroy();
+    await session.destroy(Promise.resolve());
+    device.destroy();
+  }
+});
+
+test('a saved composed plan refuses a replaced source before any numeric rank pass', async () => {
+  const device = createPlanningDevice();
+  const session = new KeplerComputeSession({device, memoryBudgetBytes: 16 * 1024 * 1024});
+  const runtime = new ResidentSqlGpuRuntime(session);
+  try {
+    const makeSource = (id: string) =>
+      session.importArrowDataset({
+        id,
+        table: new arrow.Table({
+          key: arrow.makeVector(new Uint32Array([1, 2])),
+          second: arrow.makeVector(new Uint32Array([3, 4]))
+        })
+      });
+    makeSource('one');
+    const original = makeSource('two');
+    const planned = runtime.planner.query(
+      'SELECT one.key FROM one JOIN two ON one.key = two.key AND one.second = two.second'
+    );
+    expect(planned.kind).toBe('composed');
+    await session.removeDataset('two', Promise.resolve());
+    expect(makeSource('two').revision).not.toBe(original.revision);
+    const distinctPass = vi.spyOn(distinct, 'findResidentSqlDistinctKeys').mockResolvedValue([1]);
+    const allocate = vi.spyOn(device, 'createBuffer');
+    const reserve = vi.spyOn(session.registry, 'reserveMemory');
+    try {
+      const execution = runtime.execute(planned);
+      await expect(execution).rejects.toBeInstanceOf(SqlExecutionRefusal);
+      await expect(execution).rejects.toThrow(/sources.*changed/i);
+      expect(distinctPass).not.toHaveBeenCalled();
+      expect(allocate).not.toHaveBeenCalled();
+      expect(reserve).not.toHaveBeenCalled();
+    } finally {
+      distinctPass.mockRestore();
+      allocate.mockRestore();
+      reserve.mockRestore();
+    }
+  } finally {
     runtime.destroy();
     await session.destroy(Promise.resolve());
     device.destroy();

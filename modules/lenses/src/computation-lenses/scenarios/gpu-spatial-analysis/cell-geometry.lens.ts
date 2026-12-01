@@ -111,7 +111,9 @@ defineLensScenario({
                 view: output.boundaries,
                 role: 'output',
                 keySpace: 'boundaryVertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'boundaryOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'boundaryOffsets'
+                }),
                 meaning: 'H3 cell boundary, 6 vertices per cell, longitude/latitude degrees'
               }
             };

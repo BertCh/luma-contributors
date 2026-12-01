@@ -23,7 +23,7 @@ function recording(record = makeV8ResultRecord()) {
 
 describe('thumbnail twins', () => {
   test.each([
-    'polygons',
+    'single-ring-polygons',
     'raster',
     'graph',
     'layout'

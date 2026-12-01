@@ -5,7 +5,7 @@
 import {Buffer} from '@luma.gl/core';
 import type {GPUVector} from '@luma.gl/graph/gpu-data';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {describeOutputs} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {describeOutputs} from '@luma-contributors/analysis/catalog';
 import type {
   KeplerComputeSession,
   KeplerMemoryReservation,

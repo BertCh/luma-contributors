@@ -172,7 +172,7 @@ export async function runChunkedWeightsAlgebraGpu(
     for (const output of outputs) {
       // The capacity is the sum of both operand chunks, so the overflow flag cannot be set.
       if ((await session.readScalar(output.overflow)) !== 0)
-        throw new CatalogGpuUnsupportedError('Chunk overflow');
+        throw new CatalogGpuUnsupportedError('Weights output chunk capacity exceeded');
       const offsets = await session.readUint32(output.offsets);
       parts.push({
         rowCount: output.rowCount,

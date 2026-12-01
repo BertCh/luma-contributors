@@ -75,7 +75,7 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate', keySpace: 'ring'},
               triangleOffsets: {view: triangleOffsets, role: 'intermediate'},
@@ -83,7 +83,9 @@ defineLensScenario({
                 view: output.outline,
                 role: 'output',
                 keySpace: 'outline-vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'triangleOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'triangleOffsets'
+                }),
                 meaning: `outline triangles, ${verticesPerInput} vertices per park vertex (${JOIN_SEGMENTS} join disc triangles, 2 quad triangles); unused triangles are degenerate`
               }
             };

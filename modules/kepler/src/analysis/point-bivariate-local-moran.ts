@@ -13,7 +13,6 @@ import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
 import {
   GPULocalPermutationTest,
   getGPUPermutationParameterValues,
-  getGPUSpatialWeightsOrChunksViews,
   GPU_PERMUTATION_PARAMETER_LENGTH
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
 import {
@@ -21,12 +20,18 @@ import {
   MAXIMUM_KEPLER_LOCAL_MORAN_PERMUTATION_ROWS,
   type KeplerMultipleTestingMethod
 } from '../recipes/analysis-recipe';
+import {captureKeplerConstructionFields} from './construction-snapshot';
 import type {KeplerAnalysisProvenance} from './analysis-bindings';
 import {addKeplerLinearKernel, KEPLER_ANALYSIS_ROW_TILE_SIZE} from './analysis-scaling';
 import {
   getKeplerPointWeightsMaximumNeighbors,
   type KeplerPointWeightsBinding
 } from './point-weights';
+import {
+  getKeplerPointWeightsViews,
+  snapshotKeplerPointWeightsBinding,
+  validateKeplerWeightsOutputs
+} from './point-weights-chunked';
 import {copyPointStatus} from './point-hotspots';
 import {addInferenceOverflow, createPermutationOverflowViews} from './point-local-moran';
 
@@ -81,19 +86,39 @@ export function addKeplerPointBivariateLocalMoran<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: KeplerPointBivariateLocalMoranProps
 ) {
-  const id = props.id ?? 'kepler-point-bivariate-local-moran';
-  const settings = Object.freeze({...props.settings});
-  const {values, secondValues, mask, pointWeights} = props;
+  const fields = captureKeplerConstructionFields(props, [
+    'id',
+    'source',
+    'population',
+    'selectionRevision',
+    'settings',
+    'values',
+    'secondValues',
+    'mask',
+    'pointWeights',
+    'outputs'
+  ]);
+  const id = fields.id ?? 'kepler-point-bivariate-local-moran';
+  const settings = captureKeplerConstructionFields(fields.settings, [
+    'islands',
+    'multipleTesting',
+    'significanceLevel',
+    'permutationCount',
+    'seed'
+  ]);
+  const {values, secondValues, mask} = fields;
+  const source = captureKeplerConstructionFields(fields.source, ['datasetId', 'revision']);
+  const pointWeights = snapshotKeplerPointWeightsBinding(id, fields.pointWeights);
   const rowCount = values.length;
   if (
-    !props.source.datasetId ||
-    !Number.isSafeInteger(props.source.revision) ||
-    props.source.revision < 1 ||
-    pointWeights.source.datasetId !== props.source.datasetId ||
-    pointWeights.source.revision !== props.source.revision ||
-    (props.population === 'selected'
-      ? !Number.isSafeInteger(props.selectionRevision) || props.selectionRevision! < 1
-      : props.population !== 'all' || props.selectionRevision !== undefined) ||
+    !source.datasetId ||
+    !Number.isSafeInteger(source.revision) ||
+    source.revision < 1 ||
+    pointWeights.source.datasetId !== source.datasetId ||
+    pointWeights.source.revision !== source.revision ||
+    (fields.population === 'selected'
+      ? !Number.isSafeInteger(fields.selectionRevision) || fields.selectionRevision! < 1
+      : fields.population !== 'all' || fields.selectionRevision !== undefined) ||
     rowCount < 3 ||
     rowCount > MAXIMUM_KEPLER_LOCAL_MORAN_PERMUTATION_ROWS ||
     secondValues.length !== rowCount ||
@@ -112,16 +137,28 @@ export function addKeplerPointBivariateLocalMoran<Parameters>(
     validatePackedView(view, ['float32'], 'Bivariate Local Moran values');
   for (const view of [mask, pointWeights.coordinateMask])
     validatePackedView(view, ['uint32'], 'Bivariate Local Moran mask');
-  const provided = props.outputs ?? {};
-  const suppliedViews = [
-    provided.localI,
-    provided.pValues,
-    provided.adjustedPValues,
-    provided.quadrants,
-    provided.significant,
-    provided.status?.inferenceOverflow,
-    provided.status?.weightsOverflow
-  ].filter(view => view !== undefined);
+  const provided = captureKeplerConstructionFields(fields.outputs ?? {}, [
+    'localI',
+    'pValues',
+    'adjustedPValues',
+    'quadrants',
+    'significant',
+    'status'
+  ]);
+  const status = captureKeplerConstructionFields(provided.status ?? {}, [
+    'inferenceOverflow',
+    'weightsOverflow'
+  ]);
+  const outputViews = {
+    localI: provided.localI,
+    pValues: provided.pValues,
+    adjustedPValues: provided.adjustedPValues,
+    quadrants: provided.quadrants,
+    significant: provided.significant,
+    'status.inferenceOverflow': status.inferenceOverflow,
+    'status.weightsOverflow': status.weightsOverflow
+  };
+  const suppliedViews = Object.values(outputViews).filter(view => view !== undefined);
   for (let first = 0; first < suppliedViews.length; first++)
     for (let second = first + 1; second < suppliedViews.length; second++)
       if (doGraphDataViewsOverlap(suppliedViews[first], suppliedViews[second]))
@@ -131,11 +168,15 @@ export function addKeplerPointBivariateLocalMoran<Parameters>(
     secondValues,
     mask,
     pointWeights.coordinateMask,
-    ...getGPUSpatialWeightsOrChunksViews(pointWeights.weights, true),
+    ...getKeplerPointWeightsViews(pointWeights.weights, true),
     ...suppliedViews
   ])
     if (view && view.buffer.graph !== graph)
       throw new Error('Bivariate Local Moran views must belong to the consumer graph');
+  validateKeplerWeightsOutputs(id, pointWeights.weights, outputViews, {
+    mask,
+    coordinateMask: pointWeights.coordinateMask
+  });
   const localI =
     provided.localI ?? createTransientView(graph, `${id}-local-i`, 'float32', rowCount);
   const pValues =
@@ -148,11 +189,9 @@ export function addKeplerPointBivariateLocalMoran<Parameters>(
   const significant =
     provided.significant ?? createTransientView(graph, `${id}-significant`, 'uint32', rowCount);
   const inferenceOverflow =
-    provided.status?.inferenceOverflow ??
-    createTransientView(graph, `${id}-inference-overflow`, 'uint32', 1);
+    status.inferenceOverflow ?? createTransientView(graph, `${id}-inference-overflow`, 'uint32', 1);
   const weightsOverflow =
-    provided.status?.weightsOverflow ??
-    createTransientView(graph, `${id}-weights-overflow`, 'uint32', 1);
+    status.weightsOverflow ?? createTransientView(graph, `${id}-weights-overflow`, 'uint32', 1);
   const ungatedQuadrants = createTransientView(
     graph,
     `${id}-ungated-quadrants`,
@@ -193,10 +232,7 @@ effectiveMask[effectiveMaskOffset + index] = select(0u, 1u, included);`
       id: `${id}-permutation`,
       values,
       secondValues,
-      weights: {
-        ...pointWeights.weights,
-        status: {...pointWeights.weights.status, ...pointWeights.status}
-      },
+      weights: pointWeights.weights,
       mask: effectiveMask,
       statistic: 'localBivariateMoran',
       alternative: 'two-sided',
@@ -249,11 +285,11 @@ effectiveMask[effectiveMaskOffset + index] = select(0u, 1u, included);`
     });
     return {
       operation: 'bivariate-local-moran' as const,
-      source: Object.freeze({...props.source}),
-      population: props.population,
-      ...(props.selectionRevision === undefined
+      source,
+      population: fields.population,
+      ...(fields.selectionRevision === undefined
         ? {}
-        : {selectionRevision: props.selectionRevision}),
+        : {selectionRevision: fields.selectionRevision}),
       settings,
       numericalPolicy: 'float32' as const,
       weightTransform: 'binary' as const,

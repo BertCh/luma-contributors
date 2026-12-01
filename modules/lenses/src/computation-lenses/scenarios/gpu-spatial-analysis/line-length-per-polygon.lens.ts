@@ -123,7 +123,9 @@ defineLensScenario({
                 view: areaFields.positions,
                 role: 'input',
                 keySpace: 'areaVertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                }),
                 meaning:
                   'Lincoln Park (7), Logan Square (22), West Town (24); sampled streets cross all three'
               },
@@ -145,7 +147,7 @@ defineLensScenario({
                 view: areaFields.positions,
                 role: 'output',
                 keySpace: 'areaVertex',
-                geometry: projectedGeometry('polygons', {
+                geometry: projectedGeometry('single-ring-polygons', {
                   offsetsCapture: 'ringOffsets',
                   valuesCapture: 'lengths'
                 }),

@@ -25,6 +25,8 @@ import {
 } from '../../../examples/deck/kepler-compute/src/resident-sql-derived';
 import {addResidentJoinKeyPass} from '../../../examples/deck/kepler-compute/src/resident-join-gpu-kernels';
 
+import {SqlExecutionRefusal} from '../../../examples/deck/kepler-compute/src/sql-backend-router';
+
 const NAMES = [' Bob ', 'alice', 'Carol', 'carol', null, 'dave smith', 'Zoë'];
 const CITIES = ['Paris', 'Rome', 'Oslo', 'Zurich'];
 const OTHERS = ['Rome', 'Oslo', 'Paris'];
@@ -408,22 +410,29 @@ test('resident SQL distinct and lookup honor independent value and validity slic
   }
 });
 
-test('known limitation: resident SQL distinct reads word zero for a non-word-aligned view', async () => {
+test('resident SQL distinct refuses an unaligned view and reads an aligned slice', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const buffer = device.createBuffer({
-    data: new Uint8Array([0, 1, 0, 0, 0, 0, 0, 0]),
+    data: new Uint8Array([0, 1, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0]),
     usage: Buffer.STORAGE | Buffer.COPY_SRC
   });
-  const vector = new GPUVector({
-    name: 'key',
-    type: 'data',
-    format: 'uint32',
-    data: [new GPUData({format: 'uint32', buffer, byteOffset: 1, length: 1})]
-  });
+  const findKeys = (byteOffset: number) =>
+    findResidentSqlDistinctKeys({
+      device,
+      vector: new GPUVector({
+        name: 'key',
+        type: 'data',
+        format: 'uint32',
+        data: [new GPUData({format: 'uint32', buffer, byteOffset, length: 1, ownsBuffer: false})]
+      }),
+      format: 'uint32'
+    });
   try {
-    // The view holds 1, but the legacy whole-buffer binding loads 256 from word zero.
-    expect(await findResidentSqlDistinctKeys({device, vector, format: 'uint32'})).toEqual([256]);
+    const unaligned = findKeys(1);
+    await expect(unaligned).rejects.toBeInstanceOf(SqlExecutionRefusal);
+    await expect(unaligned).rejects.toMatchObject({reason: /Column "key".*uint32-aligned/});
+    await expect(findKeys(8)).resolves.toEqual([7]);
   } finally {
     buffer.destroy();
   }

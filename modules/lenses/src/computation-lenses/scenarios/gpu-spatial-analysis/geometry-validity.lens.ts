@@ -49,7 +49,7 @@ defineLensScenario({
               role: 'output',
               keySpace: 'parks-display-vertex',
               geometry: {
-                kind: 'polygons',
+                kind: 'single-ring-polygons',
                 offsetsCapture: 'parksDisplayOffsets',
                 featureKeySpace: 'parks',
                 valuesCapture: 'issueCode',

@@ -88,7 +88,7 @@ defineLensScenario({
               role: 'input',
               keySpace: 'box',
               geometry: {
-                kind: 'polygons',
+                kind: 'single-ring-polygons',
                 offsetsCapture: 'boxOffsets',
                 coordinateModel: 'projected',
                 unit: 'm'

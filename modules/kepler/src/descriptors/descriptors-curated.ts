@@ -6,7 +6,7 @@ import type {
   GPUAnalysisCaution,
   GPUAnalysisFieldRoleSpec,
   GPUAnalysisMeasurementLevel
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import type {
   KeplerOperationDescriptor,
   KeplerOperationParameterDescriptor,

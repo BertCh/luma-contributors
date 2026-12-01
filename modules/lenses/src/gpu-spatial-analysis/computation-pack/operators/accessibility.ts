@@ -143,7 +143,7 @@ export const ACCESSIBILITY_OPERATORS: SpatialFamilyOperators = {
       {stage: 'operator', name: 'tolerance', sweepable: true},
       {stage: 'support', name: 'cellSize', label: 'raster cell size', unit: 'm', sweepable: true}
     ],
-    // gpu-pycnophylactic.ts per-iteration kernels: smooth, restore-and-clamp, rescale (planar raster,
+    // gpu-pycnophylactic-interpolation.ts per-iteration kernels: smooth, restore-and-clamp, rescale (planar raster,
     // cell area 1, so mass equals density).
     formula: {
       id: 'gpu-spatial-analysis.pycnophylactic',

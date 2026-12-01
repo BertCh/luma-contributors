@@ -177,13 +177,6 @@ export function publishCuratedDrainageNetwork(
   result: CuratedDrainageReadback
 ): CatalogRunOutput {
   const {stages} = result;
-  for (const status of stages) {
-    validateRequirement(
-      BINDING_ID,
-      !('uncertainCount' in status),
-      `${status.stage}.uncertainCount was removed; use unresolvedCount`
-    );
-  }
   const failedStages = stages.filter(
     stage =>
       stage.converged === 0 || (stage.overflow ?? 0) !== 0 || (stage.unresolvedCount ?? 0) !== 0

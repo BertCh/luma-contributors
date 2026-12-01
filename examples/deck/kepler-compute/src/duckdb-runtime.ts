@@ -16,18 +16,28 @@ import {
 } from '@luma-contributors/kepler';
 
 import {materializeResidentRows} from './resident-materialization';
+import {
+  foldResidentSqlIdentifier,
+  getResidentSqlRelations,
+  registerResidentSqlActiveSource
+} from './resident-sql-relations';
 
 export const DEFAULT_DUCKDB_SQL = `SELECT category, CAST(AVG(value) AS FLOAT) AS value,
   CAST(COUNT(*) AS INTEGER) AS count
 FROM observations GROUP BY category ORDER BY category`;
 
 export type OwnedDuckDBConnection = KeplerDuckDBConnection & {destroy(): Promise<void>};
-export type DuckDBConnectionFactory = () => Promise<OwnedDuckDBConnection>;
+type DuckDBSqlConnection = OwnedDuckDBConnection & {
+  getTableNames(sql: string): Promise<readonly string[]>;
+};
+export type DuckDBConnectionFactory = () => Promise<DuckDBSqlConnection>;
 export type DuckDBRuntimeStatus = 'disabled' | 'starting' | 'ready' | 'busy' | 'closed';
+type DuckDBRelationSnapshot = Readonly<KeplerDatasetReference & {name: string}>;
 /** Borrowed CPU Arrow result. Revalidate this identity before publishing an asynchronous preview. */
 export type DuckDBResultSnapshot = {
   readonly generation: number;
   readonly source: Readonly<KeplerDatasetReference>;
+  readonly relations: readonly DuckDBRelationSnapshot[];
   readonly table: arrow.Table;
   readonly sql: string;
 };
@@ -36,8 +46,9 @@ export type DuckDBResultSnapshot = {
 export class DuckDBRuntime {
   private readonly session: KeplerComputeSession;
   private readonly source: KeplerDatasetLease<KeplerArrowDataset>;
+  private readonly releaseActiveSource: () => void;
   private readonly factory: DuckDBConnectionFactory;
-  private connection?: OwnedDuckDBConnection;
+  private connection?: DuckDBSqlConnection;
   private executor?: ReturnType<typeof createKeplerDuckDBExecutor>;
   private result?: KeplerDuckDBResult;
   private resultSnapshot?: DuckDBResultSnapshot;
@@ -51,8 +62,7 @@ export class DuckDBRuntime {
   private currentStatus: DuckDBRuntimeStatus = 'disabled';
   private currentError = '';
   private registered = false;
-  /** Extra relations (other resident datasets, alternate names) by name to the revision registered. */
-  private readonly extraRelations = new Map<string, number>();
+  private readonly registeredRelations = new Map<string, DuckDBRelationSnapshot>();
   private sourceArrowBytes = 0;
   private resultArrowBytes = 0;
   private uploadedBytes = 0;
@@ -65,6 +75,10 @@ export class DuckDBRuntime {
   }) {
     this.session = props.session;
     this.source = props.session.registry.acquireDataset<KeplerArrowDataset>(props.datasetId);
+    this.releaseActiveSource = registerResidentSqlActiveSource(this.session, {
+      datasetId: this.source.dataset.id,
+      revision: this.source.dataset.revision
+    });
     this.factory = props.createConnection ?? createBrowserDuckDBConnection;
   }
 
@@ -103,7 +117,12 @@ export class DuckDBRuntime {
       : undefined;
   }
   isResultCurrent(result: DuckDBResultSnapshot): boolean {
-    return !this.pending && this.isSourceCurrent() && this.resultSnapshot === result;
+    return (
+      !this.pending &&
+      this.resultSnapshot === result &&
+      this.isSourceCurrent() &&
+      !this.findStaleRelation(result.relations)
+    );
   }
   get importedDataset() {
     return this.currentResult ? this.imported : undefined;
@@ -145,57 +164,91 @@ export class DuckDBRuntime {
       if (!this.executor) throw new Error('Enable DuckDB first');
       if (this.registered) return;
       const source = this.source.dataset;
-      // Resident results stream GPU pages into the accounted lazy Arrow view, batch by batch,
-      // before DuckDB receives the real record batches.
-      await materializeResidentRows(source.value, undefined, {
-        assertCurrent: () => this.assertSourceCurrent()
-      });
-      const transferBytes = arrow.tableToIPC(source.value.source, 'stream').byteLength;
-      await this.executor.registerArrowResult('observations', source.value.source, {
-        datasetId: source.id,
-        revision: source.revision
-      });
-      this.sourceArrowBytes += transferBytes;
+      const relations = getResidentSqlRelations(this.session);
+      const name =
+        relations.get('observations')?.dataset === source
+          ? 'observations'
+          : foldResidentSqlIdentifier(source.id);
+      const relation = relations.get(name);
+      if (relation?.dataset === source) await this.registerRelation(name, relation.name, source);
       this.registered = true;
     });
   }
 
   /**
-   * Registers every resident dataset the statement names (by id or by its bare identifier form),
-   * so joins and fallbacks over several resident tables see the same names as the GPU planner.
-   * Each relation is registered once per name; a dataset that changed afterwards must be renamed.
+   * Installs the same bindings as GPU SQL, including Arrow-only sources.
+   * An already installed name must keep both its dataset identity and its revision.
    */
-  private async registerReferencedRelations(sql: string): Promise<void> {
-    const executor = this.executor!;
-    for (const {id} of this.session.registry.getDatasetFootprints()) {
-      const bareName = id.replace(/[^A-Za-z0-9_]/g, '_');
-      for (const name of new Set([id, bareName])) {
-        if (name === 'observations') continue;
-        const escaped = name.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
-        const pattern = /^[A-Za-z0-9_]+$/.test(name)
-          ? new RegExp(`(?<![A-Za-z0-9_"])${escaped}(?![A-Za-z0-9_"])|"${escaped}"`, 'i')
-          : new RegExp(`"${escaped}"`, 'i');
-        if (!pattern.test(sql)) continue;
-        const dataset = this.session.registry.getDataset<KeplerArrowDataset>(id);
-        if (!dataset) continue;
-        const registeredRevision = this.extraRelations.get(name);
-        if (registeredRevision === dataset.revision) continue;
-        if (registeredRevision !== undefined)
-          throw new Error(`Table ${name} changed after DuckDB registered it; reload the explorer`);
-        await materializeResidentRows(dataset.value, undefined, {
-          assertCurrent: () => {
-            if (this.session.registry.getDataset(id)?.revision !== dataset.revision)
-              throw new Error(`DuckDB source ${id} is stale or unavailable`);
-          }
-        });
-        this.sourceArrowBytes += arrow.tableToIPC(dataset.value.source, 'stream').byteLength;
-        await executor.registerArrowResult(name, dataset.value.source, {
-          datasetId: id,
-          revision: dataset.revision
-        });
-        this.extraRelations.set(name, dataset.revision);
+  private async registerReferencedRelations(
+    sql: string
+  ): Promise<readonly DuckDBRelationSnapshot[]> {
+    let names: readonly string[];
+    try {
+      names = await this.connection!.getTableNames(sql);
+    } catch {
+      // DuckDB cannot statically bind some table functions, including computed query_table names.
+      // Any installed relation could be used when the original statement runs.
+      names = [...this.registeredRelations.keys()];
+    }
+    if (this.closed) return [];
+    this.assertSourceCurrent();
+    const relations = getResidentSqlRelations(this.session);
+    const referenced: DuckDBRelationSnapshot[] = [];
+    for (const name of new Set(names.map(foldResidentSqlIdentifier))) {
+      const relation = relations.get(name);
+      const registered = this.registeredRelations.get(name);
+      if (registered) {
+        if (!matchesRelation(registered, relation?.dataset)) throw staleRelation(name);
+        referenced.push(registered);
+      } else if (relation) {
+        referenced.push(await this.registerRelation(name, relation.name, relation.dataset));
       }
     }
+    return Object.freeze(referenced);
+  }
+
+  private findStaleRelation(
+    bindings: readonly DuckDBRelationSnapshot[]
+  ): DuckDBRelationSnapshot | undefined {
+    if (!bindings.length) return undefined;
+    const relations = getResidentSqlRelations(this.session);
+    return bindings.find(
+      binding => !matchesRelation(binding, relations.get(binding.name)?.dataset)
+    );
+  }
+
+  private assertRelationsCurrent(bindings: readonly DuckDBRelationSnapshot[]): void {
+    const stale = this.findStaleRelation(bindings);
+    if (stale) throw staleRelation(stale.name);
+  }
+
+  private async registerRelation(
+    name: string,
+    registrationName: string,
+    dataset: KeplerDatasetSnapshot<KeplerArrowDataset>
+  ): Promise<DuckDBRelationSnapshot> {
+    const assertDatasetCurrent = () => {
+      this.assertSourceCurrent();
+      if (this.session.registry.getDataset(dataset.id) !== dataset)
+        throw new Error(`DuckDB source ${name} is stale or unavailable`);
+    };
+    // Page resident output into its accounted Arrow view before handing over the record batches.
+    await materializeResidentRows(dataset.value, undefined, {assertCurrent: assertDatasetCurrent});
+    assertDatasetCurrent();
+    if (getResidentSqlRelations(this.session).get(name)?.dataset !== dataset)
+      throw new Error(`DuckDB source ${name} is stale or unavailable`);
+    const transferBytes = arrow.tableToIPC(dataset.value.source, 'stream').byteLength;
+    const binding = Object.freeze({
+      name,
+      datasetId: dataset.id,
+      revision: dataset.revision
+    });
+    await this.executor!.registerArrowResult(registrationName, dataset.value.source, binding);
+    this.registeredRelations.set(name, binding);
+    this.sourceArrowBytes += transferBytes;
+    this.assertSourceCurrent();
+    this.assertRelationsCurrent([binding]);
+    return binding;
   }
 
   runSql(sql: string): Promise<void> {
@@ -203,12 +256,14 @@ export class DuckDBRuntime {
       this.assertSourceCurrent();
       if (!this.executor || !this.registered)
         throw new Error('Register the source Arrow table first');
-      await this.registerReferencedRelations(sql);
+      const relations = await this.registerReferencedRelations(sql);
       if (this.closed) return;
       this.assertSourceCurrent();
+      this.assertRelationsCurrent(relations);
       const result = await this.executor.execute({kind: 'sql', sql});
       if (this.closed) return;
       this.assertSourceCurrent();
+      this.assertRelationsCurrent(relations);
       const retainedBytes = getRetainedArrowBytes(result.table);
       const transferBytes = arrow.tableToIPC(result.table, 'stream').byteLength;
       const reservation = this.session.registry.reserveMemory(retainedBytes, 'cpu', 'output');
@@ -221,6 +276,7 @@ export class DuckDBRuntime {
           datasetId: this.source.dataset.id,
           revision: this.source.dataset.revision
         }),
+        relations,
         table: result.table,
         sql
       });
@@ -232,13 +288,15 @@ export class DuckDBRuntime {
   importResult(expectedGeneration = this.generation): KeplerDatasetSnapshot<KeplerArrowDataset> {
     this.assertSourceCurrent();
     if (this.pending) throw new Error('Wait for the current SQL operation');
-    if (!this.result) throw new Error('Run SQL before importing its result');
+    if (!this.resultSnapshot) throw new Error('Run SQL before importing its result');
     if (expectedGeneration !== this.generation) throw new Error('SQL result generation is stale');
+    const stale = this.findStaleRelation(this.resultSnapshot.relations);
+    if (stale) throw new Error(`SQL result is stale because table ${stale.name} changed`);
     if (this.imported && this.session.registry.getDataset(this.imported.id) === this.imported)
       return this.imported;
     const dataset = this.session.importArrowDataset({
       id: `${this.source.dataset.id}-sql-result`,
-      table: this.result.table
+      table: this.resultSnapshot.table
     });
     this.imported = dataset;
     this.uploadedBytes += dataset.value.uploadedBufferBytes;
@@ -265,6 +323,7 @@ export class DuckDBRuntime {
   destroy(): Promise<void> {
     if (this.destruction) return this.destruction;
     this.closed = true;
+    this.releaseActiveSource();
     this.generation++;
     this.resultSnapshot = undefined;
     this.currentStatus = 'closed';
@@ -329,9 +388,57 @@ export class DuckDBRuntime {
 }
 
 /** Lazy local assets: opening the map does not instantiate or download DuckDB-WASM. */
-export async function createBrowserDuckDBConnection(): Promise<OwnedDuckDBConnection> {
-  const {createConnection} = await import('./duckdb-browser');
-  return createConnection();
+export async function createBrowserDuckDBConnection(): Promise<DuckDBSqlConnection> {
+  const [{AsyncDuckDB, VoidLogger}, {default: mainModule}, {default: workerUrl}] =
+    await Promise.all([
+      import('@duckdb/duckdb-wasm'),
+      import('@duckdb/duckdb-wasm/dist/duckdb-eh.wasm?url'),
+      import('@duckdb/duckdb-wasm/dist/duckdb-browser-eh.worker.js?url')
+    ]);
+  const worker = new Worker(workerUrl);
+  const database = new AsyncDuckDB(new VoidLogger(), worker);
+  const destroyDatabase = async () => {
+    try {
+      await database.terminate();
+    } finally {
+      worker.terminate();
+    }
+  };
+  try {
+    await database.instantiate(mainModule);
+    await database.open({});
+    const connection = await database.connect();
+    return {
+      query: sql => connection.query(sql),
+      getTableNames: sql => connection.getTableNames(sql),
+      insertArrowTable: (table, options) =>
+        connection.insertArrowFromIPCStream(arrow.tableToIPC(table, 'stream'), {
+          ...options,
+          create: true
+        }),
+      async destroy() {
+        try {
+          await connection.close();
+        } finally {
+          await destroyDatabase();
+        }
+      }
+    };
+  } catch (error) {
+    await destroyDatabase();
+    throw error;
+  }
+}
+
+function matchesRelation(
+  binding: DuckDBRelationSnapshot,
+  dataset: KeplerDatasetSnapshot<KeplerArrowDataset> | undefined
+): boolean {
+  return dataset?.id === binding.datasetId && dataset.revision === binding.revision;
+}
+
+function staleRelation(name: string): Error {
+  return new Error(`Table ${name} changed after DuckDB registered it; reload the explorer`);
 }
 
 function getRetainedArrowBytes(table: arrow.Table): number {

@@ -24,23 +24,11 @@ vi.mock('../../../../website/src/gpu/demos/kit', async importOriginal => {
 test.each([
   ['DBSCAN demo', DBSCAN_PARAMETERS],
   ['cluster-and-outline run', recipeParameters]
-] as const)('%s rejects its retired setting before applying defaults', (_name, parameters) => {
-  const retiredValues: Record<string, number>[] = [
-    {minimumPoints: 7},
-    {minimumPoints: 7, minimumSamples: 8}
-  ];
-  for (const raw of retiredValues) {
-    expect(() => readParameterValues(parameters, raw)).toThrow(
-      'use minimumSamples instead of minimumPoints'
-    );
-  }
+] as const)('%s applies a minimumSamples override', (_name, parameters) => {
   expect(readParameterValues(parameters, {minimumSamples: 8})['minimumSamples']).toBe(8);
 });
 
-test.each([
-  'DBSCAN demo',
-  'operation run'
-])('%s rejects a mixed parameter update atomically', async name => {
+test.each(['DBSCAN demo', 'operation run'])('%s applies a parameter update', async name => {
   const isDemo = name === 'DBSCAN demo';
   const deviceBuffers: {write: ReturnType<typeof vi.fn>; destroy(): void}[] = [];
   const device = {
@@ -97,16 +85,16 @@ test.each([
       };
       instance.render(0);
       assertParameters();
-      expect(() =>
-        instance.setParameters!({epsilon: 4, minimumPoints: 7, minimumSamples: 13})
-      ).toThrow('use minimumSamples instead of minimumPoints');
-
-      // Force a fresh upload without writing either slider so partial mutations become visible.
-      writeParameters.mockClear();
-      instance.setParameters!({});
+      const updated = {epsilon: 4, minimumSamples: 13};
+      instance.setParameters!(updated);
       instance.render(1);
-      expect(writeParameters).toHaveBeenCalledTimes(1);
-      assertParameters();
+      if (isDemo) {
+        const words = writeParameters.mock.lastCall?.[0] as Float32Array;
+        expect(words[4]).toBeCloseTo(0.04);
+        expect(words[5]).toBe(13);
+      } else {
+        expect(writeParameters).toHaveBeenLastCalledWith(updated);
+      }
     } finally {
       instance.destroy();
     }

@@ -76,7 +76,7 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate'},
               bufferCount: {view: output.status.count, role: 'intermediate'},
@@ -97,7 +97,9 @@ defineLensScenario({
               bufferPositions: {
                 view: output.buffers.positions,
                 role: 'output',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'bufferRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'bufferRingOffsets'
+                }),
                 meaning:
                   '50 m buffers dissolved into polygons; ring offsets are padded past the used rings, so unused rings are empty'
               }

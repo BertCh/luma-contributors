@@ -179,8 +179,7 @@ const ROUTING_GRAPH_NOTE =
   'This binding builds its graph with at most 50,000 edges and honors splitAtSharedVertices. Capacity uses exact physical-edge counts for the selected topology; until those are computed the check remains unknown.';
 const NETWORK_GRAPH_NOTE =
   'The graph holds at most 50,000 edges (catalog-binding-types.ts:204); input vertices do not count graph edges. Profile the selected topology to check the physical-edge capacity.';
-const TOPOLOGY_NOTE =
-  'This geometry-only binding does not expose cost columns or one-way restrictions; obsolete saved parameters are ignored.';
+const TOPOLOGY_NOTE = 'This binding derives topology from geometry.';
 const NO_CROSSING_NOTE =
   'Lines that cross without sharing a vertex are not connected by the CPU engine; node them first.';
 

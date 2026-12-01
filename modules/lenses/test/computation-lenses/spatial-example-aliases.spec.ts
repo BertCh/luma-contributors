@@ -86,9 +86,6 @@ test.each([
       status: {overflow: overflow.view, candidateOverflow: candidateOverflow.view}
     }
   } as const;
-  expect(() => new GPUNearestFeatureJoin({...props, ties: 'lowest-id' as never})).toThrow(
-    "ties 'lowest-id' was renamed; use 'lowest-row'"
-  );
   fixture.graph.add(new GPUNearestFeatureJoin(props));
   const compiled = fixture.graph.compile();
   try {

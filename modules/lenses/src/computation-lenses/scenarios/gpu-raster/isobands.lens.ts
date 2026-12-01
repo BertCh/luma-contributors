@@ -100,7 +100,7 @@ export async function run(device: Device): Promise<LensScenarioResult> {
           role: 'output',
           components: 2,
           geometry: {
-            kind: 'polygons',
+            kind: 'single-ring-polygons',
             coordinateModel: terrain.coordinateModel,
             unit: UNIT,
             offsetsCapture: 'isobandsTriangleOffsets',

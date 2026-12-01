@@ -1349,7 +1349,7 @@ export async function createSpatialWeights(
       ctx.setReadout(
         'capacity',
         kit.producerCandidateOverflow
-          ? 'candidate overflow: incomplete weights'
+          ? 'Candidate capacity exceeded'
           : 'neighbor overflow: incomplete weights'
       );
       for (const chart of ['cardinality', 'kernelCurve', 'lagScatter']) ctx.setChart(chart, null);

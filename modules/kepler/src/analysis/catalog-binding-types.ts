@@ -75,10 +75,6 @@ export type CatalogParameterSpec = {
   nonzero?: boolean;
   /** The unscaled value and its product with this scale must each remain finite and nonzero as Float32. */
   nonzeroFloat32Scale?: number;
-  /** Canonical parameter named by a retained deprecated spelling. */
-  aliasFor?: string;
-  /** Retired name of this parameter, used in validation messages. */
-  renamedFrom?: string;
   minimum?: number;
   maximum?: number;
   options?: readonly string[];

@@ -159,7 +159,9 @@ test('projected point weights preserve planar roles, null validity and source ch
       weightsOverflow: 0,
       candidateOverflow: 0,
       invalidInput: 0,
-      complete: 0
+      // Design exclusions preserve completeness under the maintainer decision of 2026-12-01 (item 5).
+      complete: 1,
+      ineligibleCount: 1
     });
     const quantileTable = analysis.getTableColumns()!;
     for (const vector of Object.values(quantileTable.columns))

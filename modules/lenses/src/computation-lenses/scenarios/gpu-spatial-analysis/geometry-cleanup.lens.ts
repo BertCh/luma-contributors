@@ -65,7 +65,7 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate', keySpace: 'ring'},
               cleanedCount: {view: output.status.count, role: 'intermediate'},
@@ -76,7 +76,9 @@ defineLensScenario({
               cleanedParks: {
                 view: output.cleanedParks,
                 role: 'output',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'cleanedRingOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'cleanedRingOffsets'
+                }),
                 meaning:
                   'vertices snapped to a 10 m grid, then repeats within 20 m removed; compacted, offsets exclude unused capacity'
               }

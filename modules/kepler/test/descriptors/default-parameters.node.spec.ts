@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {prepareEmergingHotSpots} from '../../src/curated/bindings/curated-emerging-hot-spots-binding';
-import {GPU_ANALYSIS_DEFAULT_RULES} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {GPU_ANALYSIS_DEFAULT_RULES} from '@luma-contributors/analysis/catalog';
 import {describe, expect, it} from 'vitest';
 import type {CatalogOperationBinding} from '../../src/analysis/catalog-binding-types';
 import {
@@ -50,6 +50,27 @@ function getProfilesByInput(
 }
 
 describe('resolveKeplerOperationParameters', () => {
+  it.each([
+    'network-structure',
+    'network-line-graph',
+    'network-snap-points'
+  ])('rejects undeclared network semantics for %s', id => {
+    const binding = getCatalogBinding(id)!;
+    const {descriptor} = resolveKeplerOperationDescriptor(binding);
+    for (const [name, value] of [
+      ['costMode', 'property'],
+      ['onewayProperty', 'direction']
+    ]) {
+      expect(() =>
+        resolveKeplerOperationParameters(binding, descriptor, {}, {overrides: {[name]: value}})
+      ).toThrow(new RegExp(name));
+      const inherited = Object.create(Object.defineProperty({}, name, {value}));
+      expect(() =>
+        resolveKeplerOperationParameters(binding, descriptor, {}, {overrides: inherited})
+      ).toThrow(new RegExp(name));
+    }
+  });
+
   it('gives parameters that normalizeCatalogParameters accepts unchanged, for every binding', () => {
     for (const binding of KEPLER_CATALOG_BINDINGS) {
       const {descriptor} = resolveKeplerOperationDescriptor(binding);

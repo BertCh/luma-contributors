@@ -224,7 +224,7 @@ test('borrowed point weights validate source, settings, topology and graph befor
         transform: 'binary',
         symmetric: 'unknown',
         hasSelfWeights: false,
-        provenance: {source: 'GPUNeighborSearch', criterion: 'knn', k: weights.k}
+        provenance: {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: weights.k}
       },
       spatialContext: {
         coordinateSpace: 'longitude-latitude',
@@ -372,7 +372,7 @@ test('distance-band GPU graph uses explicit capacity and rejects stale reusable 
   try {
     expect(producer.weights.neighbors.length).toBe(6);
     expect(producer.weights.information?.provenance?.criterion).toBe('distance-band');
-    expect(producer.weights.information?.provenance?.k).toBeUndefined();
+    expect(producer.weights.information?.provenance?.neighborCount).toBeUndefined();
     expect(producer.weights.information?.transform).toBe('binary');
     expect(producer.weights.information?.hasSelfWeights).toBe(false);
     expect(producer.parameterByteLength).toBe(48);
@@ -400,7 +400,7 @@ test('distance-band GPU graph uses explicit capacity and rejects stale reusable 
             ...producer.weights,
             information: {
               ...producer.weights.information!,
-              provenance: {source: 'GPUNeighborSearch', criterion: 'knn', k: 2}
+              provenance: {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: 2}
             }
           }
         }

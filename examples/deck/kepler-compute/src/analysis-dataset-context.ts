@@ -15,7 +15,7 @@ import {
 import {
   guessGPUAnalysisCoordinateModel,
   matchGPUAnalysisFieldRole
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {
   getCatalogResidentFields,
   MAXIMUM_CATALOG_RESIDENT_READBACK_BYTES,

@@ -102,16 +102,10 @@ class PlanningPipeline extends ComputePipeline {
 }
 
 test.each([
-  {route: 'two-pass', ceiling: 'production'},
-  {route: 'two-pass', ceiling: 'former-too-small'},
-  {route: 'two-pass', ceiling: 'registry-limited'},
-  {route: 'sql', ceiling: 'production'},
-  {route: 'sql', ceiling: 'former-too-small'},
-  {route: 'sql', ceiling: 'registry-limited'}
-])('300k exact-sort compilation enforces the $ceiling memory ceiling on the $route route', async ({
-  route,
-  ceiling
-}) => {
+  'production',
+  'former-too-small',
+  'registry-limited'
+])('300k exact-sort compilation enforces the %s memory ceiling', async ceiling => {
   const rowCount = 300_000;
   const oldBudget = 8 * 1024 * 1024 + rowCount * 32;
   const budget =
@@ -173,7 +167,6 @@ test.each([
     explorer,
     memoryBudgetBytes: budget
   });
-  Reflect.set(sorter, 'useSingleQueryWideSort', route === 'sql');
   const allocations = vi.spyOn(device, 'createBuffer');
   const compile = vi.spyOn(GPUCommandGraph.prototype, 'compile');
   try {
@@ -194,7 +187,7 @@ test.each([
     ).getProgram({
       column: 'i64',
       direction: 'ascending',
-      population: route === 'sql' ? 'selected' : 'all',
+      population: 'selected',
       offset: 0,
       limit: 3
     });
@@ -209,20 +202,18 @@ test.each([
       expect(program.reservation.byteLength).toBeGreaterThan(oldBudget);
       expect(program.reservation.byteLength).toBeLessThanOrEqual(budget);
       expect(session.registry.memoryUsage.reservedBytes.gpu).toBe(program.reservation.byteLength);
-      if (route === 'sql') {
-        const retainedBytes = allocations.mock.results.reduce(
-          (total, allocation) =>
-            total + (allocation.value.destroyed ? 0 : allocation.value.byteLength),
-          0
-        );
-        expect(program.reservation.byteLength).toBe(retainedBytes);
-      }
+      const retainedBytes = allocations.mock.results.reduce(
+        (total, allocation) =>
+          total + (allocation.value.destroyed ? 0 : allocation.value.byteLength),
+        0
+      );
+      expect(program.reservation.byteLength).toBe(retainedBytes);
     }
     expect(
       compile.mock.contexts.filter(
         graph => (graph as GPUCommandGraph).id === 'kepler-table-wide-sort'
       )
-    ).toHaveLength(route === 'sql' ? 1 : 0);
+    ).toHaveLength(1);
   } finally {
     compile.mockRestore();
     await sorter.destroy();

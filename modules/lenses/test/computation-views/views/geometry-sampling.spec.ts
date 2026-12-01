@@ -14,7 +14,11 @@ test('mounted geometry keeps drawable samples and replaces them when updated', (
       {
         components: 2,
         role: 'output',
-        geometry: {kind: 'polygons', coordinateModel: 'projected', offsetsCapture: 'offsets-id'}
+        geometry: {
+          kind: 'single-ring-polygons',
+          coordinateModel: 'projected',
+          offsetsCapture: 'offsets-id'
+        }
       }
     ),
     makeY2Capture(
@@ -68,7 +72,11 @@ test('R1/R2 mounted polygon samples retain visible bounds with spare coordinate 
     makeY2Capture('polygons', [...coordinates, 3.402823e38, 3.402823e38], {
       role: 'output',
       components: 2,
-      geometry: {kind: 'polygons', coordinateModel: 'projected', offsetsCapture: 'offsets-id'}
+      geometry: {
+        kind: 'single-ring-polygons',
+        coordinateModel: 'projected',
+        offsetsCapture: 'offsets-id'
+      }
     }),
     makeY2Capture(
       'offsets',

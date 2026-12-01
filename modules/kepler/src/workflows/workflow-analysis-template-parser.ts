@@ -13,7 +13,7 @@ import {
   GPU_ANALYSIS_QUESTIONS,
   GPU_ANALYSIS_ROW_SEMANTICS,
   GPU_SPATIAL_ANALYSIS_DATA_KINDS
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import type {CatalogParameterValue} from '../analysis/catalog-binding-types';
 import {getKeplerOperationDescriptor} from '../descriptors/operation-descriptors';
 import {parseWorkflowDocument} from './workflow-document';

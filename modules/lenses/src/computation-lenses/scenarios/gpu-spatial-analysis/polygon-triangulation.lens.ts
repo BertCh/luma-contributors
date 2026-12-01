@@ -75,7 +75,7 @@ defineLensScenario({
                 view: parks.positions,
                 role: 'input',
                 keySpace: 'vertex',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'ringOffsets'})
+                geometry: projectedGeometry('single-ring-polygons', {offsetsCapture: 'ringOffsets'})
               },
               ringOffsets: {view: parks.ringOffsets, role: 'intermediate'},
               triangleIndices: {
@@ -102,7 +102,9 @@ defineLensScenario({
               triangles: {
                 view: output.triangles,
                 role: 'output',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'triangleCornerOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'triangleCornerOffsets'
+                }),
                 meaning: 'triangle corners gathered on the GPU for display'
               }
             };

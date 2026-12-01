@@ -19,11 +19,11 @@
       "@luma-contributors/analysis/computation-record": [
         "../../modules/analysis/src/computation-record/index.ts"
       ],
+      "@luma-contributors/analysis/catalog": [
+        "../../modules/analysis/src/gpu-spatial-analysis/ontology/index.ts"
+      ],
       "@luma-contributors/analysis/gpu-spatial-analysis": [
         "../../modules/analysis/src/gpu-spatial-analysis/index.ts"
-      ],
-      "@luma-contributors/analysis/gpu-spatial-analysis/ontology": [
-        "../../modules/analysis/src/gpu-spatial-analysis/ontology/index.ts"
       ],
       "@luma-contributors/analysis/gpu-network": [
         "../../modules/analysis/src/gpu-network/index.ts"

@@ -2,20 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {CatalogParameterValue, CatalogParameterSpec} from '../analysis/catalog-binding-types';
+import type {CatalogParameterValue} from '../analysis/catalog-binding-types';
 import {
   getCatalogNumberProblem,
-  getCatalogParameterRenameMessage,
   parseCatalogParameterNumber as parseNumber,
-  resolveCatalogParameterAliases,
   resolveCatalogParameterUnit,
   type CatalogNumericConstraints
 } from '../analysis/catalog-parameter-constraints';
-import {
-  getRemovedPointCloudIcpParameterMessage,
-  POINT_CLOUD_ICP_ID,
-  POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER
-} from '../analysis/catalog-pointcloud-icp-parameters';
 import {WORKFLOW_LIMITS, WorkflowError, type WorkflowParameterSpec} from './workflow-types';
 
 function formatProblemValue(value: unknown): string {
@@ -80,17 +73,14 @@ function getMaximumStringLength(spec: WorkflowParameterSpec): number {
 
 /** Static defaults by name; input-derived parameters remain absent until resolved. */
 export function getWorkflowParameterDefaults(
-  specs: readonly (WorkflowParameterSpec & Pick<CatalogParameterSpec, 'aliasFor'>)[]
+  specs: readonly WorkflowParameterSpec[]
 ): Record<string, CatalogParameterValue> {
-  const defaults: Record<string, CatalogParameterValue> = Object.fromEntries(
+  return Object.fromEntries(
     specs.flatMap(spec => {
       const value = spec.defaultValue;
       return value === undefined ? [] : [[spec.name, Array.isArray(value) ? [...value] : value]];
     })
   );
-  return resolveCatalogParameterAliases(specs, defaults, (name, problem) => {
-    throw new WorkflowError('parameter-out-of-range', `${name} ${problem}`, {parameter: name});
-  });
 }
 
 /**
@@ -176,30 +166,16 @@ export function getWorkflowParameterProblem(
  * for `expression`, `WORKFLOW_LIMITS.maximumTextCharacters` for `text`).
  */
 export function normalizeWorkflowParameters(
-  specs: readonly (WorkflowParameterSpec & Pick<CatalogParameterSpec, 'aliasFor'>)[],
+  specs: readonly WorkflowParameterSpec[],
   raw: Readonly<Record<string, unknown>>,
-  context: {operationTitle: string; operationId?: string}
+  context: {operationTitle: string}
 ): Record<string, CatalogParameterValue> {
-  const explicit = resolveCatalogParameterAliases(specs, raw, (name, problem) => {
-    throw new WorkflowError(
-      'parameter-out-of-range',
-      `${context.operationTitle}: ${name} ${problem}`,
-      {parameter: name}
-    );
-  });
+  const explicit = {...raw};
   const parameterNames = new Set(specs.map(spec => spec.name));
   const defaults = getWorkflowParameterDefaults(specs);
   for (const name of Object.keys(raw)) {
     if (!parameterNames.has(name)) {
-      const operationId =
-        context.operationId ??
-        (specs.includes(POINT_CLOUD_ICP_MAXIMUM_ITERATIONS_PARAMETER)
-          ? POINT_CLOUD_ICP_ID
-          : undefined);
-      const problem =
-        getRemovedPointCloudIcpParameterMessage(operationId, name) ??
-        getCatalogParameterRenameMessage(specs, name) ??
-        `Unknown parameter ${formatProblemValue(name)}.`;
+      const problem = `Unknown parameter ${formatProblemValue(name)}.`;
       throw new WorkflowError('unknown-parameter', `${context.operationTitle}: ${problem}`, {
         parameter: name
       });
@@ -256,10 +232,9 @@ export function formatWorkflowParameterValue(
 
 /** Whether `visibleWhen` lets the form show the parameter for the current values. */
 export function isWorkflowParameterVisible(
-  spec: WorkflowParameterSpec & Pick<CatalogParameterSpec, 'aliasFor'>,
+  spec: WorkflowParameterSpec,
   values: Readonly<Record<string, CatalogParameterValue>>
 ): boolean {
-  if (spec.aliasFor) return false;
   if (!spec.visibleWhen) return true;
   const value = values[spec.visibleWhen.parameter];
   return spec.visibleWhen.equals.some(candidate => {

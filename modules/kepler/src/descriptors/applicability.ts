@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureKeplerConstructionFields} from '../analysis/construction-snapshot';
+
 import {
   evaluateGPUAnalysisParameterCondition,
   getGPUAnalysisParameterComparisons
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 
 import {
   assignGPUAnalysisFieldRoles,
@@ -24,7 +26,7 @@ import {
   type GPUAnalysisRequirementResult,
   type GPUAnalysisRequirementSpec,
   type GPUSpatialAnalysisDataKind
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {
   getGPUVecchiaLogLikelihoodParameterValues,
   getGPUVecchiaSpaceTimeLogLikelihoodParameterValues
@@ -47,6 +49,7 @@ import type {KeplerCuratedAnalysis} from '../curated/curated-analysis-types';
 import type {KeplerDatasetProfile} from '../profile/dataset-profile-types';
 import {getKeplerDatasetNetworkProfile} from '../profile/dataset-network-profile';
 import {
+  captureKeplerOperationOverrides,
   getKeplerEffectiveEngine,
   KEPLER_CPU_WORK_CAPS,
   KEPLER_GRID_CELL_CAPS,
@@ -1217,12 +1220,42 @@ export function evaluateKeplerOperationApplicability(
     node.results.clear();
     node.profileFacts = profileFacts;
   }
-  const key = stableStringify(options);
+  const fields = captureKeplerConstructionFields(options, [
+    'fieldBindings',
+    'requiredDatasetId',
+    'inputAssignments',
+    'inputNames',
+    'overrides',
+    'inputGeometries',
+    'unknownRowCount',
+    'executionEngine',
+    'subjectOnly'
+  ]);
+  const inputNames =
+    fields.inputAssignments || fields.inputNames || fields.inputGeometries
+      ? binding.inputs.map(input => input.name)
+      : [];
+  const resolvedOptions: KeplerApplicabilityOptions = {
+    ...fields,
+    overrides: fields.overrides && captureKeplerOperationOverrides(binding, fields.overrides),
+    fieldBindings:
+      fields.fieldBindings &&
+      captureKeplerConstructionFields(fields.fieldBindings, [
+        ...new Set(descriptor.inputs.flatMap(input => input.fields.map(field => field.parameter)))
+      ]),
+    inputAssignments:
+      fields.inputAssignments &&
+      captureKeplerConstructionFields(fields.inputAssignments, inputNames),
+    inputNames: fields.inputNames && captureKeplerConstructionFields(fields.inputNames, inputNames),
+    inputGeometries:
+      fields.inputGeometries && captureKeplerConstructionFields(fields.inputGeometries, inputNames)
+  };
+  const key = stableStringify(resolvedOptions);
   const cached = node.results.get(key);
   if (cached) {
     return cached;
   }
-  const result = evaluateApplicability(binding, descriptor, ordered, options);
+  const result = evaluateApplicability(binding, descriptor, ordered, resolvedOptions);
   node.results.set(key, result);
   return result;
 }
@@ -1250,13 +1283,18 @@ function evaluateApplicability(
       )
     );
   const nativeProfile = nativeProfiles.length === 1 ? nativeProfiles[0] : undefined;
-  const overrides = {
-    ...nativeProfile?.trajectory?.parameters,
-    ...(nativeProfile?.coordinates
-      ? {coordinateSystem: nativeProfile.coordinates.model === 'planar' ? 'planar' : 'EPSG:4326'}
-      : {}),
-    ...options.overrides
-  };
+  const inferredOverrides = Object.fromEntries(
+    binding.parameters.flatMap(({name}) => {
+      const inferred =
+        name === 'coordinateSystem' && nativeProfile?.coordinates
+          ? nativeProfile.coordinates.model === 'planar'
+            ? 'planar'
+            : 'EPSG:4326'
+          : nativeProfile?.trajectory?.parameters?.[name];
+      return inferred === undefined ? [] : [[name, inferred]];
+    })
+  );
+  const overrides = {...inferredOverrides, ...options.overrides};
   const inputDescriptors = new Map(descriptor.inputs.map(input => [input.name, input]));
   // A column parameter set by an override is a column the person chose.
   const fieldParameters = new Set(

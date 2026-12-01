@@ -157,7 +157,7 @@ defineLensScenario({
                 view: display.boundaries,
                 role: 'output',
                 keySpace: 'boundaryVertex',
-                geometry: geographicGeometry('polygons', {
+                geometry: geographicGeometry('single-ring-polygons', {
                   offsetsCapture: 'boundaryOffsets',
                   valuesCapture: 'level1Counts'
                 }),

@@ -75,7 +75,7 @@ defineLensScenario({
                 keySpace: 'vertex',
                 meaning: 'polygon support of the prepared study window',
                 geometry: {
-                  kind: 'polygons',
+                  kind: 'single-ring-polygons',
                   coordinateModel: 'projected',
                   unit: 'm',
                   offsetsCapture: 'ringOffsets'

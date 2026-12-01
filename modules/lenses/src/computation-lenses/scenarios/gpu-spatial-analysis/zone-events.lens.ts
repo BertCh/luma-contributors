@@ -87,7 +87,9 @@ defineLensScenario({
               zones: {
                 view: zoneShells,
                 role: 'context',
-                geometry: projectedGeometry('polygons', {offsetsCapture: 'zoneShellOffsets'}),
+                geometry: projectedGeometry('single-ring-polygons', {
+                  offsetsCapture: 'zoneShellOffsets'
+                }),
                 meaning: 'context'
               },
               zoneShellOffsets: {view: zoneShellOffsets, role: 'intermediate'},

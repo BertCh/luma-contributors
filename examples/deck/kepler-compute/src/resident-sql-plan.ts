@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {foldResidentSqlIdentifier, resolveResidentSqlColumnName} from './resident-sql-relations';
 import type {GPUVector} from '@luma.gl/graph/gpu-data';
 import {
   CompiledGPUDataFrameAggregation,
@@ -14,6 +15,7 @@ import {
 import type {GPUSQLExplanation} from '@luma.gl/graph/gpu-sql';
 import {
   applyResidentSqlEdits,
+  decodeResidentSqlIdentifier,
   tokenizeResidentSql,
   type ResidentSqlToken
 } from './resident-sql-strings';
@@ -139,11 +141,14 @@ export function planResidentSqlBatchGathers(counts: readonly number[]): {
 }
 
 const SIMPLE_IDENTIFIER = '(?:"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*)';
+const SIMPLE_IDENTIFIER_PATTERN = new RegExp(`^${SIMPLE_IDENTIFIER}$`);
 const CTE_BODY_PATTERN = new RegExp(
   `^\\s*SELECT\\s+(\\*|${SIMPLE_IDENTIFIER}(?:\\s*,\\s*${SIMPLE_IDENTIFIER})*)\\s+FROM\\s+(${SIMPLE_IDENTIFIER})(?:\\s+WHERE\\s+([\\s\\S]+?))?\\s*;?\\s*$`,
   'i'
 );
-const CLAUSE_KEYWORDS = new Set(['GROUP', 'ORDER', 'LIMIT', ';']);
+const CLAUSE_KEYWORDS = new Set(['GROUP', 'HAVING', 'ORDER', 'LIMIT', 'OFFSET', ';']);
+const PROJECTED_CTE_SYNTAX =
+  /^(SELECT|DISTINCT|FROM|WHERE|AND|OR|NOT|IS|NULL|TRUE|FALSE|GROUP|BY|HAVING|ORDER|ASC|DESC|NULLS|FIRST|LAST|LIMIT|OFFSET)$/i;
 
 function getResidentSqlTopLevelTokens(tokens: readonly ResidentSqlToken[]): ResidentSqlToken[] {
   let depth = 0;
@@ -169,43 +174,55 @@ function findClosingParenthesis(sql: string, start: number): number {
   return -1;
 }
 
-type SimpleCte = {name: string; star: boolean; base: string; predicate?: string};
+type SimpleCte = {columns: ReadonlySet<string> | null; base: string; predicate?: string};
 
-/** Splices one simple CTE into a SELECT, or returns null when it cannot be merged exactly. */
-function mergeSimpleCte(target: string, cte: SimpleCte): string | null {
-  const name = cte.name.toLowerCase();
+/** Resolves the target's source in its CTE scope before substituting any physical table names. */
+function mergeSimpleCte(target: string, scope: ReadonlyMap<string, SimpleCte>): string | null {
   let allTokens: ResidentSqlToken[];
   try {
     allTokens = tokenizeResidentSql(target);
   } catch {
     return null;
   }
+  // These shapes can introduce additional sources or scopes we cannot resolve here.
   if (
-    allTokens.some((token, index) => {
-      const text = token.text.toLowerCase();
-      return text.startsWith(`${name}.`) || (text === name && allTokens[index + 1]?.text === '.');
-    })
+    allTokens.some(
+      (token, index) =>
+        (index !== 0 && /^(WITH|SELECT|UNION|INTERSECT|EXCEPT|JOIN)$/i.test(token.text)) ||
+        (token.text === ';' && index !== allTokens.length - 1)
+    )
   )
     return null;
-  if (cte.star === false && /^\s*SELECT\s+\*/i.test(target)) return null;
   const tokens = getResidentSqlTopLevelTokens(allTokens);
-  const findReference = (keyword: string) => {
-    const index = tokens.findIndex(
-      (token, index) =>
-        token.text.toUpperCase() === keyword && tokens[index + 1]?.text.toLowerCase() === name
-    );
-    return index < 0 ? undefined : tokens[index + 1];
-  };
-  const from = findReference('FROM');
-  const join = findReference('JOIN');
-  // A filtered CTE on the join side would change which right rows match.
-  if (join && cte.predicate) return null;
-  const edits = [from, join].flatMap(token =>
-    token ? [{start: token.start, end: token.end, text: cte.base}] : []
-  );
-  if (from && cte.predicate) {
-    const trailing = tokens.filter(token => token.start >= from.end);
-    const where = trailing.find(token => token.text.toUpperCase() === 'WHERE');
+  const fromIndex = tokens.findIndex(token => token.text.toUpperCase() === 'FROM');
+  const from = tokens[fromIndex + 1];
+  if (fromIndex < 0 || from?.kind !== 'word' || !SIMPLE_IDENTIFIER_PATTERN.test(from.text))
+    return null;
+  const trailing = tokens.slice(fromIndex + 2);
+  const next = trailing[0]?.text.toUpperCase();
+  if (next && next !== 'WHERE' && !CLAUSE_KEYWORDS.has(next)) return null;
+  const cte = scope.get(foldResidentSqlIdentifier(decodeResidentSqlIdentifier(from.text)));
+  if (!cte) return target;
+  // Qualifiers and projected-away columns must not acquire a new binding in the physical table.
+  const expressions = allTokens.filter(token => token !== from);
+  if (
+    expressions.some(
+      token =>
+        token.text === '.' ||
+        (token.kind === 'word' && !SIMPLE_IDENTIFIER_PATTERN.test(token.text)) ||
+        (cte.columns &&
+          (token.text === '*' ||
+            (token.kind === 'word' &&
+              !PROJECTED_CTE_SYNTAX.test(token.text) &&
+              !cte.columns.has(
+                foldResidentSqlIdentifier(decodeResidentSqlIdentifier(token.text))
+              ))))
+    )
+  )
+    return null;
+  const edits = [{start: from.start, end: from.end, text: cte.base}];
+  if (cte.predicate) {
+    const where = next === 'WHERE' ? trailing[0] : undefined;
     const end =
       trailing.find(token => CLAUSE_KEYWORDS.has(token.text.toUpperCase()))?.start ?? target.length;
     if (where) {
@@ -216,22 +233,30 @@ function mergeSimpleCte(target: string, cte: SimpleCte): string | null {
         text: ` (${cte.predicate}) AND (${predicate}) `
       });
     } else {
-      const start = from.end + target.slice(from.end, end).trimEnd().length;
-      edits.push({start, end, text: ` WHERE ${cte.predicate} `});
+      edits.push({start: from.end, end: from.end, text: ` WHERE ${cte.predicate}`});
     }
   }
   return applyResidentSqlEdits(target, edits);
 }
 
 /**
- * Inlines non-recursive CTEs of the form `name AS (SELECT * | columns FROM table [WHERE p])` into
- * the statements that use them, so GPU planning sees a plain SELECT. CTEs with expressions,
- * aliases, aggregates, joins, ordering or limits, recursive CTEs, and qualified references to the
- * CTE name are left alone, so the statement keeps its original text and routes as before.
+ * Inlines non-recursive CTEs of the form `name AS (SELECT * | columns FROM table [WHERE p])`
+ * into single-source SELECTs. Keeps the original statement when source binding or projection
+ * cannot be preserved.
  */
-export function inlineResidentSqlCtes(sql: string): string {
+export function inlineResidentSqlCtes(
+  sql: string,
+  findSourceColumns: (name: string) => readonly string[] | undefined
+): string {
   const withMatch = /^\s*WITH\s+/i.exec(sql);
   if (!withMatch || /^\s*WITH\s+RECURSIVE\b/i.test(sql)) return sql;
+  // Comments can change the boundary of a predicate as it is moved into the outer statement.
+  if (
+    sql
+      .match(/"(?:[^"]|"")*"|'(?:[^']|'')*'|--|\/\*/g)
+      ?.some(token => token.length === 2 && (token === '--' || token === '/*'))
+  )
+    return sql;
   let position = withMatch[0].length;
   const definitions: {name: string; body: string}[] = [];
   while (true) {
@@ -248,26 +273,42 @@ export function inlineResidentSqlCtes(sql: string): string {
     if (!separator) break;
     position += separator[0].length;
   }
-  let main = sql.slice(position);
+  const main = sql.slice(position);
   if (!/^\s*SELECT\b/i.test(main)) return sql;
-  const bodies = definitions.map(definition => definition.body);
-  for (let index = 0; index < definitions.length; index++) {
-    const match = CTE_BODY_PATTERN.exec(bodies[index]);
+  const scope = new Map<string, SimpleCte>();
+  for (const definition of definitions) {
+    const name = foldResidentSqlIdentifier(decodeResidentSqlIdentifier(definition.name));
+    if (scope.has(name)) return sql;
+    const body = mergeSimpleCte(definition.body, scope);
+    const match = body && CTE_BODY_PATTERN.exec(body);
     if (!match) return sql;
-    const cte: SimpleCte = {
-      name: definitions[index].name,
-      star: match[1] === '*',
-      base: match[2],
-      ...(match[3] ? {predicate: match[3].trim()} : {})
-    };
-    for (let later = index + 1; later < bodies.length; later++) {
-      const merged = mergeSimpleCte(bodies[later], cte);
-      if (merged === null) return sql;
-      bodies[later] = merged;
-    }
-    const mergedMain = mergeSimpleCte(main, cte);
-    if (mergedMain === null) return sql;
-    main = mergedMain;
+    const predicate = match[3]?.trim();
+    if (
+      predicate &&
+      getResidentSqlTopLevelTokens(tokenizeResidentSql(predicate)).some(token =>
+        CLAUSE_KEYWORDS.has(token.text.toUpperCase())
+      )
+    )
+      return sql;
+    const base = match[2];
+    const sourceColumns = findSourceColumns(
+      foldResidentSqlIdentifier(decodeResidentSqlIdentifier(base))
+    );
+    if (!sourceColumns) return sql;
+    const wildcard = match[1] === '*';
+    const projection = wildcard
+      ? sourceColumns
+      : tokenizeResidentSql(match[1])
+          .filter(token => token.kind === 'word')
+          .map(token => decodeResidentSqlIdentifier(token.text));
+    const columns = new Set(projection.map(foldResidentSqlIdentifier));
+    // DuckDB renames duplicates in a CTE and binds even projected columns the outer SELECT drops.
+    if (
+      columns.size !== projection.length ||
+      (!wildcard && projection.some(column => !resolveResidentSqlColumnName(sourceColumns, column)))
+    )
+      return sql;
+    scope.set(name, {columns: wildcard ? null : columns, base, predicate});
   }
-  return main.trim();
+  return mergeSimpleCte(main, scope)?.trim() ?? sql;
 }

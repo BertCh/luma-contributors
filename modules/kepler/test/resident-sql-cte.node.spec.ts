@@ -3,7 +3,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, test} from 'vitest';
-import {inlineResidentSqlCtes} from '../../../examples/deck/kepler-compute/src/resident-sql-plan';
+import {inlineResidentSqlCtes as inlineCtesForSchema} from '../../../examples/deck/kepler-compute/src/resident-sql-plan';
+
+function inlineResidentSqlCtes(sql: string): string {
+  return inlineCtesForSchema(sql, name =>
+    name === 'trips' || name === 'other'
+      ? ['a', 'b', 'fare', 'order', 'where', 'said "order"', 'limit']
+      : undefined
+  );
+}
 
 test('inlines a simple filtered CTE into the main SELECT', () => {
   expect(
@@ -37,6 +45,28 @@ test('chains CTEs', () => {
   ).toBe('SELECT a FROM trips WHERE (a > 1) AND (b > 2)');
 });
 
+test('binds quoted CTE names, including escaped quotes, before removing the definitions', () => {
+  expect(inlineResidentSqlCtes('WITH "q""u" AS (SELECT * FROM trips) SELECT * FROM "Q""U"')).toBe(
+    'SELECT * FROM trips'
+  );
+  expect(
+    inlineResidentSqlCtes(
+      'WITH q AS (SELECT * FROM trips), "p" AS (SELECT * FROM "Q") SELECT * FROM p'
+    )
+  ).toBe('SELECT * FROM trips');
+  expect(inlineResidentSqlCtes('WITH "É" AS (SELECT * FROM trips) SELECT * FROM "é"')).toBe(
+    'SELECT * FROM "é"'
+  );
+});
+
+test('keeps an earlier definition bound to its physical source when a later CTE shadows it', () => {
+  expect(
+    inlineResidentSqlCtes(
+      'WITH first AS (SELECT * FROM other), other AS (SELECT * FROM trips) SELECT * FROM first'
+    )
+  ).toBe('SELECT * FROM other');
+});
+
 test('leaves unsupported shapes unchanged', () => {
   for (const sql of [
     'WITH RECURSIVE t AS (SELECT * FROM trips) SELECT a FROM t',
@@ -44,6 +74,9 @@ test('leaves unsupported shapes unchanged', () => {
     'WITH t AS (SELECT a FROM trips GROUP BY a) SELECT a FROM t',
     'WITH t AS (SELECT a FROM trips) SELECT t.a FROM t',
     'WITH t AS (SELECT a FROM trips) SELECT * FROM t',
+    'WITH t AS (SELECT a FROM trips) SELECT "T".a FROM "T"',
+    'WITH t AS (SELECT * FROM trips) SELECT * FROM (SELECT * FROM "T")',
+    'WITH t AS (SELECT a FROM trips) SELECT b FROM "T"',
     'SELECT a FROM trips'
   ])
     expect(inlineResidentSqlCtes(sql)).toBe(sql);

@@ -3,6 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {captureKeplerConstructionFields} from './construction-snapshot';
 import {
   validateKeplerPolygonWeightsBinding,
   type KeplerPolygonWeightsBinding
@@ -22,11 +23,26 @@ export function addKeplerPolygonQuantileLISA<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: KeplerPolygonQuantileLISAProps
 ) {
-  const {polygonWeights} = props;
-  validateKeplerPolygonWeightsBinding(graph, polygonWeights, props.source, props.values.length);
+  const fields = captureKeplerConstructionFields(props, [
+    'id',
+    'source',
+    'population',
+    'selectionRevision',
+    'settings',
+    'values',
+    'mask',
+    'outputs',
+    'polygonWeights'
+  ]);
+  const polygonWeights = validateKeplerPolygonWeightsBinding(
+    graph,
+    fields.polygonWeights,
+    fields.source,
+    fields.values.length
+  );
   const result = addWeightedQuantileLISA(graph, {
-    ...props,
-    id: props.id ?? 'kepler-polygon-quantile-lisa',
+    ...fields,
+    id: fields.id ?? 'kepler-polygon-quantile-lisa',
     topology: {
       source: polygonWeights.source,
       weights: polygonWeights.weights,

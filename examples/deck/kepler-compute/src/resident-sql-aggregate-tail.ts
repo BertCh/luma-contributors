@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {foldResidentSqlIdentifier} from './resident-sql-relations';
 import {
   decodeResidentSqlIdentifier,
+  getResidentSqlIdentifierParts,
   quoteResidentSqlIdentifier,
   tokenizeResidentSql
 } from './resident-sql-strings';
@@ -53,6 +55,11 @@ export function splitResidentSqlAggregateTail(sql: string): ResidentSqlAggregate
   if (fromIndex < 0 || tailIndex < 0) return null;
   // Select items: output names and whether any item calls an aggregate.
   const names = new Map<string, string>();
+  const addName = (name: string) => {
+    const folded = foldResidentSqlIdentifier(name);
+    // An ambiguous output name should not be rebound to the last projected column.
+    names.set(folded, names.has(folded) ? '' : name);
+  };
   let hasAggregate = false;
   depth = 0;
   let itemStart = 1;
@@ -74,14 +81,9 @@ export function splitResidentSqlAggregateTail(sql: string): ResidentSqlAggregate
         hasAggregate = true;
       const last = item[item.length - 1];
       if (item.length >= 3 && item[item.length - 2].text.toUpperCase() === 'AS')
-        names.set(
-          decodeResidentSqlIdentifier(last.text).toLowerCase(),
-          decodeResidentSqlIdentifier(last.text)
-        );
-      else if (item.length === 1 && last.kind === 'word') {
-        const name = decodeResidentSqlIdentifier(last.text.split('.').pop() ?? last.text);
-        names.set(name.toLowerCase(), name);
-      }
+        addName(decodeResidentSqlIdentifier(last.text));
+      else if (item.length === 1 && last.kind === 'word')
+        addName(decodeResidentSqlIdentifier(getResidentSqlIdentifierParts(last.text).at(-1)!));
     }
   }
   if (!hasAggregate) return null;
@@ -91,7 +93,9 @@ export function splitResidentSqlAggregateTail(sql: string): ResidentSqlAggregate
     const token = tokens[cursor + 2];
     if (token?.kind !== 'word') return null;
     const column = names.get(
-      decodeResidentSqlIdentifier(token.text.split('.').pop() ?? token.text).toLowerCase()
+      foldResidentSqlIdentifier(
+        decodeResidentSqlIdentifier(getResidentSqlIdentifierParts(token.text).at(-1)!)
+      )
     );
     if (!column) return null;
     cursor += 3;

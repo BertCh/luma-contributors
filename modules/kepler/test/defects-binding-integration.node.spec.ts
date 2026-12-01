@@ -36,21 +36,14 @@ const points: CatalogFeatureCollection = {
   features: [{geometry: {type: 'Point', coordinates: [0, 0]}}]
 };
 
-// Saved workflows can retain removed controls; they must not change topology or fail validation.
 test.each([
   'network-structure',
   'network-line-graph',
   'network-snap-points'
-])('%s ignores obsolete cost and one-way parameters in saved workflows', async bindingId => {
+])('%s rejects undeclared cost and one-way parameters', async bindingId => {
   const binding = getCatalogBinding(bindingId)!;
-  const legacy = {
-    coordinateSystem: 'planar',
-    costMode: 'property',
-    forwardCostProperty: 'cost',
-    reverseCostProperty: 'cost',
-    onewayProperty: 'cost'
-  };
-  const parameters = normalizeCatalogParameters(binding, legacy);
+  const current = {coordinateSystem: 'planar'};
+  const parameters = normalizeCatalogParameters(binding, current);
   expect(Object.keys(parameters).sort()).toEqual(
     (bindingId === 'network-snap-points'
       ? [
@@ -73,12 +66,23 @@ test.each([
     onewayProperty: ''
   });
   const inputs = bindingId === 'network-snap-points' ? {lines, points} : {lines};
-  const baseline = runCatalogOperation(binding, {coordinateSystem: 'planar'}, inputs);
-  expect(runCatalogOperation(binding, legacy, inputs)).toEqual(baseline);
-  expect((await runCatalogOperationAsync(binding, legacy, inputs)).tables).toEqual(baseline.tables);
-  expect(() => normalizeCatalogParameters(binding, {unknownControl: 1})).toThrow(
-    `${bindingId}: unknownControl is an unknown parameter`
+  const baseline = runCatalogOperation(binding, current, inputs);
+  expect((await runCatalogOperationAsync(binding, current, inputs)).tables).toEqual(
+    baseline.tables
   );
+  for (const [name, value] of Object.entries({
+    costMode: 'property',
+    forwardCostProperty: 'cost',
+    reverseCostProperty: 'cost',
+    onewayProperty: 'cost',
+    unknownControl: 1
+  })) {
+    const raw = {...current, [name]: value};
+    const message = `${bindingId}: ${name} is an unknown parameter`;
+    expect(() => normalizeCatalogParameters(binding, raw)).toThrow(message);
+    expect(() => runCatalogOperation(binding, raw, inputs)).toThrow(message);
+    await expect(runCatalogOperationAsync(binding, raw, inputs)).rejects.toThrow(message);
+  }
 });
 
 test.each([

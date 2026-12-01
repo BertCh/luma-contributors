@@ -117,7 +117,7 @@ defineLensScenario({
               role: 'output',
               keySpace: 'areas-display-vertex',
               geometry: {
-                kind: 'polygons',
+                kind: 'single-ring-polygons',
                 featureKeySpace: 'areas',
                 offsetsCapture: 'areasDisplayOffsets',
                 valuesCapture: 'areaPopulation',

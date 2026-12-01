@@ -8,6 +8,7 @@ import {
   DEFAULT_GPU_COLUMN_STATISTICS_BINS,
   MAXIMUM_GPU_COLUMN_STATISTICS_ROWS,
   getGPUColumnStatisticsByteLength,
+  planGPUColumnStatistics,
   readGPUColumnStatistics,
   type GPUColumnStatistics,
   type KeplerArrowDataset,
@@ -160,14 +161,24 @@ export class ResidentTableWideStatistics {
       };
     const orderKind = classifyTableSortType(field.type);
     if (orderKind === 'dictionary-string') {
-      return value.columns[columnName] && value.prepared.dictionaries[columnName]
-        ? {
-            supported: true,
-            kind: 'dictionary-string',
-            reason:
-              'GPU profile of the prepared dictionary codes: null count and a distinct estimate (about 1.6% error).'
-          }
-        : {supported: false, reason: 'This string field has no prepared dictionary.'};
+      const codes = value.columns[columnName];
+      if (!codes || !value.prepared.dictionaries[columnName])
+        return {supported: false, reason: 'This string field has no prepared dictionary.'};
+      // The dictionary codes use the same four-byte layout as the widened profile values.
+      const profile = planGPUColumnStatistics({
+        format: 'float32',
+        rowCount,
+        values: codes,
+        validity: value.analytics.validity[columnName],
+        selection: this.props.explorer.selectionMask
+      });
+      if (!profile.supported) return profile;
+      return {
+        supported: true,
+        kind: 'dictionary-string',
+        reason:
+          'GPU profile of the prepared dictionary codes: null count and a distinct estimate (about 1.6% error).'
+      };
     }
     if (orderKind === 'wide-int64' || orderKind === 'wide-uint64' || orderKind === 'float64') {
       if (value.resident)
@@ -176,6 +187,12 @@ export class ResidentTableWideStatistics {
           reason:
             'This GPU-only resident dataset does not retain the Arrow values of 64-bit and Float64 columns.'
         };
+      const profile = planGPUColumnStatistics({
+        format: 'float32',
+        rowCount,
+        selection: this.props.explorer.selectionMask
+      });
+      if (!profile.supported) return profile;
       return {
         supported: true,
         kind: 'wide-numeric',

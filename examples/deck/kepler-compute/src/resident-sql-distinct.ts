@@ -5,7 +5,7 @@
 import {Buffer, type Device} from '@luma.gl/core';
 import type {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {GPUCommandGraph, GPUScan, GPUSort, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import {addResidentJoinPass} from './resident-join-gpu-kernels';
+import {addResidentJoinPass, assertResidentColumnAlignment} from './resident-join-gpu-kernels';
 import {
   getResidentSqlOrderedKeySource,
   readResidentSqlOrderedKey
@@ -82,6 +82,7 @@ export async function findResidentSqlDistinctKeys(props: {
   keySource?: string;
 }): Promise<number[]> {
   const {device, vector, validity, format} = props;
+  assertResidentColumnAlignment(vector.name, vector, validity);
   const maximum = props.maximumCount ?? MAXIMUM_RESIDENT_SQL_DISTINCT_VALUES;
   const merged = new Set<number>();
   for (const [chunkIndex, chunk] of vector.data.entries()) {

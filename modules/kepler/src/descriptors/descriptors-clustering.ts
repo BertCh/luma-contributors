@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUAnalysisRowSemantics} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import type {GPUAnalysisRowSemantics} from '@luma-contributors/analysis/catalog';
 import type {
   KeplerOperationDescriptor,
   KeplerOperationParameterDescriptor,

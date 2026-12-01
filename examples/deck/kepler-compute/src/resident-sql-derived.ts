@@ -7,7 +7,7 @@ import {GPUData, GPUVector} from '@luma.gl/graph/gpu-data';
 import {GPUDataFrame} from '@luma.gl/graph/gpu-dataframe';
 import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {GPUTable} from '@luma.gl/graph/gpu-tables';
-import {addResidentJoinPass} from './resident-join-gpu-kernels';
+import {addResidentJoinPass, assertResidentColumnAlignment} from './resident-join-gpu-kernels';
 import {
   getResidentSqlCastConversionBody,
   getResidentSqlCastKernelBody,
@@ -65,6 +65,125 @@ function getBuffer(data: GPUData): Buffer {
   return data.buffer instanceof Buffer ? data.buffer : data.buffer.buffer;
 }
 
+function getDerivedSourceNames(spec: ResidentSqlDerivedColumn): readonly string[] {
+  if (spec.kind === 'expression') return spec.plan.columns.map(column => column.name);
+  if (spec.kind === 'pairLookup')
+    return [spec.sourceColumn, spec.secondColumn, ...(spec.extraColumns ?? [])];
+  return [spec.sourceColumn];
+}
+
+function borrowSqlColumns(base: GPUDataFrame) {
+  const vectors: Record<string, GPUVector> = Object.create(null);
+  for (const name of base.columnNames) vectors[name] = base.table.gpuVectors[name] as GPUVector;
+  const validity: Record<string, GPUVector<'uint32'>> = Object.create(null);
+  for (const [name, vector] of Object.entries(base.validity))
+    if (vector) validity[name] = vector as GPUVector<'uint32'>;
+  const dictionaries: Record<string, readonly unknown[]> = Object.create(null);
+  for (const [name, values] of Object.entries(base.dictionaries))
+    if (values) dictionaries[name] = values as readonly unknown[];
+  return {vectors, validity, dictionaries};
+}
+
+function getDerivedOutputFormat(
+  spec: Exclude<ResidentSqlDerivedColumn, {kind: 'alias'}>
+): ResidentSqlScalarFormat {
+  if (spec.kind === 'lookup' || spec.kind === 'pairLookup') return spec.format;
+  if (spec.kind === 'valueLookup' || spec.target === 'bool') return 'uint32';
+  if (spec.target === 'date' || spec.target === 'timestamp') return 'sint32';
+  return spec.target;
+}
+
+function getDerivedInputs(
+  spec: ResidentSqlDerivedColumn,
+  {vectors, validity}: ReturnType<typeof borrowSqlColumns>
+) {
+  const sourceNames = getDerivedSourceNames(spec);
+  const sources = sourceNames.map(name => {
+    const vector = vectors[name];
+    if (!vector) throw new Error(`Derived column source "${name}" is not on the GPU`);
+    return vector;
+  });
+  const sourceValidities = sourceNames.map(name => validity[name]);
+  const lengths = sources[0].data.map(chunk => chunk.length);
+  if (spec.kind !== 'alias') {
+    sources.forEach((source, sourceIndex) => {
+      const batched =
+        source.data.length === lengths.length &&
+        source.data.every((chunk, chunkIndex) => chunk.length === lengths[chunkIndex]);
+      const validityVector = sourceValidities[sourceIndex];
+      if (!batched || (validityVector && validityVector.data.length !== lengths.length))
+        throw new Error(`Column "${sourceNames[sourceIndex]}" is batched differently`);
+    });
+  }
+  const producesValidity =
+    spec.kind === 'cast' ||
+    spec.kind === 'expression' ||
+    (spec.kind === 'pairLookup' && sourceValidities.some(Boolean));
+  return {sources, sourceValidities, lengths, producesValidity};
+}
+
+function wrapDerivedColumn<Format extends ResidentSqlScalarFormat>(
+  name: string,
+  format: Format,
+  buffers: Buffer[],
+  lengths: number[]
+): GPUVector<Format> {
+  return new GPUVector({
+    name,
+    type: 'data',
+    format,
+    ownsData: false,
+    data: buffers.map(
+      (buffer, index) => new GPUData({format, buffer, length: lengths[index], ownsBuffer: false})
+    )
+  });
+}
+
+function addDerivedAlias(
+  spec: Extract<ResidentSqlDerivedColumn, {kind: 'alias'}>,
+  {vectors, validity, dictionaries}: ReturnType<typeof borrowSqlColumns>
+): void {
+  const source = vectors[spec.sourceColumn];
+  if (!source) throw new Error(`Derived column source "${spec.sourceColumn}" is not on the GPU`);
+  vectors[spec.name] = new GPUVector({
+    name: spec.name,
+    type: 'data',
+    format: source.format,
+    data: source.data,
+    ownsData: false
+  });
+  if (validity[spec.sourceColumn]) validity[spec.name] = validity[spec.sourceColumn];
+  if (dictionaries[spec.sourceColumn]) dictionaries[spec.name] = dictionaries[spec.sourceColumn];
+}
+
+/** Builds only the derived schema for GPUSQL planning. No stand-in vector is executed. */
+export function makeResidentSqlDerivedPlanningFrame(
+  base: GPUDataFrame,
+  specs: readonly ResidentSqlDerivedColumn[]
+): GPUDataFrame {
+  const columns = borrowSqlColumns(base);
+  const {vectors, validity, dictionaries} = columns;
+  for (const spec of specs) {
+    if (spec.kind === 'alias') {
+      addDerivedAlias(spec, columns);
+      continue;
+    }
+    const {sources, sourceValidities, lengths, producesValidity} = getDerivedInputs(spec, columns);
+    const buffers = sources[0].data.map(getBuffer);
+    vectors[spec.name] = wrapDerivedColumn(
+      spec.name,
+      getDerivedOutputFormat(spec),
+      buffers,
+      lengths
+    );
+    if (producesValidity)
+      validity[spec.name] = wrapDerivedColumn(`${spec.name}-validity`, 'uint32', buffers, lengths);
+    else if (sourceValidities[0]) validity[spec.name] = sourceValidities[0];
+    if ('dictionary' in spec && spec.dictionary) dictionaries[spec.name] = spec.dictionary;
+  }
+  return assembleSqlFrame(vectors, validity, dictionaries);
+}
+
 /**
  * Adds derived columns (dictionary lookups, aliases, casts, expressions) to a base frame. Each
  * derived column is computed per source chunk by one small compute pass, submitted immediately in
@@ -76,14 +195,10 @@ export function buildResidentSqlDerivedFrame(props: {
   specs: readonly ResidentSqlDerivedColumn[];
 }): ResidentSqlDerivedFrame {
   const {device, base, specs} = props;
-  const vectors: Record<string, GPUVector> = Object.create(null);
-  for (const name of base.columnNames) vectors[name] = base.table.gpuVectors[name] as GPUVector;
-  const validity: Record<string, GPUVector<'uint32'>> = Object.create(null);
-  for (const [name, vector] of Object.entries(base.validity))
-    if (vector) validity[name] = vector as GPUVector<'uint32'>;
-  const dictionaries: Record<string, readonly unknown[]> = Object.create(null);
-  for (const [name, values] of Object.entries(base.dictionaries))
-    if (values) dictionaries[name] = values as readonly unknown[];
+  const columns = borrowSqlColumns(base);
+  const {vectors, validity, dictionaries} = columns;
+  for (const source of new Set(specs.flatMap(getDerivedSourceNames)))
+    assertResidentColumnAlignment(source, vectors[source], validity[source]);
 
   const owned: Buffer[] = [];
   let scratchByteLength = 0;
@@ -111,22 +226,6 @@ export function buildResidentSqlDerivedFrame(props: {
     scratchByteLength += buffer.byteLength;
     return buffer;
   };
-  const wrap = (
-    name: string,
-    format: ResidentSqlScalarFormat | 'uint32',
-    buffers: Buffer[],
-    lengths: number[]
-  ) =>
-    new GPUVector({
-      name,
-      type: 'data',
-      format,
-      ownsData: false,
-      data: buffers.map(
-        (buffer, index) => new GPUData({format, buffer, length: lengths[index], ownsBuffer: false})
-      )
-    }) as GPUVector;
-
   const makeTable = (name: string, words: Uint32Array): Buffer => {
     const buffer = device.createBuffer({
       id: `sql-derived-${name}-table`,
@@ -139,47 +238,10 @@ export function buildResidentSqlDerivedFrame(props: {
   };
   for (const spec of specs) {
     if (spec.kind === 'alias') {
-      const source = vectors[spec.sourceColumn];
-      if (!source)
-        throw new Error(`Derived column source "${spec.sourceColumn}" is not on the GPU`);
-      vectors[spec.name] = new GPUVector({
-        name: spec.name,
-        type: 'data',
-        format: source.format,
-        data: source.data,
-        ownsData: false
-      });
-      const sourceValidity = validity[spec.sourceColumn];
-      if (sourceValidity) validity[spec.name] = sourceValidity;
-      const dictionary = dictionaries[spec.sourceColumn];
-      if (dictionary) dictionaries[spec.name] = dictionary;
+      addDerivedAlias(spec, columns);
       continue;
     }
-    const sourceNames =
-      spec.kind === 'expression'
-        ? spec.plan.columns.map(column => column.name)
-        : spec.kind === 'pairLookup'
-          ? [spec.sourceColumn, spec.secondColumn, ...(spec.extraColumns ?? [])]
-          : [spec.sourceColumn];
-    const sources = sourceNames.map(name => {
-      const vector = vectors[name];
-      if (!vector) throw new Error(`Derived column source "${name}" is not on the GPU`);
-      return vector;
-    });
-    const sourceValidities = sourceNames.map(name => validity[name]);
-    const lengths = sources[0].data.map(chunk => chunk.length);
-    sources.forEach((source, sourceIndex) => {
-      const batched =
-        source.data.length === lengths.length &&
-        source.data.every((chunk, chunkIndex) => chunk.length === lengths[chunkIndex]);
-      const validityVector = sourceValidities[sourceIndex];
-      if (!batched || (validityVector && validityVector.data.length !== lengths.length))
-        throw new Error(`Column "${sourceNames[sourceIndex]}" is batched differently`);
-    });
-    const producesValidity =
-      spec.kind === 'cast' ||
-      spec.kind === 'expression' ||
-      (spec.kind === 'pairLookup' && sourceValidities.some(Boolean));
+    const {sources, sourceValidities, lengths, producesValidity} = getDerivedInputs(spec, columns);
     const outputs = lengths.map((length, chunkIndex) =>
       makeOutput(`${spec.name}-${chunkIndex}`, length)
     );
@@ -350,24 +412,19 @@ ${getResidentSqlCastConversionBody(spec.plan.resultFormat, spec.target)}
         });
       }
     });
-    const outputFormat: ResidentSqlScalarFormat =
-      spec.kind === 'lookup' || spec.kind === 'pairLookup'
-        ? spec.format
-        : spec.kind === 'valueLookup'
-          ? 'uint32'
-          : spec.target === 'bool'
-            ? 'uint32'
-            : spec.target === 'date' || spec.target === 'timestamp'
-              ? 'sint32'
-              : spec.target;
-    vectors[spec.name] = wrap(spec.name, outputFormat, outputs, lengths);
+    vectors[spec.name] = wrapDerivedColumn(
+      spec.name,
+      getDerivedOutputFormat(spec),
+      outputs,
+      lengths
+    );
     if (producesValidity) {
-      validity[spec.name] = wrap(
+      validity[spec.name] = wrapDerivedColumn(
         `${spec.name}-validity`,
         'uint32',
         validityOutputs,
         lengths
-      ) as GPUVector<'uint32'>;
+      );
     } else if (sourceValidities[0]) {
       validity[spec.name] = sourceValidities[0];
     }

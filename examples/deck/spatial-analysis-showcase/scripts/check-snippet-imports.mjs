@@ -128,9 +128,7 @@ const compilerOptions = {
   moduleResolution: typescript.ModuleResolutionKind.Bundler,
   skipLibCheck: true,
   noEmit: true,
-  types: [],
-  baseUrl: REPOSITORY_DIRECTORY,
-  paths: {'@luma-contributors/analysis/*': ['modules/analysis/src/*']}
+  types: []
 };
 const containingFile = join(SHOWCASE_DIRECTORY, 'src/snippet-imports-check.ts');
 
@@ -139,7 +137,14 @@ function resolveModule(moduleName) {
   if (moduleName === ANALYSIS_PACKAGE_NAME || moduleName.startsWith(`${ANALYSIS_PACKAGE_NAME}/`)) {
     const exportKey = `.${moduleName.slice(ANALYSIS_PACKAGE_NAME.length)}`;
     if (!Object.hasOwn(ANALYSIS_EXPORTS, exportKey)) return null;
-    const barrel = join(ANALYSIS_DIRECTORY, 'src', exportKey, 'index.ts');
+    const exported = ANALYSIS_EXPORTS[exportKey];
+    const target = typeof exported === 'string' ? exported : exported.import;
+    if (!target?.startsWith('./dist/') || !target.endsWith('.js')) return null;
+    const barrel = join(
+      ANALYSIS_DIRECTORY,
+      'src',
+      target.slice('./dist/'.length).replace(/\.js$/, '.ts')
+    );
     return existsSync(barrel) ? barrel : null;
   }
   const resolved = typescript.resolveModuleName(

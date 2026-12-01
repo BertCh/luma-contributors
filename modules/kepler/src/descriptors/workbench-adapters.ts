@@ -5,7 +5,7 @@
 import type {
   GPUAnalysisColumnProfile,
   GPUSpatialAnalysisDataKind
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import type {WorkflowData} from '../workflows/workflow-types';
 import {
   applyKeplerDatasetProfileDeclarations,

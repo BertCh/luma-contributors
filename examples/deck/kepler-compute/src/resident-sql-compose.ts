@@ -15,6 +15,7 @@ import {
   type ResidentSqlJoinSource,
   type ResidentSqlJoinStatement
 } from './resident-sql-join';
+import {foldResidentSqlIdentifier, resolveResidentSqlColumnName} from './resident-sql-relations';
 import {
   applyResidentSqlEdits,
   decodeResidentSqlIdentifier,
@@ -88,7 +89,7 @@ function readReference(text: string): ComposeReference {
   );
   return parts.length === 1
     ? {name: parts[0]}
-    : {qualifier: parts[0].toLowerCase(), name: parts[1]};
+    : {qualifier: foldResidentSqlIdentifier(parts[0]), name: parts[1]};
 }
 
 /**
@@ -207,21 +208,20 @@ export function planResidentSqlCompose(props: {
   const {statement} = props;
   const {sql, type} = statement;
   const tableName = props.tableName ?? RESIDENT_SQL_COMPOSED_TABLE_NAME;
-  const sqlLeft = props.findSource(statement.left.table.toLowerCase());
-  const sqlRight = props.findSource(statement.right.table.toLowerCase());
+  const sqlLeft = props.findSource(foldResidentSqlIdentifier(statement.left.table));
+  const sqlRight = props.findSource(foldResidentSqlIdentifier(statement.right.table));
   if (!sqlLeft) throw new Error(`Table "${statement.left.table}" is not registered`);
   if (!sqlRight) throw new Error(`Table "${statement.right.table}" is not registered`);
   const semiLike = type === 'SEMI' || type === 'ANTI';
   const qualifiersOf = (table: ComposeTable) =>
-    new Set([table.table.toLowerCase(), ...(table.alias ? [table.alias.toLowerCase()] : [])]);
+    new Set([
+      foldResidentSqlIdentifier(table.table),
+      ...(table.alias ? [foldResidentSqlIdentifier(table.alias)] : [])
+    ]);
   const leftQualifiers = qualifiersOf(statement.left);
   const rightQualifiers = qualifiersOf(statement.right);
-  const findColumn = (source: ResidentSqlJoinSource, name: string) => {
-    const matches = source.columnNames.filter(
-      candidate => candidate.toLowerCase() === name.toLowerCase()
-    );
-    return matches.length === 1 ? matches[0] : undefined;
-  };
+  const findColumn = (source: ResidentSqlJoinSource, name: string) =>
+    resolveResidentSqlColumnName(source.columnNames, name);
   type Located = {side: 'left' | 'right'; column: string};
   const locate = (reference: ComposeReference): Located => {
     if (reference.qualifier) {
@@ -287,7 +287,11 @@ export function planResidentSqlCompose(props: {
     statement.using || props.policy.dropRightKey
       ? new Set(
           pairs
-            .filter(pair => pair.leftColumn.toLowerCase() === pair.rightColumn.toLowerCase())
+            .filter(
+              pair =>
+                foldResidentSqlIdentifier(pair.leftColumn) ===
+                foldResidentSqlIdentifier(pair.rightColumn)
+            )
             .map(pair => pair.rightColumn)
         )
       : new Set<string>();
@@ -315,7 +319,7 @@ export function planResidentSqlCompose(props: {
       token.kind === 'word'
     ) {
       const name = decodeResidentSqlIdentifier(token.text);
-      aliases.add(name.toLowerCase());
+      aliases.add(foldResidentSqlIdentifier(name));
       if (!token.text.startsWith('"')) {
         const text = quoteResidentSqlIdentifier(name);
         if (text !== token.text) edits.push({start: token.start, end: token.end, text});
@@ -351,7 +355,7 @@ export function planResidentSqlCompose(props: {
         pending.push({
           start: token.start,
           end: tokens[index + 2].end,
-          star: expandStar(decodeResidentSqlIdentifier(token.text).toLowerCase())
+          star: expandStar(foldResidentSqlIdentifier(decodeResidentSqlIdentifier(token.text)))
         });
         index += 2;
         continue;
@@ -362,7 +366,11 @@ export function planResidentSqlCompose(props: {
       const reference = readReference(token.text);
       if (!reference.qualifier) {
         // A select alias is visible to GROUP BY / HAVING / ORDER BY, and shadows nothing in WHERE.
-        if (clause !== 'WHERE' && clause !== 'SELECT' && aliases.has(reference.name.toLowerCase()))
+        if (
+          clause !== 'WHERE' &&
+          clause !== 'SELECT' &&
+          aliases.has(foldResidentSqlIdentifier(reference.name))
+        )
           continue;
         if (SOFT_KEYWORDS.has(word)) {
           const located = tryLocate(reference);
@@ -417,8 +425,8 @@ export function planResidentSqlCompose(props: {
   // A statement like COUNT(*) references no column; the join still needs one to gather.
   if (!references.size) addReference({side: 'left', column: pairs[0].leftColumn});
   // SEMI/ANTI never expose right columns, but the planner still gathers the probe key.
-  const leftQualifier = (statement.left.alias ?? statement.left.table).toLowerCase();
-  const rightQualifier = (statement.right.alias ?? statement.right.table).toLowerCase();
+  const leftQualifier = foldResidentSqlIdentifier(statement.left.alias ?? statement.left.table);
+  const rightQualifier = foldResidentSqlIdentifier(statement.right.alias ?? statement.right.table);
   const plannerStatement: ResidentSqlJoinStatement = {
     // Left columns first so they keep their names; colliding right columns take the suffix.
     items: [...references.values()]
@@ -472,7 +480,7 @@ export function planResidentSqlCompose(props: {
   for (const entry of pending)
     if (entry.key && itemOf(entry)) {
       const {side, column} = splitKey(entry.key);
-      if (nameOf(side, column) === column) outputNames.add(column.toLowerCase());
+      if (nameOf(side, column) === column) outputNames.add(foldResidentSqlIdentifier(column));
     }
   for (const entry of pending) {
     if (entry.star) {
@@ -488,8 +496,9 @@ export function planResidentSqlCompose(props: {
     const {side, column} = splitKey(entry.key!);
     const name = nameOf(side, column);
     let text = quoteResidentSqlIdentifier(name);
-    if (name !== column && itemOf(entry) && !outputNames.has(column.toLowerCase())) {
-      outputNames.add(column.toLowerCase());
+    const foldedColumn = foldResidentSqlIdentifier(column);
+    if (name !== column && itemOf(entry) && !outputNames.has(foldedColumn)) {
+      outputNames.add(foldedColumn);
       text += ` AS ${quoteResidentSqlIdentifier(column)}`;
     }
     edits.push({start: entry.start, end: entry.end, text});

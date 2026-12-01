@@ -47,12 +47,12 @@ function capturePolygonPort(polygon: PairGatherExampleInput['parks']) {
 /** Adds the public contributor and returns the views captured by the figure. */
 export async function runExample(graph: GPUCommandGraph<undefined>, input: PairGatherExampleInput) {
   const {parks, tracts, pairs: suppliedPairs, spatialContext, parkAreas, candidateCapacity} = input;
+  const {leftRows, rightRows, status: suppliedStatus} = suppliedPairs;
   validateRequirement(
     'pair-gather-example',
-    !('leftIds' in suppliedPairs) && !('rightIds' in suppliedPairs),
-    'pairs.leftRows and pairs.rightRows are required; leftIds and rightIds are unsupported'
+    Boolean(leftRows && rightRows),
+    'pairs.leftRows and pairs.rightRows are required'
   );
-  const {leftRows, rightRows, status: suppliedStatus} = suppliedPairs;
   const {
     count,
     overflow: pairOverflow,

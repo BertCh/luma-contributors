@@ -52,6 +52,14 @@ describe('analysis legend model', () => {
     expect(model?.entries.map(entry => entry.label)).toContain('High-high cluster core');
     expect(model?.missingCount).toBe(3);
   });
+  it('uses different legend colors for untested and tested nonsignificant Quantile LISA rows', () => {
+    const entries = getAnalysisLegendModel('quantile-lisa-points', null)?.entries;
+    const untested = entries?.find(entry => entry.label === 'Untested');
+    const notSignificant = entries?.find(entry => entry.label === 'Not significant');
+    expect(untested).toBeDefined();
+    expect(notSignificant).toBeDefined();
+    expect(untested?.color).not.toEqual(notSignificant?.color);
+  });
   it('has no legend for off, OLS and grid modes', () => {
     expect(getAnalysisLegendModel('off', null)).toBeNull();
     expect(getAnalysisLegendModel('ols', null)).toBeNull();

@@ -281,7 +281,7 @@ export function addLiDAR(context: LabGraphContext): LabPoints {
   );
   const gridOutput = {
     cellOffsets: buffers.view('uint32', cellCount + 1),
-    pairRows: buffers.view('uint32', pairCapacity),
+    sceneRows: buffers.view('uint32', pairCapacity),
     status: buffers.status(
       'count',
       'requiredCount',

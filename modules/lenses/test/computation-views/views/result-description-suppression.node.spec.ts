@@ -27,7 +27,7 @@ function makePolygonRecord(features: number[][]) {
       role: 'output',
       components: 2,
       geometry: {
-        kind: 'polygons',
+        kind: 'single-ring-polygons',
         coordinateModel: 'projected',
         offsetsCapture: 'offsets-id',
         featureKeySpace: 'row'

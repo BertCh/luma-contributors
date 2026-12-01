@@ -3,12 +3,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {createRequire} from 'node:module';
+import {NullDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import * as arrow from 'apache-arrow';
 import * as duckdb from '@duckdb/duckdb-wasm/blocking';
 import {createKeplerDuckDBExecutor} from '../src/execution/duckdb-executor';
+import {KeplerComputeSession} from '../src/session/compute-session';
+import {DuckDBRuntime} from '../../../examples/deck/kepler-compute/src/duckdb-runtime';
 
-it('the optional real DuckDB-WASM complement registers Arrow and returns typed grouped Arrow', async () => {
+async function createDuckDbConnection() {
   const require = createRequire(import.meta.url);
   const database = await duckdb.createDuckDB(
     {
@@ -29,18 +32,33 @@ it('the optional real DuckDB-WASM complement registers Arrow and returns typed g
   await database.instantiate();
   database.open({});
   const connection = database.connect();
-  try {
-    const executor = createKeplerDuckDBExecutor({
-      async query(sql) {
-        return connection.query(sql);
-      },
-      async insertArrowTable(table, options) {
-        connection.insertArrowFromIPCStream(arrow.tableToIPC(table, 'stream'), {
-          ...options,
-          create: true
-        });
+  return {
+    async query(sql: string) {
+      return connection.query(sql);
+    },
+    async getTableNames(sql: string) {
+      return connection.getTableNames(sql);
+    },
+    async insertArrowTable(table: arrow.Table, options: {name: string}) {
+      connection.insertArrowFromIPCStream(arrow.tableToIPC(table, 'stream'), {
+        ...options,
+        create: true
+      });
+    },
+    async destroy() {
+      try {
+        connection.close();
+      } finally {
+        database.reset();
       }
-    });
+    }
+  };
+}
+
+it('the optional real DuckDB-WASM complement registers Arrow and returns typed grouped Arrow', async () => {
+  const connection = await createDuckDbConnection();
+  try {
+    const executor = createKeplerDuckDBExecutor(connection);
     await executor.registerArrowResult(
       'observations',
       arrow.tableFromArrays({
@@ -72,10 +90,93 @@ it('the optional real DuckDB-WASM complement registers Arrow and returns typed g
       revision: 1
     });
   } finally {
-    try {
-      connection.close();
-    } finally {
-      database.reset();
-    }
+    await connection.destroy();
   }
 }, 30000);
+
+async function withDuckDbRuntime(
+  check: (fixture: {
+    runtime: DuckDBRuntime;
+    importValue: (id: string, value: number) => void;
+  }) => Promise<void>
+) {
+  const device = new NullDevice({});
+  const session = new KeplerComputeSession({device, memoryBudgetBytes: 1024 * 1024});
+  const importValue = (id: string, value: number) => {
+    session.importArrowDataset({
+      id,
+      table: arrow.tableFromArrays({value: new Int32Array([value])})
+    });
+  };
+  importValue('main', 42);
+  const runtime = new DuckDBRuntime({
+    session,
+    datasetId: 'main',
+    createConnection: createDuckDbConnection
+  });
+  try {
+    await runtime.initialize();
+    await runtime.registerSource();
+    await check({runtime, importValue});
+  } finally {
+    await runtime.destroy();
+    await session.destroy(Promise.resolve());
+    device.destroy();
+  }
+}
+
+it('DuckDB parses unquoted Unicode dependencies and refuses installed stale revisions', async () => {
+  await withDuckDbRuntime(async ({runtime, importValue}) => {
+    importValue('É', 42);
+    importValue('é', 10);
+    await runtime.runSql('SELECT * FROM "é"');
+    await runtime.runSql('SELECT * FROM "É"');
+    expect(runtime.previewRows()).toEqual([{value: 42}]);
+    importValue('É', 77);
+    await runtime.runSql('SELECT * FROM é');
+    expect(runtime.previewRows()).toEqual([{value: 10}]);
+    await expect(runtime.runSql('SELECT * FROM É')).rejects.toThrow(/table É changed/i);
+  });
+});
+
+it('DuckDB refuses an unresolved dynamic reference when an installed alias changes owner', async () => {
+  await withDuckDbRuntime(async ({runtime, importValue}) => {
+    const sql = "SELECT * FROM query_table('obser' || 'vations')";
+    await runtime.runSql(sql);
+    expect(runtime.previewRows()).toEqual([{value: 42}]);
+    importValue('observations', 7);
+    await expect(runtime.runSql(sql)).rejects.toThrow(/table observations changed/i);
+  });
+});
+
+it.each([
+  ["SELECT 'observations' AS label", {label: 'observations'}],
+  ['WITH observations AS (SELECT 8 AS v) SELECT * FROM observations', {v: 8}]
+])('DuckDB ignores a stale relation name outside the dependency set: %s', async (sql, row) => {
+  await withDuckDbRuntime(async ({runtime, importValue}) => {
+    importValue('observations', 7);
+    await runtime.runSql(sql);
+    expect(runtime.previewRows()).toEqual([row]);
+  });
+});
+
+it.each([
+  'revision',
+  'owner'
+])('a completed DuckDB result tracks a relation %s change', async change => {
+  await withDuckDbRuntime(async ({runtime, importValue}) => {
+    if (change === 'revision') importValue('lookup', 7);
+    await runtime.runSql(`SELECT * FROM ${change === 'revision' ? 'lookup' : 'observations'}`);
+    const result = runtime.currentResult!;
+    expect(runtime.previewRows()).toEqual([{value: change === 'revision' ? 7 : 42}]);
+    expect(runtime.isResultCurrent(result)).toBe(true);
+    importValue('unrelated', 99);
+    expect(runtime.isResultCurrent(result)).toBe(true);
+    if (change === 'revision') importValue('lookup', 8);
+    else importValue('observations', 8);
+    expect(runtime.isResultCurrent(result)).toBe(false);
+    expect(runtime.currentResult).toBeUndefined();
+    expect(() => runtime.importResult(result.generation)).toThrow(/stale/i);
+    expect(runtime.statistics.uploads).toBe(0);
+  });
+});

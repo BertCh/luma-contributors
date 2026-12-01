@@ -17,6 +17,9 @@ import {
 } from './weighted-quantile-lisa';
 import {isGPUChunkedSpatialWeights} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
+import {snapshotKeplerPointWeightsBinding} from './point-weights-chunked';
+import {captureKeplerConstructionFields} from './construction-snapshot';
+
 export type KeplerPointQuantileLISAOutputs = WeightedQuantileLISAOutputs;
 export type KeplerPointQuantileLISAProps = Omit<WeightedQuantileLISAProps, 'topology'> & {
   pointWeights: KeplerPointWeightsBinding;
@@ -27,8 +30,20 @@ export function addKeplerPointQuantileLISA<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: KeplerPointQuantileLISAProps
 ) {
-  const {pointWeights} = props;
-  const rowCount = props.values.length;
+  const fields = captureKeplerConstructionFields(props, [
+    'id',
+    'source',
+    'population',
+    'selectionRevision',
+    'settings',
+    'values',
+    'mask',
+    'outputs',
+    'pointWeights'
+  ]);
+  const id = fields.id ?? 'kepler-point-quantile-lisa';
+  const pointWeights = snapshotKeplerPointWeightsBinding(id, fields.pointWeights);
+  const rowCount = fields.values.length;
   const weightsSettings = parseKeplerPointWeightsSettings(pointWeights.settings);
   getKeplerPointWeightsCapacity(weightsSettings, rowCount);
   const information = pointWeights.weights.information;
@@ -40,7 +55,8 @@ export function addKeplerPointQuantileLISA<Parameters>(
     information.hasSelfWeights !== isGPUChunkedSpatialWeights(pointWeights.weights) ||
     information.provenance?.source !== 'GPUNeighborSearch' ||
     information.provenance.criterion !== weightsSettings.kind ||
-    (weightsSettings.kind === 'knn' && information.provenance.k !== weightsSettings.k) ||
+    (weightsSettings.kind === 'knn' &&
+      information.provenance.neighborCount !== weightsSettings.k) ||
     (weightsSettings.kind === 'distance-band' &&
       // Chunks are sized per row range, so only a whole CSR has the recipe's slot capacity.
       !isGPUChunkedSpatialWeights(pointWeights.weights) &&
@@ -49,8 +65,8 @@ export function addKeplerPointQuantileLISA<Parameters>(
   )
     throw new Error('Quantile LISA requires binary point weights without self edges');
   const result = addWeightedQuantileLISA(graph, {
-    ...props,
-    id: props.id ?? 'kepler-point-quantile-lisa',
+    ...fields,
+    id,
     topology: {
       source: pointWeights.source,
       weights: pointWeights.weights,

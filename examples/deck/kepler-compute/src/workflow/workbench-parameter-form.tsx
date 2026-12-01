@@ -686,16 +686,7 @@ export function WorkbenchParameterForm({
                     ? undefined
                     : () =>
                         store.edit(`parameter:${stepId}:${spec.name}`, currentDocument =>
-                          [
-                            spec.name,
-                            ...(operation.analysisBinding?.parameters
-                              .filter(parameter => parameter.aliasFor === spec.name)
-                              .map(parameter => parameter.name) ?? [])
-                          ].reduce(
-                            (changed, name) =>
-                              setWorkflowParameter(changed, stepId, name, undefined),
-                            currentDocument
-                          )
+                          setWorkflowParameter(currentDocument, stepId, spec.name, undefined)
                         )
                 }
                 onCommit={value =>
@@ -714,10 +705,6 @@ export function WorkbenchParameterForm({
                       dataset && currentStep
                         ? getWorkbenchDatasetParameters(currentStep, operation, spec.name, dataset)
                         : {[spec.name]: value};
-                    for (const alias of operation.analysisBinding?.parameters.filter(
-                      parameter => parameter.aliasFor === spec.name
-                    ) ?? [])
-                      values[alias.name] = value;
                     return Object.entries(values).reduce(
                       (changed, [name, parameterValue]) =>
                         setWorkflowParameter(changed, stepId, name, {

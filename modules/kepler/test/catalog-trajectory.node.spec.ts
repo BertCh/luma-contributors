@@ -24,8 +24,6 @@ import {
   prepareTrajectoryHomeRange,
   makeTrajectoryHomeRange
 } from '../src/analysis/catalog-trajectory-cpu';
-import {resolveKeplerOperationParameters} from '../src/descriptors/default-parameters';
-import {resolveKeplerOperationDescriptor} from '../src/descriptors/operation-descriptors';
 import {getWorkflowOperationRegistry} from '../src/workflows/workflow-operations';
 import {normalizeWorkflowParameters} from '../src/workflows/workflow-parameters';
 import {planWorkflow} from '../src/workflows/workflow-plan';
@@ -449,7 +447,7 @@ test('mobility and modal split expose the library metrics with second-based UI u
   const binding = getCatalogBinding('trajectory-modal-split')!;
   for (const candidate of [binding, {parameters: binding.parameters}]) {
     expect(() => normalizeCatalogParameters(candidate, {modeSpeedBreaks: [1, 8, 50]})).toThrow(
-      /modeSpeedBreaks was removed.*modeSpeedUpperBoundsFloat32/
+      /modeSpeedBreaks is an unknown parameter/
     );
   }
   expect(() =>
@@ -457,20 +455,14 @@ test('mobility and modal split expose the library metrics with second-based UI u
   ).toThrow(/ascending/);
 });
 
-test('modal split rejects retired speed bounds in defaults and workflow validation', () => {
+test('modal split reports undeclared speed bounds in workflow validation', () => {
   const operationId = 'trajectory-modal-split';
-  const binding = getCatalogBinding(operationId)!;
-  const {descriptor} = resolveKeplerOperationDescriptor(binding);
   const registry = getWorkflowOperationRegistry();
   const operation = registry.get(operationId)!;
-  const message = 'modeSpeedBreaks was removed (use modeSpeedUpperBoundsFloat32)';
   const overrides = {modeSpeedBreaks: [2, 4]};
-  expect(() => resolveKeplerOperationParameters(binding, descriptor, {}, {overrides})).toThrow(
-    message
-  );
   expect(() =>
     normalizeWorkflowParameters(operation.parameters, overrides, {operationTitle: operation.title})
-  ).toThrow(message);
+  ).toThrow('Unknown parameter "modeSpeedBreaks"');
   const plan = planWorkflow(
     {
       schemaVersion: 1,
@@ -494,7 +486,7 @@ test('modal split rejects retired speed bounds in defaults and workflow validati
     expect.objectContaining({
       code: 'unknown-parameter',
       parameter: 'modeSpeedBreaks',
-      message: `${operation.title}: ${message}`
+      message: `${operation.title}: parameter "modeSpeedBreaks" is not declared.`
     })
   );
 });

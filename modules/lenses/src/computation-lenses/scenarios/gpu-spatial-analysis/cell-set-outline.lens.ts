@@ -104,7 +104,9 @@ defineLensScenario({
                 view: display.boundaries,
                 role: 'input',
                 keySpace: 'cellVertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'cellBoundariesOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'cellBoundariesOffsets'
+                }),
                 meaning:
                   'H3 resolution-8 cells covering the 17 community areas (GPUCellCover, then GPUCellCompaction); boundaries from GPUCellGeometry for display'
               },
@@ -142,7 +144,9 @@ defineLensScenario({
                 view: output.positions,
                 role: 'output',
                 keySpace: 'ringVertex',
-                geometry: geographicGeometry('polygons', {offsetsCapture: 'ringOffsets'}),
+                geometry: geographicGeometry('single-ring-polygons', {
+                  offsetsCapture: 'ringOffsets'
+                }),
                 meaning:
                   'closed rings of the exposed edges (shells counter-clockwise, holes clockwise), longitude/latitude degrees; unused ring slots are empty'
               }

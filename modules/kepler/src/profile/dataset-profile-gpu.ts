@@ -25,7 +25,7 @@ import {
 import {
   guessGPUAnalysisMeasurementLevel,
   type GPUAnalysisColumnProfile
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import {CatalogGpuSession, withCatalogGpuSession} from '../analysis/catalog-gpu-session';
 import {getKeplerDatasetProfileUndeclared} from './dataset-profile';
 import type {KeplerDatasetProfile} from './dataset-profile-types';
