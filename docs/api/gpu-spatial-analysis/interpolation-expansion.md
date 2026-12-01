@@ -186,8 +186,8 @@ Use `neighborhoodWeights: search.outputWeights` as above to retain search comple
 `observationCount` and `queryCount` declare their exact lengths. Both CPU execution and GPU lowering reject resolved input lengths that disagree with these counts, preserving the advertised replicate stride. Inputs are `positions: float32x2`,
 `observations: float32x4`, and `queries: float32x2`. Outputs name `values: float32`
 (query count times replicate count, replicate-major), `moments: float32x2` (one per query), and
-`status: uint32` (one per replicate), with the conventions above. Compile the GPU form with
-`GPU_CONTRIBUTOR_OPERATION_LOWERING`. `CPUConditionalGaussianSimulationOperation` uses the same
+`status: uint32` (one per replicate), with the conventions above. The graph compiler lowers the
+GPU form directly. `CPUConditionalGaussianSimulationOperation` uses the same
 ports; `computeConditionalGaussianSimulationOnCPU` accepts typed arrays directly. The CPU twin's
 binary64 conditioning and random-number arithmetic can give different draw bits; compare moments
 and statuses. See [operation forms and CPU twins](../operation-forms-and-cpu-twins.md).
@@ -230,7 +230,7 @@ producers. Each names `positions: float32x2`, `observations: float32x4`, CSR
 `neighborhoodOffsets: uint32` / `neighborhoods: uint32`, and runtime `parameters: float32` inputs;
 `rowCount` and `neighborCount` specialize the graph. The space-time form also names `times: float32`
 and declares `temporalContext`. Float observation validity uses the strictly positive comparison
-above. Compile these forms with `GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+above. The graph compiler lowers these GPU forms directly.
 
 The spatial and space-time likelihood forms name `conditionals: float32x4`
 (prediction, latent variance, pivot ratio, retained count), `conditionalStatus: uint32`,

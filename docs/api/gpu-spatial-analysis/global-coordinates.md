@@ -706,8 +706,7 @@ point and Boolean operation. The GPU limit is 128 combined input vertices. `capa
 total result vertices and `ringCapacity` counts result rings. Outputs are positions, offsets,
 four packed counts (written vertices, written rings, required segments, reference membership),
 and status bits 1 invalid / 2 capacity / 4 unresolved. The CPU arrangement is not limited by
-the GPU's 128-input-vertex private storage. Compile GPU forms with
-`GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+the GPU's 128-input-vertex private storage. The graph compiler lowers the GPU forms directly.
 
 
 ### Work bounds and reference routes

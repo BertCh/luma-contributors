@@ -128,15 +128,15 @@ rules; see the [join contract](/docs/api/gpu-spatial-analysis/operators-joins#gp
 | - | - | - | `pointpats.Knox`, `Mantel` | Space-Time Knox | [`GPUKnoxTest`](/docs/api/gpu-spatial-analysis/operators-dynamics#gpuknoxtest-and-gpumanteltest), [`GPUMantelTest`](/docs/api/gpu-spatial-analysis/operators-dynamics#gpuknoxtest-and-gpumanteltest) | Permutation based space-time tests. `GPUMantelTest` takes the pointpats `mantel` transform `(x + constant) ** power` as its compile-time `distanceTransform` (`scon`, `spow`) and `timeTransform` (`tcon`, `tpow`) options. |
 | - | - | - | SaTScan (Kulldorff), R `smerc`, `rsatscan` | CARTO `DETECT_SPACETIME_ANOMALIES` | [`GPUSpatialScanStatistic`](/docs/api/gpu-spatial-analysis/operators-dynamics#gpuspatialscanstatistic) | Poisson space-time scan with cylinders, secondary clusters and Monte Carlo p-values. Use SaTScan or `smerc` for other probability models. |
 | - | - | - | `esda.Geary_Local`; no package counterpart for the two edge statistics (`esda.Spatial_Pearson` is Lee's L, see `leesL` in `GPUGlobalPermutationTest`; `esda.Gamma` is an uncentered sum) | - | [`GPUSpatialPearson`](/docs/api/gpu-spatial-analysis/operators-statistics#gpuspatialpearson-and-gpugammastatistic), [`GPULocalGeary`](/docs/api/gpu-spatial-analysis/operators-statistics#gpulocalgeary), [`GPUGammaStatistic`](/docs/api/gpu-spatial-analysis/operators-statistics#gpuspatialpearson-and-gpugammastatistic) | `GPUSpatialPearson` is the edge-weighted correlation of `x_i` with `y_j`; `GPUGammaStatistic` is the edge-weighted mean of a centered cross-product, squared or absolute difference. The [permutation adapters](/docs/api/gpu-spatial-analysis/operators-statistics#additional-spatial-statistics-and-bounded-optimization) name statistics of `GPUGlobalPermutationTest` and `GPULocalPermutationTest`: exact for local Geary and squared-difference Gamma; the cross-product Gamma and Pearson adapters run Moran and bivariate Moran tests, the same ordering only on regular weights. |
-| - | - | - | PySAL Gi* + FDR + map | Hot Spot Analysis (end to end) | recipe `addHotSpotAnalysisRecipe` | Points or lattice source, Gi* and permutation, class breaks and colours. |
+| - | - | - | PySAL Gi* + FDR + map | Hot Spot Analysis (end to end) | recipe [`addHotSpotAnalysisRecipe`](./gpu-spatial-analysis/recipes.md#addhotspotanalysisrecipe) | Points or lattice source, Gi* and permutation, class breaks and colours. |
 | - | - | - | `pysal` emerging hot spots workflow | Emerging Hot Spot Analysis, CARTO `ST_SPACETIME_HOTSPOTS` | [`GPUEmergingHotSpots`](/docs/api/gpu-spatial-analysis/operators-statistics#gpuemerginghotspots); recipe `addSpaceTimeHotSpotsRecipe` | Space-time cube trend and Gi* categories. The recipe aggregates a dense cube first. |
 | - | - | - | - | Compare two periods (change map) | recipe `addPeriodComparisonRecipe` | Two cell tables compared over a union mask, then class breaks. |
 
 ### Local inference and rate outputs
 
 All views below are caller-owned graph views, allocated before construction. For bivariate
-permutation inference, `observed` and `pseudoPValues` are float32 rows; `exceedances`, `significant`
-and `quadrants` are uint32 rows; `permutationOverflow` is one uint32 status row:
+permutation inference, `observed` and `pseudoPValues` are float32 rows. `exceedances`,
+`significant` and `quadrants` are uint32 rows. Each status view is one packed uint32 row.
 
 ```ts
 import {
@@ -159,6 +159,10 @@ declare const exceedances: GraphDataView<'uint32'>;
 declare const significant: GraphDataView<'uint32'>;
 declare const quadrants: GraphDataView<'uint32'>;
 declare const permutationOverflow: GraphDataView<'uint32'>;
+declare const permutationWeightsOverflow: GraphDataView<'uint32'>;
+declare const permutationCandidateOverflow: GraphDataView<'uint32'>;
+declare const permutationInvalidInput: GraphDataView<'uint32'>;
+declare const permutationComplete: GraphDataView<'uint32'>;
 declare const events: GPUEmpiricalBayesRatesProps['events'];
 declare const populations: GPUEmpiricalBayesRatesProps['populations'];
 declare const smoothedRates: GraphDataView<'float32'>;
@@ -170,7 +174,13 @@ const bivariate = new GPULocalPermutationTest({
   maximumPermutations: 999,
   alternative: 'directed', islands: 'keep', // legacy tie-free PySAL convention
   output: {observed, pseudoPValues, exceedances, significant, quadrants,
-    status: {overflow: permutationOverflow}}
+    status: {
+      overflow: permutationOverflow,
+      weightsOverflow: permutationWeightsOverflow,
+      candidateOverflow: permutationCandidateOverflow,
+      invalidInput: permutationInvalidInput,
+      complete: permutationComplete
+    }}
 });
 // Supply smoothedRates as a float32 output view, then read that view after execution.
 const smoothing = new GPUEmpiricalBayesRates({
@@ -178,8 +188,13 @@ const smoothing = new GPUEmpiricalBayesRates({
 });
 ```
 
-Add these contributors to the graph before compiling. Check `permutationOverflow` before
-interpreting inference: capacity or incomplete weights can suppress tests. For **univariate** permutation-gated
+Add these contributors to the graph before compiling. Before interpreting inference, check that
+the permutation neighbor-capacity flag, both inherited weights capacity flags and the invalid
+input flag are zero. Require `permutationComplete = 1` when presenting inference for the full
+tested population. A supplied zero weights certificate suppresses inference even when both
+inherited capacity flags are clear.
+
+For **univariate** permutation-gated
 quadrants, run `GPULocalMoran` with `quadrantGating: 'none'` and a separate
 `GPULocalPermutationTest` with `statistic: 'localMoran'`; retain a quadrant only where the test's
 `output.significant` is nonzero. For the bivariate test above, apply the same mask to its own

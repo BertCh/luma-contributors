@@ -1,6 +1,9 @@
 # Contributor contract
 
-Status date: 2026-11-09. The rules every contributor in `@luma-contributors/analysis` follows. They come from the [library review of 2026-11-09](./research/library-review-2026-11-09/README.md); open work to bring existing code up to them is in [roadmap.md](./roadmap.md) under "Contributor contracts and GPU-scale designs" (STD, GPU, DUP and GAP items). `node scripts/check-contributor-contract.mjs` reports departures.
+Status date: 2026-11-30. The rules every contributor in `@luma-contributors/analysis` follows.
+The contract began with the [library review of 2026-11-09](./research/library-review-2026-11-09/README.md).
+Open work is in [roadmap.md](./roadmap.md) under "Contributor contracts and GPU-scale designs"
+(STD, GPU, DUP and GAP items). `node scripts/check-contributor-contract.mjs` reports departures.
 
 The [authoring walkthrough](./authoring-walkthrough.md) applies these rules to one worked contributor.
 
@@ -19,34 +22,17 @@ shared typecheck ownership and oracle execution requirements.
 - A recipe is an `add<Name>Recipe` function that composes contributors through `RecipeBuilder`, takes caller-owned outputs and returns a `GPURecipeResult` with per-stage status. A function made of raw kernels is a contributor and is written as a class.
 - Package roots hold only `index.ts`. Helpers shared inside a family live in that family's directory; helpers shared across families live in `analysis-core`.
 
-The root-file checker derives its directories from every published analysis entry in
-`modules/analysis/package.json`, including `analysis-core` and nested entries. Named infrastructure
-exceptions are the package forwarding barrel, `computation-record` and
-`gpu-spatial-analysis/ontology`; a new family entry is checked automatically. Core device-request
-helpers live in `analysis-core/graph-support`, shared network/raster contracts in
-`analysis-core/contracts`, and cell/ring/area shader helpers in `analysis-core/kernels`.
-Point-cloud contributors and their shared helpers live in `pointcloud-analysis/operations`.
-Gaussian splat contributors and their shared helpers live in `splat-analysis/operations`.
-Geospatial implementations live in `geospatial-analysis/datum-grid-transform`, `point-buffer`
-and `viewport-bounds`. The entry barrels re-export their family indexes whole; public names are
-unchanged.
-
-Export resolution accepts emitted source files under `./dist/`, including non-index entry files
-and native ESM/CommonJS suffixes, and expands wildcard targets against concrete source files.
-Unsupported targets and patterns with no source matches fail with an explicit diagnostic (exit 2).
-An independent immediate-file scan checks `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and
-`.cjs` implementations in each resolved directory; index barrels and declaration files are exempt.
-Infrastructure exceptions apply only to the exact entry, so a published child entry under
-`computation-record` is still checked. The other contract rules retain their existing traversal.
+See [script gates](./script-gates.md#architecture-and-contributor-departures) for entry resolution,
+root-file coverage and infrastructure exceptions.
 
 Recipe implementation form and result compatibility are separate acceptance checks. Moving raw
 kernels into a contributor or adopting `RecipeBuilder` completes only the implementation check.
 Before declaring result compatibility complete, verify every overload and optional-stage branch
 returns typed `contributors`, `outputs`, `intermediates` and a `status` with named `stages`.
-Retain any legacy packed status as an explicitly named view when adapting a result.
-`addPopulationSupportAlignmentRecipe`, for example, supplies `intermediates: {}`, named diagnostic
-stages under `status.stages`, and its original four words under `packedStatus`. The scalar stage
-views alias those words, so callers can inspect the canonical contract without extra GPU commands.
+Preserve documented packed destinations when adapting a result. `addPopulationSupportAlignmentRecipe`,
+for example, supplies `intermediates: {}` and named scalar views in `status.stages`. Those views
+alias the four words of the caller's `output.status` when supplied, or of a graph-owned destination
+otherwise. They require no additional GPU commands.
 
 ## 2. Parallel by construction
 
@@ -54,29 +40,8 @@ views alias those words, so callers can inspect the canonical contract without e
 - A loop inside one invocation may run over a bounded neighbourhood, a capacity, or a small dense system.
 - A contributor that cannot meet this rule (an exact exhaustive search, a small dense factorization) is registered with `tier: 'reference'` and a documented maximum size, says so in its class documentation, and enforces the maximum at construction.
 
-The `single-invocation-data-loop` checker is a heuristic: its count does not distinguish a small
-coefficient solve from a row scan or tile merge. Review the loop axis, its construction-time bound,
-and the selected execution route; the [regression loop inventory](./regression-loop-inventory.md)
-records examples. The checker follows one local function/arrow layer forwarding invocation count
-and shader body, resolving each call's arguments separately. Put a reviewed
-`contract-allow: single-invocation` comment immediately before the `invocationCount` property of a
-direct kernel, or immediately before a wrapper call, with the route, serial axis and enforced bound
-in the reason. Cite a statically resolved host bound as `NAME = value`, using its exact
-`CAPITAL_CASE` identifier and numeric value. For example, the baseline allowance for
-`GPUSpatialErrorGM`'s `weights-norm-merge` kernel names its CSR row-tile route and serial maximum
-over tile partials: `MAXIMUM_TILE_COUNT = 4096`; its constructor validates the total tile count,
-including the sum across input chunks. A changed resolved value invalidates that allowance, even
-when the shader fingerprint stays unchanged.
-
-A name-only citation verifies presence, not the value. A numeric citation whose host declaration
-is found must have a statically resolved value; an unevaluable expression invalidates the allowance
-instead of silently accepting the citation. The checker resolves a local/imported binding, otherwise
-the unique declaration in the directory or package. Ambiguous names, dynamic expressions and
-prose-only bounds do not establish that check; share the actual enforced constant or record the
-missing owner change instead of citing an unrelated limit. This syntax applies equally to baseline
-reasons and inline comments; it does not change the comment placement described above.
-Multiple invocations can still each perform a serial row scan, so this check is not a complete
-inventory of data-dependent work.
+See [script gates](./script-gates.md#single-invocation-loop-checks) for loop detection, reviewed
+allowances and citations of enforced bounds.
 
 ## 3. Candidates through an index
 
@@ -93,6 +58,7 @@ inventory of data-dependent work.
 - A numeric prop that does not change a buffer shape or a loop bound is read from a parameters view filled by a `getGPU<Name>ParameterValues` packer (hosted in a `GPUParameterBuffer`), so changing it does not recompile.
 - Row counts, capacities, slice counts, and which optional views exist are compile-time. The class documentation lists each prop under "per-frame" or "compile-time".
 - Snapshot compile-time scalars, options and nested port maps before validating them at construction. Keep the identities of GPU views and buffers so their contents remain per-frame inputs; later mutation of the caller's props must not change validated shapes or bindings. The chunk-contributor authoring fixture in `modules/analysis/test/analysis-core/graph-chunk-dispatch.test-utils.ts` demonstrates this for options.
+- For new field selections, pass a literal tuple of keys to the internal `captureConstructionFields` helper. The inferred return type exposes only the selected keys. Keep that type through validation and deferred graph factories. Select and copy nested option and output maps explicitly. Retain graph views and buffers by identity.
 
 ## 6. Declared context
 
@@ -112,7 +78,7 @@ inventory of data-dependent work.
 
 - Variable-length output is a `GPUCompactOutput`: `count` is clamped to capacity, `status.requiredCount` holds the unclamped requirement, `status.overflow` is one when rows were dropped.
 - `count` is the number of output rows of the primary output (features for geometry, pairs for joins).
-- Geometry output carries the source row of each output feature. Output derived from two inputs carries both.
+- Geometry output carries the source row of each output feature. Output derived from two inputs carries both. A `GPUGeneratedGeometryPort` carries the input feature row in `sourceFeatureRows` and can also carry caller identities in `sourceFeatureIds` and input part rows in `sourcePartRows`. Segment ring assembly publishes shell groups as `polygons.shellGroups` on `GPUSegmentRingAssemblyOutput`.
 - In `GPUCompactPairPort`, `leftRows` and `rightRows` are input row indices, never application IDs. Both arrays are readable only on `[0, status.count)`; tail bytes are unspecified across submissions.
 
 ## 9. Named status
@@ -177,6 +143,8 @@ inventory of data-dependent work.
 ## 13. Public surface
 
 - `analysis-core` is the public home of the contract. Domain entry points export contributors.
+- An entry barrel may `export *` from another barrel, never from an implementation file. A new
+  public name must complete a named caller or author task.
 - Symbols marked `@internal` are not exported from an entry barrel.
 - The `internal-export` checker also follows public props aliases, inheritance and nested object
   members, public instance members of class-typed props, callback return types, and visible constructor
@@ -189,9 +157,25 @@ inventory of data-dependent work.
 
 ## 14. Operation form and CPU twins
 
-Contributors can run in a published luma.gl `GPUGraph` beside CPU stages (`GPUCPUOperation`), and a contributor can have a CPU twin that takes its place in the graph. The survey behind this section, the measurements and the list of candidates are in [research/cpu-suitability-2026-11-11](./research/cpu-suitability-2026-11-11/README.md); open work is in the roadmap (CPU items). Import `GPUContributorOperation`, `GPU_CONTRIBUTOR_OPERATION_LOWERING` and the `getCPUOperation<Type>Rows` helpers from `@luma-contributors/analysis/analysis-core`.
+Contributors can run in a published luma.gl `GPUGraph` beside CPU stages (`GPUCPUOperation`), and
+a contributor can have a CPU twin that takes its place in the graph. See the
+[CPU suitability research](./research/cpu-suitability-2026-11-11/README.md) for the survey,
+measurements and candidates, and the roadmap for open work (CPU items). Import
+`GPUContributorOperation` and the `getCPUOperation<Type>Rows` helpers from
+`@luma-contributors/analysis/analysis-core`. Graph compilation lowers contributor operations
+directly. `GPU_CONTRIBUTOR_OPERATION_LOWERING.lower` remains available for direct invocation.
 
-- **Operation form.** `GPU<Name>Operation extends GPUContributorOperation`, in `gpu-<name>-operation.ts` beside the contributor. Where `GPU<Name>Operation` is already an exported name of something else, the class is `GPU<Name>GraphOperation` (`GPULocationAllocationGraphOperation`). Its props type is `<Name>OperationProps`: the contributor's props with the name of a graph value wherever the contributor takes a view. The class declares the ports and builds the contributor. Operation preflight validates declared graph value names, output formats and output lengths at construction, then checks packed port shapes when views resolve. Algorithm-specific props validation remains in the contributor constructor, once per constructed contributor; command-node creation and per-row CPU loops do not repeat it. Compile the graph with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. When the contributor still sits in a package root, the two files go in the family directory that fits it (section 1: a root holds only `index.ts`). The operation keeps a contributor that owns GPU resources and destroys it when the next run replaces it; call the operation's `destroy()` after the compiled graph is destroyed.
+- **Operation form.** `GPU<Name>Operation extends GPUContributorOperation`, in
+  `gpu-<name>-operation.ts` beside the contributor. Where `GPU<Name>Operation` is already an
+  exported name, use `GPU<Name>GraphOperation` (`GPULocationAllocationGraphOperation`). Its
+  `<Name>OperationProps` type uses graph value names in place of contributor views. The operation
+  declares the ports and builds the contributor. Operation preflight validates declared graph value
+  names, output formats and output lengths at construction. When a port resolves, the bridge
+  requires exactly one chunk and passes through its existing layout. The contributor constructor
+  validates the layout and algorithm-specific props once per constructed contributor. Put both files
+  in a family directory as required by section 1. The operation keeps a contributor that owns GPU
+  resources and destroys it when the next run replaces it. Call the operation's `destroy()` after
+  destroying the compiled graph.
 - **CPU twin.** `CPU<Name>Operation extends GPUCPUOperation`, in `cpu-<name>-operation.ts`, built from the same `<Name>OperationProps`. It reads and writes the same graph values as the operation form: the same formats, lengths and layouts, including status words, counts and missing-value codes. A props object that builds one builds the other.
 - **The computation is a function.** The twin's `execute` calls an exported pure function `compute<Name>OnCPU` in the same file, which takes and returns typed arrays and can be used without a graph. An existing public CPU function (such as `fitVariogramModel`) is called, not copied.
 - **When to write a twin.** When the contributor is serial by nature, capped at a few thousand rows, unrolls rounds into command nodes, or needs precision the shader lacks, and its inputs and outputs are plain vectors. Not for raster or texture work, and not for large data-parallel work: a CPU stage pays a readback and an upload (measured on the test GPU through luma.gl 10.0.0-alpha.12: 0.7 ms for 1,000 rows of `float32x2`, 11 ms for 100,000, 90 ms for one million).
@@ -206,7 +190,7 @@ Contributors can run in a published luma.gl `GPUGraph` beside CPU stages (`GPUCP
   | Layer | Supported values and layout | Copies and submission boundaries |
   | --- | --- | --- |
   | Published mixed CPU/GPU executor | Numeric `float32`, `sint32` and `uint32` vectors with one to four components, including multiple chunks and declared `chunkLengths`; scalar inputs are supported. CPU callback results may contain multiple chunks matching the declared shape. Textures, state vectors, list offsets and validity bitmaps are unsupported. | GPU-to-CPU transitions read back; CPU-to-GPU transitions upload. CPU-only stages also materialize callback chunk snapshots from caller-owned CPU buffers; one packed CPU input therefore still incurs this executor copy. Each GPU operation is a separate stage/submission. |
-  | Local `GPU_CONTRIBUTOR_OPERATION_LOWERING` | Every resolved contributor port must be exactly one packed chunk (`gpu-contributor-operation.ts`). This adapter restriction applies even when the underlying contributor accepts chunked views. | Rejects multiple chunks instead of packing them. A chunk-capable contributor can still be used directly through `getCommandNodes(graph)`. |
+  | Contributor operation bridge | Every resolved contributor port must have exactly one chunk. Contributors validate the layouts they require. | A chunk-capable contributor can still be used directly through `getCommandNodes(graph)`. |
   | Local `getCPUOperation<Type>Rows` helpers | Numeric vector inputs of the requested format; scalars are rejected by these row helpers. | Borrows the callback snapshot for one chunk; calls `input.pack()` for multiple chunks, allocating an additional packed copy after the executor's chunk materialization. Borrowing here does not promise the caller's original buffer identity. Treat the returned rows as read-only. |
 
   These are source-verified boundaries, not a new GPU measurement. The transfer timings above remain

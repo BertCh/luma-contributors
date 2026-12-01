@@ -996,8 +996,8 @@ export function addOperatorsCellsExample10(graph: GPUCommandGraph, inputs: {
   `status.openSegmentCount`.
 - **Cancelling pairs.** `cancelOpposingSegments` removes exact `a -> b` and `b -> a` pairs within a group
   before tracing (they are flagged `GPU_SEGMENT_RING_ASSEMBLY_FLAG_CANCELLED`, 8, and not counted as open).
-  `GPUIsobandRings` uses it for the edges shared by two cells. `output.polygons.sourceIds` gives the
-  group of each polygon's shell.
+  `GPUIsobandRings` uses it for the edges shared by two cells. `output.polygons.shellGroups` gives the
+  group of each polygon's shell. Unused rows hold `0xffffffff`.
 - **H3 pentagons.** Rings of three mid-latitude pentagons (resolutions 2, 3 and 5, alone, in disks, as holes
   and open rings) equal h3-js `cellsToMultiPolygon`. The two polar pentagons enclose a pole, so their rings
   have no planar lng/lat orientation.
@@ -1006,7 +1006,7 @@ export function addOperatorsCellsExample10(graph: GPUCommandGraph, inputs: {
 - **Polygon layout.** `output.polygons` regroups the rings as GeoArrow polygons (a shell, then its holes;
   the closing vertex dropped; holes without a shell dropped) with GPU-written, flat-padded offsets over
   fixed-length views. Every polygon is one feature, `featureOffsets` is an identity prefix padded with
-  `polygonCount`, and optional `sourceIds` carries its shell group. It plugs into
+  `polygonCount`, and optional `shellGroups` carries the shell’s input group. It plugs into
   the `polygons` port of `GPUPointInPolygonJoin` (`positions`, `featureOffsets`, `polygonOffsets`, `ringOffsets`): the join's
   compile-time topology is the ring capacity and unused polygons and rings are empty.
 - Deterministic (integer atomics only). The cost is two pointer-jumping phases of `ceil(log2(rows))`
@@ -1363,7 +1363,7 @@ resolution settings. They publish uint32x2 `cells` and optional uint32 `validity
 and `rowCount`, with the same family, word order, precision and unit settings. Select `areas`,
 `perimeters`, `edgeLengths`, `edgeCounts` and `pentagons` by output name; there is no separate
 packed status port. Invalid-key results follow the contributor's metric/edge-count contract.
-Compile GPU operation stages with `GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+The graph compiler lowers the GPU operation stages directly.
 
 ### Counted geometry and value-cube handoffs
 

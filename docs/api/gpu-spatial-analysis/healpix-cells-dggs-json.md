@@ -23,8 +23,8 @@ A5 was installed for the same item (`pya5` 1.0.0, Apache-2.0) but no A5 fixture 
 `uint32x2` cells and optional `uint32` validity per position, with no additional packed status word.
 For example, `positions: 'lonlat', output: {cells: 'healpixCells', validity: 'healpixValid'}`
 maps the contributor ports to logical graph values. It takes the same
-`order`, `scheme` and `spatialContext` as the contributor and compiles with
-`GPU_CONTRIBUTOR_OPERATION_LOWERING`. `CPUHealpixPointToCellOperation` is the binary64 CPU twin;
+`order`, `scheme` and `spatialContext` as the contributor. The graph compiler lowers the GPU
+operation directly. `CPUHealpixPointToCellOperation` is the binary64 CPU twin.
 `computeHealpixPointToCellOnCPU` is its pure typed-array form. The CPU projection uses binary64
 arithmetic, so points near cell edges can differ from the float32 GPU projection. All forms
 preserve nested pixel zero and use validity to distinguish invalid rows. Supply the validity

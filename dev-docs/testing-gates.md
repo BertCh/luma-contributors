@@ -258,6 +258,18 @@ manifest entry as a completed run. This guide does not claim corpus regeneration
 and runs a partial check for a change. Design, measurements and decisions:
 [research/test-infrastructure-2026-11-20](./research/test-infrastructure-2026-11-20/README.md).
 
+Run `yarn test-family modules/analysis/test/<directory>` once for each relevant directory. The paths
+below are relative to `modules/analysis/test`. `dataframe-analysis` has tests in `gpu-dataframe`
+(229 specs in the design review census) and `dataframe-analysis` (five). `raster-analysis` uses
+`gpu-raster` and shares `geospatial-expansion` with `gpu-network`, `gpu-spatial-analysis` and
+`gpu-terrain`, which also have same-named test directories. Spatial ontology specs are under
+`gpu-spatial-analysis/ontology`, with related checks in `analysis-core`. `geospatial-analysis`
+uses `geospatial-analysis`, `gpu-project` and `gpu-geometry`. `pointcloud-analysis` uses
+`gpu-pointcloud` and part of `geospatial-analysis`. `splat-analysis` uses `gpu-splat` and the shared
+`analysis-core/kernel-audit`. `analysis-core` also has tests in `utils`, and `computation-record`
+uses `computation-record`. The [source map](./source-map.md) links individual exports to specs
+across these directories.
+
 - The dependency graph (`scripts/test-selection/graph.mjs`) parses every file with the TypeScript
   parser, without a type checker, and traces each imported name through barrels to its defining
   module. Side-effect imports, `?raw`, dynamic imports with literal specifiers, `import.meta.glob`

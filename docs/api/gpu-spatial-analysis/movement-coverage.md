@@ -82,9 +82,9 @@ also supports discrete Fréchet and normalized LCSS, with metric-specific admiss
 ## Operation forms
 
 These public classes take logical graph-value names in place of buffer views. Declare lengths
-and capacities at construction, then compile GPU stages with
-`GPU_CONTRIBUTOR_OPERATION_LOWERING`. The CPU classes use the corresponding input/output names;
-their binary64 reference calculations need not reproduce GPU rounding or bounded searches.
+and capacities at construction. The graph compiler lowers the GPU stages directly.
+The CPU classes use the corresponding input/output names. Their binary64 reference calculations
+need not reproduce GPU rounding or bounded searches.
 
 | GPU operation | CPU operation | Inputs and status outputs |
 | --- | --- | --- |

@@ -112,20 +112,20 @@ while `1/32` is significant at the exactly representable `.03125`. The same deci
   these retain the label distinctions declared by its join-count class. Class 0 can also be an
   untested row; request `tested` to distinguish that case without changing the existing codes.
 - `invalidQuantile`: one when any variable's resident k/q is invalid; membership is zero and no row is tested.
-- `status.overflow`: shared inference invalid-count, neighbor-capacity or upstream weights-overflow
-  flag. Optional `status.invalidCount` is forwarded by shared inference (zero for these binary
-  inputs). Read `invalidQuantile` and `status.overflow` before presenting results. A capacity
-  failure is not an isolated row. Optional one-word uint32 cause ports are independent:
-  `status.weightsOverflow` forwards final input loss, `status.candidateOverflow` forwards
-  intermediate input loss, `status.neighborOverflow` records a local neighbor-cap failure and
-  `status.invalidInput` records an invalid resident permutation count or local significance cutoff
-  outside float32 (0, 1). Every supplied cause is
-  overwritten on every submission, including zero after a corrected resubmission.
+- `status.overflow` is one if an analyzed row exceeded the permutation neighbor limit. Optional
+  `status.neighborOverflow` records the same limit independently. `status.weightsOverflow` and
+  `status.candidateOverflow` report final and intermediate weights capacity loss at root or child-chunk
+  scope. `status.invalidInput` reports a resident draw count outside `[1, maximumPermutations]` or a
+  significance cutoff outside float32 (0, 1). Optional `status.invalidCount` is written as zero for
+  these binary inputs. Each supplied status word is one packed uint32 and is overwritten every submission.
 
-A supplied root or chunk `weights.status.complete` is a one-word packed uint32 positive certificate: zero suppresses
-all inference, sets `status.overflow` and writes `analysisCount = 0`, even with both input overflow
-flags clear. One permits inference again on the next submission. The optional final and candidate
-cause outputs retain their separate meanings; an incomplete certificate alone sets neither cause.
+Before presenting inference, check that `invalidQuantile`, `status.overflow`,
+`status.weightsOverflow`, `status.candidateOverflow` and `status.invalidInput` are zero.
+A zero `weights.status.complete` at root or child-chunk scope suppresses inference and writes
+`analysisCount = 0` even if both inherited capacity flags are clear. Optional
+`output.status.complete = 1` certifies that the nonempty analysis population was tested in full.
+A zero certificate can also reflect rows with no positive observed join count. Use `tested` to
+identify tested rows when presenting a partial population.
 
 Every terminal output must be a distinct packed caller-owned view to permit readback. Internal
 scratch is graph-owned. Inputs and outputs must not alias. Destruction follows normal graph and
@@ -180,7 +180,7 @@ Settings of `getGPUPermutationParameterValues`:
 | Field | Type | Description |
 |---|---|---|
 | `seed` | `number` | Random seed, an integer in `[0, 2^53)`. Results are a pure function of the seed, the inputs and `permutationCount`, independent of the dispatch shape. Per frame. |
-| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values (local: rows are not tested and `output.status.overflow` is set; global: the `permutationCount` field of `output.summary` is NaN). Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
+| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values and sets `output.status.invalidInput` if supplied. The global summary's `permutationCount` is NaN. Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
 | `significanceLevel` (optional) | `number` | Significance level for the local mask, strictly in (0, 1) after float32 rounding. Defaults to 0.05. Ignored by the global test. |
 
 {/* /parameters */}

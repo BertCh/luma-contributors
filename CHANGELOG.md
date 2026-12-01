@@ -175,6 +175,156 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
 - Documentation moved from `docs/api-reference/experimental` to `docs/api`. Release notes from the
   luma.gl era are in git history (`dev-docs/archive/luma-era-release-notes.md` at `d9d56f0f`).
 
+### Breaking changes before the alpha (design review 2026-11-30)
+
+- **Spatial (`gpu-spatial-analysis`)**
+  - Rectangle clip `getPolygonOutput().sourceIds` → `getPolygonOutput().sourceFeatureRows`.
+  - Line split and line clip by polygon `pieces.sourceIds` → `pieces.sourceFeatureIds` for optional caller identities. Supply `pieces.sourceFeatureRows` for required input feature rows.
+  - Segment ring assembly, cell set outline and coverage dissolve `output.polygons.sourceIds` → `output.polygons.shellGroups`.
+- **Network (`gpu-network`)**
+  - Network noding `pieces.sourceIds` → `pieces.sourceFeatureIds` for optional caller identities. Supply `pieces.sourceFeatureRows` for required input feature rows.
+  - `GPUNetworkCostMatrix` and `addNetworkDisruptionRecipe` search `{topology, nodedTopology}` → `{nodedTopology}` for a noding result or `{topology}` for an exact-size CSR.
+  - `GPUMapMatching.routeTable.costLimit` → `routeTable.builtCostLimit`. The named graph operation input keeps its `costLimit` spelling.
+  - Network isochrone and drive-time catchment ring outputs `polygons.sourceIds` → `polygons.shellGroups`.
+- **Raster (`raster-analysis`)**
+  - Isoband rings `output.polygons.sourceIds` → `output.polygons.shellGroups`.
+- **Splat (`splat-analysis`)**
+  - `GPUSplatClusteringOutput.compactLabels` → `denseLabels`. Allocate one uint32 per scene row. Labels are dense ranks in canonical-label order, with `0xffffffff` for noise.
+  - `GPUSplatRaycastProps`' mixed ray input shape → `directions` for the default or explicit `origin-direction` form, or `targets` for `segment-endpoints`.
+  - `GPUSplatDepthOutput` with all raster products optional → at least one of `expected`, `median`, `firstSurface` or `maximumWeight` alongside `status`. A statically selected product has a required descriptor on `GPUSplatDepth.port`.
+  - `validateSplatCamera` → validate through the camera builders or `getGPUSplatCameraParameterValues`.
+  - `validateSplatRasterGrid` → validate through `getRasterGridAffineFromSplatGrid`.
+  - `validateSplatImageSize` → use `GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS` for image-size preflight.
+- **Core (`analysis-core`)**
+  - `GPUContributorOperation` now extends the published luma.gl `GPUCommandOperation`. Its read-only `contract` returns a fresh object on each read and the compiler uses inherited lowering. Subclasses that extended the contract getter now need an upstream extension hook.
+- **Catalog (`gpu-spatial-analysis/ontology`)**
+  - `coverage-movement` → `trajectory-estimation-and-search`.
+  - `coverage-geometry-refinement` → `geometry-normalization-and-refinement`.
+  - `coverage-global-coordinates` → `spherical-geometry-and-s2-cells`.
+  - `coverage-local-prediction` → `local-prediction-and-simulation`.
+  - `coverage-statistical-contracts` → `spatial-inference-and-validation`.
+  - `coverage-point-processes` → `point-process-inference-and-sampling`.
+  - `coverage-urban-morphology` → `building-and-street-analysis`.
+  - `coverage-landscape-ecology` → `landscape-ecology-and-connectivity`.
+  - `expansion-local-variability` → `local-dispersion-and-association`.
+  - `expansion-regression` → `local-panel-and-regime-regression`.
+  - `expansion-footprints` → `alpha-shapes-and-constrained-meshes`.
+  - `expansion-h3-identities` → `h3-edge-and-vertex-identities`.
+  - `expansion-facility-allocation` → `bounded-facility-allocation`.
+  - `expansion-workflows` → `geospatial-comparison-and-preparation`.
+
+### Changed (design review 2026-11-30)
+
+- Local permutation inference now uses `overflow` for the test's neighbor capacity. Both
+  `GPULocalPermutationTest` and `GPUGlobalPermutationTest` use
+  `weightsOverflow` and `candidateOverflow` for inherited weights loss, `invalidInput` for
+  invalid resident draws or an invalid local cutoff, `invalidCount` for rejected Getis–Ord values
+  and `complete` to certify the tested population. Local `overflow` remains required. The global
+  test clears its optional `overflow` destination.
+  Both reject unknown status keys and require exactly one packed uint32 word per status view.
+  Quantile LISA and LOSH residual inference reject unknown status destinations, and permutation
+  recipe stages and Kepler adapters carry the separate causes.
+- `GPUSplatTSDFFusion` requires one-word uint32 destinations for `invalidParameters` and
+  `complete`. Invalid live settings skip reset and integration, preserving both voxel fields.
+  `candidateOverflow` forwards upstream raster loss flags, which can also include projection
+  culls from the frame. `complete` certifies the submission and is clear when supplied upstream
+  completeness is zero.
+- `GPUSplatToMesh` reports triangle capacity in `overflow` and inherited field capacity loss
+  in `candidateOverflow`. Supply the corresponding `approximation`, `unresolvedCount` and
+  `complete` destinations when passing those field diagnostics.
+- `describeGPUSpatialWeights` retains inherited status views by identity when a description
+  omits them or supplies `undefined`. It refuses replacement views and independent new loss
+  evidence paired with an inherited `complete` certificate. Packed and chunked weights
+  algebra and island attachment reject unsupported stopping evidence. Named weights algebra
+  operations accept only `overflow` and `candidateOverflow` in operand status. Chunked transpose
+  reports inherited incompleteness in aggregate `candidateOverflow` and retains the original
+  `complete` view only on packed destinations without child loss evidence.
+- Column quantiles, variogram model fit, network time routing, network travel-time percentiles,
+  terrain flow distance, terrain stream order and points-in-polygons choropleth graph forms reject
+  unknown output keys at construction. Terrain stream order also rejects unknown nested status
+  keys. The paired GPU forms for column quantiles, variogram model fit, inequality, time routing,
+  percentiles and flow distance check resolved input formats. Packed point join adapters check
+  position, hierarchy offset and ID formats and report the exact missing hierarchy field.
+- Neighborhood summary graph forms infer `float32` or `uint32` when `valuesFormat` is
+  omitted. Both forms enforce an explicit format. Local-frame projection checks
+  `positionsFormat` on both forms and captures the frame and graph props at construction.
+- Ensemble scores and inequality graph forms capture output selection and capacity settings.
+  Flow distance and stream order use their captured grid and port settings. CPU population support
+  alignment uses the captured `targetCount`. Network Louvain uses the same level and iteration
+  budgets for the objective trace and execution, defaulting to eight levels and sixteen iterations.
+  Network coarsening reads the output map once and retains optional partition provenance.
+- `GPUTerrainDerivatives` captures its border mode, grid, band and outputs at construction.
+  `GPURasterTexture` captures its grid and window and uses the captured level count for its bins.
+  Packed `GPURasterHANTS` and `GPURasterCOLDMonitor` retain validated dimensions and views.
+  `GPUPointCloudFeatures` captures its viewpoint, `GPUPointCloudNeighborhoods` captures the
+  grid and support bounds, and `GPUDatumGridTransform` validates the datum-grid records it captures.
+- `getGPURasterConditionalParameterValues` and `getGPURasterArithmeticParameterValues`
+  reject inherited operation keys such as `toString`. `getGPUAffineTransformParameterValues`
+  and `getGPUClassBreaksParameterValues` reject float32 overflow before writing to the target.
+  `getGPUPointCloudGroundParameterValues` requires 1 to 32 strictly increasing integer radii
+  of 1 to 32 cells. `GPUPointCloudGroundProps` permits omission of the literal thresholds
+  when a resident `parameters` view supplies them.
+- `getGPUNetworkSnappingMaximumCandidateEdgeCount` accounts for power-of-two leaf rounding.
+  A 192 MiB bounds binding fits 8,388,608 edges. Great-circle snapping has a separate packed
+  traversal-table limit.
+- `createNetworkCentralityContinuation` releases its command encoder after a failed submission.
+  A duplicate node rejected by `GPUComputationRecorder.addNode` leaves the recorded annotations
+  and resources intact.
+- Contributor operation ports require exactly one chunk. A single strided chunk passes through
+  to contributor validation. The standard and uniform-backed chunk kernel builders capture
+  descriptors at declaration and publish kernel metadata for graph inspection. An explicit
+  `workgroupSize` above a positive reported device limit is refused at declaration.
+- Shared network topology validation reports invalid fields through `AnalysisValidationError`
+  with `path`, `received` and `expected`. Packed-view layout errors include the actual view
+  format, byte offset, byte stride and row byte length.
+- The catalog reclassifies 291 unaudited `scale` records as `unknown` and uses `unspecified`
+  for operator cardinality or coordinates inferred solely from family metadata.
+  `GPUClassBreaks` is bounded by the configured class capacity. Catalog facts now include the
+  conditional scene input of `GPUSplatDepthVariance`, fitting-helper attributes, ring shell
+  groups, the integer64 GPU oracle and the required `evidence` in `computeMaxPRegionsOnCPU`.
+  Kind supplements prefer qualified identities. Ambiguous unqualified annotations, kinds and
+  question overrides are rejected.
+- Website catalog cards correct alternative-route vertex counts, the unclamped NDWI and NBR
+  defaults, point-cloud height sampling modes and the voxel-to-mesh data facets. The qualified
+  Markdown catalog takes precedence when selecting a reference page. Inventory output includes
+  `outputsExtracted` to distinguish an empty output list from an unresolved one.
+- The drive-time catchment Showcase reports an incomplete search when it exhausts its iteration
+  budget. Its snippet checker validates imports against the declared package exports.
+- The Mantel guide describes float64 exceedance counts and sequential stopping before result
+  rounding. The HDBSCAN lens formula binds cluster stability to `wgsl:stability` in the
+  production selection-candidates node.
+
+### Added (design review 2026-11-30)
+
+- `GPUNetworkCostTable.outputTable` publishes a `GPUNetworkCostTableResult` when the build
+  supplies both the cutoff and completeness destinations. Pass it directly as
+  `GPUMapMatching.routeTable` or as `mapMatching.routeTable` in `addTrackQualityRecipe`.
+  The matcher falls back to bounded A* when the completeness word is absent or zero.
+- `GPUPointCloudNeighborhoods.outputNeighbors` publishes fixed-stride lists with source
+  positions, capacity, search radius, status and query order. Splat consumers can take the result
+  in implicit source-row order. `getGPUSplatDensityParameterValues` accepts `radius: 'neighbors'`
+  to use the producer's radius, including resident parameter updates.
+- `makeGPURasterBand` returns typed optional `verticalDatum` metadata and construction snapshots
+  preserve it. With `elevationRaster`, `GPUSplatToDSM.outputElevation` and
+  `GPUPointCloudSurfaces.outputElevation` pair a borrowed raster band and its grid with datum
+  and loss evidence. Point-cloud surfaces require a fixed grid for the raster handoff.
+- `getGPUSplatFrameCapacityPlan` reports worst-case pair demand, a recommended starting capacity
+  and the logical output and scratch binding sizes before allocation.
+- The spatial entry exports `CPUMaximumInscribedCircleOperationProps`,
+  `GPUOrdinaryLeastSquaresReadbackInput`, `GPUSpatialTwoStageLeastSquaresReadbackInput` and
+  `GPUSpatialErrorGMReadbackInput` by name.
+- `getGPUAnalysisOperatorForms` looks up authored form and recipe facts by qualified identity.
+  Catalog operators expose `cpuTwin` with qualified `operation` and `compute` names, or
+  `'none'`. Website inventory identifies graph forms by class and operator pages list the
+  available imports.
+- `getGPUAnalysisPortSuccessors` reports matched ports, required companion inputs and unresolved
+  conditions for the audited splat reconstruction chain. It returns `not-audited` for qualified
+  identities outside that chain. Website Next Steps uses the audit for frame, depth, coverage,
+  TSDF fusion and mesh.
+- The contributor-contract checker caches per-file findings on repeat runs and provides
+  `--no-cache` to recompute them. The [developer source map](dev-docs/source-map.md) links
+  public exports to their defining files, specs and API references.
+
 ### Breaking changes (library review 2026-11-17)
 
 - **Core contracts and status ports**
@@ -272,8 +422,9 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
     selection and `GPUGeometryPredicates` still throw. Rows are feature rows.
   - Population-support alignment: `validity` (output, operation prop, CPU result, recipe output
     override) → `alignmentCode` (0 matched, 1 missing, 2 ambiguous) plus `matchedMask` (1 only for a
-    unique match). Legacy `output.validity` overrides throw a migration error. The recipe `status`
-    is now an object with named stages; the packed words are at `result.packedStatus`.
+    unique match). Legacy `output.validity` overrides throw a migration error. The recipe returns
+    named scalar views in `result.status.stages`. They alias the four words of the caller's packed
+    `output.status` when supplied, or of a graph-owned destination otherwise.
   - Polygonize, make-valid and precision reduction: `status.requiredCount` (ring requirement) →
     `status.requiredRingCount`.
   - `GPUGeometryValidityOutput.mask` → `issueCode` (optional `validity` is nonzero when usable);

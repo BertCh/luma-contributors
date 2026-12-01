@@ -548,9 +548,11 @@ rounding is applied to populations.
 Both operation classes accept the same `PopulationSupportAlignmentOperationProps`: logical graph
 names for `populations`, `sourceIds` and `targetIds`, a positive `targetCount`, and output names for
 `populations`, `alignmentCode`, `matchedMask` and `status`. Use these stages beside other CPU/GPU
-operations in the published `GPUGraph`, compiling GPU stages with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. The executor
-handles transfers at CPU/GPU boundaries. The output populations can feed the next GPU contributor
+operations in the published `GPUGraph`. The compiler lowers the GPU stages directly, and the
+executor handles transfers at CPU/GPU boundaries. The output populations can feed the next GPU contributor
 without application-managed readback/upload glue.
+
+The CPU operation uses the construction-time `targetCount` to size its outputs and check the number of target IDs at execution.
 
 ```ts
 import {GPUGraph} from '@luma.gl/graph/gpu-core';

@@ -769,7 +769,8 @@ for (const rationalProbabilities of [undefined, ratios]) {
 - `GPUColumnQuantilesOperation` and `CPUColumnQuantilesOperation` require a positive integer
   `rowCount` equal to the resolved values length, even when `outputMask` is omitted. Both forms
   snapshot the caller's props and output names at construction; later mutation does not change
-  the declared population or optional output selection.
+  the declared population or optional output selection. Both forms reject unknown keys in
+  `output` at construction and report the offending key and accepted ports.
 - `GPUColumnQuantiles`, `GPUClassBreaks`, `GPUColorScale` and `GPUBivariateClassification` accept
   packed or chunked row inputs and outputs with identical ordered chunk lengths. Controls,
   domains, palettes, quantiles, breaks and per-class counts remain packed; reductions span all chunks.
@@ -853,6 +854,8 @@ Settings of `getGPUBivariateClassificationParameterValues`:
 ### `GPUClassBreaks`
 
 Compute choropleth class edges and per-class counts from a float column, with a switchable method.
+
+`getGPUClassBreaksParameterValues` requires `standardDeviationInterval`, `headTailRatio` and `boxPlotHinge` to be finite when encoded as float32. It validates these settings before writing to the destination array.
 
 ::lens{scenario=gpu-dataframe.class-breaks rung=result caption="Equal-interval breaks split 788 valid tracts into classes of 257, 250, 168, 85 and 28 (CPU check)."}
 
@@ -2207,6 +2210,8 @@ Computes weighted Gini and other inequality indices per zone from a value column
 
 `GPUInequality` computes per-zone income inequality indices from a column of non-negative values: Gini, Theil T and L, Atkinson, Hoover, Palma, Lorenz curve knots, plus the between/within-zone decomposition of Theil T and pooled statistics.
 
+`GPUInequalityOperation` and `CPUInequalityOperation` capture the selected graph inputs, output destinations, zone count, and Lorenz knot count at construction. Both forms reject unknown keys in `output`. Select `output.gini` for Gini. The standalone CPU computation returns it as `weightedGini`.
+
 Both execution modes preserve the Atkinson signal near `epsilon = 1`: for `0 < abs(1 - epsilon) <= 0.01`, centered positive-income terms and stable logarithmic divided differences avoid rounding the power mean to one before exponentiation. For `epsilon < 1`, zero incomes contribute a separately accumulated population-weight correction. If a positive income-to-mean quotient underflows, the centered Atkinson term uses `log(income) - log(mean)` instead. Exactly one keeps the geometric-mean formula. In a positive-mean population, a positive-weight zero income gives Atkinson **1** at `epsilon >= 1`: the equally distributed equivalent income is zero. An all-zero population remains undefined. A zero-weight row is excluded and cannot trigger this boundary rule. Float32 Atkinson comparisons allow absolute error `5e-4`.
 Both GPU modes use weight fractions in the centered and geometric-mean reductions for zones with
 finite total weight above `2^112`. This avoids overflow in the weighted terms. The zone weight
@@ -2999,7 +3004,7 @@ budget/validity status, independent verification and supplying the fitted model 
 It covers `GPUCoregionalizationFit`, `GPUCoregionalizationFitOperation`,
 `CPUCoregionalizationFitOperation`, `computeCoregionalizationFitOnCPU` and
 `fitLinearModelOfCoregionalization`. Prefer the float64 CPU twin for small host-resident fits;
-the GPU operation uses `GPU_CONTRIBUTOR_OPERATION_LOWERING` with the same graph properties.
+the graph compiler lowers the GPU operation directly with the same graph properties.
 
 The lens example uses three hand-derived lag matrices from `B = [[2, -1], [-1, 3]]` and a unit-sill spherical structure of range 2. A fourth, unrelated matrix has zero pairs and is excluded. When run, the scenario uses an eight-sweep budget and records GPU matrices, factors, residual diagnostics and every named status port.
 

@@ -480,6 +480,8 @@ order). The origin is a point, or `'center'` or `'centroid'` computed per featur
 differs only for skew about the center. Agreement was within 0.03 at coordinates near 1e5 (f32 spacing
 0.0078).
 
+`getGPUAffineTransformParameterValues` composes the matrix in float64. It throws before writing to the destination array if any matrix, translation or origin word would become nonfinite in float32.
+
 `GPUGeometryOrientation` is `shapely.reverse` (`mode: 'reverse'`, polygons or lines) or `orient_polygons`
 (`mode: 'orient-polygons'`, which needs the four-level polygon layout and a per-frame `exteriorClockwise`
 set by `getGPUGeometryOrientationParameterValues`). The layout is
@@ -1821,6 +1823,10 @@ dropped, degenerate bridges are not removed, and there is no spherical mode. Pol
 bound itself in the clipped coordinate and are interpolated from the lexicographically smaller endpoint of
 the edge, so two polygons that share an edge get bit-identical clip points. Line clip points are
 `a + (b - a) * t` from the segment's own start and can be one float32 step off the rectangle edge.
+
+With `output.polygonFeatures` wired, `getPolygonOutput()` publishes a `GPUGeneratedGeometryPort`.
+Its `sourceFeatureRows` view is `output.polygonFeatures.sourceRows`. It holds the input feature row
+for each retained feature slot, including empty features.
 
 `output.sourceRows`, `output.measures` and `output.status.approximation` are refused and typed as
 optional `never`, including when callers prepare the output in a variable. Clipped

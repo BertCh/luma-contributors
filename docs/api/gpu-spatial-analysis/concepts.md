@@ -58,12 +58,15 @@ same inventory used by package verification.
 ## Contributor operation contracts
 
 `GPUContributorOperation` from `@luma-contributors/analysis/analysis-core` adapts a contributor
-into a published luma.gl `GPUGraph` operation. Compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+into a published luma.gl `GPUGraph` operation. The compiler lowers it through the built-in
+command-operation path. To trace lowering, instrument `createContributor` or look up the operation
+ID in the compiler's lowering report.
 Input and output graph value names must be non-empty; output formats must be `float32`, `sint32`
 or `uint32` vectors with one to four components. Output lengths are validated at construction
 and must be positive unless the port is listed in `emptyOutputPorts`. Errors name the operation
 and port before luma.gl plans the contract. An operation cannot write the same graph value twice
-or read a value it also writes. Packed single chunks are checked when views are resolved.
+or read a value it also writes. Each resolved port must have exactly one chunk. The contributor
+validates the layout it needs.
 
 ## Shared ports, status and planning
 

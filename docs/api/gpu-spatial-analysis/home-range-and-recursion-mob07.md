@@ -205,5 +205,5 @@ With the cap omitted, the CPU examines the whole track and the GPU defaults to 4
 per fix. A truncated window sets `candidateOverflow` and censors an unobserved first passage
 at the window's last segment endpoint.
 
-GPU operation stages compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. These forms preserve
+The graph compiler lowers the GPU operation stages directly. These forms preserve
 the contributor's first-passage and censoring definitions above.

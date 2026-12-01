@@ -294,6 +294,10 @@ polygons survive. Malformed offset hierarchies throw. Compact tails are zero and
 only the count prefix is readable. Internal `createPointInPolygonJoinOperation` and
 `createCPUPointInPolygonJoinOperation` share a packed planar, unsorted/unprepared contract.
 
+Both operation factories identify the missing field if a polygon operand omits `featureOffsets`,
+`polygonOffsets`, or `ringOffsets`. The GPU operation checks that the named positions resolve to
+`float32x2` and that the offsets and IDs resolve to `uint32` when lowering.
+
 `GPUBufferSelection` accepts multipart point queries with packed positions and packed per-feature
 outputs/source IDs. A feature selects when **any** point part is within the inclusive radius.
 Distance is the minimum over all parts and nearest-feature ties keep the lowest reference row;

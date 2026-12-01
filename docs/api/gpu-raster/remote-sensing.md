@@ -18,6 +18,8 @@ These contributors are exported by `@luma-contributors/analysis/raster-analysis`
 
 `GPURasterTexture` processes one supplied integer `offset` direction at a time. It quantizes to 2–32 levels using a supplied finite increasing `range`, clamps out-of-range values, and builds a private histogram for a square window with radius 1–8. Both endpoints must be inside the clipped window and pass the per-cell `mask` and finite-value checks. Symmetric mode inserts the reverse pair too, including diagonal pairs, and `pairCount` includes those reverse insertions.
 
+Construction captures the grid, quantization settings, window settings, and view bindings. To change the number of levels, range, radius, offset, or symmetry setting, create a new contributor.
+
 `features` has seven floats per cell: contrast, dissimilarity, homogeneity, angular second moment, energy, correlation and natural-log entropy. All properties use normalized pair frequencies. Correlation is 1 when either marginal variance is effectively zero; no pairs produces seven NaNs. `requiredHalo` equals the radius because no pair endpoint outside the window is read. Evaluate on a halo-expanded source and retain only core outputs to avoid tile seams. Multiple directions are separate calls; there is no implicit direction averaging.
 Range endpoints must remain finite, strictly increasing and have a finite positive span after
 float32 conversion. The captured float32 endpoints define equally spaced internal boundaries,

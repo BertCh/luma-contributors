@@ -132,6 +132,11 @@ not a template for serial scans over arbitrary datasets: use published parallel 
 data-sized reductions and scans. Keep graph resources, binding access and transient ownership
 explicit through the shared kernel builder.
 
+`createWGSLKernelNode` captures binding and texture descriptors, override constants, and dispatch
+options when it declares the node. The graph resolves the captured views against the buffers and
+textures supplied for each encoding. An explicit `workgroupSize` must fit both
+`maxComputeWorkgroupSizeX` and `maxComputeInvocationsPerWorkgroup` on the graph's device.
+
 The [publication kernels](../modules/analysis/src/dataframe-analysis/pair-statistics/coregionalization-fit-nodes.ts#L265)
 give a caller enough information to decide whether to use the fit:
 
@@ -155,7 +160,9 @@ Rewrite statuses on replay so an earlier successful result cannot survive a late
 The [GPU operation](../modules/analysis/src/dataframe-analysis/pair-statistics/gpu-coregionalization-fit-operation.ts#L9)
 replaces views with graph-value names in `CoregionalizationFitOperationProps`. It declares the
 same formats and lengths, then constructs the contributor from resolved views. It adds no
-statistical behavior. Compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+statistical behavior. Compile the graph with its built-in command-operation lowering.
+The lowerer calls `createContributor` with the resolved views. To trace a wrapper, instrument
+that factory or find its operation ID in the compiler's lowering report.
 
 The [pure CPU function](../modules/analysis/src/dataframe-analysis/pair-statistics/cpu-coregionalization-fit-operation.ts#L41)
 takes typed arrays; the [CPU operation](../modules/analysis/src/dataframe-analysis/pair-statistics/cpu-coregionalization-fit-operation.ts#L279)
@@ -198,6 +205,13 @@ Check the catalog's documentation target as well as its summary. The entry point
 numerical contract for the contributor and both operation forms. The family API section links
 there and keeps its generated Parameters block. During a coordinated pass where ontology files
 belong to another stream, request the exact record change from its owner.
+
+The website inventory chooses the reference page from the qualified Markdown catalog, then
+falls back to the evidence page or a matching API page. The Markdown catalog keeps the section
+anchor. Inventory symbols and overloads carry `outputsExtracted`. For an empty `outputs` array,
+`false` means extraction could not determine the outputs and `true` means the function returns
+void or undefined and declares no output destination. Populated arrays describe fields from the
+return value or from `output` or `outputs` props.
 
 ## 7. Register a maximal kernel audit and refusal companions
 

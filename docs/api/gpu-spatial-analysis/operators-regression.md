@@ -34,6 +34,10 @@ all three coefficient arrays hold that prefix; unused capacity does not add mode
 The decoder captures each array reference once before validation and reads that same reference
 throughout decoding, including accessor-backed readbacks. Each coefficient p-value uses its reported statistic.
 
+Import `GPUOrdinaryLeastSquaresReadbackInput` from
+`@luma-contributors/analysis/gpu-spatial-analysis` to type the reader's input. Its `status` accepts
+a `Uint32Array`, `Uint8Array` or `ArrayBuffer`.
+
 ```ts
 import type {Device} from '@luma.gl/core';
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -607,7 +611,7 @@ Settings of `getGPUPermutationParameterValues`:
 | Field | Type | Description |
 |---|---|---|
 | `seed` | `number` | Random seed, an integer in `[0, 2^53)`. Results are a pure function of the seed, the inputs and `permutationCount`, independent of the dispatch shape. Per frame. |
-| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values (local: rows are not tested and `output.status.overflow` is set; global: the `permutationCount` field of `output.summary` is NaN). Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
+| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values and sets `output.status.invalidInput` if supplied. The global summary's `permutationCount` is NaN. Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
 | `significanceLevel` (optional) | `number` | Significance level for the local mask, strictly in (0, 1) after float32 rounding. Defaults to 0.05. Ignored by the global test. |
 
 {/* /parameters */}
@@ -979,6 +983,10 @@ and instrument values, so `illConditioned` equals the precision warning).
 For a robust table, also supply `readback.robust: {method, status}` (present on the pure CPU result).
 The decoder labels its errors `'robust'` and returns a separate `covarianceInference` method and
 status. The point-fit `status.ok` remains independent of covariance success or failure.
+
+Import `GPUSpatialTwoStageLeastSquaresReadbackInput` from
+`@luma-contributors/analysis/gpu-spatial-analysis` to type the reader's input. Both `status` and
+`robust.status` accept a `Uint32Array`, `Uint8Array` or `ArrayBuffer`.
 `getGPUSpatialTwoStageLeastSquaresDiagnostics(summary)` returns the first-stage F, partial R2, `||W||_inf` and the
 `rho` admissibility flag. The flag is `false` for a measured 0, `true` for a measured 1, and
 `null` when unavailable (including the NaN summary of an incomplete-weight fit with code 3).
@@ -1291,6 +1299,10 @@ z statistics with float64 normal p-values, `sigmaSquaredMaximumLikelihood = e'e 
 no likelihood and the conditioning above.
 Pass the fitted `predictorCount` for a table with spare capacity; padding after the active
 `(predictorCount + 2) * 4` values is ignored. Omitting the count requires an exact-length table.
+
+Import `GPUSpatialErrorGMReadbackInput` from
+`@luma-contributors/analysis/gpu-spatial-analysis` to type the reader's input. Its `status` accepts
+a `Uint32Array`, `Uint8Array` or `ArrayBuffer`.
 
 Accumulations use the fixed-order tile and pairwise-merge scheme of `GPUOrdinaryLeastSquares`, so results are
 deterministic. The spec matches spreg on a 10x10 lattice and an asymmetric kNN scene (`k = 4`, 80 rows):

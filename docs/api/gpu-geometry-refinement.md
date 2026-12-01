@@ -199,6 +199,9 @@ Coordinates, radius and error use the input planar unit. The fourth component bo
 geometric search work, not the precision of the published center, witness or radius. Increasing
 cell capacity or decreasing tolerance cannot create a float32 coordinate between adjacent values.
 
+Import `CPUMaximumInscribedCircleOperationProps` from
+`@luma-contributors/analysis/gpu-spatial-analysis` to type the CPU graph operation's constructor input.
+
 The CPU twin recomputes boundary clearance and its nearest witness at the published float32
 center, using that clearance as the radius. For a square with corner `(1048576,1048576)` and side
 `0.125`, the true center is `(1048576.0625,1048576.0625)` and true radius `0.0625`. No float32

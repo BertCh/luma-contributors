@@ -99,7 +99,8 @@ and `requiredCount` but no loss flags, so local Moran, hot spot, the additional 
 statistics and another chunked transpose accept it; before this they refused it at construction.
 Packed output forwards matrix-level input status except `count` and `requiredCount`. When child
 loss flags or completeness certificates are present, its `candidateOverflow` aggregates all
-inherited loss, including `complete == 0`.
+inherited loss, including `complete == 0`. The original root `complete` view is forwarded only
+for packed output without child loss evidence.
 
 An input `requiredCount` must travel with the producer's final overflow flag for those slots.
 For a child chunk, the flag can be on that chunk or aggregated at the matrix root by the producer.

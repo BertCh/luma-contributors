@@ -116,10 +116,11 @@ opacities as the alphas at the sampled pixel. A typed depth port names the outpu
 
 ### Neighbour lists
 
-Run `GPUPointCloudNeighborhoods` on `scene.positions` with one query per scene row in scene
-order. Pass `indices`, `counts`, optional `squaredDistances` and per-query `status` with the
-same `capacity` as a `GPUSplatNeighborsPort`. Each list has a fixed stride and stores the
-nearest rows first. Geometric counts may exceed the retained capacity or include rows that
+Run `GPUPointCloudNeighborhoods` on `scene.positions` with `queryRows` omitted and pass
+`producer.outputNeighbors` as `neighbors`. Splat consumers reject producer results with an explicit
+query map, even if its GPU contents happen to be the identity sequence. For externally prepared lists,
+supply the fixed-stride views and capacity in scene order and include producer status when available.
+Each list stores the nearest rows first. Geometric counts may exceed the retained capacity or include rows that
 the Gaussian consumer later excludes. The consumers use the scene mask and validate the
 Gaussian columns separately. See the [neighbourhood composition](#neighbourhoods-shape-and-cleanup).
 
@@ -220,7 +221,20 @@ projected covariance and support unchanged.
 | `status.overflow` | One when capacity drops pairs or a precision cull may omit contributions. The retained pairs are selected in ascending scene row and row-major tile order before sorting. |
 | `status.invalidCount` | Optional number of unmasked rows with nonfinite scene values, a nonpositive scale, zero-length quaternion, or opacity outside `[0, 1]`. |
 
-Use `getSplatTileLayout(width, height, tileSize)` to allocate `tileCount + 1` offsets.
+Call `getGPUSplatFrameCapacityPlan({rowCount, width, height, tileSize})` before allocating the
+frame outputs. Allocate `layout.tileCount + 1` offsets and use `capacity` as the starting length
+of `pairRows`. It budgets up to 16 tiles per row, capped by the grid's tile count and the frame's
+pair limit. For enough slots to retain every representable pair, use `worstCasePairCapacity` when
+numeric. It is `null` when `estimatedRequiredCount` (`rowCount * layout.tileCount`) exceeds the pair
+limit. Pass `pairCapacity` to size a chosen allocation and `invalidCount: true` when allocating the
+optional status word. The returned byte lengths cover the logical output views and the frame's pair
+and rectangle scratch bindings. `estimatedPeakTransientBytes` totals the frame's graph-owned
+transient buffers and is zero for an empty scene. By default it includes the literal settings buffer
+on a nonempty frame. Pass `callerParameters: true` when supplying a `parameters` view. Device
+alignment, the literal settings upload source, and primitive scan, reduction and sort scratch
+require additional space. After submission, compare `status.requiredCount` with `pairRows.length` to
+see if more pair slots are needed. `status.overflow` also reports potential loss from projection precision.
+
 `GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS` (8192) and `GPU_SPLAT_MAXIMUM_TILE_SIZE` (64) bound the
 pixel grid and tile edge. `GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT` (33,554,431),
 `GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT` (4,194,304) and
@@ -397,7 +411,7 @@ transmittance before each splat. All depths use float32 scene length units. See
 | `firstSurfaceOpacity` | Accumulated opacity threshold for the first surface, from 0 to 1. Default 0.5. |
 | `maximumTileSplats` | Compile-time cap on the tile's list prefix, default 4,096. |
 | `id`, `spatialContext` | Optional graph ID and local linear Cartesian context, defaulting to native planar. Keep scene coordinates near the origin for precision. |
-| `output` | Caller-owned destinations. Request at least one product and provide a different buffer for every output. |
+| `output` | Caller-owned destinations. Supply at least one depth product and the required status map. Use a different buffer for every output. |
 
 | Output | Meaning |
 | --- | --- |
@@ -409,6 +423,11 @@ transmittance before each splat. All depths use float32 scene length units. See
 | `port.<product>` | Typed descriptor for each requested product. Carries the same views, the product's `statistic`, `depthKind`, `splatDepth`, `cameraKind`, `cameraParameters`, `width`, `height`, and the shared `status`. |
 | `status.candidateOverflow` | Required uint32 scalar. One when the frame reported candidate loss or a tile exceeded the walk cap, zero otherwise. |
 | `status.invalidCount` | Optional uint32 scalar. Copies the frame's count of invalid unmasked splats. Requires `frame.status.invalidCount`. |
+
+A depth product known to be present in `output` has a required descriptor on `port`. For example,
+when the constructor receives an `expected` raster, pass `depth.port.expected` directly to
+`GPUSplatNormals` with `method: 'depth'`. A product that may be absent from a dynamic selection
+remains optional on the port.
 
 Each image axis accepts 1–8,192 pixels. The tile edge accepts 1–64 pixels and the per-tile walk
 cap accepts 1–65,536 rows. Masked, invalid and culled rows contribute nothing. All four products
@@ -1118,8 +1137,10 @@ graph.add(new GPUSplatToVoxelGrid({
 ```
 
 Use `GPUSplatTransform` upstream to place the scene near a local origin. Supply a density or
-occupancy field and the same voxel grid to `GPUSplatToMesh` for isosurface extraction. Forward the
-voxel field's candidate loss and optional completeness certificate as mesh `fieldStatus`. If the
+occupancy field and the same voxel grid to `GPUSplatToMesh` for isosurface extraction. Forward
+`approximation`, `unresolvedCount`, and the optional `complete` as mesh `fieldStatus` and allocate
+the matching mesh status views. The voxel producer's `candidateOverflow` also covers invalid raw
+settings. Forward it as field capacity loss when the voxel settings are known to be valid. If the
 scene mask comes from `GPUSplatOutlierDetection`, retain its status alongside the voxel status to
 qualify both stages.
 
@@ -1160,7 +1181,7 @@ w)` and stores `min(W + w, maximumWeight)`.
 | `grid` | Local Cartesian voxel grid with minimum-corner origin and cubic cells. | Dimensions at construction. Keep the affine fixed while accumulating. |
 | `truncation`, `maximumWeight` | Positive normal float32 band width in scene units and cap on accumulated weight. | Per run through `parameters` |
 | `parameters` | Optional float32 view of six words from `getGPUSplatTSDFFusionParameterValues(settings, grid)`. Literal settings are uploaded if omitted. | Contents per run |
-| `reset` | With a valid cell size, clears distances to 1 and weights to 0 before integration, including when an incomplete observation is skipped. Defaults to false. | Construction |
+| `reset` | With valid fusion settings, clears distances to 1 and weights to 0 before integration, including when an incomplete observation is skipped. Defaults to false. | Construction |
 | `spatialContext`, `id` | Optional native planar context and contributor ID. | Construction |
 | `output` | Caller-owned voxel fields and status views. | Views at construction, contents per run |
 
@@ -1170,11 +1191,15 @@ w)` and stores `min(W + w, maximumWeight)`.
 | `weights` | Packed float32 accumulated weights. Zero means unobserved. Both fields use `x + nx * (y + ny * z)`. |
 | `status.count` | One uint32 word with the number of voxels updated this run. |
 | `status.nonfiniteDepthCount` | One uint32 word with the number of voxel lookups that found a nonfinite depth at a nonzero-validity pixel. A pixel may be looked up several times. |
-| `status.candidateOverflow` | Required uint32 scalar. One when depth or weight loss rejects the observation, or when the live cell size is invalid. Rewritten every run. |
+| `status.candidateOverflow` | Required one-row uint32. Set by nonzero `overflow` or `candidateOverflow` from the depth or weight producer. The frame also signals projection-precision culls through upstream raster `candidateOverflow`. |
+| `status.invalidParameters` | Required one-row uint32. One when invalid live fusion settings suppress reset and integration. |
+| `status.complete` | Required one-row uint32. One when the submission processes the observation under the skip rules without upstream loss, invalid settings or nonfinite depth under nonzero validity. |
 
-A supplied nonzero `candidateOverflow` or `overflow`, or zero `complete`, skips integration
-and writes zero counts. A live cell size outside the positive normal float32 range also writes
-zero counts and leaves the voxel fields untouched, even with `reset: true`.
+A supplied nonzero `candidateOverflow` or `overflow`, or a zero `complete`, skips integration
+and writes zero counts. A live truncation, maximum weight or cell size outside the positive normal
+float32 range, or a nonfinite grid origin, sets `invalidParameters` and leaves both voxel fields
+untouched, including with `reset: true`. Every submission rewrites all status words. The certificate
+applies to the current submission.
 Signed orthographic depths are accepted. A perspective
 measurement needs positive z even when its validity is one, because a Gaussian's mathematical peak
 can lie at or behind the camera. The image and voxel axes each support up to 8192 elements and the
@@ -1200,6 +1225,8 @@ declare const weights: GraphDataView<'float32'>;
 declare const count: GraphDataView<'uint32'>;
 declare const candidateOverflow: GraphDataView<'uint32'>;
 declare const nonfiniteDepthCount: GraphDataView<'uint32'>;
+declare const invalidParameters: GraphDataView<'uint32'>;
+declare const complete: GraphDataView<'uint32'>;
 
 graph.add(
   new GPUSplatTSDFFusion({
@@ -1214,7 +1241,7 @@ graph.add(
     truncation: 0.15,
     maximumWeight: 32,
     reset: true,
-    output: {distances, weights, status: {count, nonfiniteDepthCount, candidateOverflow}}
+    output: {distances, weights, status: {count, nonfiniteDepthCount, candidateOverflow, invalidParameters, complete}}
   })
 );
 ```
@@ -1223,9 +1250,10 @@ The example resets the volume and integrates its first view. Initialize a persis
 then disable reset for accumulation. When using `GPUSplatCoverage` opacity for confidence, pass
 its `output.status` as `weightStatus`. Pass `distances` as `field` and `weights` as `weights` to
 `GPUSplatToMesh`, with the same `grid`, `isovalue: 0`, `minimumWeight: 0` and `orientation:
-'increasing'`. Supply fusion's status to mesh as `fieldStatus` when reporting loss for the current
-submission. Track status from earlier submissions separately if the volume needs a history of
-skipped views.
+'increasing'`. Pass `fieldStatus: {candidateOverflow, complete}` to the mesh for diagnostics on
+the current submission and allocate both mesh status scalars. Inspect the fusion status for
+every submission that contributed to a volume. Keep earlier status views when the application
+needs a history of rejected observations.
 
 {/* parameters: GPUSplatTSDFFusion generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -1256,7 +1284,7 @@ faces. Grid boundaries and cells excluded by missing samples can also leave an o
 | Prop | Meaning |
 | --- | --- |
 | `field` | Packed `float32` samples, in `x + nx * (y + ny * z)` order. Contents are per-frame. |
-| `fieldStatus` | Optional producer status map. Accepts one-row `uint32` views for `overflow`, `candidateOverflow`, `approximation`, `unresolvedCount`, and `complete`. The views' contents are per-frame. Requires an output `status.candidateOverflow` view. |
+| `fieldStatus` | Optional producer evidence in one-row uint32 views. Supply mesh `status.candidateOverflow` for field `overflow` or `candidateOverflow`, and the matching mesh destination for each supplied `approximation`, `unresolvedCount`, and `complete`. Contents are per-frame. |
 | `weights` | Optional packed `float32` view of the same length. All eight cell corners need finite field values and, if supplied, finite weights strictly above `minimumWeight`. Contents are per-frame. |
 | `grid` | Minimum-corner `origin`, positive normal float32 `cellSize` and voxel `dimensions`. Numeric affine values can change via `parameters`. Dimensions are fixed at construction. |
 | `isovalue` | Initial surface value, default 0. |
@@ -1275,7 +1303,10 @@ faces. Grid boundaries and cells excluded by missing samples can also leave an o
 | `status.count` | One `uint32` row. Number of whole triangles written. |
 | `status.requiredCount` | One `uint32` row. Unclamped triangle count on the supplied field. A clipped input field can add or remove crossings, so this count does not estimate the complete field's triangle count. |
 | `status.overflow` | One `uint32` row. One if the capacity dropped triangles, zero otherwise. |
-| `status.candidateOverflow` | Optional one-row `uint32`. One for nonzero field `overflow`, `candidateOverflow`, `approximation`, or `unresolvedCount`, or zero `complete`. Meshing still uses the supplied field. |
+| `status.candidateOverflow` | Optional one-row uint32. One for reported field capacity loss. |
+| `status.approximation` | Optional one-row uint32. One when the field producer reports intentional approximation. |
+| `status.unresolvedCount` | Optional one-row uint32. Preserves the producer's tally of unresolved field work. |
+| `status.complete` | Optional one-row uint32. Zero for reported field capacity loss, unresolved work, a zero field certificate, invalid live mesh settings on a grid with extraction cells, or triangle capacity loss. Approximation alone permits a complete extraction. Meshing uses the supplied field. |
 
 Read only the written triangle prefix. Geometry is emitted in extraction-cell order, followed by
 table order. The limits are 8,192 voxel samples per axis, 33,554,432 samples in total and 3,728,270
@@ -1305,7 +1336,7 @@ graph.add(
 ```
 
 Wire the `occupancy` or `density` view and status from `GPUSplatToVoxelGrid`, using an isovalue
-such as `0.5`. Inspect `candidateOverflow` before using the surface as a complete result.
+such as `0.5`. Request `status.complete` when you need an extraction certificate. Inspect the individual status views for the cause of an incomplete extraction.
 For `GPUSplatTSDFFusion`, wire `distances` to `field` and `weights` to `weights` with
 isovalue zero. Choose the orientation to match the producer's sign convention. Raster and
 terrain contributors consume raster grids. For those analyses use the corresponding splat DSM
@@ -1548,6 +1579,7 @@ visible surface. The result uses float32 scene units and preserves row 0 at the 
 | --- | --- |
 | `id` | Optional compile-time graph node prefix. |
 | `frame` | Compile-time view layout and dimensions from a nadir `GPUSplatFrame.port`. View contents, including camera top elevation, can change each submission. |
+| `elevationRaster` | Optional fixed-grid handoff. Supply the same `grid` used to build the nadir camera, plus an optional `bandId` and `verticalDatum`. |
 | `scene` | The original decoded scene used to build the frame. Required when `splatDepth` is omitted or set to `'ray-maximum'`. For explicit `'center'` sampling, omit it. The packed row shapes are fixed and their contents can change with the frame. |
 | `spatialContext` | Optional planar coordinate declaration with a native linear metric. Geographic degrees must be projected to a local frame before building the graph. |
 | `surface` | Compile-time selection. `'first-surface'` takes the first row where opacity reaches `firstSurfaceOpacity` and is the default. `'expected'` uses `sum(w * depth) / sum(w)`. `'median'` takes the first row where transmittance reaches 0.5 or less. `'maximum-weight'` selects the greatest two-word blending weight, with exact ties resolved by centre depth then scene row. `'last-surface'` takes the lowest visible row with `w >= lastSurfaceMinimumWeight`. All selections require a positive-weight contribution. |
@@ -1585,7 +1617,6 @@ import {
   GPUSplatFrame,
   GPUSplatToDSM,
   getGPUSplatCameraParameterValues,
-  getRasterGridAffineFromSplatGrid,
   getSplatNadirCamera
 } from '@luma-contributors/analysis/splat-analysis';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
@@ -1613,18 +1644,16 @@ const frame = new GPUSplatFrame({
   output: frameOutput
 });
 graph.add(frame);
-graph.add(new GPUSplatToDSM({
+const dsm = new GPUSplatToDSM({
   frame: frame.port,
   scene,
+  elevationRaster: {grid, bandId: 'surface'},
   output: {elevations, validity, status: {validCount, candidateOverflow}}
-}));
-const rasterGrid = getRasterGridAffineFromSplatGrid(grid);
-const elevationBand = {
-  id: 'surface',
-  format: 'float32',
-  storage: {kind: 'buffer', values: elevations},
-  validity
-} as const;
+});
+graph.add(dsm);
+const elevation = dsm.outputElevation;
+if (!elevation) throw new Error('DSM elevation raster is required');
+const {grid: rasterGrid, band: elevationBand} = elevation;
 ```
 
 In the snippet, `cameraParameters` is the graph view of `cameraBuffer`, starting at byte 0.
@@ -2672,7 +2701,7 @@ determinant calculation.
 | Prop | Timing | Meaning |
 | --- | --- | --- |
 | `scene` | Construction layout, per-frame contents | Packed positions, scales, rotations, opacities and optional mask. |
-| `neighbors` | Construction layout and capacity, per-frame contents | Fixed-stride scene rows and the full candidate count per row. Optional `status` accepts `GPUPointCloudNeighborhoods` query flags. Pass results in scene row order with omitted or identity producer `queryRows`. Reorder output views first if the producer used another order. Squared distances are unused. |
+| `neighbors` | Construction layout and capacity, per-frame contents | Pass `producer.outputNeighbors` from a search on `scene.positions` with implicit source order, or provide fixed-stride scene-row indices, counts, capacity and optional producer status. Squared distances are unused. |
 | `spatialContext` | Optional at construction | Local planar coordinates with native metric. Defaults to native planar. |
 | `output` | Construction layout | Caller-owned packed destinations. |
 | `weightedBy` | Optional at construction | `'none'` by default, or `'opacity'` to multiply each coefficient by both rows' opacities. |
@@ -2705,8 +2734,7 @@ import type {GPUSplatScene} from '@luma-contributors/analysis/splat-analysis';
 
 declare const graph: GPUCommandGraph;
 declare const scene: GPUSplatScene;
-declare const neighborOutput: import('@luma-contributors/analysis/pointcloud-analysis').GPUPointCloudNeighborhoodsOutput;
-declare const capacity: number;
+declare const neighborhood: import('@luma-contributors/analysis/pointcloud-analysis').GPUPointCloudNeighborhoods;
 declare const overlaps: GraphDataView<'float32'>;
 declare const maximumOverlaps: GraphDataView<'float32'>;
 declare const maximumOverlapRows: GraphDataView<'uint32'>;
@@ -2716,10 +2744,10 @@ declare const rowFlags: GraphDataView<'uint32'>;
 declare const candidateOverflow: GraphDataView<'uint32'>;
 declare const invalidCount: GraphDataView<'uint32'>;
 
-// neighborOutput was written by GPUPointCloudNeighborhoods using scene.positions.
+// The neighborhood was added to this graph with scene.positions and no queryRows.
 graph.add(new GPUSplatOverlap({
   scene,
-  neighbors: {...neighborOutput, capacity},
+  neighbors: neighborhood.outputNeighbors,
   weightedBy: 'none',
   minimumOverlap: 0.5,
   output: {
@@ -2761,12 +2789,12 @@ The geometric and eligible radius densities divide their respective counts by `4
 | Prop | Timing | Meaning |
 | --- | --- | --- |
 | `scene` | Compile-time layout, per-frame contents | Packed Gaussian centres, scales, quaternions, opacities and optional mask in local Cartesian coordinates. |
-| `neighbors` | Compile-time layout and capacity, per-frame contents | Nearest-first radius lists. Pass `indices`, `counts`, any requested producer `status` and, for kth outputs, `squaredDistances` from `GPUPointCloudNeighborhoods`, together with its capacity. |
-| `radius` | Per-frame with parameters, otherwise fixed | Positive search radius in scene units. Match the radius used to build the lists. |
+| `neighbors` | Compile-time layout and capacity, per-frame contents | Pass `producer.outputNeighbors` from an identity-order search on the scene positions, or provide fixed-stride views and capacity in scene order. Kth outputs require squared distances. |
+| `radius` | Per-frame with parameters, otherwise fixed | For external lists, supply the positive radius in scene units used to build them. With a producer result, the radius comes from that result, including a live radius from the producer parameter view. |
 | `k` | Per-frame with parameters, otherwise fixed | One-based usable neighbor rank. Defaults to 1. |
 | `minimumAlpha` | Per-frame with parameters, otherwise fixed | Individual term threshold for support counts. Defaults to 1/255. |
 | `includeSelf` | Per-frame with parameters, otherwise fixed | Adds the query opacity to the field. Defaults to false. Keep it false for a surrounding-field handoff to outlier detection. |
-| `parameters` | Compile-time view, per-frame contents | Float32 view of length four. Pack values with `getGPUSplatDensityParameterValues(settings, neighbors.capacity)`. It takes precedence over fixed settings. |
+| `parameters` | Compile-time view, per-frame contents | Four float32 words for radius, k, minimumAlpha and includeSelf. For a producer result, call `getGPUSplatDensityParameterValues({radius: 'neighbors', k, minimumAlpha, includeSelf}, neighbors.capacity)` to reserve the radius word. The producer radius takes precedence. For external lists, pack a numeric radius. |
 | `output` | Compile-time | Packed caller-owned result views on distinct buffers disjoint from the inputs. |
 | `spatialContext` | Compile-time | Native planar coordinates in linear scene units. |
 | `id` | Compile-time | Graph and validation prefix, default `gpu-splat-density`. |
@@ -2809,24 +2837,23 @@ declare const candidateOverflow: GraphDataView<'uint32'>;
 declare const invalidCount: GraphDataView<'uint32'>;
 
 const neighborOutput = {indices, counts, squaredDistances, status: neighborhoodStatus};
-const neighbors = {...neighborOutput, capacity: 32};
 const grid = {
   origin: [-8, -8, -8] as const,
   dimensions: [16, 16, 16] as const,
   cellSize: 1
 };
 const radius = 1.5;
-graph.add(new GPUPointCloudNeighborhoods({
+const neighborhood = new GPUPointCloudNeighborhoods({
   positions: scene.positions,
   radius,
-  capacity: neighbors.capacity,
+  capacity: 32,
   grid,
   output: neighborOutput
-}));
+});
+graph.add(neighborhood);
 graph.add(new GPUSplatDensity({
   scene,
-  neighbors,
-  radius,
+  neighbors: neighborhood.outputNeighbors,
   output: {
     fieldDensities,
     neighborDensities,
@@ -2859,10 +2886,10 @@ Settings of `getGPUSplatDensityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `radius` | `number` | Radius in scene units. Pass the same radius used to build the neighbor lists. |
 | `k` (optional) | `number` | One-based rank in the usable retained list, from 1 to capacity. Defaults to 1. |
 | `minimumAlpha` (optional) | `number` | A neighbor counts toward support when its field term is at least this value in [0, 1]. Defaults to 1 / 255. |
 | `includeSelf` (optional) | `boolean` | Add the query splat's opacity to its field density. Defaults to false. |
+| `radius` | `number \| 'neighbors'` | - |
 
 {/* /parameters */}
 
@@ -3015,7 +3042,7 @@ reports the unresolved coefficient.
 | --- | --- | --- |
 | `labels` | Per row | Smallest row index in the component at convergence, or its current label at the round limit. Noise is `0xffffffff`. |
 | `clusterSizes` | Per row | Population of the published label. Noise has size zero. |
-| `compactLabels` | Optional per row | Dense rank of the retained label in ascending order. Noise remains `0xffffffff`. |
+| `denseLabels` | Optional, one row per scene row | Dense rank of the retained label in ascending canonical-label order. Noise is `0xffffffff`. |
 | `rowStatus` | Per row | Bit 1 invalid splat, bit 2 masked, bit 4 list truncated, bit 8 incomplete neighborhood. |
 | `status.clusterCount` | Scalar | Number of current label groups that meet the minimum size. |
 | `status.iterationCount` | Scalar | Number of rounds executed, including the successful fixed-point round when present. |
@@ -3194,8 +3221,9 @@ ordered opacity at least `minimumOpacity`. All distances and integrals use the s
 | --- | --- |
 | `scene`, `rayGrid` | Packed local Cartesian Gaussian properties and CSR cell lists of the same rows. Update the grid if scene geometry or masks change. The readable grid port accepts optional `candidateOverflow`, `unresolvedCount`, `complete`, and diagnostic `invalidCount` scalars. Unsupported bounded-result status fields are rejected at construction. |
 | `rayForm` | Compile-time `'origin-direction'` (default) or `'segment-endpoints'`. |
-| `origins`, `directions`, `targets` | Packed float32×3 origins and either directions or targets. Direction vectors are normalized in the kernel. |
-| `segments` | Optional packed float32×2 inclusive bounds for each direction-form ray. |
+| `origins` | Required packed float32×3 origins in scene units for both forms. |
+| `directions`, `segments` | In origin-direction form, supply packed float32×3 directions. The kernel normalizes each vector. Optional packed float32×2 segments give inclusive distance bounds per ray. |
+| `targets` | In segment-endpoints form, supply packed float32×3 targets in scene units and omit directions and distance segments. |
 | `parameters` | Float32 buffer from `getGPUSplatRaycastParameterValues`. Words are `minimumAlpha`, `minimumOpacity`, `firstSurfaceOpacity`, `tMin`, and `tMax`. |
 | Literal settings | Used when no parameter view is supplied. Alpha and opacity thresholds default to `1/255`, first-surface threshold to 0.5, and the distance interval to zero through the largest finite float32. Segment views override default bounds. |
 | `hitMode` | Compile-time `'expected'` (default), `'median'`, `'first-surface'`, or `'maximum-weight'`. Median is the first response reaching 50% accumulated opacity. |
@@ -3675,7 +3703,7 @@ graph.add(depth);
 graph.add(new GPUSplatNormals({
   method: 'depth',
   space: 'scene',
-  depthRaster: depth.port.expected!,
+  depthRaster: depth.port.expected,
   output: normalsOutput
 }));
 graph.add(new GPUSplatDepthVariance({frame: frame.port, output: varianceOutput}));
@@ -3693,7 +3721,7 @@ the original scene's RGBA. The default DSM evaluates ray-maximum depth on the sa
 
 ```ts
 import {
-  GPUSplatOrthomosaic, GPUSplatToDSM, getRasterGridAffineFromSplatGrid,
+  GPUSplatOrthomosaic, GPUSplatToDSM,
   type GPUSplatFrame, type GPUSplatScene, type GPUSplatRasterGrid,
   type GPUSplatOrthomosaicOutput
 } from '@luma-contributors/analysis/splat-analysis';
@@ -3709,21 +3737,22 @@ declare const dsmOutput: DSMOutput;
 
 graph.add(frame);
 graph.add(new GPUSplatOrthomosaic({frame: frame.port, scene, output: mosaicOutput}));
-graph.add(new GPUSplatToDSM({frame: frame.port, scene, output: dsmOutput}));
-const grid = getRasterGridAffineFromSplatGrid(splatGrid);
-const elevationBand = {
-  id: 'visible-elevation',
-  format: 'float32',
-  storage: {kind: 'buffer', values: dsmOutput.elevations},
-  validity: dsmOutput.validity
-} as const;
+const dsm = new GPUSplatToDSM({
+  frame: frame.port, scene,
+  elevationRaster: {grid: splatGrid, bandId: 'visible-elevation'},
+  output: dsmOutput
+});
+graph.add(dsm);
+const elevation = dsm.outputElevation;
+if (!elevation) throw new Error('DSM elevation raster is required');
+const {grid, band: elevationBand} = elevation;
 ```
 
 Pass the elevation band to `GPUTerrainDerivatives.elevation` for slope and aspect,
 or to `GPURasterProfile.values` and `GPURasterZonalStatistics.values` for transect samples
 and per-zone summaries. Keep each consumer's `grid` and grid-dependent packer aligned to
 the DSM's dimensions and affine. For zonal summaries, align the zone IDs with the
-DSM's row order and set `incompleteSources: [dsmOutput.status.candidateOverflow]` with
+DSM's row order and set `incompleteSources: [elevation.status.candidateOverflow]` with
 `output.status.incomplete` allocated. To summarize orthomosaic channels, first extract a
 scalar channel and retain the mosaic validity.
 
@@ -3837,14 +3866,18 @@ declare const graph: GPUCommandGraph;
 declare const scene: GPUSplatScene;
 declare const grid: GPUSplatVoxelGrid;
 declare const voxelOutput: GPUSplatToVoxelGridOutput & Required<Pick<GPUSplatToVoxelGridOutput, 'density'>>;
-declare const densityMesh: GPUSplatToMeshOutput;
+type MeshStatus = GPUSplatToMeshOutput['status'];
+declare const densityMesh: GPUSplatToMeshOutput & {
+  status: MeshStatus & Required<Pick<MeshStatus, 'approximation' | 'unresolvedCount' | 'complete'>>;
+};
 declare const observations: readonly GPUSplatDepthRasterPort[];
 declare const fusedFields: GPUSplatTSDFFusionOutput;
 declare const fusedMesh: GPUSplatToMeshOutput;
 
 graph.add(new GPUSplatToVoxelGrid({scene, grid, output: voxelOutput}));
+const {approximation, unresolvedCount, complete} = voxelOutput.status;
 graph.add(new GPUSplatToMesh({
-  id: 'density-mesh', grid, field: voxelOutput.density, fieldStatus: voxelOutput.status,
+  id: 'density-mesh', grid, field: voxelOutput.density, fieldStatus: {approximation, unresolvedCount, complete},
   isovalue: 0.15, output: densityMesh
 }));
 
@@ -3862,10 +3895,12 @@ graph.add(new GPUSplatToMesh({
 }));
 ```
 
-The voxel mesh's output includes a `status.candidateOverflow` destination for field loss.
-The TSDF example assumes at least one observation and a status map per observation. Check
-each fusion status for rejected observations before using the fused mesh. When accumulating
-over separate submissions, clear the field once and use `reset: false` on later submissions.
+The density mesh allocates separate outputs for approximation, unresolved work and extraction
+completeness. The TSDF example assumes at least one observation and gives each observation a
+status map. Read `complete` on each fusion status and inspect `candidateOverflow`,
+`invalidParameters` and `nonfiniteDepthCount` for the cause of rejection or incomplete integration.
+When accumulating across submissions, reset the field once and use `reset: false` on later
+submissions.
 The mesh capacity counts triangles, with three packed vertex rows per triangle.
 
 ### Coarser scene by voxel merge
@@ -4090,47 +4125,42 @@ the same grid, vertical datum, validity and a suitable uncertainty model.
 
 ### DSM to terrain derivatives
 
-Add `GPUSplatFrame` with the camera from `getSplatNadirCamera`, then pass `frame.port` to
-`GPUSplatToDSM`. Give `GPUTerrainDerivatives.elevation` a float32 buffer band with `storage.values
-= dsmOutput.elevations` and `validity = dsmOutput.validity`. Pass
-`getRasterGridAffineFromSplatGrid(splatGrid)` to both `grid` and the derivative parameter packer. It
-supplies the area-pixel affine `[cellSize, 0, westEdge, 0, -cellSize, northEdge]`, so increasing
-row index moves south while both ground cell lengths are positive. Use matching horizontal and
-vertical units or supply a `zFactor`. The bit mask is required to distinguish a valid elevation of
-zero from the DSM's zero-filled invalid cells. The derivative writes degrees for slope and
-clockwise-from-north aspect, unitless hillshade in [0, 1], and zero validity with NaN derivatives
-for invalid support. Inspect DSM `status.candidateOverflow` separately because the terrain
-derivative band has no source-completeness port.
+Configure `GPUSplatToDSM` with `elevationRaster: {grid: splatGrid}` using the same grid as the
+nadir frame. Add the DSM producer to the graph, then pass `dsm.outputElevation.grid` and
+`dsm.outputElevation.band` to `GPUTerrainDerivatives`. The grid uses the area-pixel affine
+`[cellSize, 0, westEdge, 0, -cellSize, northEdge]`. Use that grid to pack derivative parameters.
+Match horizontal and vertical units or supply a `zFactor`. Keep the camera on the same grid on replay.
+
+The borrowed band carries the DSM's cell validity, including validity for an elevation of zero.
+Check `dsm.outputElevation.status.candidateOverflow` before interpreting the derivatives. Cells can
+be valid even when candidate loss affected the submission. The getter is undefined when
+`elevationRaster` is omitted.
 
 ```ts
-import {getRasterGridAffineFromSplatGrid} from '@luma-contributors/analysis/splat-analysis';
 import {GPUTerrainDerivatives} from '@luma-contributors/analysis/gpu-terrain';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
-import type {GPUSplatRasterGrid} from '@luma-contributors/analysis/splat-analysis';
+import type {GPUSplatToDSM} from '@luma-contributors/analysis/splat-analysis';
 
-type Output = import('@luma-contributors/analysis/splat-analysis').GPUSplatToDSMProps['output'];
 declare const graph: GPUCommandGraph;
-declare const splatGrid: GPUSplatRasterGrid;
-declare const dsmOutput: Output;
+declare const dsm: GPUSplatToDSM;
 declare const derivativeParameters: GraphDataView<'float32'>;
 declare const slope: GraphDataView<'float32'>;
 declare const aspect: GraphDataView<'float32'>;
 declare const hillshade: GraphDataView<'float32'>;
 declare const outputValidity: GraphDataView<'uint32'>;
 
-const grid = getRasterGridAffineFromSplatGrid(splatGrid);
+const elevation = dsm.outputElevation;
+if (!elevation) throw new Error('DSM elevation raster is required');
 graph.add(new GPUTerrainDerivatives({
-  grid,
-  elevation: {
-    id: 'splat-elevation',
-    format: 'float32',
-    storage: {kind: 'buffer', values: dsmOutput.elevations},
-    validity: dsmOutput.validity
-  },
-  parameters: derivativeParameters, // Packed with getGPUTerrainDerivativesParameterValues(settings, grid).
+  grid: elevation.grid,
+  elevation: elevation.band,
+  parameters: derivativeParameters,
   output: {slope, aspect, hillshade, outputValidity}
 }));
 ```
+
+Slope and clockwise-from-north aspect are in degrees. Hillshade is unitless and ranges from 0
+to 1. Invalid support produces NaN derivatives and zero output validity.
 
 ### DSM and direct splat profiles
 
@@ -4221,14 +4251,15 @@ declare const frameProps: Omit<GPUSplatFrameProps, 'scene'>;
 
 const radius = 0.75;
 const capacity = 16;
-const neighbors = {...neighborhoodOutput, capacity};
-graph.add(new GPUPointCloudNeighborhoods({
+const neighborhood = new GPUPointCloudNeighborhoods({
   positions: scene.positions, radius, capacity, grid: searchGrid, output: neighborhoodOutput
-}));
+});
+graph.add(neighborhood);
+const neighbors = neighborhood.outputNeighbors;
 graph.add(new GPUSplatShapeStatistics({scene, output: shapes}));
 graph.add(new GPUSplatPrincipalAxes({scene, output: axes}));
 graph.add(new GPUSplatOverlap({scene, neighbors, weightedBy: 'none', output: overlap}));
-graph.add(new GPUSplatDensity({scene, neighbors, radius, includeSelf: false, output: density}));
+graph.add(new GPUSplatDensity({scene, neighbors, includeSelf: false, output: density}));
 graph.add(new GPUSplatOutlierDetection({
   scene, neighbors, density, criteria: {isolated: true, unsupported: true}, output: outliers
 }));

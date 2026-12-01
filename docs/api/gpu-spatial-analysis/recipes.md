@@ -299,6 +299,9 @@ Notes:
   `result.status` next to `stages` (for example `status.weightsOverflow`, `status.invalidCount`,
   `status.rasterOverflow`), sub-results own a `status` (`result.permutation.status.overflow`,
   `result.table.status.count`), and the `output` overrides mirror those paths (`output.status.weightsOverflow`).
+  For the hot spot and rate-cluster recipes, the permutation stage reports its neighbor limit in
+  `overflow`, inherited weights loss in `weightsOverflow` and `candidateOverflow`, and invalid draw
+  settings in `invalidInput`. The hot spot stage also reports negative Getis–Ord rows in `invalidCount`.
 - The drive-time, straight-line catchment and fleet dwell recipes take an optional `spatialContext` and
   return the resolved one as `result.spatialContext`. The straight-line recipe and both fleet dwell recipes
   are planar only (longitude/latitude throws; the join and zone edges are straight lines in the plane, and the
@@ -712,6 +715,8 @@ choices. Its fixed-point grouped sum preserves representable cancellation residu
 not scan all input features serially per polygon. Nonfinite polygon candidates increment
 uncertainty while valid polygons retain their aggregates.
 
+Both operation factories reject unknown keys in `output` at construction. The recognized keys are `counts`, `overflow`, `uncertainCount`, and, for non-count statistics, `featureValues`.
+
 `computePointsInPolygonsChoroplethOnCPU` computes the packed planar aggregate stage for all five
 statistics and both backend choices. It uses the exact CPU membership classifier, float64
 sum/mean arithmetic and one final float32 rounding. Empty polygons have zero count/sum and NaN
@@ -721,9 +726,10 @@ recipe can retain a different incomplete prefix for larger polygon sets. The pub
 `createPointsInPolygonsChoroplethOperation` and `createCPUPointsInPolygonsChoroplethOperation`
 (from `@luma-contributors/analysis/gpu-spatial-analysis`) share this aggregate-stage contract.
 They construct named GPU/CPU aggregate operations; they do not reproduce the full colored map.
-Use them in the published graph with `GPU_CONTRIBUTOR_OPERATION_LOWERING` for GPU lowering. Count mode publishes `counts` as its feature values; other modes
-also publish `featureValues`. Class breaks, palette mapping and geographic preparation remain
-separate optional recipe stages, outside these planar aggregate adapters.
+Use them in the published `GPUGraph`, whose compiler lowers the GPU aggregate directly. Count
+mode publishes `counts` as its feature values. Other modes also publish `featureValues`.
+Class breaks, palette mapping and geographic preparation remain separate optional recipe stages,
+outside these planar aggregate adapters.
 
 - Coordinates: `spatialContext` omitted is native planar. `longitude-latitude` is accepted because the
   mapped statistics are topological: containment uses straight polygon edges in degrees (not geodesics) and

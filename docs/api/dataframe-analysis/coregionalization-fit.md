@@ -136,8 +136,8 @@ factors in the same layout: read back each `p * p` slice to supply `loadings`.
 
 ## GPUCoregionalizationFitOperation
 
-The graph operation uses `GPU_CONTRIBUTOR_OPERATION_LOWERING`; the CPU operation can
-replace it using the same properties, graph names, formats and lengths.
+The graph compiler lowers the GPU operation directly. The CPU operation can replace it using
+the same properties, graph names, formats and lengths.
 Both operations reject empty graph names, duplicate output destinations and outputs that overwrite
 an input. Errors use the operation ID, including a custom `id`.
 Both operations capture their shape, iteration budget, input names and nested output/status

@@ -333,6 +333,8 @@ Each batch must still converge within `maximumIterations`. `createNetworkCentral
 provides host-controlled continuation for longer paths. Do not interleave runs sharing output buffers;
 inspect the final accumulated status before consuming the result.
 
+Continuation owns the command encoder for each submission and destroys it when the submission attempt ends, including on an encoding error.
+
 Continuation accepts each planner descriptor directly: upload that step's pivots, then
 `await runner.runBatch(step)`. The planner emits `reset: 1` for the first batch and `reset: 0` for
 later batches. The runner also accepts booleans: `true`/`1` replaces totals and status (the default
@@ -1088,7 +1090,11 @@ Accessibility over the same directed CSR road network as `GPUNetworkReachability
   original roads and search the transpose. The default `'both'` assumes both endpoint journeys
   are legal with the same edge cost; use it only when that assumption holds. Without `candidateCapacity`, every point scans every edge, which is
   exact. With it, candidates come from `GPUNearestFeatureJoin` over the edge segments within a
-  per-frame `maximumSnapDistance`, and the required `output.status.overflow` reports when capacity runs out. With `candidateCapacity` the network has at most `getGPUNetworkSnappingMaximumCandidateEdgeCount(device)` (8388608 on a default device) edges. With
+  per-frame `maximumSnapDistance`, and the required `output.status.overflow` reports when capacity runs out. With `candidateCapacity`,
+  `getGPUNetworkSnappingMaximumCandidateEdgeCount(device)` reports the edge limit for one BVH bounds
+  binding. The BVH rounds the edge count up to a power-of-two leaf capacity. A 128 MiB or 192 MiB
+  binding supports up to 8,388,608 edges. Great-circle snapping also requires its packed node and
+  query traversal table to fit in one binding. With
   `spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}` points and nodes
   are degrees: the closest point of an edge is found in the point's local equirectangular frame
   (longitudes wrapped at +-180), and snap distances, `maximumSnapDistance` and default edge costs are
@@ -1243,6 +1249,10 @@ Without `candidateCapacity` every point scans every edge, which is exact and nee
 #### `GPUNetworkCostMatrix`
 
 Compute row-major travel costs from snapped facility starts to every road intersection or to selected target nodes.
+
+Supply exactly one network input. Use `topology` for an exact-size CSR or pass
+`nodedTopology: noding.outputTopology` with the noded CSR, its live node count and source build
+evidence. The noded form requires `output.status.sourceComplete`.
 
 `+Infinity` in `costs` can mean an unreachable node, a cost above `costLimit`, an out-of-range
 `targetNodes` row, or an unfinished search (which can also leave finite overestimates). Either
@@ -1845,12 +1855,11 @@ Piece status supports `count`, `requiredCount`, `overflow`, `candidateOverflow`,
 `requiredVertexCount`. Ring, iteration, approximation and input-validation diagnostics have no
 line-split output semantics and defined views are refused at construction; omitted or explicitly
 `undefined` optional fields are accepted. Uncertified pair counts belong in
-`output.status.uncertainCount`. For provenance, `pieces.sourceIds` holds caller feature identities
-(logical feature rows without input IDs), as does optional `pieces.sourceFeatureIds`.
-Optional `pieces.sourcePartRows` and `pieces.sourceFeatureRows` hold input part and logical feature
-rows, respectively. For caller IDs `[91,17]`, crossing lines produce IDs `[91,91,17,17]` and part
-rows `[0,0,1,1]`. `pieces.geometry.sourceIds`
-is input metadata and a defined view is refused as an output. In optional
+`output.status.uncertainCount`. Required `pieces.sourceFeatureRows` holds input logical feature rows.
+Optional `pieces.sourceFeatureIds` holds caller identities, using the feature row when the input
+has no IDs. Optional `pieces.sourcePartRows` holds input part rows. For crossing single-part lines
+with caller IDs `[91,17]`, the output feature rows are `[0,0,1,1]` and caller identities are
+`[91,91,17,17]`. `pieces.geometry.sourceIds` is input metadata and a defined view is refused as an output. In optional
 `pieces.vertexSourceEdges`, the low 31 bits identify the input edge under the segment starting at
 each written vertex: use `word & 0x7fffffff` as the edge index. Bit 31
 (`GPU_LINE_SPLIT_SELF_CONTACT`, `0x80000000`) marks self-contact or intersection-pair loss; the
@@ -1868,9 +1877,10 @@ certify that every intersection was examined. Omit `leafCapacity` for the defaul
 
 Declared inputs and nested output maps are captured once at construction; later caller changes to
 port maps do not change the graph, while contents of the original views remain live.
-When node storage has spare capacity, retain `noding.outputTopology`: this borrowed handoff
-keeps live `nodes.status.count` and build loss with the CSR. `GPUNetworkCostMatrix` accepts it as
-`nodedTopology` alongside its same `topology` views, and requires `output.status.sourceComplete`.
+When node storage has spare capacity, construct `GPUNetworkCostMatrix` with
+`nodedTopology: noding.outputTopology`. This borrowed input carries the CSR, live node count and
+build loss. Supply `output.status.sourceComplete` to read the source build certificate separately
+from search convergence.
 Starts and targets outside the live prefix are unavailable, including spare rows that could
 otherwise reach themselves at zero cost. `sourceComplete` certifies the source build separately
 from search `converged`; require both before treating a noded-network matrix as complete. Ordinary
@@ -2026,7 +2036,13 @@ from `u` is finite and at most `costLimit`, `u` itself included at cost 0, as a 
 `targets`, `costs`) with ascending `targets`, so a consumer finds a cost by binary search of the row.
 When `status.complete` is nonzero, the table is exact up to its limit: a target missing from a row
 is farther than `costLimit` or unreachable.
-`GPUMapMatching.routeTable` is the first consumer.
+
+To build and match in one graph, supply `output.builtCostLimit` and `output.status.complete` when
+constructing `GPUNetworkCostTable`. Its `outputTable` getter provides the CSR, captured cutoff and
+completion word as borrowed graph views when both destinations are supplied. Add the table producer
+to the graph and pass `routeTable: table.outputTable` to `GPUMapMatching`.
+
+Import the descriptor type `GPUNetworkCostTableResult` from `@luma-contributors/analysis/gpu-network`.
 
 The contributor and both operation forms capture named budgets and port fields at construction.
 Later changes to the caller's props do not change the validated command graph; buffer contents
@@ -2062,17 +2078,16 @@ remain per-frame inputs. Status words must occupy distinct storage even on class
   table feeds GPU matching; for example, float32 `0.1 + 0.4` is admitted at cutoff `0.5`.
 - Capacity: entries past `output.targets.length` are dropped and `offsets` are clamped, so a reader
   always sees a consistent, possibly truncated CSR. `status.overflow` is 1 and `status.requiredCount`
-  is the exact entry count (saturating at `0xffffffff`) for the grow loop. Do not use a table that
-  overflowed or did not converge. Forward `status.complete` as `routeTable.status.complete`:
-  `GPUMapMatching` falls back to A* whenever this word is zero or omitted. It does not turn missing
-  entries from unfinished rows into track breaks; the fallback reports its own route-budget limits.
+  is the exact entry count (saturating at `0xffffffff`) for the grow loop. `GPUMapMatching` uses bounded A* whenever
+  `routeTable.status.complete` is zero or absent. Bounded A* reports its own route-budget limits.
 - Scaling: each batch sweeps its `laneCount x nodeCount` scratch block, so work and memory traffic are
   `O(laneCount * nodeCount)` words per batch and
   `O(ceil(nodeCount / laneCount) * laneCount * nodeCount)` words per build including padding,
   plus the searches (quadratic overall because `laneCount <= nodeCount`).
   Build once and reuse while topology and distance weights are static; the table holds only
   entries within the horizon recorded by optional `output.builtCostLimit` (one float32 word).
-  Bind this retained word as matching `routeTable.costLimit`, rather than the current build request.
+  For a replay graph, import the retained word as `routeTable.builtCostLimit` alongside the CSR
+  and completion word.
   Rebuild after changing topology, edge lengths, or increasing the certified horizon. The CPU
   result also returns `builtCostLimit`, captured for that build. In pure CPU matching,
   `routeTable.builtCostLimit` takes precedence over legacy `routeTable.costLimit` when both
@@ -2105,13 +2120,13 @@ declare const matchingGraph: GPUCommandGraph;
 declare const tableInputs: ConstructorParameters<typeof GPUNetworkCostTable>[0]; // tableGraph views
 declare const matchingInputs: ConstructorParameters<typeof GPUMapMatching>[0]; // matchingGraph views
 declare const retainedTable: Pick<NonNullable<typeof matchingInputs.routeTable>, 'offsets' | 'targets' | 'costs'>;
-const builtLimit = new GPUParameterBuffer(device, {id: 'table-built-limit', format: 'float32', length: 1});
-const tableComplete = new GPUParameterBuffer(device, {id: 'table-complete', format: 'uint32', length: 1});
+const builtLimit = new GPUParameterBuffer(tableGraph.device, {id: 'table-built-limit', format: 'float32', length: 1});
+const tableComplete = new GPUParameterBuffer(tableGraph.device, {id: 'table-complete', format: 'uint32', length: 1});
 tableGraph.add(new GPUNetworkCostTable({...tableInputs, id: 'street-table',
   output: {...tableInputs.output, builtCostLimit: builtLimit.importToGraph(tableGraph),
     status: {...tableInputs.output.status, complete: tableComplete.importToGraph(tableGraph)}}}));
 matchingGraph.add(new GPUMapMatching({...matchingInputs, routeTable: {...retainedTable,
-  costLimit: builtLimit.importToGraph(matchingGraph), // retained build horizon, never a mutable request
+  builtCostLimit: builtLimit.importToGraph(matchingGraph),
   status: {complete: tableComplete.importToGraph(matchingGraph)}
 }}));
 // Submit/await tableGraph first; retain its buffers while replaying matchingGraph.
@@ -2236,18 +2251,18 @@ infeasible. Viterbi runs one thread per track.
   retained match, not lower bounds on an exact match's per-edge counts. Without `traversedEdges`
   nothing changes.
 - `routeTable` (optional): a `GPUNetworkCostTable` of the same network, built with `weights` equal to the
-  edge lengths this contributor measures from the node positions (in the context's length unit), passed as `{offsets, targets, costs, costLimit, status?: {complete}}`. A route search whose
+  edge lengths this contributor measures from the node positions (in the context's length unit), passed as `{offsets, targets, costs, builtCostLimit, status?: {complete}}`. A route search whose
   allowance (`routeFactor * straight + routeSlack` minus the tail of the source edge) is within the table's
-  `costLimit` reads its network costs by binary search of the source node's row, with no search and no node
+  `builtCostLimit` reads its network costs by binary search of the source node's row, with no search and no node
   budget, so it is exact and never counted in `status.routeOverflow`. Searches above the limit, or all of
   them while the table's `complete` flag is zero or omitted, run the bounded A* search as before, so there is no cliff and
   no extra flag. Matched edges equal the A*-only results where A* is exact; route lengths differ only by f32
   rounding of the summed costs (about `2^-24` relative per hop). The table is built once and reused, which
   pays off for large track batches. Without `routeTable` nothing changes.
-  For retained GPU tables, bind the original `output.builtCostLimit` allocation as
-  `routeTable.costLimit`, importing it into the matching graph alongside the retained CSR and
-  `complete`. In the pure CPU matcher, optional `routeTable.builtCostLimit` wins over the legacy
-  `costLimit`; changing that legacy/live request does not extend captured build coverage.
+  In the build graph use `table.outputTable`. In a replay graph, import the retained horizon
+  allocation as `routeTable.builtCostLimit` alongside the CSR views and `complete`. For the
+  standalone CPU matcher, a supplied `routeTable.builtCostLimit` takes precedence over
+  `routeTable.costLimit`.
 - Route budget: a full node table keeps the open nodes with the best A* keys and drops the rest. A
   search needs about as many nodes as the street blocks between two samples. On a 100 m street grid the
   default 64 covers samples up to about 800 m apart and 128 up to about 1.1 km. At 1 km and 64 it still

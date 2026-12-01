@@ -11,6 +11,11 @@ Status date: 2026-11-07. Ported from the luma.gl branch matrix (audit of 2026-10
 - The inventory has **150 rows** with 143 implemented subsets, 1 partial and 6 excluded. KG06 is partial because the SQL engine is in published luma.gl.
 - "Implemented" means the symbol is defined and exported in this repository (or published luma.gl) and has a source contract. The matrix records coverage by function.
 
+This matrix records covered reference-function subsets. For operator discovery, use the
+[analysis catalog](../docs/api/analysis-catalog.md). Look up an operator by its full package
+entry point and export name, then follow its primary capability. A row can also name a public
+preparation helper or an alternate form listed with its operator.
+
 ## Where to import from
 
 The **LIB entry point** column names the directory under `modules/analysis/src` and the symbols. Import from the matching package entry point.
@@ -217,7 +222,7 @@ and reference methods.
 | --- | --- | --- | --- | --- |
 | B-MV01 | Implemented | MovingPandas-style resampling/track metrics | Existing resampling and trajectory metrics under explicit time/interpolation contracts. | `gpu-spatial-analysis`: `GPUTrajectoryResample`, `GPUTrajectoryMetrics` |
 | B-MV02 | Implemented | DTW/LCSS/discrete Frechet trajectory comparison | Existing DTW and LCSS bands; bounded dynamic programs. | `gpu-spatial-analysis`: `GPUTrackSimilarity` |
-| MV01 | Implemented | MovingPandas KalmanSmootherCV | Isotropic/full correlated Joseph/RTS covariance, explicit WGS84 local-plane/bigint epoch preparation; direct MovingPandas0.22.4 and NumPy/pyproj references, <=4096-observation measurements. Time on the float32 input path is relative float32 seconds from one epoch, so resolution degrades with span (0.125 s after three weeks, 2 s after a year) and fast samples collapse (review item FX-07; word timestamps are being added). | `gpu-spatial-analysis`: `GPUTrajectoryKalman`, `prepareGPUTrajectoryObservations` |
+| MV01 | Implemented | MovingPandas KalmanSmootherCV | Isotropic/full correlated Joseph/RTS covariance, explicit WGS84 local-plane/bigint epoch preparation; direct MovingPandas0.22.4 and NumPy/pyproj references, <=4096-observation measurements. The relative float32 seconds path loses time resolution as the span grows (0.125 s after three weeks, 2 s after a year). Signed Int64 word timestamps are supported with the corresponding temporal context. | `gpu-spatial-analysis`: `GPUTrajectoryKalman`, `prepareGPUTrajectoryObservations` |
 | MV02 | Implemented | MobilityDB temporal restriction/relationship operations | Polygon rings/holes, open/closed/half-open intervals, merged compaction, analytic temporal pairwise within-distance and three-valued gaps; direct MovingPandas clipping and MobilityDB 1.2.1 polygon/time-boundary/temporal-distance references. | `gpu-spatial-analysis`: `GPUTrajectoryRestriction` |
 | MV03 | Implemented | tslearn/dtaidistance batched/pruned DTW | Admissible metric bounds, stable GPU survivor compaction/capacity status, exact threshold top-k and indexed-pair provenance; direct tslearn/similaritymeasures fixtures and <=4096-pair selectivity measurements. | `gpu-spatial-analysis`: `GPUTrackSimilaritySearch` |
 

@@ -149,8 +149,8 @@ Settings of `getGPUSpaceTimeHawkesParameterValues`:
 ## Operation form
 
 `GPUSpaceTimeHawkesOperation` accepts graph-value names for `positions`, `times`, `parameters`
-and each requested output, plus `rowCount` and the contributor's construction options. Compile it
-with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. `CPUSpaceTimeHawkesOperation` uses the same port
+and each requested output, plus `rowCount` and the contributor's construction options. The graph
+compiler lowers the GPU operation directly. `CPUSpaceTimeHawkesOperation` uses the same port
 names and publishes the same two likelihood diagnostics. GPU and CPU share a default of 100 iterations;
 CPU honors an explicit longer budget without the GPU unrolling cap. Both operation forms accept
 `output.status.maximumIterations` (one uint32 word) beside `iterationCount` to report the resolved budget;

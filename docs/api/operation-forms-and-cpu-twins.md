@@ -14,8 +14,8 @@ your data lives and who should manage execution.
 | GPU operation, such as `GPUVariogramModelFitOperation` | Takes names of `GPUGraph` values. Extends `GPUContributorOperation`, which resolves those names to views and builds the contributor. | You want the graph to plan intermediate vectors, including a contributor between CPU stages. It runs the same GPU algorithm. |
 | CPU twin, such as `CPUVariogramModelFitOperation` | Extends the published `GPUCPUOperation`. Takes the same operation props and reads and writes the same named values. | The work is small, serial or sensitive to precision, and moving its vectors across the CPU boundary is worthwhile. |
 
-Operation forms and twins are exported from their contributor's domain entry point. The bridge,
-`GPU_CONTRIBUTOR_OPERATION_LOWERING` and `getCPUOperationFloat32Rows` /
+Operation forms and twins are exported from their contributor's domain entry point.
+`GPUContributorOperation` and `getCPUOperationFloat32Rows` /
 `getCPUOperationInt32Rows` / `getCPUOperationUint32Rows` come from
 `@luma-contributors/analysis/analysis-core`. luma.gl owns `GPUGraph`, `GPUCPUOperation`,
 `CPUVector` and `GPUVector`; see its [GPU Core documentation](https://luma.gl/docs/api-reference/experimental/gpu-core).
@@ -32,6 +32,16 @@ Family contracts describe the named inputs, outputs and CPU/GPU differences for
 [trajectory cleaning](./gpu-spatial-analysis/movement-semantics.md#operation-forms-cleaning),
 [stays, segments and locations](./gpu-spatial-analysis/movement-semantics.md#operation-forms-stays-triplegs-and-locations),
 and [track similarity](./gpu-spatial-analysis/track-similarity-measures.md#operation-forms).
+
+| What you hold | Who owns the resources | Who submits | What you can reuse |
+| --- | --- | --- | --- |
+| [Compiled command graph](#point-density-from-device-to-readback) | The compiled graph owns its transients. The caller owns imported buffers. | The caller. | Re-encode sequentially with updated contents in the same views. Rebuild when the shapes change. |
+| [Logical GPU operation](#variogram-ports-limits-and-numerical-differences) | The operation owns its most recent contributor. | The executor via `run()`, or the caller when encoding a prepared invocation. | Reuse the operation sequentially with one compiled graph and one prepared execution at a time. |
+| [Prepared graph execution](#choosing-cpu-or-gpu) | The invocation owns its scratch. The caller owns returned output vectors. | The caller, using its own encoder. | Encode the bound invocation once. Prepare again for another invocation. |
+| Prepared [spatial join index](./gpu-spatial-analysis/operators-joins.md#gpuspatialjoinprepared) or [study window](./gpu-spatial-analysis/operators-density.md#gpustudywindowpreparation) | The handle owns its geometry snapshot and internally allocated storage. The caller owns any buffers supplied through `storage`. | The caller. | Share one declaration across consumers in the same graph. Follow the handle's invalidation rules. Preparation stages can replay on each encoding. |
+| [Vecchia conditioning sets](./gpu-spatial-analysis/vecchia-likelihood.md#conditioning-sets-cpu-setup) or [longitude/latitude polygon preparation](./gpu-spatial-analysis/operators-geometry.md#gpulonlatpolygonpreparation) | The caller owns the Vecchia host arrays and uploads them separately. For polygon preparation, the caller owns the outputs and the graph owns scratch. | The caller submits the GPU work. | Reuse Vecchia arrays for the same conditioning sets. Polygon preparation runs as a regular graph stage. |
+| [Raster cost-distance](./gpu-raster/operations-analysis.md#gpucostdistance-and-gpucostdistancepath) or [terrain flow continuation](./gpu-terrain/operators.md#gputerrainflow) | The caller owns persistent state and working values. | The caller submits again and controls restart. | Carry the same bound state across submissions. |
+| [Network centrality continuation](./gpu-network/operators.md#gpunetworkcentralityschedulestep) | The runner owns compiled phase graphs. | The runner submits and reads progress between batches. | Reuse the runner across sequential batches. |
 
 ## Choosing CPU or GPU
 
@@ -91,11 +101,14 @@ put one readback/identity/upload boundary at about 0.7 ms for 1,000 `float32x2` 
 stages took about 0.5 ms with the twin versus 1.6–2.5 ms with the GPU contributor. These are
 measurements of that setup, not a portable crossover rule or an automatic choice made by the API.
 
-The operation bridge supports one packed chunk per value. Mixed execution uses `float32`,
+The operation bridge requires exactly one chunk per resolved port and passes through its existing
+layout. Contributors validate the layouts they require. Mixed execution uses `float32`,
 `sint32` or `uint32` vectors with one to four components; it does not support textures, state
 vectors, or CPU input null bitmaps and list offsets. Each GPU operation in a mixed graph has
 its own submission. Use asynchronous `compiled.run()`, rather than `prepare()`/`encode()`.
 Mixed outputs belong to the invocation; caller-provided output targets are unsupported.
+For GPU-only execution, `compiled.prepare()` binds one invocation for encoding on a caller-owned
+encoder.
 
 ## Variogram fitting without a graph
 
@@ -175,11 +188,7 @@ WebGPU device because it uses `GPUGraph`; the pure function above has no device 
 import type {Device} from '@luma.gl/core';
 import {GPUCPUOperation, GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {CPUData, CPUVector} from '@luma.gl/graph/gpu-data';
-import {
-  GPU_CONTRIBUTOR_OPERATION_LOWERING,
-  getCPUOperationFloat32Rows,
-  getCPUOperationUint32Rows
-} from '@luma-contributors/analysis/analysis-core';
+import {getCPUOperationFloat32Rows, getCPUOperationUint32Rows} from '@luma-contributors/analysis/analysis-core';
 import {
   CPUVariogramModelFitOperation,
   GPUVariogramModelFitOperation,
@@ -242,8 +251,7 @@ export async function fitVariogramInGraph(
   }));
   const compiled = graph.compile<Record<string, CPUVector>>(device, {
     outputs: ['bestModel', 'parameters', 'diagnostics', 'status'],
-    outputLocations: {bestModel: 'cpu', parameters: 'cpu', diagnostics: 'cpu', status: 'cpu'},
-    lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+    outputLocations: {bestModel: 'cpu', parameters: 'cpu', diagnostics: 'cpu', status: 'cpu'}
   });
   try {
     const outputs = await compiled.run({inputs});
@@ -266,9 +274,9 @@ are requested on the GPU instead, the caller must destroy the returned GPU vecto
 
 In an application, a preceding graph stage can write the three named bin values instead of
 supplying CPU inputs. A following GPU stage can consume the fit values directly; the executor
-uploads a CPU twin's result only if such a consumer needs it. Include
-`GPU_CONTRIBUTOR_OPERATION_LOWERING` whenever any contributor operation is present. It resolves
-the named ports and delegates to the existing contributor; it does not implement a second GPU fit.
+uploads a CPU twin's result only if such a consumer needs it. The built-in command-operation
+lowerer resolves named ports and builds the existing contributor. To trace a contributor
+operation, instrument `createContributor` or inspect the compiler's lowering report by operation ID.
 
 ## Variogram ports, limits and numerical differences
 
@@ -283,6 +291,8 @@ diagnostic rows in both forms.
 | `parameters` | `float32x4`, one row per model | Nugget, partial sill, effective range, weighted squared residual. |
 | `diagnostics` | `float32x4`, one row per model | Usable bins, unweighted squared residual, residual AIC, final relative log-range bracket. |
 | `status` | `uint32`, one row per model | 0: interior fit; 1: insufficient bins; 2: numerical failure; 3: search boundary or budget result in either form. |
+
+Both operation forms capture model order and output destinations at construction. The `output` object accepts `parameters`, `diagnostics`, and `status`. An extra key causes construction to fail with the operation ID and the offending key.
 
 Both classes default to spherical, exponential and Gaussian rows, in that order; the example
 explicitly changes their order. They also accept `matern-3/2` and `matern-5/2`, with one to five

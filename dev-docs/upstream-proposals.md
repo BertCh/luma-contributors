@@ -971,6 +971,14 @@ The line counts below are gross retirement ceilings. A published implementation 
 named acceptance cases before an analysis library can delegate. The fixtures include cases to
 add during adoption. [Usage review](./research/luma-10-upgrade-2026-11-29/optimal-use-review/README.md#6-domain-neutral-code-that-could-move-upstream).
 
+### Let command operation subclasses extend their contracts
+
+Expose a protected contract hook on `GPUCommandOperation` that its public read-only `contract`
+accessor calls. The default hook should return the constructor-supplied contract. Validate that
+initial contract against the port map during construction and call the hook after construction so
+subclasses can use initialized state to supply fields such as `requiredFeatures`. The graph compiler
+should read the resulting contract through the public accessor for planning and feature checks.
+
 ### 28. Audit declared WGSL memory and bindings
 
 Expose a host function taking one assembled WGSL module and its pipeline constants. Return

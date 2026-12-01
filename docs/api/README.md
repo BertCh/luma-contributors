@@ -11,6 +11,8 @@ operations, `GPUData`/`GPUVector`/`GPUTable`, GPU Dataframe, GPU Graph Algorithm
 DGGS, GPU Trace, physics and simulation, renderers) is owned and documented by luma.gl. Operations
 here are built from the public `@luma.gl/core`, `@luma.gl/shaders` and `@luma.gl/graph` APIs.
 
+The [analysis model](./model.md) explains execution forms, resource ownership and result status.
+
 ## Run your first computation
 
 The [CPU variogram walkthrough](./operation-forms-and-cpu-twins.md#variogram-fitting-without-a-graph)

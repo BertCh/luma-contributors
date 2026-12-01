@@ -323,6 +323,8 @@ Settings of `getGPUTerrainDerivativesParameterValues`:
 
 #### How it computes
 
+Construction captures the grid metadata, elevation band descriptor, selected output views, and derivative settings. To change the border mode or another compile-time setting, create a new contributor. The bound elevation and parameter contents can still change between executions.
+
 {/* lens:GPUTerrainDerivatives */}
 
 ::lens{scenario=gpu-terrain.terrain-derivatives rung=datum datum=2907 caption="One cell's 3×3 window: Sobel weights 1-2-1, divided by 8 cell sizes."}
@@ -2558,7 +2560,10 @@ convergence) and `output.status.iterationCount`, and the iteration caps are `max
   points give nested watersheds). Without pour points it labels drainage basins by their outlet or
   pit cell.
 - `GPUTerrainStreamOrder`: Strahler order on the stream mask (`output.streamOrder`), with an optional
-  `output.status.iterationCount`.
+  `output.status.iterationCount`. The CPU and GPU stream-order graph operations accept
+  `streamOrder` and `status` in `output`. The nested `output.status` accepts `converged`,
+  `iterationLimitReached` and `iterationCount`. Both maps reject unknown enumerable keys at
+  construction, including keys whose value is `undefined`.
   Unknown stream word `0xffffffff` and the stream cells below it keep unknown order `0xffffffff`;
   `0xfffffffe` in this input is membership, while that value in `flowDirections` is unknown direction.
 - `GPUTerrainFlowDistance` (`output.distance`) and `GPUTerrainStreamNetwork` (`output.lengths`)

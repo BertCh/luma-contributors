@@ -1011,9 +1011,9 @@ view lives in the `output` bag (`GPULocalPermutationTestOutput`, `GPUGlobalPermu
   `alternative: 'greater'` the p-value would be the lower tail). Values are only known on the GPU, so
   when any analysis row is negative no row is tested: `exceedances` is
   `GPU_LOCAL_PERMUTATION_NOT_TESTED`, `pseudoPValues`, `adjustedPValues` and `observed` are NaN,
-  `significant` is 0, `output.status.overflow` is 1 and the optional `output.status.invalidCount`
-  (one uint32, 0 for every other statistic) holds the number of negative analysis rows. Valid
-  non-negative data is unchanged. Zero is allowed.
+  `significant` is 0 and the optional `output.status.invalidCount` holds the number of negative
+  analysis rows. The status view contains one uint32 and is written as zero for other statistics.
+  Zero is allowed in the input data.
 - `GPUGlobalPermutationTest` handles `moran`, `geary`, `getisOrdG`, `bivariateMoran` (`y`
   permuted) and `leesL` (Lee's spatial Pearson, `x` and `y` permuted together).
   `output.summary` (`GPU_GLOBAL_PERMUTATION_SUMMARY`) holds the observed statistic, `p_sim`, the
@@ -1127,21 +1127,26 @@ one-row `output.islandCount` (local) or `summary[GPU_GLOBAL_PERMUTATION_SUMMARY.
 When `weights.information.transform` is `'row'`, each analysis row's active weights are re-standardized to
 sum to 1, in the lags and in `S0`, so a masked or missing neighbor drops out instead of shrinking
 the row sum below 1 (numerically identical when nothing is dropped); other transforms are used as
-given. Root or child nonzero `weights.status.overflow` / `candidateOverflow`, or a supplied zero
-`weights.status.complete`, makes the weights incomplete: no row is analyzed, statistics/p-values are NaN,
-analysisCount is zero, and local `output.status.overflow` is 1. A complete certificate of 1 permits
-inference again on the next submission. Final and candidate cause outputs retain their separate meanings;
-an incomplete certificate alone sets neither capacity-loss cause.
+given. A nonzero `weights.status.overflow` or `candidateOverflow`, or a supplied zero
+`weights.status.complete`, suppresses the analysis at root and child-chunk scope. Both tests
+write NaN p-values and an analysis count of zero. Every supplied loss condition applies,
+including with a positive weights certificate. The two loss flags are read from the first
+logical word of packed uint32 input views. A supplied `complete` view must have exactly one
+packed uint32 word. Nonzero offsets are allowed when the device-aligned binding range fits.
 
-Every supplied `overflow`, `candidateOverflow` or `complete` view, at outer matrix scope or
-inside an individual CSR chunk, must be packed uint32, have byte offset divisible by four,
-and integer length in `[1,0xffffffff]`. The first logical word carries the flag; spare words
-are accepted. Nonzero `overflow`/`candidateOverflow` or zero `complete` suppresses analysis.
-Current local and global inference consume positive completeness certificates directly at both
-scopes; `complete` is not ignored and does not require a redundant failure-polarity alias.
-All supplied conditions are combined: a true complete certificate cannot override a loss flag.
-Nonzero offsets are allowed when the full device-aligned binding range, including its alignment
-prefix, fits both the backing allocation and device storage-binding/allocation limits.
+Both tests accept one-word packed uint32 output status views. In the local test, the required
+`overflow` and optional `neighborOverflow` report an analysis row above `maximumNeighbors`.
+The global test writes zero to its optional `overflow` word. `weightsOverflow` reports inherited
+final weights capacity loss. `candidateOverflow` reports inherited candidate capacity loss.
+`invalidInput` reports a draw count outside `[1, maximumPermutations]` or an invalid local
+significance cutoff. `invalidCount` counts analysis rows with negative values rejected by
+Getis–Ord inference.
+
+Optional `complete` is one when the nonempty analysis population was tested in full and the
+supplied weights evidence permits inference. In the local test every row in `analysisCount`
+must have an exceedance count. In the global test the summary must contain a finite pseudo
+p-value. A zero weights certificate on its own clears `complete` and leaves both inherited
+capacity flags clear. Each requested word is overwritten on every submission.
 
 ```ts
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -1154,15 +1159,12 @@ const candidateOverflow = graph.createDataView(statusBuffer, {
 // The logical flag is byte 4; the remaining three uint32 words are spare capacity.
 ```
 
-Optional output causes `weightsOverflow`, `candidateOverflow`, `invalidInput`,
-and local `neighborOverflow` distinguish failures; aggregate local `overflow` remains available.
-Negative-data `invalidCount` is separate. Causes reset each submission; an untested row is not
-evidence of nonsignificance. The mean is a fixed-order tree sum followed by a
+The mean is a fixed-order tree sum followed by a
 second-pass correction of the deviations, and `n` is an exact uint32, so large-offset data keep
 `sum(z) = 0` to f32 accuracy.
 
 Local permutation construction rejects an estimated command graph above 32,768 nodes before
-scratch allocation. Its conservative bound is `256 + 3*C + T + 2*L + F + N`. C is the CSR chunk
+scratch allocation. Its conservative bound is `256 + 3*C + T + 2*L + F + N + K`. C is the CSR chunk
 count (one for whole weights), T the sum of row-tile counts, and L the polarity-aware root/chunk
 loss-check count: distinct negative `overflow`/`candidateOverflow` views count once together,
 and distinct positive `complete` views count separately. The same view with both polarities counts twice.
@@ -1170,13 +1172,14 @@ F is the number of requested scalar cause-fold passes: for `weightsOverflow`,
 `max(1,ceil(distinctOverflowViews/7))`; for `candidateOverflow`,
 `max(1,ceil(distinctCandidateOverflowViews/7))`; plus one if `invalidInput` is requested.
 Absent cause outputs add zero. N is `C+1` if `neighborOverflow` is requested, otherwise zero.
-Each polarity-aware loss check contributes preparation and aggregate-status work; shared storage
-does not collapse opposite meanings.
+K is 2 if `complete` is requested, otherwise zero. Each polarity-aware loss check contributes
+preparation and weights-loss status work. Count opposite meanings separately even when they
+share storage.
 
-**Permutation count.** The count is never clamped. A per-frame `permutationCount` outside
-`[1, maximumPermutations]` writes NaN p-values: the local test leaves every row untested and sets
-`output.status.overflow`; the global test writes NaN for the `permutationCount` field of the summary,
-the p-values and the simulated summaries (the observed statistic is still reported). Validate on the
+**Permutation count.** A resident draw request outside `[1, maximumPermutations]` leaves local
+rows untested and writes NaN p-values for both tests. It sets `invalidInput` where supplied.
+The global summary's permutation count and simulated summaries are NaN. Its observed statistic
+is still reported when defined. Validate on the
 CPU with `getGPUPermutationParameterValues(settings, {maximumPermutations})` or the contributor's
 `getParameterValues(settings)`, both of which throw.
 
@@ -1359,7 +1362,7 @@ Settings of `getGPUPermutationParameterValues`:
 | Field | Type | Description |
 |---|---|---|
 | `seed` | `number` | Random seed, an integer in `[0, 2^53)`. Results are a pure function of the seed, the inputs and `permutationCount`, independent of the dispatch shape. Per frame. |
-| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values (local: rows are not tested and `output.status.overflow` is set; global: the `permutationCount` field of `output.summary` is NaN). Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
+| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values and sets `output.status.invalidInput` if supplied. The global summary's `permutationCount` is NaN. Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
 | `significanceLevel` (optional) | `number` | Significance level for the local mask, strictly in (0, 1) after float32 rounding. Defaults to 0.05. Ignored by the global test. |
 
 {/* /parameters */}
@@ -1380,7 +1383,7 @@ Settings of `getGPUPermutationParameterValues`:
 | Field | Type | Description |
 |---|---|---|
 | `seed` | `number` | Random seed, an integer in `[0, 2^53)`. Results are a pure function of the seed, the inputs and `permutationCount`, independent of the dispatch shape. Per frame. |
-| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values (local: rows are not tested and `output.status.overflow` is set; global: the `permutationCount` field of `output.summary` is NaN). Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
+| `permutationCount` | `number` | Number of permutations `P`, in `[1, maximumPermutations]` of the contributor. The count is never clamped: a value outside that range makes the kernels write NaN p-values and sets `output.status.invalidInput` if supplied. The global summary's `permutationCount` is NaN. Validate on the CPU with the contributor's `getParameterValues` or the `maximumPermutations` option of `getGPUPermutationParameterValues`. |
 | `significanceLevel` (optional) | `number` | Significance level for the local mask, strictly in (0, 1) after float32 rounding. Defaults to 0.05. Ignored by the global test. |
 
 {/* /parameters */}
@@ -2897,6 +2900,8 @@ those bindings on child chunks, so pass aggregate flags covering the whole matri
 They reject the same five unsupported evidence fields as the direct GPU form at either scope.
 For these fields, all three graph forms check own properties and inherited getters. Use
 `computeNeighborhoodSummaryOnCPU` with the intact CPU result when it carries `status.complete`.
+
+When `valuesFormat` is omitted, both graph operations use the bound `float32` or `uint32` vector format. A supplied `valuesFormat` must match the bound vector.
 
 For two adjacent rows with values `[10, 20]` and no focal inclusion, complete neighborhoods have
 count/mean rows `[1, 20]` and `[1, 10]`. Candidate loss makes both pairs NaN; masking the second

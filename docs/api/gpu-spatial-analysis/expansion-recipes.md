@@ -114,6 +114,8 @@ weights, accessibility parameters, and an optional edge mask or replacement edge
 words close edges. The adapter retains the original CSR slots, including parallel edges, so IDs
 remain stable. Targets, when supplied, define the opportunity-weight column order.
 
+Set `search.topology` for an exact-size CSR or `search.nodedTopology` for a noding result. Both the baseline and scenario retain the noded live count and source evidence. The scenario substitutes closed or replacement weights in the same CSR edge slots.
+
 Outputs include baseline/scenario matrices, cumulative accessibility, accessibility differences,
 finite pair-cost differences and a pairwise newly-unreachable mask. Cost differences are NaN when
 both costs cannot be compared. Newly-unreachable flags are set only after both searches converge.
@@ -326,6 +328,8 @@ connected stream reaches and per-catchment distance summaries on one complete do
 `GPUTerrainFlow` inputs in `flow`; its live parameter buffer supplies the stream threshold. Optional
 pour points are cell IDs. Depression filling and flat resolution remain explicit flow options.
 
+Pass a borrowed elevation raster’s `grid` as `flow.grid` and its `band` as `flow.elevation`. The recipe preserves the band’s declared vertical datum. Review the elevation producer’s loss evidence before interpreting drainage results.
+
 The result includes directions, accumulation, stream mask/order, catchment labels, downstream
 distance/terminal cells, and a compact network with source/target cell IDs, vertex offsets,
 positions and lengths. Without pour points, catchments are keyed by terminal-cell IDs. With pour
@@ -367,6 +371,8 @@ leave the graph unchanged, and corrected pairs can retry with the same recipe ID
 and matched count, plus candidate and route-overflow stages. Route-search overflow must not be
 interpreted as a reliable off-route result. Resampling is a separate upstream choice; raw flags do
 not silently become flags on a resampled track.
+
+For same-graph acceleration, add a `GPUNetworkCostTable` with `output.builtCostLimit` and `output.status.complete` destinations to the graph. Pass `table.outputTable` as `mapMatching.routeTable` to carry the captured build cutoff and completion word into the matching stage.
 
 By default bit 4 is the step-speed test, so the valid fix after an outlier is flagged too; set `speedOutlierMode: 'point-centred'` to flag a fix only when the speed test fails on both of its adjacent steps (see [network movement coverage](../gpu-network/network-movement-coverage.md)).
 

@@ -111,9 +111,10 @@ construction while GPU resource identities are preserved.
 names and output selection, for example `output: {crps: 'siteScore'}`. The accepted output keys are
 `crps`, `energyScore` and `variogramScore`; a typo such as `energyScroe` is rejected before declaring
 ports. Both twins require variogram output and pair input together, reject weights without pairs,
-and reject fair scoring with fewer than two members at construction. Empty output selections also reject at construction. Both twins capture
-names and settings through property access, including prototype/non-enumerable getters, so editing a
-caller's configuration later does not relabel old results. The contributor's public `props` retains
+and reject fair scoring with fewer than two members at construction. Empty selections also fail
+at construction. Each operation captures declared names, settings and output selections once,
+including values from inherited or non-enumerable getters. Later edits to the caller's
+configuration leave the existing destinations and shapes intact. The contributor's public `props` retains
 the caller's estimator choice. Copy a contributor's props with `{...scores.props, estimator: 'fair'}`
 to choose the fair estimator. Resolved defaults are stored separately for execution.
 GPU lowering checks every port's element format. `operation.getOutput('crps')` on the GPU wrapper

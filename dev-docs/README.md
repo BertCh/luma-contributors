@@ -8,6 +8,7 @@ Plans, rules and research for `@luma-contributors/*`. User documentation lives i
 | [contributor-contract.md](./contributor-contract.md) | The rules every contributor follows: shape, parallelism, iteration budget, parameters, no-data, output layout, status, limits, WGSL numerics |
 | [authoring-walkthrough.md](./authoring-walkthrough.md) | A worked coregionalization contributor: props, validation, kernels, status, CPU twin, exports, catalog, audits, specs, docs and lenses |
 | [testing-gates.md](./testing-gates.md) | Numeric comparisons, required devices, pipeline identities, shader memory estimates and structural coverage |
+| [source-map.md](./source-map.md) | Public analysis exports linked to their defining files, specs and API reference sections |
 | [script-gates.md](./script-gates.md) | Fresh package artifacts, live typecheck ownership, oracle execution manifests, architecture rules and per-site baseline allowances |
 | [regression-loop-inventory.md](./regression-loop-inventory.md) | Reviewed regression loop axes, enforced bounds, execution routes, and the kernel-wrapper checker scope |
 | [coverage-matrix.md](./coverage-matrix.md) | Function-by-function coverage and the entry point each symbol lives in |

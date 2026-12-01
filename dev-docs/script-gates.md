@@ -222,15 +222,19 @@ After deleting an import or upgrading to declarations that remove a tag, run
 any new sites and writes the baseline only if all remaining sites were already allowed and the other
 upstream-first checks pass.
 
-The contributor checker separately derives public family roots from every package export, including
-analysis-core and nested entries. Named infrastructure
-exceptions are the package forwarding barrel, computation-record and gpu-spatial-analysis/ontology.
-They are exact entry exceptions, not subtree exemptions for root-file coverage. Root directories
-come from emitted file targets under `./dist/`: direct/non-index targets, native module suffixes
-and concrete source matches for wildcard targets are supported. Unsupported target shapes and
-unmatched patterns fail explicitly with exit 2. Immediate source implementations are scanned
-independently of the other rules, including TypeScript/JavaScript JSX and native module extensions;
-index barrels and declarations do not count as departures.
+The contributor checker derives public family roots from every entry in
+`modules/analysis/package.json`, including `analysis-core` and nested entries. The exact-entry
+exceptions are the package forwarding barrel, `computation-record` and
+`gpu-spatial-analysis/ontology`. A published child entry under `computation-record` is still checked.
+Root directories come from emitted file targets under `./dist/`, including non-index targets,
+native module suffixes and wildcard targets expanded against concrete source files. Unsupported
+targets and patterns with no source matches fail with an explicit diagnostic (exit 2). An
+independent immediate-file scan checks `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs` and
+`.cjs` implementations in each resolved directory. Index barrels and declaration files are exempt.
+
+Core device-request helpers live in `analysis-core/graph-support`, shared network and raster
+contracts in `analysis-core/contracts`, and shared cell, ring and area shader helpers in
+`analysis-core/kernels`.
 The six loose core helpers, ten point-cloud helpers and three geospatial implementations have moved
 into family folders, preserving their public barrel names. Point-cloud helpers live beside their
 contributors in `pointcloud-analysis/operations`; geospatial implementations live in
@@ -239,7 +243,8 @@ contributors in `pointcloud-analysis/operations`; geospatial implementations liv
 root-file baseline allowances have been removed. A comment, annotation or unrelated string does not
 register a contributor: the actual catalog construction inputs must contain it.
 The Gaussian splat entry follows the same root rule with its implementations in
-`splat-analysis/operations`.
+`splat-analysis/operations`. The point-cloud, geospatial and splat entry barrels forward their
+family indexes.
 Registration matches the public package entry point and exported name, following barrel aliases.
 The spatial and network `addVisibilityGraphRecipe` exports need separate qualified catalog records;
 one cannot satisfy the other's registration. Missing-registration diagnostics name the entry point.
@@ -248,6 +253,16 @@ order, including literal computed keys and nested literal spreads. A metadata-on
 identity fields; a nested literal is never an independent operator record. An overwritten name does
 not register the original identity. Entry barrels are sorted before
 shared public members receive site names, so directory enumeration order cannot change an allowance.
+
+The contributor-contract checker stores reusable file-level findings in
+`.typecheck/contributor-contract/v1-all.json` or `.typecheck/contributor-contract/v1-rule-<rule>.json`
+for a single rule. It fingerprints source bytes, the relevant import and re-export closure, the
+source path inventory, the analysis package manifest, the baseline, the selected rule and the
+checker implementation. It fingerprints its implementation before loading the rule modules and
+rechecks it before publishing the cache. Registry and public-surface checks, root-file inventory,
+format caller checks and files with inline allowances are recomputed. Use `--no-cache` to bypass
+cache reads and writes. The verify step, baseline updates and stale-allowance audits bypass the
+cache.
 
 The contributor baseline is version 2:
 
@@ -280,3 +295,29 @@ node scripts/check-contributor-contract.mjs --update-baseline --reason 'Reviewed
 departures before regenerating; an update prints every added signature. Existing site-specific
 reasons survive. `--migrate-baseline` is only for one-time legacy conversion. The lead must reconcile
 the final shared checkout after all streams finish; do not grow allowances merely to make it green.
+
+### Single-invocation loop checks
+
+The `single-invocation-data-loop` checker is a heuristic: its count does not distinguish a small
+coefficient solve from a row scan or tile merge. Review the loop axis, its construction-time bound,
+and the selected execution route. The [regression loop inventory](./regression-loop-inventory.md)
+records examples. The checker follows one local function/arrow layer forwarding invocation count
+and shader body, resolving each call's arguments separately. Put a reviewed
+`contract-allow: single-invocation` comment immediately before the `invocationCount` property of a
+direct kernel, or immediately before a wrapper call, with the route, serial axis and enforced bound
+in the reason. Cite a statically resolved host bound as `NAME = value`, using its exact
+`CAPITAL_CASE` identifier and numeric value. For example, the baseline allowance for
+`GPUSpatialErrorGM`'s `weights-norm-merge` kernel names its CSR row-tile route and serial maximum
+of `MAXIMUM_TILE_COUNT = 4096` tile partials. The constructor validates the total tile count,
+including the sum across input chunks. A changed resolved value invalidates that allowance, even
+when the shader fingerprint stays unchanged.
+
+A name-only citation verifies presence, not the value. A numeric citation whose host declaration
+is found must have a statically resolved value; an unevaluable expression invalidates the allowance
+instead of silently accepting the citation. The checker resolves a local/imported binding, otherwise
+the unique declaration in the directory or package. Ambiguous names, dynamic expressions and
+prose-only bounds do not establish that check. Share the actual enforced constant or record the
+missing owner change instead of citing an unrelated limit. This syntax applies equally to baseline
+reasons and inline comments; it does not change the comment placement described above.
+Multiple invocations can still each perform a serial row scan, so this check is not a complete
+inventory of data-dependent work.

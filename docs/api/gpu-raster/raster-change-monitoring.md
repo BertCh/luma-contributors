@@ -71,6 +71,8 @@ per observation date, on several bands:
 3. The number of coefficients follows the COLD rule by included observations: 4 below 18, 6 below 24, 8 above,
    capped by `maximumCoefficientCount`.
 
+The band count, fit limits, and view bindings are fixed at construction for both packed and chunked inputs. To change the band count, create a new contributor with matching input and output views.
+
 Choose `changeThreshold` and `outlierThreshold` from the chi-squared distribution with `bandCount` degrees of
 freedom. pyxccd 1.1.0 uses probabilities 0.99 and `1 - 1e-5` (its `T_MAX_CG` is 30.8562, that quantile for five
 bands).

@@ -10,6 +10,7 @@ Start with the [CPU variogram fit](docs/api/operation-forms-and-cpu-twins.md#var
 Then run [point density from device to readback](docs/api/operation-forms-and-cpu-twins.md#point-density-from-device-to-readback)
 for a complete browser GPU computation, including allocation, submission and cleanup.
 The [API index](docs/api/README.md) links the domain guides.
+The [analysis model](docs/api/model.md) explains which execution form to choose and what the caller owns.
 
 From the workspace root after `nvm use` and `yarn install`, execute the literal CPU
 walkthrough and display its fitted model and parameters:

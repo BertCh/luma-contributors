@@ -807,6 +807,9 @@ Island attachment carries either input neighborhood loss flag into
 is supplied. A supplied candidate word is overwritten on every submission, including recovery;
 `overflow` reports only the new destination's capacity loss. Attachments derived from an
 incomplete input remain incomplete even when their new destination fits.
+
+Island attachment requires its input status evidence in `overflow` and `candidateOverflow`.
+It rejects supplied `complete`, `iterationLimitReached` and `converged` views at construction.
 Input loss views are captured at construction; replacing the caller's status object does not
 replace those views. Updating their GPU contents still changes the propagated flag per submission.
 Island attachment captures all declared input/output views, including count destinations, at

@@ -34,6 +34,8 @@ number of times until the residual `forward(result) - input` is within `toleranc
 inverse always takes at least one update, so a shift smaller than the tolerance is still applied.
 Pass `positionsLow` and `output.positionsLow` to keep detail below the f32 spacing of a coordinate.
 
+The constructor copies and validates the ordered grid records and their origin and spacing tuples. The samples and mask remain borrowed GPU views.
+
 ```ts
 import {Buffer, type Device} from '@luma.gl/core';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';

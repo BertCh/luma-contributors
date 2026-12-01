@@ -101,11 +101,11 @@ that many rows, or thinning first.
 | --- | --- |
 | `parameters` | Packed `getGPUTrajectoryStaypointsParameterValues`: distance, time, gap, include-last |
 | `maximumSearchRows` | Forward search cap per row, compile-time, default 4096 |
-| `output.ids` | Track of each staypoint, ordered by track then time |
+| `output.ids` | Track ordinal per emitted staypoint, ordered by track then time |
 | `output.startRows`, `output.endRows`, `output.finishRows` | First row, exclusive end row and the row whose time is `finished_at` |
 | `output.centroids` | Mean of the staypoint's distinct coordinates (trackintel `union_all`) |
 | `output.durations` | `finished_at - started_at` |
-| `output.staypointIds` | Per-row `staypoint_id`, `0xffffffff` outside staypoints |
+| `output.staypointIds` | Emitted staypoint row per input fix, `0xffffffff` outside staypoints |
 
 Distinct votes use raw coordinates in planar contexts. In great-circle contexts, voting and
 anchor-relative center offsets use one canonical geographic representative: longitude wraps to
@@ -185,8 +185,8 @@ Dataset-level locations and `num_samples > 1` are `GPUDBSCAN` jobs; the convex-h
 `GPUTrajectoryLocationsOperation` / `CPUTrajectoryLocationsOperation` accept graph value names
 for stay `centroids`, `tracks`, `count` and `parameters`, with an explicit table `capacity`.
 Their outputs are location IDs, optional centers, `output.status.count` and the required
-`output.status.iterationLimitReached`. The `iterationCount` and `converged` outputs are optional. Compile the GPU form with
-`GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+`output.status.iterationLimitReached`. The `iterationCount` and `converged` outputs are optional.
+The graph compiler lowers the GPU form directly.
 
 {/* lens:GPUTrajectoryLocations */}
 
@@ -470,8 +470,8 @@ Outputs include `sourceRows`, track offsets, optional
 requiredCount. The GPU's `maximumSearchRows` bounds sequential
 search. Its CPU reference walk is uncapped only when `maximumSearchRows` is omitted; an
 explicit cap can split the retained chain and sets `candidateOverflow`. Both operation pairs support relative float32 or
-signed Int64 word timestamps through `timestampFormat` and matching temporal metadata. GPU
-forms compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+signed Int64 word timestamps through `timestampFormat` and matching temporal metadata.
+The graph compiler lowers the GPU forms directly.
 
 ### Operation forms: stays, triplegs and locations
 
@@ -500,8 +500,8 @@ convergence alone does not certify complete input. Keep this separate from the l
 handoff to mobility indicators described above.
 Explicit CPU iteration budgets use bounded hook/compress rounds too. An omitted CPU budget uses
 complete connected components only when `output.status.iterationCount` is not requested; requesting
-iterationCount selects bounded rounds with default budget 32. Use completeness and solver evidence together. GPU forms compile with
-`GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+iterationCount selects bounded rounds with default budget 32. Use completeness and solver evidence
+together. The graph compiler lowers the GPU forms directly.
 
 ### Row domains and gathers
 

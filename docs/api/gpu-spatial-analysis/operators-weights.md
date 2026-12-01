@@ -35,13 +35,20 @@ Uploaded weights may omit `information`, which reads as `'unknown'`. `validateGP
 checks on the CPU what it can: view formats and lengths, `information.rowCount`, the declared
 transform and symmetry, and the status formats.
 
+`describeGPUSpatialWeights` retains inherited `complete`, `overflow`, `candidateOverflow`,
+`iterationLimitReached` and `converged` views when the description omits them or supplies
+`undefined`. Repeating the same evidence view is allowed. The helper rejects replacements and new
+loss views whenever the input carries `complete`, including when the description repeats that
+certificate. When supplying a new certificate, include the loss views it accounts for in the same
+map. An absent certificate provides no completeness guarantee.
+
 The optional `spatialContext` describes the coordinates and metric used to build the weights;
 `distances` and `information.provenance.radius` use its length unit. `GPUNeighborSearch` sets it;
 `GPUNearestFeatureWeights` sets it from the producing join's context passed to the adapter.
-Transforms, transpose and algebra propagate it, and they carry a positive `status.complete`
-certificate unchanged (chunked transpose folds `complete == 0` into aggregate
-`candidateOverflow`); algebra checks declared input contexts with
-`assertCompatibleGPUSpatialContexts`. Topology-only producers and uploaded weights may omit it.
+Transforms, transpose and algebra propagate the spatial context. Transforms and whole-input
+transpose forward the input certificate by view identity. Chunked transpose and weights algebra
+account for `complete == 0` in aggregate `candidateOverflow` on routes that combine loss evidence.
+Algebra checks declared input contexts with `assertCompatibleGPUSpatialContexts`. Topology-only producers and uploaded weights may omit it.
 
 For weighted statistics, a slot is an active neighbor when its weight is
 positive, its neighbor ID is below the row count and it is not the row itself. A zero-weight slot is
@@ -834,8 +841,12 @@ Chunked algebra applies these rules to each matching row chunk using local decla
 matrix defaults. The matrix excludes self slots only when every output chunk excludes them;
 a single excluded chunk does not establish a whole-matrix guarantee.
 
-Algebra carries either operand loss cause into candidateOverflow, independently of whether
-the retained input fits the new destination. Higher-order work scratch loss also sets
+Algebra carries operand `overflow != 0`, `candidateOverflow != 0` or `complete == 0` into
+`outputWeights.status.candidateOverflow`, regardless of whether the retained input fits the new
+destination. The direct packed and chunked contributors reject operand `iterationLimitReached`
+and `converged` views at construction. The chunked contributor checks each operand's root and
+chunks. The named GPU and CPU operation forms accept only `overflow` and `candidateOverflow`
+in operand status. Higher-order work scratch loss also sets
 candidateOverflow; overflow is only destination slot loss. Increasing destination capacity
 cannot repair inherited loss. The named operation and CPU twin require a candidate output name
 when operand loss ports or higher-order intermediate work are supplied. Named contiguity operations
@@ -1126,7 +1137,9 @@ Reverse every link of chunked CSR weights into packed or chunked CSR.
 Keep the input's child and outer loss metadata: a larger transpose destination cannot recover
 omitted source neighbors. When child loss metadata exists, packed `candidateOverflow` combines
 root and child nonzero `overflow`/`candidateOverflow` flags and zero `complete` certificates.
-Removing a child port can conceal incomplete input. Packed output forwards matrix-level input status except `count` and `requiredCount`.
+Removing a child port can conceal incomplete input. Packed output forwards matrix-level
+input status except `count` and `requiredCount`. When it aggregates child loss evidence, it
+publishes inherited completeness failure in `candidateOverflow` and omits the root `complete` view.
 An input `requiredCount` needs its producer's final overflow flag, either at the same scope or
 at the root when it covers that chunk. Verify completeness before omitting `converged`,
 `iterationLimitReached` or `unresolvedCount` and passing the CSR.

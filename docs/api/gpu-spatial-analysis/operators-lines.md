@@ -592,6 +592,11 @@ export async function withLocalFrameProjection(
   operators; the wrong frame kind throws at operator construction. `GPULocalFrameProjection.spatialContext`
   is the frame's context.
 
+The CPU and GPU graph operations capture their frame reference, bounds, row count, tolerance
+and graph value names at construction. The position vector must match `positionsFormat`,
+which defaults to `float32x2`. Set `positionsFormat: 'uint32x4'` for binary64 longitude and
+latitude stored as words.
+
 #### How it computes
 
 {/* lens:GPULocalFrameProjection */}
@@ -776,17 +781,16 @@ Settings of `getGPULineLocateParameterValues`:
 Optional `lines.featureOffsets` groups line parts into logical features, including empty features.
 Each part splits independently at all intersections; no connector is inserted between parts.
 Optional `output.pieces.geometry.featureOffsets` publishes feature-to-piece offsets with the
-input feature count plus one rows. Truncation leaves empty tail features visible. Optional
-`pieces.sourceIds` publishes the logical feature's caller ID, or feature row when no IDs are
-supplied; optional `pieces.sourceFeatureIds` publishes the same identity. Use
-`pieces.sourcePartRows` for original input line-part rows and `pieces.sourceFeatureRows` for
-logical feature rows. Unused provenance rows are `0xffffffff`. Piece/vertex counts and
-capacities continue to count parts and stored vertices.
+input feature count plus one rows. Truncation leaves empty tail features visible. Required
+`pieces.sourceFeatureRows` holds the logical input feature row. Optional `pieces.sourceFeatureIds`
+holds the caller identity, using the feature row when the input has no IDs. Optional
+`pieces.sourcePartRows` holds the input line-part row. Unused provenance rows are `0xffffffff`.
+Piece and vertex capacities count linestrings and stored vertices, respectively.
 The terminal feature offset is the active piece count. Remaining allocated line offsets repeat
 the terminal vertex offset; CPU track and loop-removal consumers validate and accept that padding.
 
-`GPULineSplit` and `GPULineClipByPolygon` reject `pieces.geometry.sourceIds`: caller identities
-belong in `pieces.sourceIds` (or optional `pieces.sourceFeatureIds`). Their piece status supports `count`, `overflow`,
+Provide caller identities through `pieces.sourceFeatureIds`. Both contributors reject
+`pieces.geometry.sourceIds` as a destination. Their piece status supports `count`, `overflow`,
 `candidateOverflow`, `requiredCount`, `vertexCount` and `requiredVertexCount` only.
 The inherited `complete`, `unresolvedCount`, `uncertainCount`, `invalidCount`,
 iteration/convergence/approximation fields, `ringCount` and `requiredRingCount` are rejected because
@@ -809,9 +813,9 @@ against the union of the lines; verified against Shapely `unary_union`). It reus
 in self mode, groups the split events by segment with a stable `GPUSort`, removes duplicates and writes
 GeoArrow-layout pieces. Props: `lines` (`{kind: 'lines', positions, lineOffsets}`), `intersectionCapacity`,
 `output`, optional `spatialSort` and `leafCapacity`. `output` is `{pieces, status?: {uncertainCount?}}`; `pieces` is a
-`GPUGeneratedGeometryPort`: `geometry` holds `{kind: 'lines', positions, lineOffsets}`, `sourceIds`
-identifies the caller's source feature (logical row without caller IDs), while optional
-`sourcePartRows` retains the original input part row. `status` holds `count` (pieces, not vertices), `overflow`, optional `candidateOverflow`,
+`GPUGeneratedGeometryPort`. Its `geometry` holds `{kind: 'lines', positions, lineOffsets}`.
+`sourceFeatureRows` holds logical input rows, optional `sourceFeatureIds` holds caller identities
+and optional `sourcePartRows` holds input line-part rows. `status` holds `count` (pieces, not vertices), `overflow`, optional `candidateOverflow`,
 optional `requiredCount` and optional `vertexCount` and `requiredVertexCount`, which report the flattened vertex cardinality. Pieces are ordered by
 source line, then traversal order. Splits at line ends are ignored, and a line with fewer than two
 vertices yields no piece. Piece or vertex truncation sets `status.overflow`; an insufficient
@@ -847,7 +851,7 @@ pointer jumping (list ranking), so a chain of `n` lines takes `O(log n)` dispatc
 serial steps. Merging with a tolerance is not provided.
 
 ```ts
-import {GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {GPULineSplit, GPULineMerge} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 export function addOperatorsLinesExample3(graph: GPUCommandGraph, inputs: {
@@ -855,7 +859,7 @@ export function addOperatorsLinesExample3(graph: GPUCommandGraph, inputs: {
   lineOffsets: NonNullable<NonNullable<ConstructorParameters<typeof GPULineSplit>[0]['lines']>['lineOffsets']>;
   piecePositions: NonNullable<NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPULineSplit>[0]['output']>['pieces']>['geometry']>['positions']>;
   offsets: NonNullable<NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPULineSplit>[0]['output']>['pieces']>['geometry']>['lineOffsets']>;
-  lineIds: NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPULineSplit>[0]['output']>['pieces']>['sourceIds']>;
+  lineIds: NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPULineSplit>[0]['output']>['pieces']>['sourceFeatureRows']>;
   count: NonNullable<NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPULineSplit>[0]['output']>['pieces']>['status']>['count']>;
   overflow: NonNullable<NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPULineSplit>[0]['output']>['pieces']>['status']>['overflow']>;
   vertexCount: NonNullable<NonNullable<NonNullable<NonNullable<ConstructorParameters<typeof GPULineSplit>[0]['output']>['pieces']>['status']>['vertexCount']>;
@@ -868,7 +872,7 @@ export function addOperatorsLinesExample3(graph: GPUCommandGraph, inputs: {
     output: {
       pieces: {
         geometry: {kind: 'lines', positions: piecePositions, lineOffsets: offsets},
-        sourceIds: lineIds,
+        sourceFeatureRows: lineIds,
         status: {count, overflow, vertexCount}
       }
     }
@@ -939,11 +943,10 @@ Unused midpoint capacity is excluded from containment before candidate generatio
 `intersectionCapacity` alone cannot introduce predicate uncertainty from padding rows.
 
 Multipart `lines.featureOffsets` groups input parts without connecting them. Optional
-`pieces.geometry.featureOffsets` maps logical features to their written pieces, including empty
-and fully truncated features. `pieces.sourceIds` contains caller feature IDs (logical rows
-without input `sourceIds`); optional `pieces.sourceFeatureIds` publishes the same identities.
-`pieces.sourcePartRows` preserves original part rows, and `pieces.sourceFeatureRows` preserves
-logical feature rows, independently of caller IDs.
+`pieces.geometry.featureOffsets` maps logical features to written pieces, including empty and
+fully truncated features. Required `pieces.sourceFeatureRows` holds logical input feature rows.
+Optional `pieces.sourcePartRows` holds input part rows. Optional `pieces.sourceFeatureIds`
+carries caller identities, using the feature row when the input has no IDs.
 `vertexSourceEdges` identifies the original outgoing edge at each written vertex; at a piece's
 last vertex it identifies the incoming edge. Unwritten vertex rows use `0xffffffff`.
 
@@ -1306,7 +1309,7 @@ Dissolves a polygon coverage by a per-feature `uint32` label (the four-level pol
 Shapely `coverage_union_all` per label). An edge is dropped when another polygon with the same label has
 the same edge (snapped point IDs, `(min, max)` keys). Kept edges are oriented interior-left and chained by
 `GPUSegmentRingAssembly` with the label as the group, so the output has shells, holes and
-`polygons.sourceIds`. Vertices at nodes are kept, as GEOS does. This is not the excluded vector
+`polygons.shellGroups` carrying the dissolve label of each shell. Vertices at nodes are kept, as GEOS does. This is not the excluded vector
 overlay: a coverage has no crossings, so the result is a subset of the input edges and is bounded by the
 input vertex count plus one closing vertex per ring, with ring and vertex capacities and an overflow flag.
 The input must be a valid coverage (check it with [`GPUCoverageValidity`](./operators-validity.md#gpucoveragevalidity)).

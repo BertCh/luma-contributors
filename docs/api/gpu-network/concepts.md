@@ -78,6 +78,12 @@ kilometers alike.
   and facility optimization instead take travel-cost matrices and demand/supply or capacity arrays.
   Read each operation's input contract. A network CSR is not automatically valid spatial weights:
   spatial weights impose their own diagonal, neighbor-order and duplicate rules.
+  Contributors that use the shared topology validator throw an `AnalysisValidationError` from
+  `@luma-contributors/analysis/analysis-core` for a missing required topology field, an incorrect
+  packed format or a row-count mismatch. Use `path` to identify the field, for example
+  `topology.weights`. For a length mismatch, `received` is the actual row count. Read the required
+  row count for weights and node positions from `expected.rows` and the minimum offset length
+  from `expected.minimum`.
   Contributors that write a network (line graph, noding, induced subgraph) emit the same shape, so
   their output can feed the next contributor's `topology`. Before binding an induced subgraph's
   offsets and neighbors to an unchecked row walker, require
@@ -89,10 +95,10 @@ kilometers alike.
   traversal and transposing storage are different operations; retain the direction when adapting
   a matrix for catchment scoring. Use the public `addNetworkCatchmentAdapter` with an explicit
   facility axis and physical trips; the [directed composition example](./operators.md#gpunetworkcostmatrix)
-  preserves those labels while transposing demand-major storage. For noded capacity, keep
-  `noding.outputTopology` and bind it as
-  matrix `nodedTopology`, retaining live node count and source build evidence. Search convergence
-  alone does not certify that the input network was built completely.
+  preserves those labels while transposing demand-major storage. For a noded network, pass
+  `nodedTopology: noding.outputTopology` as the matrix's network input. It retains the live node
+  count and source build evidence. Read both the source build and search convergence certificates
+  before treating the matrix as complete.
 - **Matrix score completeness.** Routing convergence certifies the search within its matrix
   horizon; it does not certify scores at a larger cutoff or repair input snapping/build loss.
   After certifying those inputs, pass the matrix's convergence word
@@ -143,8 +149,8 @@ if (!baselineComplete || !scenarioComplete || !jointComplete) {
 // Merely finding a graph view does not certify its GPU-written value.
 ```
 
-- **Cost-table completeness.** When composing `GPUNetworkCostTable` with `GPUMapMatching`, forward
-  `output.status.complete` as `routeTable.status.complete`. This one word is nonzero only after all
+- **Cost-table completeness.** Supply `output.builtCostLimit` and `output.status.complete` when
+  building the table. Pass `table.outputTable` as `routeTable` to `GPUMapMatching`. This one word is nonzero only after all
   searches converge without capacity overflow. The matcher uses A* when it is zero or omitted;
   an absent entry in an unfinished table never establishes that a route is impossible. Size lanes
   and rounds together: both the command count and the frontier storage binding must fit (see the
@@ -263,9 +269,10 @@ GPU bounds; smaller storage-binding or command-node limits can reject a configur
 
 FIFO routing and travel-time percentile GPU operation forms validate declared dimensions at
 construction and require resolved state/transition row counts to match those declarations before
-creating a contributor. Routing operation twins capture declarations, model options and nested
-output/status maps at construction; later caller mutations do not replace those settings.
-CPU twins retain their independent size and sweep contracts. Pure CPU
+creating a contributor. Both graph forms capture declarations, model options and output names at
+construction. Travel-time percentile operations also copy the percentile array. Unknown `output`
+keys produce a construction error that names the operation and key. Each CPU twin retains its own
+size and sweep limits. `output.unrepresentable` is available only on the CPU graph forms. Pure CPU
 functions and operation forms reject unknown `costModel` and `waitingPolicy` values. Omitting
 `costModel` selects `'affine-duration'`; `'piecewise-arrival'` requires `samplesPerTransition`
 and supports the optional `'wait-until-first-sample'` waiting policy. Piecewise-only controls

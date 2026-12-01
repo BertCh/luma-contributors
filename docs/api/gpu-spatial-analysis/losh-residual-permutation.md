@@ -68,8 +68,11 @@ Caller-owned `output.inference` contains `exceedances`, `pseudoPValues`, optiona
 Optional `output.residualCount` reports the finite residual normalization population exactly.
 Descriptive success does not imply inferential completion: inspect both statuses.
 Untested rows have NaN p-values, exceedances `GPU_LOCAL_PERMUTATION_NOT_TESTED`, and
-zero significance. Invalid permutation counts or incomplete upstream weights invalidate
-all inference; exceeding the neighbor bound invalidates affected rows and sets overflow.
+zero significance. Invalid draw requests and incomplete upstream weights suppress inference.
+The inference status reports an exceeded neighbor limit in `overflow`, and affected rows are
+untested. Optional `invalidInput` reports a draw count outside `[1, maximumPermutations]`
+or an invalid significance cutoff. Optional `weightsOverflow`, `candidateOverflow` and
+`complete` follow the [local permutation test contract](./operators-statistics.md#gpulocalpermutationtest-and-gpuglobalpermutationtest).
 All output views must be mutually disjoint and disjoint from input views.
 
 `multipleTesting` uses the shared adjustment contributor; its family is every finite

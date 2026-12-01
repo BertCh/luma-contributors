@@ -132,7 +132,7 @@ batch status ports. This synthetic run requests two routes with four vertex slot
 
 The vector graph operation takes `KShortestPathsOperationProps`: graph value names replace input
 and output views. `queryCount` declares the batch size; vertex count is inferred from CSR offsets. Status values remain
-nested under `output.status`. Compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`.
+nested under `output.status`. The graph compiler lowers the GPU operation directly.
 
 ## CPUKShortestPathsOperation and computeKShortestPathsOnCPU
 

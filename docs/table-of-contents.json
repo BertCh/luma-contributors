@@ -3,6 +3,11 @@
     "type": "category",
     "label": "@luma-contributors/analysis",
     "items": [
+      {
+        "type": "category",
+        "label": "Start and choose",
+        "items": ["api/model"]
+      },
       "api/README",
       "api/operation-forms-and-cpu-twins",
       "api/analysis-catalog",

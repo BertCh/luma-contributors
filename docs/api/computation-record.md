@@ -98,6 +98,8 @@ including the state or reason that selected them.
 publishes (`id`, `stats` and `preflight`). Pass each node through the recorder, for example with
 `recorder.addNode(graph, node, annotation)`, and use `recorder.withSynchronousScope` to attach a namespace,
 operation or loop to the nodes contributed inside the callback. Scopes nest and their namespaces join.
+`addNode` records annotations and resources after the graph accepts the node. If the graph rejects a
+duplicate ID, the accepted node keeps its original annotation.
 A native async callback is rejected before invocation. For an ordinary callback, a thenable result is rejected after the callback returns;
 its rejection is observed, but already-started work cannot be cancelled. Both synchronous methods
 unwind the scope on return or error. Use `withAsyncScope` for asynchronous authoring and record
@@ -293,8 +295,10 @@ constants resolve within each annotation as `annotation.constants ?? annotation.
 before precedence is applied. Packs can add formulas, loops and `derivedFrom` on top.
 Compile with `{kernelMetadata: 'layout'}` to retain published entry points, workgroup sizes and
 `declaredBindings` (name, type, group and location), or `'source'` to also make WGSL available.
-The default compilation does not collect these upstream kernel facts. Public metadata covers
-upstream scans, including scans nested in radix sort; an unannotated primitive can still lack it.
+The default compilation skips public kernel metadata. Public metadata covers the standard and
+uniform-backed chunk kernel builders in analysis and upstream scans, including scans nested in
+radix sort. A chunk kernel's declared layout includes its uniform binding immediately after the
+storage bindings. An unannotated primitive may omit kernel metadata.
 Layout-only descriptions keep entry points on nodes even without a source ref. Declared slots do
 not identify graph resources, so they never fabricate resource-linked `bindings`, constants or
 ownership; preflight-only resources retain unknown ownership and lower-bound byte extents.
@@ -338,10 +342,8 @@ unused same-ID declarations cannot replace its source, dispatch or bindings. Cus
 compiled records contribute only attributable published metadata; unknown facts remain absent.
 The table is keyed weakly by graph and node ID. A graph builder supports one compilation; standalone
 node inspection before or after it cannot replace records captured from the selected graph callbacks.
-A graph that never calls `recordWGSLKernelNodes` keeps
-nothing; `createWGSLKernelNode` then costs one `WeakMap` lookup. Nodes of published `@luma.gl/graph`
-primitives (`GPUScan`, `GPUSort`, `GPUReduction`, `GPUGroupAggregation`, raster neighbourhoods) are
-not built by the helper and carry only published facts.
+A graph that never calls `recordWGSLKernelNodes` skips analysis kernel recording. Request public
+kernel metadata at compilation to inspect the layouts published by analysis builders and luma.gl primitives.
 
 Dependency edges are inferred in scheduled order from declared resource usage. Buffers are tracked
 as whole resources. Textures are tracked by overlapping mip, array-layer and aspect ranges,
@@ -439,6 +441,10 @@ with these differences visible.
 `createGPUComputationCaptures({runId, executionId, snapshots, stamps, replays})` fills omitted arrays
 with empty arrays. Captures contain caller-supplied values, component counts, key spaces, and readback or
 replay provenance. This helper performs no readback or replay.
+
+The `polygons` capture kind draws one closed exterior ring per polygon and does not carry holes.
+The `offsetsCapture` names the capture containing one starting vertex offset per polygon plus
+the final end offset.
 
 `validateGPUComputationSidecars(record, {metrics, captures})` checks schemas, run identity, graph
 and resource references, timestamp order, and whole component counts. If a capture omits its graph,

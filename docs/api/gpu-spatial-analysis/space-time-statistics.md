@@ -48,10 +48,11 @@ Construction rejects a missing `cube`, a non-float32 cube, non-uint32 `parameter
 scratch allocation, so a corrected setting can reuse the same graph and ID.
 
 Like analytic local Moran, permutation scoring is unavailable when either supplied neighborhood
-loss word (`weights.status.overflow` or `candidateOverflow`) is nonzero. Every p-value and
-observed statistic is NaN, and the local permutation completeness word is 1 for either loss stage.
-Inspect the input flags separately to identify the loss stage. Clearing
-the flags with complete weights restores inference on the same graph.
+loss word (`weights.status.overflow` or `candidateOverflow`) is nonzero or a supplied weights
+certificate is zero. Every p-value and observed statistic is NaN, and optional
+`output.status.complete` is zero. The permutation test's `output.status.overflow` reports its
+own neighbor limit. `weightsOverflow` and `candidateOverflow` report inherited final and candidate
+capacity loss independently. Clearing the input loss restores inference on the same graph.
 
 The Knox, Mantel and Jacquez contributors also suppress inference on either pair/neighborhood
 loss word: their entire float summary is NaN, float statistics are NaN, integer count statistics
@@ -71,9 +72,10 @@ distances and time gaps before any variance guard. They are exactly +1 or -1, so
 permutations with the same sign count as ties in the upper tail and sequential stopping.
 Null moments are centered on the first permuted correlation: identical nonzero null statistics
 have zero sample variance and a NaN z-score, just like an all-zero null distribution.
-CPU inference compares correlations at their published float32 precision, so hidden float64
-differences cannot split published ties. GPU Pearson moments use a selected pair's data-valued
-anchor rather than a rounded mean to preserve equal integral moments across reordered gaps.
+CPU inference compares null and observed correlations in float64 and then rounds the published
+statistics vector to float32. Correlations that round to the same value can therefore differ
+for exceedance counting and sequential stopping. GPU Pearson moments use a selected pair's
+data-valued anchor rather than a rounded mean to preserve equal integral moments across reordered gaps.
 Published `GPUReduction` stages sum the observed pair counts and select the first nonempty
 block's anchor. The shift publication reads that anchor directly, without a serial scan of
 block summaries. This adds two hierarchical reductions to the Mantel command graph.

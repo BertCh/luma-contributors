@@ -30,6 +30,8 @@ pass. A one-column shift to affine `[30,0,130,0,-30,200]` has first center `[145
 `assertCompatibleWith` throws. Check masks and every required band on the same aligned grid;
 this check never resamples.
 
+`makeGPURasterBand(values, grid, {verticalDatum})` returns a buffer band with optional typed `verticalDatum` metadata. Raster construction snapshots preserve the declaration. Operators that compare vertical datums use it to check compatibility.
+
 GDAL's `[GT0,GT1,GT2,GT3,GT4,GT5]` maps to library affine
 `[GT1,GT2,GT0,GT4,GT5,GT3]`. In the axis-aligned factory, supply **cell-size magnitudes**
 `[30,30]` and choose `rowDirection: 'south'` (default, negative row step) or `'north'`

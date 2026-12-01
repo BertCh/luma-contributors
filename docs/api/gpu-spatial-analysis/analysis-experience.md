@@ -149,6 +149,21 @@ Each path step is a `{package, exportName}` identity accepted by `getGPUAnalysis
 and entry point. Both visibility recipes remain distinct in these results. Use `step.exportName`
 for a label and retain `step.package` when resolving it.
 
+`getGPUAnalysisPortSuccessors({package, exportName}, facts?)` reports named port matches for the
+audited splat chain. Each `audited` result lists candidates with `producerPort`, `consumerPort`,
+`requiredCompanions` and `unresolvedConditions`. A companion with `appliesWhen` is required only
+in that mode. An audited terminal operator returns an empty candidate list. Other identities return
+`{status: 'not-audited'}`. Use the kind query for browsing across the catalog.
+
+A frame's `port` feeds Depth or Coverage through `frame`. A requested Depth product such as
+`port.expected` feeds TSDF Fusion through `depthRaster` when its `depthKind` is `'z'`. Pass
+`{depthKind: 'range'}` to the query to see the conversion requirement. Coverage's `output.opacity`
+can feed Fusion's `pixelWeights` when it aligns with the depth raster's camera and pixels. This
+connection also needs a camera-z `depthRaster`. Fusion's `output.distances` feeds Mesh's `field`,
+and its `output.weights` can feed Mesh's `weights`. Use the same voxel grid for both. To carry loss
+evidence, pass Coverage's `output.status` as `weightStatus`. Pass Fusion's `candidateOverflow` and
+`complete` status views as `fieldStatus` and allocate the corresponding Mesh status destinations.
+
 ## What a column measures
 
 `guessGPUAnalysisMeasurementLevel(statistics)` guesses whether a column is a `count`, an `amount`, a

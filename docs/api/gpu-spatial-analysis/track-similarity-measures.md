@@ -197,8 +197,8 @@ active-pair count, and optional Fréchet epsilon. Select distance/relationship o
 `pairStatus` is the per-pair bit set that distinguishes invalid/empty/capped results. Inactive
 pairs share the invalid bit with invalid indices: use `activePairCount` to identify the
 inactive suffix. The CPU honors an explicit `maximumFrechetVertexCount` for dynamic-program
-measures; omitting it removes that CPU cap. CPU/GPU rounding may differ. The GPU operation compiles with
-`GPU_CONTRIBUTOR_OPERATION_LOWERING`; it is the base metric form of `GPUTrackSimilarity`.
+measures; omitting it removes that CPU cap. CPU/GPU rounding may differ. The GPU operation is
+the base metric form of `GPUTrackSimilarity` and uses built-in graph lowering.
 
 For decision-only Fréchet requests, inspect `pairStatus` before using the decision: a zero
 relationship can mean invalid, empty or capped input rather than a measured rejection.

@@ -115,7 +115,11 @@ is alpha.16; this comparison describes that installed version.
 
 `GPUNetworkLouvainOperation` and `CPUNetworkLouvainOperation` accept the same graph
 value names, including `topology: {offsets, neighbors, weights}` and optional status
-ports. `computeNetworkLouvainOnCPU({topology, parameters}, options)` is the pure
+ports. Both graph operations capture `maximumLevels` and `maximumIterations` at construction.
+Their defaults are 8 levels and 16 iterations per level. These budgets size `objectiveTrace`
+to `1 + maximumLevels * maximumIterations` rows and bound execution.
+
+`computeNetworkLouvainOnCPU({topology, parameters}, options)` is the pure
 float64 twin. It uses the same proposal/reservation/coarsening schedule but drops
 GPU pair-key, scratch and command-budget caps. Near ties, overflow, subnormals and
 threshold decisions can differ from GPU float32. Partitions need not match dense
