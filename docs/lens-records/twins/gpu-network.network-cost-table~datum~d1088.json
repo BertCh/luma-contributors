@@ -57,8 +57,8 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-11-20T23:48:43.864Z",
-    "runId": "run-d97b3d1f",
+    "date": "2026-12-01T17:38:17.653Z",
+    "runId": "run-3e59c0f5",
     "observerEffects": [
       "timestamps disabled compute-pass coalescing, so passes differ from production",
       "1 observation tap inserted",
@@ -66,7 +66,7 @@
     ]
   },
   "state": {
-    "runId": "run-d97b3d1f",
+    "runId": "run-3e59c0f5",
     "rung": "datum",
     "bindings": {
       "entity": 1088

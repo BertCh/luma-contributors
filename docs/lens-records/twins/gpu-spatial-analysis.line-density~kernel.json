@@ -50,12 +50,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-11-20T23:49:55.755Z",
-    "runId": "run-a808588e",
+    "date": "2026-12-01T17:38:26.141Z",
+    "runId": "run-d48821ac",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-a808588e",
+    "runId": "run-d48821ac",
     "rung": "kernel",
     "bindings": {},
     "clauses": [],

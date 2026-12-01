@@ -104,12 +104,12 @@
   ],
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-11-20T23:51:33.186Z",
-    "runId": "run-fabef6ec",
+    "date": "2026-12-01T17:38:33.582Z",
+    "runId": "run-a5d9801c",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-fabef6ec",
+    "runId": "run-a5d9801c",
     "rung": "formula",
     "bindings": {},
     "clauses": [],

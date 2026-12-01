@@ -19,12 +19,12 @@
   },
   "provenance": {
     "adapter": "apple (unknown)",
-    "date": "2026-11-20T23:50:04.431Z",
-    "runId": "run-fa93055d",
+    "date": "2026-12-01T17:38:26.926Z",
+    "runId": "run-234b58eb",
     "observerEffects": []
   },
   "state": {
-    "runId": "run-fa93055d",
+    "runId": "run-234b58eb",
     "rung": "result",
     "bindings": {},
     "clauses": [],
