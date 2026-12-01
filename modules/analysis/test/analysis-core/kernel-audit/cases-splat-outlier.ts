@@ -86,8 +86,9 @@ export const SPLAT_OUTLIER_CASES: KernelAuditCase[] = [
   },
   {
     exportName: EXPORT_NAME,
-    name: 'literal k one above nearest 64',
-    build: context => buildOutlier(context, 2, MAXIMUM_CAPACITY, {k: MAXIMUM_CAPACITY + 1})
+    name: 'literal neighborCount one above nearest 64',
+    build: context =>
+      buildOutlier(context, 2, MAXIMUM_CAPACITY, {neighborCount: MAXIMUM_CAPACITY + 1})
   },
   {
     exportName: EXPORT_NAME,

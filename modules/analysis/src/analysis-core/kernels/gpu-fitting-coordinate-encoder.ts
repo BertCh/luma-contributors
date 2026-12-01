@@ -42,7 +42,7 @@ import {type WGSLKernelBinding} from './wgsl-kernel-nodes';
 import {IS_FINITE_VALUE_WGSL} from './wgsl-common';
 import {FITTING_SPHERICAL_HARMONIC_WGSL} from './fitting-coordinate-encoding-wgsl';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from './construction-snapshot';
 
@@ -105,6 +105,55 @@ type EncoderAllowedKeys = EncoderPropKeys<
   GPUFittingCoordinateEncoderProps<GraphDataView | GraphVectorView>
 >;
 
+type EncoderProps = GPUFittingCoordinateEncoderProps<GraphDataView | GraphVectorView>;
+
+const COMMON_FIELDS = [
+  'id',
+  'rowCount',
+  'coordinates',
+  'spatialContext',
+  'mask',
+  'output'
+] as const satisfies readonly (keyof EncoderProps)[];
+const OUTPUT_FIELDS = [
+  'features',
+  'validity'
+] as const satisfies readonly (keyof EncoderProps['output'])[];
+const FOURIER_FIELDS = ['dimensions', 'frequencies', 'frequencyCount'] as const;
+const SPHERICAL_HARMONICS_FIELDS = ['maximumDegree'] as const;
+
+type EncoderOptionsSnapshot<Props extends EncoderProps = EncoderProps> = Props extends {
+  encoding: 'fourier';
+}
+  ? Pick<Props, 'encoding' | (typeof FOURIER_FIELDS)[number]>
+  : Props extends {encoding: 'spherical-harmonics'}
+    ? Pick<Props, 'encoding' | (typeof SPHERICAL_HARMONICS_FIELDS)[number]>
+    : never;
+
+type EncoderSnapshotBase = Readonly<
+  Pick<EncoderProps, Exclude<(typeof COMMON_FIELDS)[number], 'spatialContext' | 'output'>> & {
+    spatialContext: GPUSpatialContext | undefined;
+    output: Readonly<Pick<EncoderProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  } & EncoderOptionsSnapshot
+>;
+
+type EncoderSnapshot<Props extends EncoderProps> = EncoderSnapshotBase &
+  Readonly<
+    Pick<
+      Props,
+      Extract<
+        (typeof COMMON_FIELDS)[number],
+        keyof Props & ('id' | 'mask' | 'rowCount' | 'coordinates')
+      >
+    > &
+      Pick<
+        GPUFittingCoordinateEncoderCommonProps<Props['coordinates']>,
+        Extract<(typeof COMMON_FIELDS)[number], 'id' | 'mask'>
+      > & {
+        output: Readonly<Pick<Props['output'], (typeof OUTPUT_FIELDS)[number]>>;
+      } & EncoderOptionsSnapshot<Props>
+  >;
+
 /**
  * Fourier features [cos(2 pi Bx), sin(2 pi Bx)] interleaved per frequency (Tancik et al. 2020), or
  * orthonormal real spherical harmonics through maximumDegree. Harmonics are ordered l*l+l+m,
@@ -130,14 +179,15 @@ export class GPUFittingCoordinateEncoder<
 > implements GPUCommandNodeProducer
 {
   readonly id: string;
-  readonly props: Props & GPUFittingCoordinateEncoderProps<Props['coordinates']>;
+  readonly props: EncoderSnapshot<Props>;
   readonly spatialContext: GPUSpatialContext;
   readonly featureCount: number;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan: GraphChunkDispatchPlan;
 
   constructor(input: Props & Record<Exclude<keyof Props, EncoderAllowedKeys>, never>) {
-    let props: Props = input;
+    const source: Props = input;
+    const encodingSource: EncoderProps = source;
     const allowedKeys = new Set([
       'id',
       'rowCount',
@@ -153,15 +203,15 @@ export class GPUFittingCoordinateEncoder<
     ]);
     const suppliedKeys = new Set<PropertyKey>();
     // Inspect names, never getter values: class accessors are non-enumerable.
-    let prototype: object | null = props;
+    let prototype: object | null = source;
     while (prototype !== null && prototype !== Object.prototype) {
       for (const key of Reflect.ownKeys(prototype)) {
-        if (prototype !== props && key === 'constructor') continue;
+        if (prototype !== source && key === 'constructor') continue;
         suppliedKeys.add(key);
       }
       prototype = Object.getPrototypeOf(prototype);
     }
-    const identity = Object.getOwnPropertyDescriptor(props, 'id');
+    const identity = Object.getOwnPropertyDescriptor(source, 'id');
     const validationId =
       identity && 'value' in identity && typeof identity.value === 'string'
         ? identity.value
@@ -173,14 +223,14 @@ export class GPUFittingCoordinateEncoder<
         `unknown prop ${String(key)}; use a declared GPUFittingCoordinateEncoder option`
       );
     }
-    const encoding = props.encoding;
+    const encoding = encodingSource.encoding;
     validateRequirement(
       validationId,
       encoding === 'fourier' || encoding === 'spherical-harmonics',
       `encoding must be fourier or spherical-harmonics; received ${encoding}`
     );
-    const branchKeys = new Set(
-      encoding === 'fourier' ? ['dimensions', 'frequencies', 'frequencyCount'] : ['maximumDegree']
+    const branchKeys = new Set<string>(
+      encoding === 'fourier' ? FOURIER_FIELDS : SPHERICAL_HARMONICS_FIELDS
     );
     for (const key of suppliedKeys) {
       if (['dimensions', 'frequencies', 'frequencyCount', 'maximumDegree'].includes(String(key))) {
@@ -191,26 +241,22 @@ export class GPUFittingCoordinateEncoder<
         );
       }
     }
-    const commonProps = snapshotConstructionFields(props, [
-      'id',
-      'rowCount',
-      'coordinates',
-      'spatialContext',
-      'mask',
-      'output'
-    ]);
-    const encodingProps = snapshotConstructionFields(props, [...branchKeys] as (keyof Props)[]);
-    props = Object.freeze({
+    const commonProps = captureConstructionFields(source, COMMON_FIELDS);
+    const encodingProps: EncoderOptionsSnapshot =
+      encoding === 'fourier'
+        ? {...captureConstructionFields(encodingSource, FOURIER_FIELDS), encoding}
+        : {...captureConstructionFields(encodingSource, SPHERICAL_HARMONICS_FIELDS), encoding};
+    const props: EncoderSnapshotBase = Object.freeze({
       ...commonProps,
       ...encodingProps,
-      encoding,
       spatialContext:
         commonProps.spatialContext &&
         snapshotConstructionSpatialContext(commonProps.spatialContext),
-      output: snapshotConstructionFields(commonProps.output, ['features', 'validity'])
-    }) as Props;
+      output: captureConstructionFields(commonProps.output, OUTPUT_FIELDS)
+    });
     this.id = props.id ?? 'fitting-coordinate-encoder';
-    this.props = props as Props & GPUFittingCoordinateEncoderProps<Props['coordinates']>;
+    // The discriminator was read from the caller and selected the corresponding key tuple.
+    this.props = props as EncoderSnapshot<Props>;
     const {id} = this;
     validateCapacity(id, 'rowCount', props.rowCount, 0, GPU_FITTING_MAXIMUM_ROW_COUNT);
     this.spatialContext = snapshotConstructionSpatialContext(
@@ -307,7 +353,7 @@ export class GPUFittingCoordinateEncoder<
   }
 
   private getInputViews(): (GraphDataView | GraphVectorView)[] {
-    const {props} = this;
+    const {props}: {props: EncoderSnapshotBase} = this;
     return [
       props.coordinates,
       ...(props.mask ? [props.mask] : []),
@@ -318,7 +364,8 @@ export class GPUFittingCoordinateEncoder<
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, props, featureCount, chunkPlan} = this;
+    const {id, props: captured, featureCount, chunkPlan} = this;
+    const props: EncoderSnapshotBase = captured;
     validateGraphChunkBindingRanges(graph, id, {
       coordinates: props.coordinates,
       mask: props.mask,

@@ -13,7 +13,7 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCommandNodeBudget,
   validateFiniteNumber,
@@ -46,7 +46,7 @@ const FRAME_FIELDS = [
   'cameraParameters',
   'records',
   'tileOffsets',
-  'pairRows',
+  'sceneRows',
   'status'
 ] as const;
 
@@ -269,7 +269,7 @@ export type GPUSplatDepthVarianceProps = GPUSplatDepthVarianceSettings & {
  * contributed weight and opacity at or above minimumOpacity. Invalid pixels get zeros for the
  * depth statistics and layer count. Ambiguity remains diagnostic at every pixel.
  * status.ambiguousCount counts pixels with any ambiguity bit other than LOW_OPACITY even when
- * the ambiguity raster is omitted. status.candidateOverflow propagates frame loss and reports
+ * the ambiguity raster is omitted. status.candidateOverflow propagates frame pair capacity and projection precision loss and reports
  * over-cap tiles. TRUNCATED marks a pixel whose walk would have continued beyond the cap.
  * Truncated prefixes still produce results. All outputs are rewritten on every submission.
  *
@@ -296,7 +296,7 @@ export class GPUSplatDepthVariance<
     const id = props.id ?? IDENTIFIER;
     this.id = id;
     validateRequirement(id, props.frame != null, 'frame must be given');
-    const frameFields = snapshotConstructionFields(props.frame, FRAME_FIELDS);
+    const frameFields = captureConstructionFields(props.frame, FRAME_FIELDS);
     validateRequirement(
       id,
       frameFields.cameraKind !== 'slice',
@@ -343,7 +343,7 @@ export class GPUSplatDepthVariance<
       measure: 'distance'
     });
     validateRequirement(id, props.output != null, 'output must be given');
-    const outputFields = snapshotConstructionFields(props.output, [
+    const outputFields = captureConstructionFields(props.output, [
       'variance',
       'standardDeviation',
       'interval',
@@ -353,7 +353,7 @@ export class GPUSplatDepthVariance<
       'status'
     ]);
     validateSplatWritableStatus(id, outputFields.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(outputFields.status, STATUS_FIELDS);
+    const status = captureConstructionFields(outputFields.status, STATUS_FIELDS);
     for (const name of STATUS_FIELDS) {
       validateRequirement(id, status[name] != null, `output.status.${name} must be given`);
       validateSinglePackedView(status[name], ['uint32'], `${id} output.status.${name}`);
@@ -374,7 +374,7 @@ export class GPUSplatDepthVariance<
     );
 
     const {parameters, maximumTileSplats} = props;
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
     const literalSettings = parameters === undefined ? packSettings(id, props) : undefined;
     const initialValues = hasCandidates ? literalSettings : undefined;
     if (parameters) {
@@ -429,9 +429,11 @@ export class GPUSplatDepthVariance<
     });
     // The descriptor's variance field follows the snapshotted output selection.
     this.port = port as DepthVariancePortForOutput<Output>;
+    // Preparing the composite already checked the required status views of this frozen frame.
+    type ValidatedFrame = typeof frame & Pick<GPUSplatFramePort, 'status'>;
     this.nodeProps = {
       id,
-      frame,
+      frame: frame as ValidatedFrame,
       scene,
       depthKind,
       parameters: hasCandidates ? parameters : undefined,

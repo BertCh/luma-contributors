@@ -4,7 +4,7 @@
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   snapshotRasterGrid,
   snapshotRasterWalkingModel
@@ -239,8 +239,8 @@ function validateWalkingOptions(id: string, options: CPURasterWalkingCostOptions
 
 /** CPU directed walking cost with binding caller budgets and no GPU command-node cap. */
 export class CPURasterWalkingCostOperation extends GPUCPUOperation {
-  constructor(props: RasterWalkingCostOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: RasterWalkingCostOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'cellSizeMode',
@@ -252,16 +252,16 @@ export class CPURasterWalkingCostOperation extends GPUCPUOperation {
       'parameters',
       'output'
     ]);
-    const output = snapshotConstructionFields(props.output, ['costs', 'validity', 'status']);
-    props = Object.freeze({
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      model: snapshotRasterWalkingModel(props.model, props.id ?? 'raster-walking-cost'),
-      elevation: snapshotRasterOperationBand(props.elevation),
-      friction: snapshotRasterOperationBand(props.friction),
+    const output = captureConstructionFields(captured.output, ['costs', 'validity', 'status']);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      model: snapshotRasterWalkingModel(captured.model, captured.id ?? 'raster-walking-cost'),
+      elevation: snapshotRasterOperationBand(captured.elevation),
+      friction: snapshotRasterOperationBand(captured.friction),
       output: Object.freeze({
         ...output,
-        status: snapshotConstructionFields(output.status, [
+        status: captureConstructionFields(output.status, [
           'converged',
           'iterationLimitReached',
           'iterationCount',

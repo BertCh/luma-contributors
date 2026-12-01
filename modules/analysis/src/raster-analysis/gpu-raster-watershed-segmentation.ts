@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from './raster-grid/raster-construction-snapshot';
 import {
   getGraphOutputViews,
@@ -110,8 +110,8 @@ export type GPURasterWatershedSegmentationStatus = {
 export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPURasterWatershedSegmentationProps;
-  constructor(props: GPURasterWatershedSegmentationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterWatershedSegmentationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -122,14 +122,14 @@ export class GPURasterWatershedSegmentation implements GPUCommandNodeProducer {
       'maximumIterations',
       'output'
     ]);
-    const output = snapshotConstructionFields(props.output, ['labels', 'status']);
-    props = Object.freeze({
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      input: Object.freeze(snapshotRasterBand(props.input)) as GPURasterBand,
+    const output = captureConstructionFields(captured.output, ['labels', 'status']);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      input: Object.freeze(snapshotRasterBand(captured.input)) as GPURasterBand,
       output: Object.freeze({
         ...output,
-        status: snapshotConstructionFields(output.status, ['converged', 'iterationLimitReached'])
+        status: captureConstructionFields(output.status, ['converged', 'iterationLimitReached'])
       })
     });
     this.id = props.id ?? 'raster-watershed-segmentation';

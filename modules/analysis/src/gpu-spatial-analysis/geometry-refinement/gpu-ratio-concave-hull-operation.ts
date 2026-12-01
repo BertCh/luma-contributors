@@ -58,7 +58,7 @@ export class GPURatioConcaveHullOperation extends GPUContributorOperation {
           allowHoles: props.allowHoles,
           maximumIterations: props.maximumIterations,
           spatialContext: props.spatialContext,
-          positions: getView<'float32x2'>('positions'),
+          positions: getView('positions', 'float32x2'),
           output: {
             triangles: getView<'uint32x3'>('triangles'),
             triangleValidity: getView<'uint32'>('triangleValidity'),

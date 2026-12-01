@@ -47,8 +47,19 @@ export type {
   SplatTileLayout
 } from './splat-frame-port';
 export * from './splat-limits';
-export * from './splat-neighbors-port';
-export * from './splat-ray-grid-port';
+export {GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY} from './splat-neighbors-port';
+export type {GPUSplatNeighborsPort} from './splat-neighbors-port';
+export {
+  getGPUSplatRayGridParameterValues,
+  GPU_SPLAT_RAY_DEFAULT_SUPPORT_SIGMA,
+  GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH
+} from './splat-ray-grid-port';
+export type {
+  GPUSplatRayGridOutput,
+  GPUSplatRayGridPort,
+  GPUSplatRayGridSettings,
+  GPUSplatRayGridStatus
+} from './splat-ray-grid-port';
 export {validateSplatScene} from './splat-scene';
 export type {GPUSplatScene, GPUSplatSceneRequirements} from './splat-scene';
 export * from './gpu-splat-attribute-raster';
@@ -68,7 +79,16 @@ export * from './gpu-splat-orthomosaic';
 export * from './gpu-splat-outlier-detection';
 export * from './gpu-splat-overlap';
 export * from './gpu-splat-principal-axes';
-export * from './gpu-splat-ray-grid';
+export {
+  GPUSplatRayGrid,
+  GPU_SPLAT_RAY_GRID_DEFAULT_MAXIMUM_ROW_CELLS,
+  GPU_SPLAT_RAY_GRID_MAXIMUM_CELL_COUNT,
+  GPU_SPLAT_RAY_GRID_MAXIMUM_PAIR_COUNT,
+  GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_CELLS,
+  GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_COUNT,
+  validateSplatRayGridQueryCompatibility
+} from './gpu-splat-ray-grid';
+export type {GPUSplatRayGridProps} from './gpu-splat-ray-grid';
 export * from './gpu-splat-raycast';
 export * from './gpu-splat-selection';
 export * from './gpu-splat-shape-statistics';
@@ -87,4 +107,9 @@ export * from './gpu-splat-voxel-merge';
 export * from './splat-registration';
 export * from './splat-sun-directions';
 export * from './splat-viewshed-recipe';
-export * from './splat-voxel-grid';
+export {
+  getSplatVoxelCellIndex,
+  GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS,
+  GPU_SPLAT_MAXIMUM_VOXEL_CELLS
+} from './splat-voxel-grid';
+export type {GPUSplatVoxelGrid} from './splat-voxel-grid';

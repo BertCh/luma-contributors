@@ -83,20 +83,14 @@ it('publishes every formerly package-local guide through the shared API inventor
   expect(getSidebarPageIssues()).toEqual([]);
 });
 
-it('keeps old guide paths as link-only compatibility pointers to substantive published guides', async () => {
-  for (const [name, page] of Object.entries(GUIDE_DESTINATIONS)) {
-    const legacy = readFileSync(
-      join(REPOSITORY_ROOT, 'modules/analysis/docs', `${name}.md`),
-      'utf8'
-    );
-    expect(legacy, name).toContain(`../../../docs/api/${page}`);
-    expect(legacy.length, `${name} must not duplicate the canonical contract`).toBeLessThan(400);
+it('removes the old package-local guide pointers and keeps the published guides substantive', async () => {
+  // Decision 2 of 2026-12-01: compatibility pointers that no committed record reads are removed.
+  expect(existsSync(join(REPOSITORY_ROOT, 'modules/analysis/docs'))).toBe(false);
+  for (const page of Object.values(GUIDE_DESTINATIONS)) {
     const target = join(DOCS_ROOT, page);
     expect(existsSync(target), page).toBe(true);
     const text = readFileSync(target, 'utf8');
-    expect(text.length, `${page} must preserve the guide, not only link back`).toBeGreaterThan(
-      1000
-    );
+    expect(text.length, `${page} must preserve the guide`).toBeGreaterThan(1000);
     expect(await getMigratedGuideLinkIssues(page, text)).toEqual([]);
   }
 });

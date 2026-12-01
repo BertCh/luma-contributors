@@ -80,13 +80,13 @@ export class GPUPointPatternEnvelopeOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUPointPatternEnvelope({
           ...props,
-          observed: getView<'float32'>('observed'),
-          simulations: getView<'float32'>('simulations'),
+          observed: getView('observed', 'float32'),
+          simulations: getView('simulations', 'float32'),
           reference:
-            props.statistic === 'extreme-rank' ? undefined : getView<'float32'>('reference'),
+            props.statistic === 'extreme-rank' ? undefined : getView('reference', 'float32'),
           integrationWeights:
             props.statistic === 'integrated-squared-deviation'
-              ? getView<'float32'>('integrationWeights')
+              ? getView('integrationWeights', 'float32')
               : undefined,
           output: {
             lower: getView<'float32'>('lower'),

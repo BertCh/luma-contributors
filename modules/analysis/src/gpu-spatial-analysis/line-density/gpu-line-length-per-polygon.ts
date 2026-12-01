@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {Device} from '@luma.gl/core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {
   GPUCandidateStatusPort,
   GPUOverflowStatusPort
@@ -158,6 +158,51 @@ export type GPULineLengthPerPolygonProps = GPULineGeometryFields & {
   output: GPULineLengthPerPolygonOutput;
 };
 
+function snapshotLineLengthPerPolygonProps(inputProps: GPULineLengthPerPolygonProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'positions',
+    'lineOffsets',
+    'featureOffsets',
+    'lineWeights',
+    'polygons',
+    'spatialContext',
+    'polygonsSpatialContext',
+    'pairCapacity',
+    'maximumCrossingCount',
+    'output'
+  ]);
+  const id = captured.id ?? 'line-length-per-polygon';
+  const output = captureConstructionFields(captured.output, [
+    'clippedLengths',
+    'weightedLengths',
+    'segmentCounts',
+    'status'
+  ]);
+  validateRequirement(id, Boolean(output.clippedLengths), 'output.clippedLengths is required');
+  const props = Object.freeze({
+    ...captured,
+    polygons: captureConstructionFields(captured.polygons, [
+      'kind',
+      'positions',
+      'featureOffsets',
+      'polygonOffsets',
+      'ringOffsets',
+      'sourceIds'
+    ]),
+    output: Object.freeze({
+      ...output,
+      status: captureConstructionFields(output.status, [
+        'overflow',
+        'candidateOverflow',
+        'antimeridianUncertainCount',
+        'poleUncertainCount'
+      ])
+    })
+  });
+  return {id, props};
+}
+
 /**
  * Total line length inside each polygon (QGIS "Sum line lengths", PostGIS
  * `sum(ST_Length(ST_Intersection(line, polygon)))` per polygon), optionally weighted by a per-line
@@ -188,7 +233,7 @@ export class GPULineLengthPerPolygon implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPULineLengthPerPolygonProps;
+  readonly props: ReturnType<typeof snapshotLineLengthPerPolygonProps>['props'];
   /** Number of polygon features. */
   readonly polygonCount: number;
   /** Resolved coordinate and metric contract. */
@@ -203,52 +248,7 @@ export class GPULineLengthPerPolygon implements GPUCommandNodeProducer {
   readonly maximumCrossingCount: number;
 
   constructor(inputProps: GPULineLengthPerPolygonProps) {
-    const captured = snapshotConstructionFields(inputProps, [
-      'id',
-      'positions',
-      'lineOffsets',
-      'featureOffsets',
-      'lineWeights',
-      'polygons',
-      'spatialContext',
-      'polygonsSpatialContext',
-      'pairCapacity',
-      'maximumCrossingCount',
-      'output'
-    ]);
-    const id = captured.id ?? 'line-length-per-polygon';
-    validateRequirement(
-      id,
-      !('lengths' in captured.output),
-      'output.lengths was removed; use output.clippedLengths'
-    );
-    const output = snapshotConstructionFields(captured.output, [
-      'clippedLengths',
-      'weightedLengths',
-      'segmentCounts',
-      'status'
-    ]);
-    validateRequirement(id, Boolean(output.clippedLengths), 'output.clippedLengths is required');
-    const props = Object.freeze({
-      ...captured,
-      polygons: snapshotConstructionFields(captured.polygons, [
-        'kind',
-        'positions',
-        'featureOffsets',
-        'polygonOffsets',
-        'ringOffsets',
-        'sourceIds'
-      ]),
-      output: Object.freeze({
-        ...output,
-        status: snapshotConstructionFields(output.status, [
-          'overflow',
-          'candidateOverflow',
-          'antimeridianUncertainCount',
-          'poleUncertainCount'
-        ])
-      })
-    });
+    const {id, props} = snapshotLineLengthPerPolygonProps(inputProps);
     this.id = id;
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(

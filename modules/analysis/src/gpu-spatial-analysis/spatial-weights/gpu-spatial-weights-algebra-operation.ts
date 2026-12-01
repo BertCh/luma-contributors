@@ -93,7 +93,12 @@ export type SpatialWeightsAlgebraOperationProps = {
     neighbors: string;
     weights: string;
     distances?: string;
-    status: {overflow: string; requiredCount?: string; candidateOverflow?: string};
+    status: {
+      overflow: string;
+      requiredCount?: string;
+      candidateOverflow?: string;
+      inputIncomplete?: string;
+    };
   };
 } & (
   | {
@@ -145,6 +150,11 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
         : [{name: 'weights', prefix: 'source', weights: props.weights}];
     const id = props.id ?? 'spatial-weights-algebra';
     for (const {name, weights} of operands) {
+      validateRequirement(
+        id,
+        !('chunks' in weights),
+        `${name}.chunks is unsupported for named packed algebra; use GPUChunkedSpatialWeightsAlgebra`
+      );
       for (const [field, value] of Object.entries(weights.status ?? {})) {
         validateRequirement(
           id,
@@ -205,6 +215,12 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
         format: 'uint32',
         length: 1
       };
+    if (props.output.status.inputIncomplete !== undefined)
+      outputs['inputIncomplete'] = {
+        value: props.output.status.inputIncomplete,
+        format: 'uint32',
+        length: 1
+      };
     super({
       id,
       inputs,
@@ -215,15 +231,15 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
           weights: LossAwareAlgebraGraphInput
         ): GPUSpatialWeights => ({
           ...weights,
-          offsets: getView<'uint32'>(`${prefix}Offsets`),
-          neighbors: getView<'uint32'>(`${prefix}Neighbors`),
-          weights: getView<'float32'>(`${prefix}Weights`),
+          offsets: getView(`${prefix}Offsets`, 'uint32'),
+          neighbors: getView(`${prefix}Neighbors`, 'uint32'),
+          weights: getView(`${prefix}Weights`, 'float32'),
           distances:
-            weights.distances === undefined ? undefined : getView<'float32'>(`${prefix}Distances`),
+            weights.distances === undefined ? undefined : getView(`${prefix}Distances`, 'float32'),
           status: {
-            overflow: weights.status?.overflow ? getView<'uint32'>(`${prefix}Overflow`) : undefined,
+            overflow: weights.status?.overflow ? getView(`${prefix}Overflow`, 'uint32') : undefined,
             candidateOverflow: weights.status?.candidateOverflow
-              ? getView<'uint32'>(`${prefix}CandidateOverflow`)
+              ? getView(`${prefix}CandidateOverflow`, 'uint32')
               : undefined
           }
         });
@@ -235,7 +251,7 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
             right: getWeights('right', props.right)
           };
         else if (props.operation === 'block')
-          operation = {...props, groupIds: getView<'uint32'>('groupIds')};
+          operation = {...props, groupIds: getView('groupIds', 'uint32')};
         else if (props.operation === 'selfWeight')
           operation = {
             ...props,
@@ -243,13 +259,13 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
             selfWeight:
               typeof props.selfWeight === 'number'
                 ? props.selfWeight
-                : getView<'float32'>('selfWeight')
+                : getView('selfWeight', 'float32')
           };
         else if (props.operation === 'subgraph')
           operation = {
             ...props,
             weights: getWeights('source', props.weights),
-            mask: getView<'uint32'>('mask')
+            mask: getView('mask', 'uint32')
           };
         else operation = {...props, weights: getWeights('source', props.weights)};
         return new GPUSpatialWeightsAlgebra({
@@ -262,6 +278,10 @@ export class GPUSpatialWeightsAlgebraOperation extends GPUContributorOperation {
               props.output.distances === undefined ? undefined : getView<'float32'>('distances'),
             status: {
               overflow: getView<'uint32'>('overflow'),
+              inputIncomplete:
+                props.output.status.inputIncomplete === undefined
+                  ? undefined
+                  : getView<'uint32'>('inputIncomplete'),
               candidateOverflow: props.output.status.candidateOverflow
                 ? getView<'uint32'>('candidateOverflow')
                 : undefined,

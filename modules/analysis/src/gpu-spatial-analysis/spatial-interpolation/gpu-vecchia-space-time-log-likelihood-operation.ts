@@ -92,20 +92,20 @@ export class GPUVecchiaSpaceTimeLogLikelihoodOperation extends GPUContributorOpe
           spatialContext: props.spatialContext,
           temporalContext: props.temporalContext,
           neighborCount: props.neighborCount,
-          positions: getView<'float32x2'>('positions'),
-          times: getView<'float32'>('times'),
-          observations: getView<'float32x4'>('observations'),
-          neighborhoodOffsets: getView<'uint32'>('neighborhoodOffsets'),
-          neighborhoods: getView<'uint32'>('neighborhoods'),
-          parameters: getView<'float32'>('parameters'),
+          positions: getView('positions', 'float32x2'),
+          times: getView('times', 'float32'),
+          observations: getView('observations', 'float32x4'),
+          neighborhoodOffsets: getView('neighborhoodOffsets', 'uint32'),
+          neighborhoods: getView('neighborhoods', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           neighborhoodStatus: {
             overflow:
               props.neighborhoodStatus?.overflow !== undefined
-                ? getView<'uint32'>('neighborhoodOverflow')
+                ? getView('neighborhoodOverflow', 'uint32')
                 : undefined,
             candidateOverflow:
               props.neighborhoodStatus?.candidateOverflow !== undefined
-                ? getView<'uint32'>('neighborhoodCandidateOverflow')
+                ? getView('neighborhoodCandidateOverflow', 'uint32')
                 : undefined
           },
           output: {

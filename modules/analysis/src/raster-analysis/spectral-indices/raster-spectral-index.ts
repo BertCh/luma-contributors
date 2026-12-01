@@ -19,7 +19,7 @@ import {
   captureGraphCommandNodes,
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   snapshotRasterBand,
   getRasterBandViews,
@@ -29,29 +29,71 @@ import {
 } from '../raster-band-utils';
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 
+const SPECTRAL_INDEX_FIELDS = [
+  'id',
+  'width',
+  'height',
+  'output',
+  'outputValidity',
+  'epsilon',
+  'clamp'
+] as const satisfies readonly (keyof SpectralIndexProps)[];
+
+type SpectralIndexPolicyField = 'method' | 'soilAdjustment';
+type SpectralIndexBandField<Key> = Exclude<Key, SpectralIndexPolicyField>;
+type SpectralIndexField =
+  | SpectralIndexPolicyField
+  | 'nearInfrared'
+  | 'shortwaveInfrared'
+  | 'shortwaveInfrared2'
+  | 'green'
+  | 'red'
+  | 'blue';
+type FixedFieldTuple<Keys extends readonly PropertyKey[]> = Keys &
+  (number extends Keys['length'] ? never : unknown);
+type SingleChoice<Value, Whole = Value> = Value extends unknown
+  ? [Whole] extends [Value]
+    ? Value
+    : never
+  : never;
+type LiteralFieldTuple<Keys extends readonly PropertyKey[]> = SingleChoice<Keys> & {
+  [Index in keyof Keys]: SingleChoice<Keys[Index]>;
+};
+
+type SpectralIndexSnapshot<Props, Key extends keyof Props> = Readonly<
+  SpectralIndexProps &
+    Pick<Props, Extract<Key, SpectralIndexPolicyField>> &
+    Record<SpectralIndexBandField<Key>, GPURasterBand>
+>;
+
 /** Capture the validated policy, output ports and named source descriptors once. @internal */
-export function snapshotSpectralIndexProps<Props extends SpectralIndexProps>(
+export function snapshotSpectralIndexProps<
+  Props extends SpectralIndexProps & Record<SpectralIndexBandField<Keys[number]>, GPURasterBand>,
+  const Keys extends readonly (keyof Props & SpectralIndexField)[]
+>(
   props: Props,
-  fields: readonly (keyof Props)[]
-): Props {
-  const captured = snapshotConstructionFields(props, [
-    'id',
-    'width',
-    'height',
-    'output',
-    'outputValidity',
-    'epsilon',
-    'clamp',
-    ...fields
-  ]);
+  fields: FixedFieldTuple<Keys> & LiteralFieldTuple<Keys>
+): SpectralIndexSnapshot<Props, Keys[number]> {
+  type CapturedKey = (typeof SPECTRAL_INDEX_FIELDS)[number] | Keys[number];
+  type CapturedKeys = readonly CapturedKey[] & {
+    readonly length: (readonly [...typeof SPECTRAL_INDEX_FIELDS, ...Keys])['length'];
+  };
+  // The length check on fields also applies to the tuple with the fixed prefix.
+  const keys = [...SPECTRAL_INDEX_FIELDS, ...fields] as FixedFieldTuple<CapturedKeys>;
+  const captured = captureConstructionFields(props, keys) as Readonly<Pick<Props, CapturedKey>>;
+  const snapshot: SpectralIndexSnapshot<Props, Keys[number]> = captured;
   const bands = fields
-    .filter(field => !['method', 'soilAdjustment'].includes(String(field)))
-    .map(field => [field, Object.freeze(snapshotRasterBand(captured[field] as GPURasterBand))]);
-  return Object.freeze({
-    ...captured,
+    .filter(
+      (field): field is SpectralIndexBandField<Keys[number]> =>
+        !['method', 'soilAdjustment'].includes(String(field))
+    )
+    .map(field => [field, Object.freeze(snapshotRasterBand(captured[field]))] as const);
+  const finalSnapshot: SpectralIndexSnapshot<Props, Keys[number]> = {
+    ...snapshot,
     ...Object.fromEntries(bands),
-    ...(captured.clamp ? {clamp: Object.freeze([...captured.clamp])} : {})
-  }) as Props;
+    ...(captured.clamp ? {clamp: Object.freeze([...captured.clamp] as const)} : {})
+  };
+  return Object.freeze(finalSnapshot);
 }
 
 /** Shared output and denominator policy for dimensionless reflectance indices. */

@@ -149,7 +149,7 @@ function makeProducedGrid(
     parameters: parameters.view,
     output: {
       cellOffsets: offsets.view,
-      pairRows: fixture.view('uint32', new Uint32Array(64)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(64)).view,
       status: {
         count: scalar().view,
         requiredCount: scalar().view,

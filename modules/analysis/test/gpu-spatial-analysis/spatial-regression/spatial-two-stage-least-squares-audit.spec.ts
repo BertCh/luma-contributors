@@ -7,7 +7,6 @@ import {CPUVector} from '@luma.gl/graph/gpu-data';
 import {expect, it} from 'vitest';
 import {GPUSpatialTwoStageLeastSquaresOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-spatial-two-stage-least-squares-operation';
 import {CPUSpatialTwoStageLeastSquaresOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-spatial-two-stage-least-squares-operation';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {
   runOperationGraph,
   makeCPUVector,
@@ -162,8 +161,7 @@ for (const flag of ['overflow', 'candidateOverflow', 'complete'] as const) {
       const names = ['code', 'table', 'summary', 'residuals', 'covariance', 'robustStatus'];
       const compiled = graph.compile(device, {
         outputs: names,
-        outputLocations: Object.fromEntries(names.map(name => [name, 'cpu' as const])),
-        lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+        outputLocations: Object.fromEntries(names.map(name => [name, 'cpu' as const]))
       });
       try {
         for (const value of flag === 'complete' ? [1, 0, 1] : [1, 0]) {

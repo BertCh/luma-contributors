@@ -90,14 +90,6 @@ export function getGPUNetworkSubgraphFilterParameterValues(
     throw new Error('GPUNetworkSubgraphFilter parameter target is too short');
   }
   const stride = GPU_NETWORK_SUBGRAPH_FILTER_PARAMETER_STRIDE;
-  const id = 'GPUNetworkSubgraphFilter';
-  for (const [removed, replacement] of [
-    ['nodeRanges', 'nodeAttributeRanges'],
-    ['edgeRanges', 'edgeAttributeRanges'],
-    ['edgeTimeWindow', 'closedEdgeTimeWindow']
-  ] as const) {
-    validateRequirement(id, !(removed in state), `${removed} was removed; use ${replacement}`);
-  }
   const {nodeAttributeRanges, edgeAttributeRanges, closedEdgeTimeWindow} = state;
   validateRanges('nodeAttributeRanges', nodeAttributeRanges, layout.nodeColumnCount);
   validateRanges('edgeAttributeRanges', edgeAttributeRanges, layout.edgeColumnCount);

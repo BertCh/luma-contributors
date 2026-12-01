@@ -11,7 +11,7 @@ import type {
   GPUCommandNode,
   GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral
@@ -54,6 +54,31 @@ export const MAXIMUM_TEXTURE_RADIUS = 8;
 const MINIMUM_POSITIVE_FLOAT32 = 2 ** -149;
 const FLOAT32_SIGNIFICAND_BITS = 24;
 
+const RASTER_TEXTURE_FIELDS = [
+  'id',
+  'grid',
+  'values',
+  'mask',
+  'levels',
+  'range',
+  'radius',
+  'offset',
+  'symmetric',
+  'features',
+  'pairCount'
+] as const satisfies readonly (keyof GPURasterTextureProps)[];
+
+function snapshotRasterTextureProps(
+  captured: Readonly<Pick<GPURasterTextureProps, (typeof RASTER_TEXTURE_FIELDS)[number]>>
+) {
+  return Object.freeze({
+    ...captured,
+    grid: snapshotRasterGrid(captured.grid),
+    range: Object.freeze([...captured.range] as const),
+    offset: Object.freeze([...captured.offset] as const)
+  });
+}
+
 /** Interpolates validated float32 endpoints exactly and rounds the cutoffs toward positive infinity. */
 function getTextureBinBoundaries(minimum: number, maximum: number, levels: number): number[] {
   // Multiplying a float32 by 2^149 is exact in binary64 and gives its integer units.
@@ -88,22 +113,10 @@ function divideRoundingUp(numerator: bigint, divisor: bigint): bigint {
 export class GPURasterTexture implements GPUCommandNodeProducer, GPURasterHaloStage {
   readonly id: string;
   readonly requiredHalo: number;
-  readonly props: GPURasterTextureProps;
+  readonly props: ReturnType<typeof snapshotRasterTextureProps>;
   private readonly binBoundaries: readonly number[];
   constructor(input: GPURasterTextureProps) {
-    const captured = snapshotConstructionFields(input, [
-      'id',
-      'grid',
-      'values',
-      'mask',
-      'levels',
-      'range',
-      'radius',
-      'offset',
-      'symmetric',
-      'features',
-      'pairCount'
-    ]);
+    const captured = captureConstructionFields(input, RASTER_TEXTURE_FIELDS);
     this.id = captured.id ?? 'raster-texture';
     validateGraphPorts(this.id, captured, {
       values: {required: true, viewType: 'data', formats: ['float32']},
@@ -111,12 +124,7 @@ export class GPURasterTexture implements GPUCommandNodeProducer, GPURasterHaloSt
       features: {required: true, viewType: 'data', formats: ['float32']},
       pairCount: {required: true, viewType: 'data', formats: ['uint32']}
     });
-    const props = Object.freeze({
-      ...captured,
-      grid: snapshotRasterGrid(captured.grid),
-      range: Object.freeze([...captured.range] as const),
-      offset: Object.freeze([...captured.offset] as const)
-    });
+    const props = snapshotRasterTextureProps(captured);
     this.props = props;
     const rangeMinimum = Math.fround(props.range[0]);
     const rangeMaximum = Math.fround(props.range[1]);

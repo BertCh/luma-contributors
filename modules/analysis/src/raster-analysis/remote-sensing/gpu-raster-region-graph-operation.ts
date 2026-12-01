@@ -7,7 +7,7 @@ import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contri
 import {GPURasterRegionGraph} from './gpu-raster-region-graph';
 import {snapshotRasterRegionGrid} from './raster-region-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Value names replacing views; matrices have exactly `regionCount ** 2` scalar rows. */
 export type RasterRegionGraphOperationProps = {
@@ -34,7 +34,7 @@ export type RasterRegionGraphOperationProps = {
 export function snapshotRasterRegionGraphOperationProps(
   props: RasterRegionGraphOperationProps
 ): RasterRegionGraphOperationProps {
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(props, [
     'id',
     'grid',
     'labels',
@@ -47,7 +47,7 @@ export function snapshotRasterRegionGraphOperationProps(
     'maximumIterations',
     'output'
   ]);
-  const output = snapshotConstructionFields(captured.output, [
+  const output = captureConstructionFields(captured.output, [
     'adjacency',
     'weights',
     'mapping',
@@ -58,7 +58,7 @@ export function snapshotRasterRegionGraphOperationProps(
     grid: snapshotRasterRegionGrid(captured.grid),
     output: {
       ...output,
-      status: snapshotConstructionFields(output.status, ['iterationLimitReached', 'complete'])
+      status: captureConstructionFields(output.status, ['iterationLimitReached', 'complete'])
     }
   };
 }
@@ -107,10 +107,10 @@ export class GPURasterRegionGraphOperation extends GPUContributorOperation {
         new GPURasterRegionGraph({
           ...props,
           id,
-          labels: getView<'uint32'>('labels'),
+          labels: getView('labels', 'uint32'),
           labelsComplete:
-            props.labelsComplete !== undefined ? getView<'uint32'>('labelsComplete') : undefined,
-          values: getView<'float32'>('values'),
+            props.labelsComplete !== undefined ? getView('labelsComplete', 'uint32') : undefined,
+          values: getView('values', 'float32'),
           output: {
             adjacency: getView<'uint32'>('adjacency'),
             weights: getView<'float32'>('weights'),

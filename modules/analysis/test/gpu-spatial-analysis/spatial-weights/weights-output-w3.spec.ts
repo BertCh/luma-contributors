@@ -241,6 +241,7 @@ for (const chunked of [false, true])
       {information: {rowCount: 2, transform: 'binary', symmetric: true}}
     );
     const destination = output();
+    const inputIncomplete = port('uint32', Uint32Array.of(99));
     let compiled: ReturnType<typeof graph.compile> | undefined;
     try {
       const producer = chunked
@@ -248,16 +249,22 @@ for (const chunked of [false, true])
             operation: 'union',
             left: {rowCount: 2, chunks: [{rowStart: 0, rowCount: 2, weights}]},
             right: {rowCount: 2, chunks: [{rowStart: 0, rowCount: 2, weights}]},
-            output: {chunks: [{rowStart: 0, rowCount: 2, weights: destination.weights}]}
+            output: {
+              status: {inputIncomplete: inputIncomplete.view},
+              chunks: [{rowStart: 0, rowCount: 2, weights: destination.weights}]
+            }
           })
         : new GPUSpatialWeightsAlgebra({
             operation: 'union',
             left: weights,
             right: weights,
-            output: destination.weights
+            output: {
+              ...destination.weights,
+              status: {...destination.weights.status, inputIncomplete: inputIncomplete.view}
+            }
           });
       graph.add(producer);
-      const published = port('uint32', Uint32Array.of(99));
+      const published = port('uint32', Uint32Array.of(99, 99));
       graph.add(
         createWGSLKernelNode(graph, {
           id: 'observe-published-candidate',
@@ -270,19 +277,35 @@ for (const chunked of [false, true])
               type: 'u32',
               access: 'read'
             },
+            {
+              name: 'certificate',
+              view: producer.outputWeights.status!.complete!,
+              type: 'u32',
+              access: 'read'
+            },
             {name: 'destination', view: published.view, type: 'u32', access: 'read_write'}
           ],
-          body: 'destination[destinationOffset] = source[sourceOffset];'
+          body: 'destination[destinationOffset] = source[sourceOffset]; destination[destinationOffset + 1u] = certificate[certificateOffset];'
         })
       );
       compiled = graph.compile();
-      for (const loss of [0, 1, 0]) {
-        candidate.buffer.write(Uint32Array.of(0));
+      // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+      for (const [loss, capacityLoss] of [
+        [0, 0],
+        [1, 0],
+        [0, 1],
+        [0, 0]
+      ]) {
+        candidate.buffer.write(Uint32Array.of(capacityLoss));
         complete.buffer.write(Uint32Array.of(1 - loss));
         submitGraph(device, compiled, undefined);
-        expect(await readUint32(published.buffer)).toEqual([loss]);
+        expect(await readUint32(published.buffer)).toEqual([
+          capacityLoss,
+          loss || capacityLoss ? 0 : 1
+        ]);
+        expect(await readUint32(inputIncomplete.buffer)).toEqual([loss]);
         expect(await readUint32(destination.candidateOverflow.buffer)).toEqual([
-          chunked ? 0 : loss
+          chunked ? 0 : capacityLoss
         ]);
         expect(await readUint32(destination.overflow.buffer)).toEqual([0]);
       }
@@ -398,6 +421,7 @@ for (const chunked of [false, true])
       }
     });
     const destination = output();
+    const inputIncomplete = port('uint32', Uint32Array.of(99));
     const weights = converter.outputWeights;
     const input = {rowCount: 2, chunks: [{rowStart: 0, rowCount: 2, weights}]};
     const consumer = chunked
@@ -405,15 +429,21 @@ for (const chunked of [false, true])
           operation: 'union',
           left: input,
           right: input,
-          output: {chunks: [{rowStart: 0, rowCount: 2, weights: destination.weights}]}
+          output: {
+            status: {inputIncomplete: inputIncomplete.view},
+            chunks: [{rowStart: 0, rowCount: 2, weights: destination.weights}]
+          }
         })
       : new GPUSpatialWeightsAlgebra({
           operation: 'union',
           left: weights,
           right: weights,
-          output: destination.weights
+          output: {
+            ...destination.weights,
+            status: {...destination.weights.status, inputIncomplete: inputIncomplete.view}
+          }
         });
-    const published = port('uint32', Uint32Array.of(99));
+    const published = port('uint32', Uint32Array.of(99, 99));
     let compiled: ReturnType<typeof graph.compile> | undefined;
     try {
       graph.add(converter);
@@ -430,9 +460,15 @@ for (const chunked of [false, true])
               type: 'u32',
               access: 'read'
             },
+            {
+              name: 'certificate',
+              view: consumer.outputWeights.status!.complete!,
+              type: 'u32',
+              access: 'read'
+            },
             {name: 'destination', view: published.view, type: 'u32', access: 'read_write'}
           ],
-          body: 'destination[destinationOffset] = source[sourceOffset];'
+          body: 'destination[destinationOffset] = source[sourceOffset]; destination[destinationOffset + 1u] = certificate[certificateOffset];'
         })
       );
       compiled = graph.compile();
@@ -442,10 +478,10 @@ for (const chunked of [false, true])
         expect(await readUint32(complete.buffer)).toEqual([value]);
         expect(await readUint32(converted.overflow.buffer)).toEqual([0]);
         expect(await readUint32(destination.overflow.buffer)).toEqual([0]);
-        expect(await readUint32(published.buffer)).toEqual([1 - value]);
-        expect(await readUint32(destination.candidateOverflow.buffer)).toEqual([
-          chunked ? 0 : 1 - value
-        ]);
+        // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+        expect(await readUint32(published.buffer)).toEqual([0, value]);
+        expect(await readUint32(inputIncomplete.buffer)).toEqual([1 - value]);
+        expect(await readUint32(destination.candidateOverflow.buffer)).toEqual([0]);
       }
     } finally {
       compiled?.destroy();

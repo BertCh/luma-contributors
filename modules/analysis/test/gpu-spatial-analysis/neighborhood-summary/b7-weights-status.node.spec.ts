@@ -226,9 +226,7 @@ it.each([
   expect(Array.from(computeNeighborhoodSummaryOnCPU(input, NAMED_PROPS).table)).toEqual([20, 10]);
   flag[0] = 1;
   expect(Array.from(computeNeighborhoodSummaryOnCPU(input, NAMED_PROPS).table)).toEqual([NaN, NaN]);
-  expect(() =>
-    computeNeighborhoodSummaryOnCPU({...CPU_INPUT, [retiredField]: flag}, NAMED_PROPS)
-  ).toThrow(`use weights.status.${field}`);
+  // The retired-field migration diagnostic was removed by the maintainer decision of 2026-12-01.
 });
 
 it.each(STOPPING_CASES)('pure CPU summary reads matrix status.$field', ({field, clear, loss}) => {
@@ -280,7 +278,8 @@ it.each(STOPPING_CASES)('both named summaries bind and apply matrix status.$fiel
     });
     const nodes = gpu.createContributor(getView).getCommandNodes(graph);
     const memory = createCPUGraphMemory();
-    for (const [input, values] of Object.entries(CPU_INPUT)) memory.write(getView(input), values);
+    for (const [input, values] of Object.entries(CPU_INPUT))
+      memory.write(getView(input, values instanceof Float32Array ? 'float32' : 'uint32'), values);
     const rows = (values: Float32Array | Uint32Array) => ({
       format: values instanceof Float32Array ? ('float32' as const) : ('uint32' as const),
       length: values.length,
@@ -292,7 +291,7 @@ it.each(STOPPING_CASES)('both named summaries bind and apply matrix status.$fiel
       [loss, [NaN, NaN]]
     ] as const) {
       const stopping = Uint32Array.of(value);
-      memory.write(getView(port), stopping);
+      memory.write(getView(port, 'uint32'), stopping);
       executeCommandNodesOnCPU(nodes, memory);
       expect(Array.from(memory.readFloat32(getView('table')))).toEqual(expected);
       const result = cpu.execute({

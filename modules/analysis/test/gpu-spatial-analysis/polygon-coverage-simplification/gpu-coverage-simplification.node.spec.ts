@@ -28,8 +28,6 @@ it('GPUCoverageSimplification validates props and declares nodes', () => {
     }
   });
   const base = make();
-  const legacy = {...base, snapTolerance: 2};
-  expect(() => new GPUCoverageSimplification(legacy)).toThrow(/snapTolerance.*snapGridSize/);
   expect(() => new GPUCoverageSimplification({...base, spatialContext: AREA_FRAME})).toThrow(
     /measures distance; project into an azimuthal-equidistant frame/
   );

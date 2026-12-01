@@ -4,7 +4,7 @@
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -74,13 +74,13 @@ export type CPUNetworkServiceAreasOptions = {
  */
 export function computeNetworkServiceAreasOnCPU(
   input: CPUNetworkServiceAreasInput,
-  options: CPUNetworkServiceAreasOptions = {}
+  originalOptions: CPUNetworkServiceAreasOptions = {}
 ): CPUNetworkServiceAreasResult {
   const costPrecision = resolveNetworkRoutingCostPrecision(
     'computeNetworkServiceAreasOnCPU',
     input.costPrecision
   );
-  options = snapshotConstructionFields(options, [
+  const options = captureConstructionFields(originalOptions, [
     'maximumIterations',
     'maximumLabelIterations',
     'maximumTieIterations',
@@ -246,7 +246,7 @@ export class CPUNetworkServiceAreasOperation extends GPUCPUOperation {
     props = snapshotNetworkServiceAreasOperationProps(props);
     const id = props.id ?? 'network-service-areas';
     const costPrecision = resolveNetworkRoutingCostPrecision(id, props.costPrecision);
-    const options = snapshotConstructionFields(props, [
+    const options = captureConstructionFields(props, [
       'maximumIterations',
       'maximumLabelIterations',
       'maximumTieIterations',

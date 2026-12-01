@@ -17,7 +17,64 @@ import type {
   GPUSpatialPanelErrorMaximumLikelihoodModelResultOptions,
   GPUSpatialPanelErrorMaximumLikelihoodModelResult
 } from '@luma-contributors/analysis/gpu-spatial-analysis';
+import * as splat from '@luma-contributors/analysis/splat-analysis';
+import type {
+  GPUSplatDepthStatistic,
+  GPUSplatNeighborsPort,
+  GPUSplatRayGridOutput,
+  GPUSplatRayGridPort,
+  GPUSplatRayGridProps,
+  GPUSplatRayGridSettings,
+  GPUSplatRayGridStatus,
+  GPUSplatVoxelGrid
+} from '@luma-contributors/analysis/splat-analysis';
 import statisticsCoverage from '../oracles/fixtures/statistics-coverage.json';
+
+it('publishes splat port and grid contracts while keeping construction validators internal', () => {
+  expect(splat).toMatchObject({
+    getGPUSplatRayGridParameterValues: expect.any(Function),
+    getSplatVoxelCellIndex: expect.any(Function),
+    GPUSplatRayGrid: expect.any(Function),
+    GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY: expect.any(Number),
+    GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS: expect.any(Number),
+    GPU_SPLAT_MAXIMUM_VOXEL_CELLS: expect.any(Number),
+    GPU_SPLAT_RAY_DEFAULT_SUPPORT_SIGMA: expect.any(Number),
+    GPU_SPLAT_RAY_GRID_DEFAULT_MAXIMUM_ROW_CELLS: expect.any(Number),
+    GPU_SPLAT_RAY_GRID_MAXIMUM_CELL_COUNT: expect.any(Number),
+    GPU_SPLAT_RAY_GRID_MAXIMUM_PAIR_COUNT: expect.any(Number),
+    GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_CELLS: expect.any(Number),
+    GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_COUNT: expect.any(Number),
+    GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH: expect.any(Number),
+    validateSplatRayGridQueryCompatibility: expect.any(Function)
+  });
+  expect(splat).not.toHaveProperty('validateSplatNeighborsPort');
+  expect(splat).not.toHaveProperty('validateSplatRayGridPort');
+  expect(splat).not.toHaveProperty('validateSplatVoxelGrid');
+
+  expectTypeOf<
+    ConstructorParameters<typeof splat.GPUSplatOverlap>[0]['neighbors']
+  >().toEqualTypeOf<GPUSplatNeighborsPort>();
+  expectTypeOf<
+    ConstructorParameters<typeof splat.GPUSplatRaycast>[0]['rayGrid']
+  >().toEqualTypeOf<GPUSplatRayGridPort>();
+  expectTypeOf<
+    NonNullable<ConstructorParameters<typeof splat.GPUSplatRaycast>[0]['hitMode']>
+  >().toEqualTypeOf<GPUSplatDepthStatistic>();
+  expectTypeOf<
+    NonNullable<ConstructorParameters<typeof splat.GPUSplatToDSM>[0]['surface']>
+  >().toEqualTypeOf<GPUSplatDepthStatistic | 'last-surface'>();
+  expectTypeOf<
+    ConstructorParameters<typeof splat.GPUSplatRayGrid>[0]
+  >().toEqualTypeOf<GPUSplatRayGridProps>();
+  expectTypeOf<GPUSplatRayGridProps['output']>().toEqualTypeOf<GPUSplatRayGridOutput>();
+  expectTypeOf<GPUSplatRayGridPort['status']>().toEqualTypeOf<GPUSplatRayGridStatus>();
+  expectTypeOf(splat.getGPUSplatRayGridParameterValues)
+    .parameter(0)
+    .toEqualTypeOf<GPUSplatRayGridSettings>();
+  expectTypeOf(splat.getSplatVoxelCellIndex)
+    .parameter(0)
+    .toEqualTypeOf<GPUSplatVoxelGrid['dimensions']>();
+});
 
 it('publishes the network K-function event limit through the package entry (NET-110)', () => {
   // floor(n*(n-1)/2) must fit uint32; 92682 is the existing constructor boundary.

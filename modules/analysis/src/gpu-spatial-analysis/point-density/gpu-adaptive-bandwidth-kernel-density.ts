@@ -61,7 +61,10 @@ import {
   validateDensityWritableViews
 } from './density-point-passes';
 
-import {snapshotDensityConstructionProps} from './density-construction-snapshot';
+import {
+  snapshotDensityConstructionProps,
+  type DensityConstructionSnapshot
+} from './density-construction-snapshot';
 
 const OPERATION = 'GPUAdaptiveBandwidthKernelDensity';
 
@@ -163,6 +166,34 @@ export type GPUAdaptiveBandwidthKernelDensityOutput = {
   pilotDensities?: GraphDataView<'float32'>;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'bandwidthFactorLimit',
+  'grid',
+  'id',
+  'indexBounds',
+  'indexGridSize',
+  'kernel',
+  'normalization',
+  'output',
+  'parameters',
+  'positions',
+  'spatialContext',
+  'weights'
+] as const;
+const CONSTRUCTION_OUTPUT_FIELDS = [
+  'values',
+  'weightSum',
+  'pointBandwidths',
+  'pilotDensities'
+] as const;
+
+type AdaptiveBandwidthKernelDensityConstructionSnapshot = DensityConstructionSnapshot<
+  GPUAdaptiveBandwidthKernelDensityProps,
+  (typeof CONSTRUCTION_FIELDS)[number],
+  (typeof CONSTRUCTION_OUTPUT_FIELDS)[number],
+  never
+>;
+
 /**
  * Adaptive-bandwidth (variable-kernel) density estimate on a raster: the bandwidth of each point
  * is wider where the data are sparse and narrower where they are dense.
@@ -194,7 +225,7 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUAdaptiveBandwidthKernelDensityProps;
+  readonly props: AdaptiveBandwidthKernelDensityConstructionSnapshot;
   /** Resolved coordinate and metric contract (planar/native). */
   readonly spatialContext: GPUSpatialContext;
   /** Canonical kernel name; `'bisquare'` reads back as `'quartic'`. */
@@ -206,24 +237,11 @@ export class GPUAdaptiveBandwidthKernelDensity implements GPUCommandNodeProducer
   /** `grid.width * grid.height`. */
   readonly cellCount: number;
 
-  constructor(props: GPUAdaptiveBandwidthKernelDensityProps) {
-    props = snapshotDensityConstructionProps(
-      props,
-      [
-        'bandwidthFactorLimit',
-        'grid',
-        'id',
-        'indexBounds',
-        'indexGridSize',
-        'kernel',
-        'normalization',
-        'output',
-        'parameters',
-        'positions',
-        'spatialContext',
-        'weights'
-      ],
-      ['values', 'weightSum', 'pointBandwidths', 'pilotDensities'],
+  constructor(inputProps: GPUAdaptiveBandwidthKernelDensityProps) {
+    const props = snapshotDensityConstructionProps(
+      inputProps,
+      CONSTRUCTION_FIELDS,
+      CONSTRUCTION_OUTPUT_FIELDS,
       []
     );
     const id = props.id ?? 'adaptive-kernel-density';

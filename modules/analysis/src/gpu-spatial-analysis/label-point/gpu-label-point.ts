@@ -7,7 +7,7 @@ import {getEmptyGeometryNodes} from '../group-geometry/empty-geometry-nodes';
 import {validateGeometryAuxiliaryOutput} from '../group-geometry/geometry-output-destinations';
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -121,6 +121,36 @@ export type GPULabelPointProps = GPUPolygonGeometryFields & {
   output: GPULabelPointOutput;
 };
 
+function snapshotLabelPointProps(inputProps: GPULabelPointProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'positions',
+    'ringOffsets',
+    'polygonOffsets',
+    'featureOffsets',
+    'initialGridSize',
+    'refinementGridSize',
+    'refinementRounds',
+    'refinementCandidates',
+    'smallFeatureVertexLimit',
+    'output'
+  ]);
+  const capturedOutput = captureConstructionFields(captured.output, [
+    'points',
+    'publishedCenterClearance',
+    'precisionLimited',
+    'degenerate'
+  ]);
+  return Object.freeze({
+    ...captured,
+    ...(captured.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
+      : {}),
+    output: Object.freeze({...capturedOutput})
+  });
+}
+
 /**
  * Pole of inaccessibility (the point of a polygon farthest from its boundary) for many polygons at
  * once, the label anchor of Mapbox `polylabel` and `turf pointOnFeature`-style labeling.
@@ -166,7 +196,7 @@ export class GPULabelPoint implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPULabelPointProps;
+  readonly props: ReturnType<typeof snapshotLabelPointProps>;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of features. */
@@ -182,39 +212,8 @@ export class GPULabelPoint implements GPUCommandNodeProducer {
   /** Resolved vertex count above which a feature is searched by a whole workgroup. */
   readonly smallFeatureVertexLimit: number;
 
-  constructor(props: GPULabelPointProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'positions',
-      'ringOffsets',
-      'polygonOffsets',
-      'featureOffsets',
-      'initialGridSize',
-      'refinementGridSize',
-      'refinementRounds',
-      'refinementCandidates',
-      'smallFeatureVertexLimit',
-      'output'
-    ]);
-    validateRequirement(
-      captured.id ?? 'label-point',
-      !('distances' in captured.output),
-      'output.distances was removed; use output.publishedCenterClearance'
-    );
-    const capturedOutput = snapshotConstructionFields(captured.output, [
-      'points',
-      'publishedCenterClearance',
-      'precisionLimited',
-      'degenerate'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      ...(captured.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
-        : {}),
-      output: Object.freeze({...capturedOutput})
-    });
+  constructor(inputProps: GPULabelPointProps) {
+    const props = snapshotLabelPointProps(inputProps);
     this.id = props.id ?? 'label-point';
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(

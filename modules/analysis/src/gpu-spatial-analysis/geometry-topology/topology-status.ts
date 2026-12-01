@@ -7,12 +7,20 @@ import {
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateOutlineOutputPasses} from '../outline-geometry/validate-outline-output-passes';
+import type {
+  GPUBoundedResultStatusPort,
+  GPURingCountStatusPort
+} from '../../analysis-core/contracts/status';
 import type {GPUPolygonizeOutput} from './topology-types';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Capture supported and retired declared fields, including inherited getters, exactly once. */
-export function snapshotTopologyStatus<Status extends object>(status: Status): Status {
-  return snapshotConstructionFields(status, [
+type TopologyStatusFields = GPUBoundedResultStatusPort &
+  Pick<GPURingCountStatusPort, 'requiredRingCount'>;
+
+export function snapshotTopologyStatus<Status extends TopologyStatusFields>(status: Status) {
+  const input: Status & TopologyStatusFields = status;
+  return captureConstructionFields(input, [
     'count',
     'requiredCount',
     'requiredRingCount',
@@ -24,7 +32,7 @@ export function snapshotTopologyStatus<Status extends object>(status: Status): S
     'converged',
     'iterationLimitReached',
     'approximation'
-  ] as (keyof Status)[]);
+  ]);
 }
 
 /** Different stage/meaning status outputs may not alias; uncertainty copies may share storage. */
@@ -76,7 +84,7 @@ export function validateSupportedTopologyStatus(id: string, status: object, path
 export function validatePolygonizeStatus(id: string, status: GPUPolygonizeOutput['status']): void {
   validateRequirement(
     id,
-    !('requiredCount' in status),
+    (status as TopologyStatusFields).requiredCount === undefined,
     'output.status.requiredCount is not published for final polygon features; use output.status.requiredRingCount for ring capacity'
   );
   validateRequirement(

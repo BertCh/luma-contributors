@@ -151,9 +151,6 @@ it('isolines operations use every active input level despite a stale maximumLeve
 
 it('WRT-01 named operations rewrite combined segment loss without stitching on reuse', async () => {
   const {GPUGraph, gpuGraph} = await import('@luma.gl/graph/gpu-core');
-  const {GPU_CONTRIBUTOR_OPERATION_LOWERING} = await import(
-    '../../../src/analysis-core/operations/gpu-contributor-operation'
-  );
   const {makeCPUVector, getCPUVectorRows} = await import('../../utils/mixed-execution-test-utils');
   const {CPUVector} = await import('@luma.gl/graph/gpu-data');
   const device = await getWebGPUTestDevice();
@@ -179,8 +176,7 @@ it('WRT-01 named operations rewrite combined segment loss without stitching on r
     graph.add(operation);
     const compiled = graph.compile(device, {
       outputs: ['polylineOverflow'],
-      outputLocations: {polylineOverflow: 'cpu'},
-      lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+      outputLocations: {polylineOverflow: 'cpu'}
     });
     const observed = [99];
     try {

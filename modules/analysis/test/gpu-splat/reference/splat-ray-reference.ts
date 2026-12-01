@@ -443,7 +443,7 @@ export function computeSplatRayGridOnCPU(
   options: {pairCapacity?: number} = {}
 ): {
   cellOffsets: Uint32Array;
-  pairRows: Uint32Array;
+  sceneRows: Uint32Array;
   count: number;
   requiredCount: number;
   overflow: number;
@@ -505,14 +505,14 @@ export function computeSplatRayGridOnCPU(
   }
 
   const cellOffsets = new Uint32Array(cellCount + 1);
-  const pairRows = new Uint32Array(pairCapacity ?? count);
+  const sceneRows = new Uint32Array(pairCapacity ?? count);
   for (const [cell, listedRows] of cells.entries()) {
-    pairRows.set(listedRows, cellOffsets[cell]);
+    sceneRows.set(listedRows, cellOffsets[cell]);
     cellOffsets[cell + 1] = cellOffsets[cell] + listedRows.length;
   }
   return {
     cellOffsets,
-    pairRows,
+    sceneRows,
     count,
     requiredCount,
     overflow: Number(count < requiredCount),

@@ -24,7 +24,7 @@ import {
 import {validateRegressionOutputDispatches} from '../spatial-regression/regression-output-dispatches';
 import {validateGraphOutputsDisjointFromInputs} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GET_NAN_WGSL, IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
 
 /** Most predictors of the dissimilarity index. */
@@ -121,9 +121,9 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
   readonly id: string;
   readonly rows: number;
   readonly queryRows: number;
-  readonly props: GPUAreaOfApplicabilityProps;
+  readonly props: Readonly<GPUAreaOfApplicabilityProps>;
   constructor(props: GPUAreaOfApplicabilityProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'training',
       'query',
@@ -135,7 +135,7 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
     ]);
     props = Object.freeze({
       ...captured,
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'trainDissimilarity',
         'queryDissimilarity',
         'applicable',
@@ -144,7 +144,7 @@ export class GPUAreaOfApplicability implements GPUCommandNodeProducer {
       ]),
       ...(captured.crossValidation
         ? {
-            crossValidation: snapshotConstructionFields(captured.crossValidation, [
+            crossValidation: captureConstructionFields(captured.crossValidation, [
               'folds',
               'training',
               'foldCount'

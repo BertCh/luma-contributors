@@ -17,7 +17,7 @@ import {
   type RasterTimeSeriesField,
   type RasterTimeSeriesScalarView
 } from './raster-time-series-chunks';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphPorts,
   validateCapacity,
@@ -215,7 +215,7 @@ export class GPURasterCOLDMonitor<
   private readonly ticksPerYear: number;
 
   constructor(input: GPURasterCOLDMonitorProps<Rows>) {
-    const captured = snapshotConstructionFields(input, [
+    const captured = captureConstructionFields(input, [
       'id',
       'cellCount',
       'sliceCount',
@@ -233,7 +233,7 @@ export class GPURasterCOLDMonitor<
     ]);
     const dateAxis =
       captured.dateAxis &&
-      snapshotConstructionFields(captured.dateAxis, ['acquisitionTimes', 'temporalContext']);
+      captureConstructionFields(captured.dateAxis, ['acquisitionTimes', 'temporalContext']);
     const props = Object.freeze({
       ...captured,
       dateAxis:
@@ -242,7 +242,7 @@ export class GPURasterCOLDMonitor<
           ...dateAxis,
           temporalContext:
             dateAxis.temporalContext &&
-            snapshotConstructionFields(dateAxis.temporalContext, [
+            captureConstructionFields(dateAxis.temporalContext, [
               'unit',
               'epoch',
               'encoding',
@@ -252,7 +252,7 @@ export class GPURasterCOLDMonitor<
         }),
       output:
         captured.output &&
-        snapshotConstructionFields(captured.output, [
+        captureConstructionFields(captured.output, [
           'segments',
           'coefficients',
           'segmentStatistics',

@@ -100,10 +100,14 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import type {Device} from '@luma.gl/core';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
-import {snapshotJoinStatus} from './spatial-join-construction-snapshot';
+import {
+  snapshotJoinGeometry,
+  snapshotJoinStatus,
+  type NearestJoinGeometrySnapshot
+} from './spatial-join-construction-snapshot';
 
 /** Planar or great-circle contexts suitable for distance measurements in their length unit. */
 const NEAREST_FEATURE_JOIN_SPATIAL_CONTEXT_SUPPORT = Object.freeze({
@@ -432,7 +436,11 @@ export class GPUNearestFeatureJoin<
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNearestFeatureJoinProps<IdRows, DistanceRows, QueryGeometry, Parameters>;
+  readonly props: Readonly<
+    Omit<GPUNearestFeatureJoinProps<IdRows, DistanceRows, QueryGeometry, Parameters>, 'queries'> & {
+      queries: NearestJoinGeometrySnapshot<QueryGeometry>;
+    }
+  >;
   /** Flat view of `props` read by the node builders. */
   private readonly views: NearestFeatureJoinViews;
   /** `'neighbors'` when `neighborIds` is set, otherwise the original `'nearest-feature'` mode. */
@@ -464,8 +472,10 @@ export class GPUNearestFeatureJoin<
   /** Geometry-aware nearest-feature mode uses the same feature-level traversal as neighbors. */
   private readonly traversalNearestFeature: boolean;
 
-  constructor(props: GPUNearestFeatureJoinProps<IdRows, DistanceRows, QueryGeometry, Parameters>) {
-    const snapshot = snapshotConstructionFields(props, [
+  constructor(
+    inputProps: GPUNearestFeatureJoinProps<IdRows, DistanceRows, QueryGeometry, Parameters>
+  ) {
+    const snapshot = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'featuresSpatialContext',
@@ -488,33 +498,11 @@ export class GPUNearestFeatureJoin<
     ]);
     const id = snapshot.id ?? 'nearest-feature-join';
     validateRequirement(
-      {id, contributor: 'GPUNearestFeatureJoin', messagePrefix: `${id}:`},
-      !('k' in props),
-      'k was renamed; use neighborCount'
-    );
-    validateRequirement(
-      id,
-      (snapshot.ties as unknown) !== 'lowest-id',
-      "ties 'lowest-id' was renamed; use 'lowest-row'"
-    );
-    validateRequirement(
       id,
       snapshot.ties === undefined || ['lowest-row', 'all'].includes(snapshot.ties),
       `ties must be 'lowest-row' or 'all'; received ${String(snapshot.ties)}`
     );
-    const snapshotGeometry = <Geometry extends {kind: string}>(geometry: Geometry): Geometry =>
-      snapshotConstructionFields(geometry, [
-        'kind',
-        'positions',
-        'sourceIds',
-        'lineOffsets',
-        'featureOffsets',
-        'polygonOffsets',
-        'ringOffsets',
-        'starts',
-        'ends'
-      ] as readonly (keyof Geometry)[]);
-    const output = snapshotConstructionFields(snapshot.output, [
+    const output = captureConstructionFields(snapshot.output, [
       'nearestFeatureIds',
       'nearestFeatureRows',
       'neighborIds',
@@ -530,7 +518,7 @@ export class GPUNearestFeatureJoin<
       'candidateTruncated',
       'status'
     ]);
-    const matches = output.matches && snapshotConstructionFields(output.matches, ['ids', 'status']);
+    const matches = output.matches && captureConstructionFields(output.matches, ['ids', 'status']);
     const spatialContext =
       snapshot.spatialContext && snapshotConstructionSpatialContext(snapshot.spatialContext);
     const featuresSpatialContext =
@@ -538,14 +526,14 @@ export class GPUNearestFeatureJoin<
         ? spatialContext
         : snapshot.featuresSpatialContext &&
           snapshotConstructionSpatialContext(snapshot.featuresSpatialContext);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
-      queries: snapshotGeometry(snapshot.queries),
-      features: snapshotGeometry(snapshot.features),
+      queries: snapshotJoinGeometry(snapshot.queries, true),
+      features: snapshotJoinGeometry(snapshot.features, true),
       ...(spatialContext ? {spatialContext} : {}),
       ...(featuresSpatialContext ? {featuresSpatialContext} : {}),
       ...(snapshot.onAttribute
-        ? {onAttribute: snapshotConstructionFields(snapshot.onAttribute, ['left', 'right'])}
+        ? {onAttribute: captureConstructionFields(snapshot.onAttribute, ['left', 'right'])}
         : {}),
       output: Object.freeze({
         ...output,

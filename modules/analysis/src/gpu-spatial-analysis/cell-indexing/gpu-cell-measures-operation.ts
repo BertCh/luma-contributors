@@ -75,7 +75,7 @@ export class GPUCellMeasuresOperation extends GPUContributorOperation {
         new GPUCellMeasures({
           ...props,
           id,
-          cells: getView<'uint32x2'>('cells'),
+          cells: getView('cells', 'uint32x2'),
           output: {
             areas: props.output.areas === undefined ? undefined : getView<'float32'>('areas'),
             perimeters:

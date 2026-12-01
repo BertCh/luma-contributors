@@ -39,10 +39,17 @@ export function createPoisonedOracleGraph<Outputs extends Record<string, OracleP
     views.set(name, importGraphBuffer(graph, name, buffers[name], port.format, port.length));
   }
   const getView: GPUContributorOperationViewGetter = <Format extends GPUGraphVectorFormat>(
-    name: string
+    name: string,
+    formats?: Format | readonly Format[]
   ): GraphDataView<Format> => {
     const view = views.get(name);
     if (!view) throw new Error(`Missing oracle port ${name}`);
+    const expected = typeof formats === 'string' ? [formats] : formats;
+    if (expected !== undefined && !expected.some(format => format === view.format)) {
+      throw new Error(
+        `Oracle port "${name}" must have format ${expected.join(' or ')}, not ${view.format}`
+      );
+    }
     return view as GraphDataView<Format>;
   };
   return {

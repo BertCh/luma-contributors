@@ -138,15 +138,15 @@ export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUC
         new GPUMultiscaleGeographicallyWeightedRegression({
           ...props,
           id,
-          positions: getView<'float32x2'>('positions'),
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
-          parameters: getView<'float32'>('parameters'),
-          mask: props.mask ? getView<'uint32'>('mask') : undefined,
+          positions: getView('positions', 'float32x2'),
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
+          parameters: getView('parameters', 'float32'),
+          mask: props.mask ? getView('mask', 'uint32') : undefined,
           bandwidthCandidates: props.bandwidthCandidates
-            ? getView<'float32'>('bandwidthCandidates')
+            ? getView('bandwidthCandidates', 'float32')
             : undefined,
-          noiseVariance: props.noiseVariance ? getView<'float32'>('noiseVariance') : undefined,
+          noiseVariance: props.noiseVariance ? getView('noiseVariance', 'float32') : undefined,
           inference: props.inference
             ? {
                 varianceConvention: props.inference.varianceConvention,

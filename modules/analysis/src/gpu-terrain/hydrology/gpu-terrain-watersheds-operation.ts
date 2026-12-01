@@ -6,7 +6,7 @@ import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contri
 import {GPUTerrainWatersheds, type GPUTerrainWatershedsProps} from './gpu-terrain-watersheds';
 import type {TerrainDrainageOperationStatus} from './cpu-terrain-drainage-utils';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {validateTerrainFlowDirectionEncoding} from './terrain-flow-tracing';
 
@@ -21,10 +21,8 @@ export type TerrainWatershedsOperationProps = Omit<
 };
 
 /** @internal Shared named-field capture for GPU declaration and CPU execution. */
-export function snapshotTerrainWatershedsOperationProps(
-  props: TerrainWatershedsOperationProps
-): TerrainWatershedsOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotTerrainWatershedsOperationProps(props: TerrainWatershedsOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'grid',
     'directionEncoding',
@@ -34,7 +32,7 @@ export function snapshotTerrainWatershedsOperationProps(
     'output'
   ]);
   const capturedGrid = snapshotRasterGrid(captured.grid);
-  const output = snapshotConstructionFields(captured.output, ['labels', 'status']);
+  const output = captureConstructionFields(captured.output, ['labels', 'status']);
   return Object.freeze({
     ...captured,
     grid: capturedGrid,
@@ -42,7 +40,7 @@ export function snapshotTerrainWatershedsOperationProps(
       ...output,
       status:
         output.status &&
-        snapshotConstructionFields(output.status, [
+        captureConstructionFields(output.status, [
           'converged',
           'iterationLimitReached',
           'iterationCount'
@@ -53,8 +51,8 @@ export function snapshotTerrainWatershedsOperationProps(
 
 /** Vector operation form. Grid and options are compile-time; direction and point rows are per-frame. */
 export class GPUTerrainWatershedsOperation extends GPUContributorOperation {
-  constructor(props: TerrainWatershedsOperationProps) {
-    props = snapshotTerrainWatershedsOperationProps(props);
+  constructor(inputProps: TerrainWatershedsOperationProps) {
+    const props = snapshotTerrainWatershedsOperationProps(inputProps);
     const id = props.id ?? 'terrain-watersheds';
     validateTerrainFlowDirectionEncoding(id, props.directionEncoding);
     if (props.maximumIterations !== undefined)
@@ -81,8 +79,8 @@ export class GPUTerrainWatershedsOperation extends GPUContributorOperation {
         new GPUTerrainWatersheds({
           ...props,
           id,
-          flowDirections: getView<'uint32'>('flowDirections'),
-          pourPoints: props.pourPoints !== undefined ? getView<'uint32'>('pourPoints') : undefined,
+          flowDirections: getView('flowDirections', 'uint32'),
+          pourPoints: props.pourPoints !== undefined ? getView('pourPoints', 'uint32') : undefined,
           output: {
             labels: getView<'uint32'>('labels'),
             status: {

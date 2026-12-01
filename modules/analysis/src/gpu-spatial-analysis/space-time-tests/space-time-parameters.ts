@@ -356,11 +356,6 @@ export function decodeGPUSpaceTimeInferenceMetadata(
   permutationCount: number,
   usablePermutationCount?: number
 ): GPUSpaceTimeDecodedInferenceMetadata {
-  validateRequirement(
-    'space-time',
-    !('permutationCountDefinition' in metadata),
-    'permutationCountDefinition was removed. Use inferenceCountDefinition'
-  );
   const conditional = metadata.inferenceCountDefinition === 'usable-correlations';
   validateCapacity(
     'space-time',

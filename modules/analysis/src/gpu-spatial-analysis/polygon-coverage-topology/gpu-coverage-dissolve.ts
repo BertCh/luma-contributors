@@ -53,7 +53,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -198,18 +198,13 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUCoverageDissolveProps;
+  readonly props;
   /** Resolved spatial context: native planar coordinates. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUCoverageDissolveProps) {
-    validateRequirement(
-      props.id ?? 'coverage-dissolve',
-      !('snapTolerance' in props),
-      'snapTolerance was removed; use snapGridSize'
-    );
-    props = Object.freeze({
-      ...snapshotConstructionFields(props, [
+  constructor(inputProps: GPUCoverageDissolveProps) {
+    const capturedProps = Object.freeze({
+      ...captureConstructionFields(inputProps, [
         'id',
         'positions',
         'ringOffsets',
@@ -223,9 +218,9 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
         'output'
       ]),
       spatialContext:
-        props.spatialContext && snapshotConstructionSpatialContext(props.spatialContext),
+        inputProps.spatialContext && snapshotConstructionSpatialContext(inputProps.spatialContext),
       output: Object.freeze({
-        ...snapshotConstructionFields(props.output, [
+        ...captureConstructionFields(inputProps.output, [
           'positions',
           'ringOffsets',
           'ringAreas',
@@ -238,7 +233,7 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
           'polygons',
           'status'
         ]),
-        status: snapshotConstructionFields(props.output.status, [
+        status: captureConstructionFields(inputProps.output.status, [
           'count',
           'overflow',
           'requiredCount',
@@ -252,8 +247,8 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
           'labelsComplete'
         ]),
         polygons:
-          props.output.polygons &&
-          snapshotConstructionFields(props.output.polygons, [
+          inputProps.output.polygons &&
+          captureConstructionFields(inputProps.output.polygons, [
             'kind',
             'positions',
             'ringOffsets',
@@ -263,11 +258,11 @@ export class GPUCoverageDissolve implements GPUCommandNodeProducer {
           ])
       })
     });
-    const id = props.id ?? 'coverage-dissolve';
+    const id = capturedProps.id ?? 'coverage-dissolve';
     this.id = id;
-    props = Object.freeze({
-      ...props,
-      snapGridSize: resolveCoverageSnapGridSize(id, props)
+    const props = Object.freeze({
+      ...capturedProps,
+      snapGridSize: resolveCoverageSnapGridSize(id, capturedProps)
     });
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext);

@@ -3377,7 +3377,6 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     ],
     limits: [
       "validateCapacity( this.id, 'symmetryTolerance.length', tolerance.length, GPU_SPATIAL_WEIGHTS_TRANSPOSE_PARAMETER_LENGTH )",
-      'validateRequirement( id, !chunk.weights.status?.overflow && !chunk.weights.status?.candidateOverflow, `input chunk ${index} status loss ports must be aggregated on outer weights.status` )',
       "validateCapacity(id, 'rowCount', this.rowCount)",
       "validateCapacity(id, 'columnCount', this.columnCount, 1, MAXIMUM_SLOT_COUNT - 1)",
       "validateCapacity( id, 'summed input capacity', capacity, 1, output.asymmetricSlots ? Math.floor(MAXIMUM_SLOT_COUNT / 2) : MAXIMUM_SLOT_COUNT )",
@@ -3385,7 +3384,7 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       "validateRequirement( id, output.asymmetricSlots.length === 1, 'output.asymmetricSlots must hold one uint32 row' )",
       "validateRequirement( id, this.rowCount === this.columnCount, 'output.asymmetricSlots requires square weights' )",
       'validateCommandNodeBudget(id, this.estimatedCommandNodeCount)',
-      "validateRequirement( id, !output.status || Object.values(output.status).every(view => !view), 'output.status is unsupported for packed transpose because input status is preserved; omit output.status or use chunked output for destination diagnostics' )",
+      "validateRequirement( id, !output.status || Object.entries(output.status).every(([name, view]) => name === 'inputIncomplete' || !view), 'output.status is unsupported for packed transpose except output.status.inputIncomplete; input status is forwarded except count and requiredCount; read offsets[columnCount] for the retained count; use chunked output for capacity destinations' )",
       "validateRequirement( id, !output.distances || weights.chunks.every(chunk => Boolean(chunk.weights.distances)), 'output.distances requires distances on every input chunk; omit output.distances otherwise' )",
       "validateCapacity(id, 'output chunk count', output.chunks.length)",
       "validateRequirement( id, !view || ['count', 'requiredCount', 'overflow', 'candidateOverflow'].includes(field), `${name}.status.${field} is unsupported because transpose does not compute it; omit it and run the matching diagnostic contributor afterward` )",

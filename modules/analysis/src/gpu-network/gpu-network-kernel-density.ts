@@ -10,7 +10,7 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../analysis-core/kernels/graph-chunk-dispatch';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -127,51 +127,9 @@ function getInputViews(props: GPUNetworkKernelDensityProps) {
  */
 export class GPUNetworkKernelDensity implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUNetworkKernelDensityProps;
-  constructor(props: GPUNetworkKernelDensityProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'distances',
-      'costsComplete',
-      'costLimit',
-      'eventCount',
-      'quadratureLengths',
-      'bandwidth',
-      'excludedEventIds',
-      'output'
-    ]);
-    const id = captured.id ?? 'network-kernel-density';
-    validateRequirement(
-      id,
-      !('ports' in captured.output),
-      'output.ports was removed; use output.status.invalidCount and output.status.complete, with per-query results in output.validity'
-    );
-    const output = snapshotConstructionFields(captured.output, [
-      'intensity',
-      'kernelMass',
-      'validity',
-      'status'
-    ]);
-    const {status} = output;
-    validateRequirement(
-      id,
-      !isGraphDataView(status),
-      'output.status is a named status map; use output.validity for the per-query view'
-    );
-    validateRequirement(
-      id,
-      status === undefined || (status !== null && typeof status === 'object'),
-      'output.status must be an object when provided'
-    );
-    props = {
-      ...captured,
-      output: {
-        ...output,
-        ...(status === undefined
-          ? {}
-          : {status: snapshotConstructionFields(status, ['invalidCount', 'complete'])})
-      }
-    };
+  readonly props: Readonly<ReturnType<typeof snapshotNetworkKernelDensityProps>['props']>;
+  constructor(originalProps: GPUNetworkKernelDensityProps) {
+    const {id, props} = snapshotNetworkKernelDensityProps(originalProps);
     this.id = id;
     this.props = props;
     validateNetworkWritableViews(this.id, props.output, [
@@ -501,4 +459,46 @@ function validateCompletenessPorts(
     !complete || Boolean(costsComplete),
     'output.status.complete requires costsComplete, the matrix completeness word'
   );
+}
+
+function snapshotNetworkKernelDensityProps(originalProps: GPUNetworkKernelDensityProps) {
+  const captured = captureConstructionFields(originalProps, [
+    'id',
+    'distances',
+    'costsComplete',
+    'costLimit',
+    'eventCount',
+    'quadratureLengths',
+    'bandwidth',
+    'excludedEventIds',
+    'output'
+  ]);
+  const id = captured.id ?? 'network-kernel-density';
+  const output = captureConstructionFields(captured.output, [
+    'intensity',
+    'kernelMass',
+    'validity',
+    'status'
+  ]);
+  const {status} = output;
+  validateRequirement(
+    id,
+    !isGraphDataView(status),
+    'output.status is a named status map; use output.validity for the per-query view'
+  );
+  validateRequirement(
+    id,
+    status === undefined || (status !== null && typeof status === 'object'),
+    'output.status must be an object when provided'
+  );
+  const props = {
+    ...captured,
+    output: {
+      ...output,
+      ...(status === undefined
+        ? {}
+        : {status: captureConstructionFields(status, ['invalidCount', 'complete'])})
+    }
+  };
+  return {id, props};
 }

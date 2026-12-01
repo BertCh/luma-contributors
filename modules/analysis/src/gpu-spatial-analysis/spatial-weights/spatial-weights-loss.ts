@@ -14,11 +14,59 @@ import {
   validateSinglePackedView,
   validateGPUStorageBindingByteLength,
   validateGraphViewsBelongToGraph,
+  validateGraphOutputsDisjointFromInputs,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import type {GPUChunkedSpatialWeights} from './gpu-chunked-spatial-weights';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
+import {getWeightsPortKeys} from './weights-construction-snapshot';
 import type {GPUSpatialWeights} from './spatial-weights';
+
+/** Optional caller-owned diagnostic for failed input certificates on the current submission. */
+export type GPUWeightsInputStatus = {
+  /** One when at least one supplied input certificate is zero, else zero. */
+  inputIncomplete?: GraphDataView<'uint32'>;
+};
+
+/** @internal Validate and capture the one destination shared by derived weights producers. */
+export function getWeightsInputIncompleteDestination(
+  id: string,
+  status: GPUWeightsInputStatus | undefined,
+  otherViews: readonly (GraphDataView | undefined)[]
+): GraphDataView<'uint32'> | undefined {
+  if (!status) return undefined;
+  const {inputIncomplete: view} = captureConstructionFields(status, ['inputIncomplete']);
+  const fields = getWeightsPortKeys(status).filter(name => name !== 'inputIncomplete');
+  const unsupported = captureConstructionFieldSubset(
+    status as Partial<Record<PropertyKey, unknown>>,
+    fields
+  );
+  for (const name of fields) {
+    validateRequirement(
+      id,
+      unsupported[name] === undefined,
+      `output.status.${String(name)} is unsupported; the only writable field is inputIncomplete`
+    );
+  }
+  if (view === undefined) return undefined;
+  const name = 'output.status.inputIncomplete';
+  validateSinglePackedView(view, ['uint32'], `${id} ${name}`);
+  validateCapacity(id, `${name} length`, view.length, 1, 1);
+  validateGraphOutputsDisjointFromInputs(id, {[name]: view}, otherViews);
+  return view;
+}
+
+// Seven read-only scalar inputs plus one read/write result fit baseline WebGPU.
+const MAXIMUM_WEIGHTS_LOSS_INPUTS_PER_NODE = 7;
+
+/** @internal Counts the status passes, including the clear when no certificates are supplied. */
+export function getWeightsLossBatchCount(inputCount: number): number {
+  return Math.max(1, Math.ceil(inputCount / MAXIMUM_WEIGHTS_LOSS_INPUTS_PER_NODE));
+}
 
 /** @internal Loss metadata can be carried at matrix level and by individual CSR chunks. */
 type WeightsLossInput = {
@@ -148,13 +196,16 @@ export function createWeightsLossNodes<Parameters>(
   const nodes: GPUCommandNode<Parameters>[] = [];
   const previousLoss = outputPolarity === 'loss' ? '!=' : '==';
   const result = outputPolarity === 'loss' ? 'flag' : '1u - flag';
-  // Seven read-only scalar inputs plus one read/write result fit baseline WebGPU.
-  for (let first = 0; first === 0 || first < checks.length; first += 7) {
-    const batch = checks.slice(first, first + 7);
+  for (
+    let first = 0;
+    first === 0 || first < checks.length;
+    first += MAXIMUM_WEIGHTS_LOSS_INPUTS_PER_NODE
+  ) {
+    const batch = checks.slice(first, first + MAXIMUM_WEIGHTS_LOSS_INPUTS_PER_NODE);
     const initialLoss = merge || first > 0 ? `u32(loss[lossOffset] ${previousLoss} 0u)` : '0u';
     nodes.push(
       createWGSLKernelNode(graph, {
-        id: `${id}-${first / 7}`,
+        id: `${id}-${first / MAXIMUM_WEIGHTS_LOSS_INPUTS_PER_NODE}`,
         operation: 'SpatialWeightsLoss',
         invocationCount: 1,
         bindings: [
@@ -175,6 +226,18 @@ loss[lossOffset] = ${result};`
   return nodes;
 }
 
+/** @internal Writes the inherited-certificate diagnostic, even when there are no certificates. */
+export function createWeightsInputIncompleteNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  completeInputs: readonly GraphDataView<'uint32'>[],
+  output: GraphDataView<'uint32'> | undefined
+): GPUCommandNode<Parameters>[] {
+  return output
+    ? createWeightsLossNodes(graph, `${id}-input-incomplete`, [], output, false, completeInputs)
+    : [];
+}
+
 /** @internal Certify a derived result only when every supplied certificate and capacity check passes. */
 export function createWeightsCompleteNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -190,6 +253,49 @@ export function createWeightsCompleteNodes<Parameters>(
         status.complete,
         false,
         completeInputs,
+        'complete'
+      )
+    : [];
+}
+
+/** @internal Allocate a certificate for a forwarding route that needs a new conjunction. */
+export function createForwardedWeightsCompleteView(
+  id: string,
+  offsets: GraphDataView<'uint32'>,
+  sources: ReturnType<typeof getWeightsLossSources>,
+  forwarded: GraphDataView<'uint32'> | undefined
+): GraphDataView<'uint32'> | undefined {
+  if (!sources.complete.length) return undefined;
+  if (
+    sources.complete.length === 1 &&
+    sources.complete[0] === forwarded &&
+    !sources.overflow.length &&
+    !sources.candidateOverflow.length
+  )
+    return forwarded;
+  return createTransientView(
+    offsets.buffer.graph as GPUCommandGraph,
+    `${id}-${offsets.buffer.id}-${offsets.byteOffset}-complete`,
+    'uint32',
+    1
+  );
+}
+
+/** @internal Forward a single unqualified certificate by identity, otherwise write the conjunction. */
+export function createForwardedWeightsCompleteNodes<Parameters>(
+  graph: GPUCommandGraph<Parameters>,
+  id: string,
+  sources: ReturnType<typeof getWeightsLossSources>,
+  complete: GraphDataView<'uint32'> | undefined
+): GPUCommandNode<Parameters>[] {
+  return complete && !sources.complete.includes(complete)
+    ? createWeightsLossNodes(
+        graph,
+        `${id}-complete`,
+        [...sources.overflow, ...sources.candidateOverflow],
+        complete,
+        false,
+        sources.complete,
         'complete'
       )
     : [];

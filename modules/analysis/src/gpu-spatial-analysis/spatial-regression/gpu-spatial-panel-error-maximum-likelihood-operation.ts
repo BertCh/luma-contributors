@@ -4,7 +4,7 @@
 import {snapshotRegressionWeights} from './regression-weights-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRegressionOperationProps} from './regression-construction-snapshot';
 import {
   GPUSpatialPanelErrorMaximumLikelihood,
@@ -43,7 +43,7 @@ export function snapshotPanelErrorOperationProps(
     !('exactSpectrumRepetitionCount' in props),
     'exactSpectrumRepetitionCount is not a panel prop; supply entityCount or entityCount * periodCount eigenvalues'
   );
-  props = snapshotConstructionFields(props, [
+  props = captureConstructionFields(props, [
     'id',
     'weights',
     'entityCount',
@@ -72,7 +72,7 @@ export function snapshotPanelErrorOperationProps(
     entityCount,
     periodCount,
     effects,
-    diagnostics: diagnostics && snapshotConstructionFields(diagnostics, ['tests', 'status'])
+    diagnostics: diagnostics && captureConstructionFields(diagnostics, ['tests', 'status'])
   });
 }
 
@@ -169,43 +169,43 @@ export class GPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUContribut
         // graph even when a caller omits residuals (whose output length would expose it).
         validateRequirement(
           id,
-          getView('offsets').length === props.entityCount + 1,
+          getView('offsets', 'uint32').length === props.entityCount + 1,
           'entityCount must equal weights.offsets.length - 1'
         );
         return new GPUSpatialPanelErrorMaximumLikelihood({
           ...props,
           id,
           weights: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             status: props.weights.status
               ? {
                   complete:
                     props.weights.status.complete !== undefined
-                      ? getView<'uint32'>('complete')
+                      ? getView('complete', 'uint32')
                       : undefined,
-                  count: props.weights.status.count ? getView<'uint32'>('count') : undefined,
+                  count: props.weights.status.count ? getView('count', 'uint32') : undefined,
                   requiredCount: props.weights.status.requiredCount
-                    ? getView<'uint32'>('requiredCount')
+                    ? getView('requiredCount', 'uint32')
                     : undefined,
                   overflow:
                     props.weights.status.overflow !== undefined
-                      ? getView<'uint32'>('overflow')
+                      ? getView('overflow', 'uint32')
                       : undefined,
                   candidateOverflow:
                     props.weights.status.candidateOverflow !== undefined
-                      ? getView<'uint32'>('candidateOverflow')
+                      ? getView('candidateOverflow', 'uint32')
                       : undefined
                 }
               : undefined
           },
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
           eigenvalues:
-            props.eigenvalues !== undefined ? getView<'float32'>('eigenvalues') : undefined,
+            props.eigenvalues !== undefined ? getView('eigenvalues', 'float32') : undefined,
           traceParameters:
-            props.traceParameters !== undefined ? getView<'uint32'>('traceParameters') : undefined,
+            props.traceParameters !== undefined ? getView('traceParameters', 'uint32') : undefined,
           output: {
             table: getView<'float32'>('table'),
             summary: getView<'float32'>('summary'),

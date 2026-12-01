@@ -39,11 +39,12 @@ function makeViewshed(targetCount = 2) {
       cameraParameters: floatView('camera', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
       records: floatView('records', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: integerView('tile-offsets', 3),
-      pairRows: integerView('pair-rows', 2),
+      sceneRows: integerView('scene-rows', 2),
       status: {
         count: integerView('pair-count', 1),
         requiredCount: integerView('required-count', 1),
-        overflow: integerView('frame-overflow', 1)
+        overflow: integerView('frame-overflow', 1),
+        precisionCullCount: integerView('frame-precision-culls', 1)
       }
     },
     targets: targetView('targets', targetCount),
@@ -151,10 +152,10 @@ it('refuses bad frames, target shapes, unsafe aliases and unwritten scalar statu
     () =>
       new GPUSplatViewshed({
         ...props,
-        output: {...props.output, targetStatus: props.frame.pairRows}
+        output: {...props.output, targetStatus: props.frame.sceneRows}
       })
   ).toThrow(
-    /^gpu-splat-viewshed outputs must not share buffers with inputs: output\.targetStatus conflicts with frame\.pairRows/
+    /^gpu-splat-viewshed outputs must not share buffers with inputs: output\.targetStatus conflicts with frame\.sceneRows/
   );
   expect(
     () =>
@@ -197,12 +198,12 @@ it('declares a real frame with zero pair capacity at the end of a buffer', () =>
       rowCount: 1,
       pairCapacity: 0
     });
-    const pairRows = graph.createDataView(view('uint32', 1).buffer, {
+    const sceneRows = graph.createDataView(view('uint32', 1).buffer, {
       format: 'uint32',
       byteOffset: 4,
       length: 0
     });
-    const frame = new GPUSplatFrame({...inputs, output: {...inputs.output, pairRows}});
+    const frame = new GPUSplatFrame({...inputs, output: {...inputs.output, sceneRows}});
     graph.add(frame);
     const props: GPUSplatViewshedProps = {
       frame: frame.port,
@@ -219,10 +220,10 @@ it('declares a real frame with zero pair capacity at the end of a buffer', () =>
     expect(
       nodes
         .flatMap(node => node.resources ?? [])
-        .some(resource => 'buffer' in resource && resource.buffer === pairRows)
+        .some(resource => 'buffer' in resource && resource.buffer === sceneRows)
     ).toBe(false);
 
-    const foreignPairRows = createTransientView(
+    const foreignSceneRows = createTransientView(
       new GPUCommandGraph(device),
       'foreign-pairs',
       'uint32',
@@ -230,7 +231,7 @@ it('declares a real frame with zero pair capacity at the end of a buffer', () =>
     );
     const foreign = new GPUSplatViewshed({
       ...props,
-      frame: {...frame.port, pairRows: foreignPairRows}
+      frame: {...frame.port, sceneRows: foreignSceneRows}
     });
     expect(() => foreign.getCommandNodes(graph)).toThrow(
       /^gpu-splat-viewshed views must belong to the target graph/
@@ -373,7 +374,7 @@ it('snapshots view identities and the walk capacity and audits every emitted WGS
 it('uploads one block for literal settings without specializing the projection or walk', () => {
   const getNodes = (depthBias: number, packed: boolean) => {
     const {graph, props, integerView} = makeViewshed(1);
-    const frame = {...props.frame, pairRows: integerView('one-pair', 1)};
+    const frame = {...props.frame, sceneRows: integerView('one-pair', 1)};
     const viewshed = new GPUSplatViewshed({
       ...props,
       frame,

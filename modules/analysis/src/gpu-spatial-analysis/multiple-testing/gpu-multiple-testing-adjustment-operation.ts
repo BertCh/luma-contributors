@@ -10,11 +10,8 @@ import {
   resolveGPUMultipleTestingMethod
 } from './gpu-multiple-testing-adjustment';
 import type {GPUMultipleTestingAdjustmentOutput} from './gpu-multiple-testing-adjustment';
-import {
-  MULTIPLE_TESTING_COUNT_OUTPUT_NAMES,
-  validateMultipleTestingCountPorts
-} from './multiple-testing-counts';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {MULTIPLE_TESTING_COUNT_OUTPUT_NAMES} from './multiple-testing-counts';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 /** Graph value names shared by the GPU adjustment and its CPU twin. */
@@ -37,8 +34,8 @@ export type MultipleTestingAdjustmentOperationProps = {
 
 /** Operation form; all props are compile-time, input contents are per-frame. */
 export class GPUMultipleTestingAdjustmentOperation extends GPUContributorOperation {
-  constructor(props: MultipleTestingAdjustmentOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: MultipleTestingAdjustmentOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'pValues',
       'rowCount',
@@ -46,11 +43,10 @@ export class GPUMultipleTestingAdjustmentOperation extends GPUContributorOperati
       'minimumFamilySize',
       'output'
     ]);
-    const id = props.id ?? 'multiple-testing-adjustment';
-    validateMultipleTestingCountPorts(id, props.output);
-    props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, [
+    const id = captured.id ?? 'multiple-testing-adjustment';
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, [
         'adjustedPValues',
         ...MULTIPLE_TESTING_COUNT_OUTPUT_NAMES
       ])
@@ -86,7 +82,7 @@ export class GPUMultipleTestingAdjustmentOperation extends GPUContributorOperati
       createContributor: getView =>
         new GPUMultipleTestingAdjustment({
           id,
-          pValues: getView<'float32'>('pValues'),
+          pValues: getView('pValues', 'float32'),
           method,
           minimumFamilySize: props.minimumFamilySize,
           output: {

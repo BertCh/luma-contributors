@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {createSpatialWeightsSuppressionNodes} from '../spatial-weights/spatial-weights-suppression';
-import {snapshotSpaceTimeTestProps} from './space-time-construction';
+import {snapshotSpaceTimeTestProps, type JacquezNeighborhood} from './space-time-construction';
 
 import {
   validateTrajectoryBindings,
@@ -29,10 +29,7 @@ import {
   validateGPUStorageBindingByteLength,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {
-  type GPUSpatialWeights,
-  validateGPUSpatialWeights
-} from '../spatial-weights/spatial-weights';
+import {validateGPUSpatialWeights} from '../spatial-weights/spatial-weights';
 import {
   getSpaceTimeBlocks,
   getSpaceTimeCommonWGSL,
@@ -65,7 +62,7 @@ import {GET_ORDERED_KEY_WGSL} from '../../analysis-core/kernels/wgsl-common';
 const OPERATION = 'GPUJacquezTest';
 
 /** Largest compile-time `neighborCount` of {@link GPUJacquezTest}. */
-export const GPU_JACQUEZ_MAXIMUM_K = 256;
+export const GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT = 256;
 
 /** Caller-owned outputs of {@link GPUJacquezTest}. */
 export type GPUJacquezTestOutput = {
@@ -99,12 +96,12 @@ export type GPUJacquezTestProps = {
   /** Prefix for generated node and transient IDs. Defaults to `'jacquez-test'`. */
   id?: string;
   /**
-   * Spatial k-nearest-neighbor list, a self-join {@link GPUSpatialWeights}: row `i` lists the `k`
+   * Spatial k-nearest-neighbor list, a self-join CSR: row `i` lists the `k`
    * nearest events of event `i` in space, for example a k-nearest-neighbor `GPUNeighborSearch`.
    * Only the neighbor IDs are read; self entries, out-of-range IDs and repeats within a row are
    * ignored. The list is not symmetrized.
    */
-  neighbors: GPUSpatialWeights;
+  neighbors: JacquezNeighborhood;
   /**
    * Event time per row, finite float32 (NaN is not supported), measured from a nearby origin. Build
    * it with `getGPUSpaceTimeGuardedRelativeTimes`.
@@ -122,7 +119,7 @@ export type GPUJacquezTestProps = {
    */
   parameters: GraphDataView<'uint32'>;
   /**
-   * Compile-time number of nearest neighbors in time, 1 to {@link GPU_JACQUEZ_MAXIMUM_K} and below
+   * Compile-time number of nearest neighbors in time, 1 to {@link GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT} and below
    * the row count. Use the same neighbor count as the spatial list.
    */
   neighborCount: number;
@@ -169,7 +166,6 @@ export class GPUJacquezTest implements GPUCommandNodeProducer {
   readonly temporalContext?: GPUTemporalContext;
 
   constructor(props: GPUJacquezTestProps) {
-    const hasLegacyNeighborCount = 'k' in props;
     props = snapshotSpaceTimeTestProps(
       props,
       [
@@ -186,11 +182,6 @@ export class GPUJacquezTest implements GPUCommandNodeProducer {
       'neighbors'
     );
     const id = props.id ?? 'jacquez-test';
-    validateRequirement(
-      {id, contributor: 'GPUJacquezTest', messagePrefix: `${id}:`},
-      !hasLegacyNeighborCount,
-      'k was renamed; use neighborCount'
-    );
     this.id = id;
     this.props = props;
     this.rows = validateGPUSpatialWeights(id, props.neighbors, 'neighbors');
@@ -199,7 +190,13 @@ export class GPUJacquezTest implements GPUCommandNodeProducer {
     validateSinglePackedView(props.output.statistics, ['uint32'], `${id} output.statistics`);
     validateSinglePackedView(props.output.summary, ['float32'], `${id} output.summary`);
     this.temporalContext = resolveGPUSpaceTimeTemporalContext(id, props.temporalContext);
-    validateCapacity(id, 'neighborCount', props.neighborCount, 1, GPU_JACQUEZ_MAXIMUM_K);
+    validateCapacity(
+      id,
+      'neighborCount',
+      props.neighborCount,
+      1,
+      GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT
+    );
     validateRequirement(
       id,
       this.rows > props.neighborCount,
@@ -245,16 +242,26 @@ export class GPUJacquezTest implements GPUCommandNodeProducer {
     ]);
     validateGraphOutputsDisjointFromInputs(
       id,
-      [props.output.statistics, props.output.summary, props.output.permutationCount],
-      [
-        props.times,
-        props.parameters,
-        props.neighbors.offsets,
-        props.neighbors.neighbors,
-        props.neighbors.weights,
-        props.neighbors.status?.overflow,
-        props.neighbors.status?.candidateOverflow
-      ]
+      {
+        'output.statistics': props.output.statistics,
+        'output.summary': props.output.summary,
+        'output.permutationCount': props.output.permutationCount
+      },
+      {
+        times: props.times,
+        parameters: props.parameters,
+        'neighbors.offsets': props.neighbors.offsets,
+        'neighbors.neighbors': props.neighbors.neighbors,
+        'neighbors.weights': props.neighbors.weights,
+        'neighbors.neighborCounts': props.neighbors.neighborCounts,
+        'neighbors.distances': props.neighbors.distances,
+        ...Object.fromEntries(
+          Object.entries(props.neighbors.status ?? {}).map(([name, view]) => [
+            `neighbors.status.${name}`,
+            view
+          ])
+        )
+      }
     );
     validateRequirement(
       id,

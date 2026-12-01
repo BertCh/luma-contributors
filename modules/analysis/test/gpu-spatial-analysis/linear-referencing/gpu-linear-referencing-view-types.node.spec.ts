@@ -44,7 +44,18 @@ afterAll(() => device.destroy());
 
 it('keeps every public props alias and class packed by default', () => {
   expectTypeOf<GPULineLocate['props']>().toEqualTypeOf<GPULineLocateProps>();
-  expectTypeOf<GPULinearReferencing['props']>().toEqualTypeOf<GPULinearReferencingProps>();
+  expectTypeOf<GPULinearReferencing['props']>().toEqualTypeOf<
+    Readonly<
+      Omit<GPULinearReferencingProps, 'spatialContext' | 'output'> & {
+        spatialContext: GPULinearReferencingProps['spatialContext'];
+        output: Readonly<
+          Omit<GPULinearReferencingProps['output'], 'status'> & {
+            status: Readonly<GPULinearReferencingProps['output']['status']>;
+          }
+        >;
+      }
+    >
+  >();
   expectTypeOf<GPULocalRBF['props']>().toEqualTypeOf<GPULocalRBFProps>();
   expectTypeOf<GPULocalKriging['props']>().toEqualTypeOf<GPULocalKrigingProps>();
   expectTypeOf<GPUNaturalNeighbor['props']>().toEqualTypeOf<GPUNaturalNeighborProps>();

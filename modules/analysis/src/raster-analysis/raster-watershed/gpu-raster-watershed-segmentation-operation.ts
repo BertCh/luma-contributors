@@ -4,7 +4,7 @@
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {
   resolveRasterOperationBand,
@@ -29,8 +29,8 @@ export type RasterWatershedSegmentationOperationProps = {
 
 /** Operation form of the buffer-backed watershed contributor. */
 export class GPURasterWatershedSegmentationOperation extends GPUContributorOperation {
-  constructor(props: RasterWatershedSegmentationOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: RasterWatershedSegmentationOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -41,14 +41,14 @@ export class GPURasterWatershedSegmentationOperation extends GPUContributorOpera
       'maximumIterations',
       'output'
     ]);
-    const output = snapshotConstructionFields(props.output, ['labels', 'status']);
-    props = Object.freeze({
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      input: snapshotRasterOperationBand(props.input),
+    const output = captureConstructionFields(captured.output, ['labels', 'status']);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      input: snapshotRasterOperationBand(captured.input),
       output: Object.freeze({
         ...output,
-        status: snapshotConstructionFields(output.status, ['converged', 'iterationLimitReached'])
+        status: captureConstructionFields(output.status, ['converged', 'iterationLimitReached'])
       })
     });
     const id = props.id ?? 'raster-watershed-segmentation';
@@ -95,7 +95,7 @@ export class GPURasterWatershedSegmentationOperation extends GPUContributorOpera
           ...props,
           id,
           input: resolveRasterOperationBand(props.input, getView),
-          markers: getView<'uint32'>('markers'),
+          markers: getView('markers', 'uint32'),
           output: {
             labels: getView<'uint32'>('labels'),
             status: {

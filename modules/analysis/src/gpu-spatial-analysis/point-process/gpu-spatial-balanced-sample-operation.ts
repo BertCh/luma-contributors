@@ -4,7 +4,10 @@
 
 import {validateSamplingSeed} from './sampling-seed';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  snapshotConstructionSpatialContext
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateViewLength} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   GPUSpatialBalancedSample,
@@ -32,10 +35,8 @@ export type SpatialBalancedSampleOperationProps = Pick<
 };
 
 /** @internal Capture schema, allocations and population settings for both backends. */
-export function snapshotBalancedSampleOperation(
-  props: SpatialBalancedSampleOperationProps
-): SpatialBalancedSampleOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotBalancedSampleOperation(props: SpatialBalancedSampleOperationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'spatialContext',
     'allocations',
@@ -54,16 +55,19 @@ export function snapshotBalancedSampleOperation(
     ...snapshot,
     allocations: Object.freeze(
       snapshot.allocations.map(allocation =>
-        snapshotConstructionFields(allocation, ['stratumId', 'sampleCount'])
+        captureConstructionFields(allocation, ['stratumId', 'sampleCount'])
       )
     ),
     bounds: Object.freeze([...snapshot.bounds]) as typeof snapshot.bounds,
-    output: snapshotConstructionFields(snapshot.output, [
+    output: captureConstructionFields(snapshot.output, [
       'frameIds',
       'inclusionProbabilities',
       'designWeights',
       'status'
-    ])
+    ]),
+    ...(snapshot.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(snapshot.spatialContext)}
+      : {})
   });
 }
 
@@ -98,19 +102,19 @@ export class GPUSpatialBalancedSampleOperation extends GPUContributorOperation {
         status: {value: props.output.status, format: 'uint32', length: props.allocations.length * 2}
       },
       createContributor: getView => {
-        const positions = getView<'float32x2'>('positions');
+        const positions = getView('positions', 'float32x2');
         validateViewLength(id, 'positions (rowCount)', positions, rowCount);
         return new GPUSpatialBalancedSample({
           id: props.id,
           spatialContext: props.spatialContext,
           positions,
-          frameIds: getView<'uint32'>('frameIds'),
-          strata: props.strata !== undefined ? getView<'uint32'>('strata') : undefined,
+          frameIds: getView('frameIds', 'uint32'),
+          strata: props.strata !== undefined ? getView('strata', 'uint32') : undefined,
           inclusionTickets:
             props.inclusionTickets !== undefined
-              ? getView<'uint32'>('inclusionTickets')
+              ? getView('inclusionTickets', 'uint32')
               : undefined,
-          parameters: props.parameters !== undefined ? getView<'uint32'>('parameters') : undefined,
+          parameters: props.parameters !== undefined ? getView('parameters', 'uint32') : undefined,
           allocations: props.allocations,
           bounds: props.bounds,
           seed: props.seed,

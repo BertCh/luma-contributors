@@ -33,7 +33,7 @@ import {
 import {createNetworkTimeRoutingElapsedNode} from '../network-optimization/network-time-routing-elapsed';
 import {validateNetworkOptimizationBindings} from '../network-optimization/network-optimization-bindings';
 import {getNetworkTravelTimePercentileRank} from './network-travel-time-percentile-rank';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 const OPERATION = 'GPUNetworkTravelTimePercentiles';
 
@@ -122,36 +122,12 @@ export type GPUNetworkTravelTimePercentilesProps = Pick<
  */
 export class GPUNetworkTravelTimePercentiles implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUNetworkTravelTimePercentilesProps;
+  readonly props: Readonly<ReturnType<typeof snapshotNetworkTravelTimePercentilesProps>>;
   /** One window node, one elapsed solve per departure, and percentiles. */
   readonly estimatedCommandNodeCount: number;
 
   constructor(originalProps: GPUNetworkTravelTimePercentilesProps) {
-    const settings = snapshotConstructionFields(originalProps, [
-      'id',
-      'stateVertices',
-      'transitions',
-      'costs',
-      'initialState',
-      'window',
-      'vertexCount',
-      'departureCount',
-      'percentiles',
-      'costModel',
-      'maximumRelaxations',
-      'samplesPerTransition',
-      'waitingPolicy',
-      'output'
-    ]);
-    const props = {
-      ...settings,
-      percentiles: Object.freeze(Array.from(settings.percentiles)),
-      output: snapshotConstructionFields(settings.output, [
-        'travelTimes',
-        'reachedCounts',
-        'status'
-      ])
-    };
+    const props = snapshotNetworkTravelTimePercentilesProps(originalProps);
     this.id = props.id ?? 'network-travel-time-percentiles';
     this.props = props;
     validateNetworkWritableViews(this.id, props.output);
@@ -401,4 +377,30 @@ ${
     );
     return nodes;
   }
+}
+
+function snapshotNetworkTravelTimePercentilesProps(
+  originalProps: GPUNetworkTravelTimePercentilesProps
+) {
+  const settings = captureConstructionFields(originalProps, [
+    'id',
+    'stateVertices',
+    'transitions',
+    'costs',
+    'initialState',
+    'window',
+    'vertexCount',
+    'departureCount',
+    'percentiles',
+    'costModel',
+    'maximumRelaxations',
+    'samplesPerTransition',
+    'waitingPolicy',
+    'output'
+  ]);
+  return {
+    ...settings,
+    percentiles: Object.freeze(Array.from(settings.percentiles)),
+    output: captureConstructionFields(settings.output, ['travelTimes', 'reachedCounts', 'status'])
+  };
 }

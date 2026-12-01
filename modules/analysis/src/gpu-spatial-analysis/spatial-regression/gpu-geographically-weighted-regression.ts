@@ -29,7 +29,7 @@ import {
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import type {GPUApproximationStatusPort} from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {ROUNDED_DIFFERENCE_WGSL} from './rounded-difference-wgsl';
@@ -456,7 +456,7 @@ export class GPUGeographicallyWeightedRegression implements GPUCommandNodeProduc
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUGeographicallyWeightedRegressionProps;
+  readonly props: Readonly<GPUGeographicallyWeightedRegressionProps>;
   /** Row count, `positions.length`. */
   readonly rowCount: number;
   /** Columns of the design including the intercept, `predictorCount + 1`. */
@@ -491,7 +491,7 @@ export class GPUGeographicallyWeightedRegression implements GPUCommandNodeProduc
   readonly estimatedCommandNodeCount: number;
 
   constructor(props: GPUGeographicallyWeightedRegressionProps) {
-    props = snapshotConstructionFields(props, [
+    props = captureConstructionFields(props, [
       'id',
       'positions',
       'predictors',
@@ -510,7 +510,7 @@ export class GPUGeographicallyWeightedRegression implements GPUCommandNodeProduc
       'indexGridSize',
       'output'
     ]);
-    const capturedOutput = snapshotConstructionFields(props.output, [
+    const capturedOutput = captureConstructionFields(props.output, [
       'coefficients',
       'status',
       'standardErrors',
@@ -538,7 +538,7 @@ export class GPUGeographicallyWeightedRegression implements GPUCommandNodeProduc
       output: {
         ...capturedOutput,
         status: capturedOutput.status
-          ? snapshotConstructionFields(capturedOutput.status, ['approximation'])
+          ? captureConstructionFields(capturedOutput.status, ['approximation'])
           : undefined
       }
     };

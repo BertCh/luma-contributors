@@ -400,33 +400,50 @@ it.each([
   ['chunked', 3, 1],
   ['chunked', 4, 0]
 ] as const)('%s algebra preserves the certificate rule at capacity %i', (layout, capacity, overflow) => {
-  const {device, graph, input, output, memory} = createReviewSetup();
+  const {device, graph, input, output, memory, view} = createReviewSetup();
   try {
     const complete = input(Uint32Array.of(1), 'uint32');
+    const candidateOverflow = input(Uint32Array.of(0), 'uint32');
+    const inputIncomplete = view('uint32', 1);
     const weights = {
       offsets: input(Uint32Array.of(0, 1, 2), 'uint32'),
       neighbors: input(Uint32Array.of(1, 0), 'uint32'),
       weights: input(Float32Array.of(2, 4), 'float32'),
-      status: {complete}
+      status: {complete, candidateOverflow}
     };
     const destination = output(2, capacity);
     const operation = {operation: 'selfWeight', selfWeight: 1} as const;
     const producer =
       layout === 'packed'
-        ? new GPUSpatialWeightsAlgebra({...operation, weights, output: destination})
+        ? new GPUSpatialWeightsAlgebra({
+            ...operation,
+            weights,
+            output: {...destination, status: {...destination.status, inputIncomplete}}
+          })
         : new GPUChunkedSpatialWeightsAlgebra({
             ...operation,
             weights: {rowCount: 2, chunks: [{rowStart: 0, rowCount: 2, weights}]},
-            output: {chunks: [{rowStart: 0, rowCount: 2, weights: destination}]}
+            output: {
+              status: {inputIncomplete},
+              chunks: [{rowStart: 0, rowCount: 2, weights: destination}]
+            }
           });
     const status = producer.outputWeights.status!;
     const nodes = producer.getCommandNodes(graph);
-    for (const certified of [1, 0, 1]) {
+    // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+    for (const [certified, capacityLoss] of [
+      [1, 0],
+      [0, 0],
+      [1, 1],
+      [1, 0]
+    ]) {
       memory.write(complete, Uint32Array.of(certified));
+      memory.write(candidateOverflow, Uint32Array.of(capacityLoss));
       executeCommandNodesOnCPU(nodes, memory);
       expect(memory.readUint32(status.overflow!)[0]).toBe(overflow);
-      expect(memory.readUint32(status.candidateOverflow!)[0]).toBe(1 - certified);
-      expect(memory.readUint32(status.complete!)[0]).toBe(overflow ? 0 : certified);
+      expect(memory.readUint32(status.candidateOverflow!)[0]).toBe(capacityLoss);
+      expect(memory.readUint32(inputIncomplete)[0]).toBe(1 - certified);
+      expect(memory.readUint32(status.complete!)[0]).toBe(overflow || capacityLoss ? 0 : certified);
     }
   } finally {
     device.destroy();

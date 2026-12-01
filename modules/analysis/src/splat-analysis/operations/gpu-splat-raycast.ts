@@ -14,7 +14,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUCandidateStatusPort} from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -24,6 +24,7 @@ import {
   validateSinglePackedView,
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUSplatDepthStatistic} from './gpu-splat-depth';
 import {
   GPU_SPLAT_DEFAULT_FIRST_SURFACE_OPACITY,
   GPU_SPLAT_DEFAULT_MINIMUM_ALPHA
@@ -51,6 +52,16 @@ export {
 
 const IDENTIFIER = 'gpu-splat-raycast';
 const STATUS_FIELDS = ['candidateOverflow'] as const;
+const OUTPUT_NAMES = [
+  'transmittances',
+  'opacities',
+  'hitDistances',
+  'hitRows',
+  'hitPositions',
+  'hitNormals',
+  'densityIntegrals',
+  'rowStatus'
+] as const satisfies readonly (keyof GPUSplatRaycastOutput)[];
 const OUTPUT_FORMATS = {
   transmittances: 'float32',
   opacities: 'float32',
@@ -60,7 +71,7 @@ const OUTPUT_FORMATS = {
   hitNormals: 'float32x3',
   densityIntegrals: 'float32',
   rowStatus: 'uint32'
-} as const;
+} as const satisfies Record<(typeof OUTPUT_NAMES)[number], string>;
 
 /** Number of float32 words in a raycast settings view. */
 export const GPU_SPLAT_RAYCAST_PARAMETER_LENGTH = 5;
@@ -81,9 +92,6 @@ export const GPU_SPLAT_RAYCAST_STATUS = Object.freeze({
   /** Finite identical endpoints. Transmittance is one and opacity and density are zero. */
   ZERO_LENGTH: 16
 });
-
-/** Selects the surface definition used by all requested hit columns. */
-export type GPUSplatRaycastHitMode = 'expected' | 'median' | 'first-surface' | 'maximum-weight';
 
 /** Per-frame settings for a batch of rays. */
 export type GPUSplatRaycastSettings = {
@@ -162,7 +170,7 @@ export type GPUSplatRaycastProps = GPUSplatRaycastSettings & {
   /** Packed origins in scene units. */
   origins: GraphDataView<'float32x3'>;
   /** Compile-time hit definition. Defaults to expected. */
-  hitMode?: GPUSplatRaycastHitMode;
+  hitMode?: GPUSplatDepthStatistic;
   /** Per-frame settings view. Overrides literal settings when supplied. */
   parameters?: GraphDataView<'float32'>;
   /** Compile-time maximum number of visited cells per response or density walk. Defaults to 1024. */
@@ -281,7 +289,7 @@ export class GPUSplatRaycast implements GPUCommandNodeProducer {
 
   /** Validates and snapshots the ray, scene, grid and output layout. */
   constructor(props: GPUSplatRaycastProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'spatialContext',
       'scene',
@@ -318,6 +326,8 @@ export class GPUSplatRaycast implements GPUCommandNodeProducer {
       rayForm === 'origin-direction' || rayForm === 'segment-endpoints',
       "rayForm must be 'origin-direction' or 'segment-endpoints'"
     );
+    const setting = (word: number) => ({parameterIndex: word});
+    let dispatch: SplatRayWalkDispatch;
     if (rayForm === 'segment-endpoints') {
       validateRequirement(id, targets != null, 'targets must be given in segment-endpoints form');
       validateRequirement(
@@ -325,6 +335,7 @@ export class GPUSplatRaycast implements GPUCommandNodeProducer {
         directions === undefined && segments === undefined,
         'directions and segments are only supported in origin-direction form'
       );
+      dispatch = {kind: 'views', origins, targets};
     } else {
       validateRequirement(
         id,
@@ -336,6 +347,14 @@ export class GPUSplatRaycast implements GPUCommandNodeProducer {
         targets === undefined,
         'targets is only supported in segment-endpoints form'
       );
+      dispatch = {
+        kind: 'views',
+        origins,
+        directions,
+        segments,
+        tMin: setting(3),
+        tMax: setting(4)
+      };
     }
     const hitMode = captured.hitMode ?? 'expected';
     validateRequirement(
@@ -349,15 +368,14 @@ export class GPUSplatRaycast implements GPUCommandNodeProducer {
     if (suppliedStatus !== undefined)
       validateSplatWritableStatus(id, suppliedStatus, STATUS_FIELDS);
     const candidateOverflow = suppliedStatus
-      ? snapshotConstructionFields(suppliedStatus, STATUS_FIELDS).candidateOverflow
+      ? captureConstructionFields(suppliedStatus, STATUS_FIELDS).candidateOverflow
       : undefined;
     const outputs: Record<
       string,
       NonNullable<GPUSplatRaycastOutput[keyof typeof OUTPUT_FORMATS]>
     > = {};
-    const outputNames = Object.keys(OUTPUT_FORMATS) as (keyof typeof OUTPUT_FORMATS)[];
-    const output = snapshotConstructionFields(captured.output, outputNames);
-    for (const name of outputNames) {
+    const output = captureConstructionFields(captured.output, OUTPUT_NAMES);
+    for (const name of OUTPUT_NAMES) {
       const view = output[name];
       if (view === undefined) continue;
       validateSinglePackedView(view, [OUTPUT_FORMATS[name]], `${id} output.${name}`);
@@ -379,18 +397,6 @@ export class GPUSplatRaycast implements GPUCommandNodeProducer {
           tMin: segments || targets ? undefined : captured.tMin,
           tMax: segments || targets ? undefined : captured.tMax
         });
-    const setting = (word: number) => ({parameterIndex: word});
-    const dispatch: SplatRayWalkDispatch =
-      captured.rayForm === 'segment-endpoints'
-        ? {kind: 'views', origins, targets: captured.targets}
-        : {
-            kind: 'views',
-            origins,
-            directions: captured.directions,
-            segments,
-            tMin: setting(3),
-            tMax: setting(4)
-          };
     const ordered = Boolean(
       output.hitDistances || output.hitRows || output.hitPositions || output.hitNormals
     );
@@ -432,7 +438,7 @@ export class GPUSplatRaycast implements GPUCommandNodeProducer {
 
 function getRaycastHooks(
   output: GPUSplatRaycastOutput,
-  hitMode: GPUSplatRaycastHitMode,
+  hitMode: GPUSplatDepthStatistic,
   ordered: boolean,
   aggregateLoss: boolean
 ) {

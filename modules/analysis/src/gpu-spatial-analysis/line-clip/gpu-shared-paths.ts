@@ -7,7 +7,7 @@ import {
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
 import {createCapacityPrefixNodes} from '../line-split/capacity-prefix-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 
 import {createSaturatedScanTotalNodes} from '../../analysis-core/kernels/scan-total';
@@ -162,6 +162,48 @@ export type GPUSharedPathsProps = {
   leafCapacity?: number;
 };
 
+function snapshotSharedPathsProps(
+  inputProps: GPUSharedPathsProps,
+  id: string,
+  spatialContext: GPUSpatialContext
+) {
+  const snapshot = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'left',
+    'right',
+    'intersectionCapacity',
+    'output',
+    'spatialSort',
+    'leafCapacity'
+  ]);
+  return Object.freeze({
+    ...snapshot,
+    left: snapshotLineFeatureGeometry(id, snapshot.left),
+    right: snapshotLineFeatureGeometry(id, snapshot.right),
+    output: Object.freeze({
+      runs: captureConstructionFields(snapshot.output.runs, [
+        'leftSourceIds',
+        'rightSourceIds',
+        'leftPartRows',
+        'rightPartRows',
+        'forward',
+        'offsets',
+        'positions'
+      ]),
+      status: captureConstructionFields(snapshot.output.status, [
+        'count',
+        'vertexCount',
+        'requiredVertexCount',
+        'overflow',
+        'requiredCount',
+        'uncertainCount',
+        'candidateOverflow'
+      ])
+    })
+  });
+}
+
 /**
  * Finds the paths that two sets of linestrings share (Shapely `shared_paths`, GeoPandas has no
  * direct name), with the direction of the right line relative to the left line.
@@ -192,7 +234,7 @@ export class GPUSharedPaths implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSharedPathsProps;
+  readonly props: ReturnType<typeof snapshotSharedPathsProps>;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of left segment slots (vertices). */
@@ -202,44 +244,10 @@ export class GPUSharedPaths implements GPUCommandNodeProducer {
   /** Output vertex capacity. */
   readonly vertexCapacity: number;
 
-  constructor(props: GPUSharedPathsProps) {
-    this.id = props.id ?? 'shared-paths';
-    this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'left',
-      'right',
-      'intersectionCapacity',
-      'output',
-      'spatialSort',
-      'leafCapacity'
-    ]);
-    props = Object.freeze({
-      ...snapshot,
-      left: snapshotLineFeatureGeometry(this.id, snapshot.left),
-      right: snapshotLineFeatureGeometry(this.id, snapshot.right),
-      output: Object.freeze({
-        runs: snapshotConstructionFields(snapshot.output.runs, [
-          'leftSourceIds',
-          'rightSourceIds',
-          'leftPartRows',
-          'rightPartRows',
-          'forward',
-          'offsets',
-          'positions'
-        ]),
-        status: snapshotConstructionFields(snapshot.output.status, [
-          'count',
-          'vertexCount',
-          'requiredVertexCount',
-          'overflow',
-          'requiredCount',
-          'uncertainCount',
-          'candidateOverflow'
-        ])
-      })
-    });
+  constructor(inputProps: GPUSharedPathsProps) {
+    this.id = inputProps.id ?? 'shared-paths';
+    this.spatialContext = resolveGPUSpatialContext(this.id, inputProps.spatialContext);
+    const props = snapshotSharedPathsProps(inputProps, this.id, this.spatialContext);
     this.props = props;
     validateRequirement(
       this.id,

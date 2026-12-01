@@ -5,7 +5,7 @@
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
 import {GPUGroupStatistics} from '../../../src/dataframe-analysis/group-statistics/gpu-group-statistics';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {ValueCubeRig} from '../value-cube/value-cube-rig';
 

@@ -5,7 +5,7 @@ import {
   snapshotLineFeatureGeometry,
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -180,7 +180,7 @@ export type GPUBufferSurfaceProps = {
  */
 export class GPUBufferSurface implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUBufferSurfaceProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   readonly joinStyle: GPUOffsetCurveJoinStyle;
@@ -188,8 +188,8 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
   readonly quadSegments: number;
   readonly rowsPerVertex: number;
 
-  constructor(props: GPUBufferSurfaceProps) {
-    const snapshot = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUBufferSurfaceProps) {
+    const snapshot = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'geometry',
@@ -209,13 +209,13 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
       snapshot.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
-    const outputFields = snapshotConstructionFields(snapshot.output, [
+    const outputFields = captureConstructionFields(snapshot.output, [
       'geometry',
       'boundary',
       'status',
       'featureSources'
     ]);
-    const capturedBoundary = snapshotConstructionFields(outputFields.boundary, [
+    const capturedBoundary = captureConstructionFields(outputFields.boundary, [
       'endpoints',
       'operandIds',
       'sourceFeatureIds',
@@ -224,12 +224,12 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
     ]);
     const output = {...outputFields, boundary: capturedBoundary};
     const statusSnapshot = snapshotOverlayStatusFields(this.id, output);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       geometry:
         snapshot.geometry.kind === 'lines'
           ? snapshotLineFeatureGeometry(this.id, snapshot.geometry)
-          : snapshotConstructionFields(snapshot.geometry, [
+          : captureConstructionFields(snapshot.geometry, [
               'kind',
               'positions',
               'featureOffsets',
@@ -237,9 +237,9 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
               'ringOffsets',
               'sourceIds'
             ]),
-      capacity: snapshotConstructionFields(snapshot.capacity, ['intersections', 'nodedSegments']),
+      capacity: captureConstructionFields(snapshot.capacity, ['intersections', 'nodedSegments']),
       output: Object.freeze({
-        geometry: snapshotConstructionFields(output.geometry, [
+        geometry: captureConstructionFields(output.geometry, [
           'kind',
           'positions',
           'featureOffsets',
@@ -253,7 +253,7 @@ export class GPUBufferSurface implements GPUCommandNodeProducer {
         status: statusSnapshot.status,
         featureSources:
           output.featureSources &&
-          snapshotConstructionFields(output.featureSources, ['sourceRows', 'operandIds', 'mixed'])
+          captureConstructionFields(output.featureSources, ['sourceRows', 'operandIds', 'mixed'])
       })
     });
     this.props = props;
@@ -1121,7 +1121,7 @@ fn isSame(first: u32, second: u32) -> bool {
             boundary.sourceFeatureIds.length
           )
         : boundary.sourceFeatureIds);
-    const overlayBoundary = snapshotConstructionFields(boundary, [
+    const overlayBoundary = captureConstructionFields(boundary, [
       'endpoints',
       'operandIds',
       'sourceFeatureIds',

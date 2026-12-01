@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
+import type {GPUGraphVectorFormat} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createSpatialPredicateJoinOperation} from '../../../src/gpu-spatial-analysis/spatial-join/feature-join-operation';
@@ -33,8 +34,17 @@ function wire(
   harness: ReturnType<typeof createPoisonedOracleGraph>
 ) {
   harness.graph.add(
-    operation.createContributor(port =>
-      harness.getView(operation.inputs[port] ?? operation.outputs[port].value)
+    operation.createContributor(
+      <Format extends GPUGraphVectorFormat>(port: string, formats?: Format | readonly Format[]) => {
+        const input = operation.inputs[port];
+        if (input !== undefined && formats === undefined) {
+          throw new Error(`Test input port "${port}" needs a format`);
+        }
+        const value = input ?? operation.outputs[port].value;
+        return formats === undefined
+          ? harness.getView<Format>(value)
+          : harness.getView(value, typeof formats === 'string' ? [formats] : formats);
+      }
     )
   );
 }
@@ -421,7 +431,9 @@ for (const engine of ['fast', 'relate'] as const) {
         getCommandNodes: graph =>
           entry.declare(
             graph,
-            Object.fromEntries(Object.keys(inputs).map(name => [name, test.getView(name)])),
+            Object.fromEntries(
+              Object.keys(inputs).map(name => [name, test.getView(name, inputs[name].format)])
+            ),
             Object.fromEntries(Object.keys(entry.outputs).map(name => [name, test.getView(name)]))
           )
       });

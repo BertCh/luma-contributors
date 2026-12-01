@@ -673,7 +673,7 @@ it('recovers a nonzero distance from a real neighbourhood whose squared distance
       new GPUSplatDensity({
         scene,
         neighbors,
-        k: 1,
+        neighborCount: 1,
         output: {
           fieldDensities: bridgeFloat(fixture, rows).view,
           neighborDensities: bridgeFloat(fixture, rows).view,
@@ -696,7 +696,7 @@ it('recovers a nonzero distance from a real neighbourhood whose squared distance
       new GPUSplatOutlierDetection({
         scene,
         neighbors,
-        k: 1,
+        neighborCount: 1,
         scaleMultiplier: 1,
         criteria: {oversized: true},
         output: {

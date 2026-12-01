@@ -10,7 +10,7 @@ import {
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GET_QUIET_NAN_SEEDED_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getInterpolationNeighborhoodLossViews,
   type InterpolationNeighborhoodWeights
@@ -28,17 +28,37 @@ function validateVecchiaCompleteness(id: string, status?: {complete?: unknown}):
   );
 }
 
+function mergeVecchiaNeighborhoodOutput<Output extends object, Destination>(
+  output: Output,
+  neighborhoodOutput: Destination
+): Readonly<
+  Omit<Output, 'neighborhoodStatus'> & {
+    neighborhoodStatus?:
+      | Destination
+      | ('neighborhoodStatus' extends keyof Output ? Output['neighborhoodStatus'] : never);
+  }
+> {
+  const ports: Omit<Output, 'neighborhoodStatus'> = output;
+  return Object.freeze({
+    ...ports,
+    ...(neighborhoodOutput === undefined ? {} : {neighborhoodStatus: neighborhoodOutput})
+  });
+}
+
 /** @internal Capture new metadata around the established construction snapshots. */
 export function snapshotVecchiaLossProps<
-  Props extends {id?: string; neighborhoodStatus?: object; output: object}
->(props: Props, snapshot: (props: Props) => Props): Props {
-  const status = props.neighborhoodStatus as
-    | {overflow?: unknown; candidateOverflow?: unknown; complete?: unknown}
-    | undefined;
+  Props extends {
+    id?: string;
+    neighborhoodStatus?: {overflow?: unknown; candidateOverflow?: unknown; complete?: unknown};
+    output: {neighborhoodStatus?: unknown};
+  },
+  Captured extends {id?: string; positions?: unknown; output: object}
+>(props: Props, snapshot: (props: Props) => Captured) {
+  const status: Props['neighborhoodStatus'] = props.neighborhoodStatus;
   const neighborhoodStatus =
-    status && snapshotConstructionFields(status, ['overflow', 'candidateOverflow', 'complete']);
-  const output = props.output as {neighborhoodStatus?: unknown};
-  const neighborhoodOutput = output.neighborhoodStatus;
+    status && captureConstructionFields(status, ['overflow', 'candidateOverflow', 'complete']);
+  const output: Props['output'] = props.output;
+  const neighborhoodOutput: Props['output']['neighborhoodStatus'] = output.neighborhoodStatus;
   const captured = snapshot(props);
   const id =
     captured.id ??
@@ -50,7 +70,7 @@ export function snapshotVecchiaLossProps<
   validateVecchiaCompleteness(id, neighborhoodStatus);
   // Operation forms validate graph-value names. Packed contributors validate the captured
   // views here, before the shared loss collector can filter out malformed falsy inputs.
-  if (typeof (captured as {positions?: unknown}).positions !== 'string')
+  if (typeof captured.positions !== 'string')
     validateGraphPorts(
       id,
       {neighborhoodStatus, output: {neighborhoodStatus: neighborhoodOutput}},
@@ -64,14 +84,15 @@ export function snapshotVecchiaLossProps<
         'output.neighborhoodStatus': {required: false, viewType: 'data', formats: ['uint32']}
       }
     );
+  const fields: Omit<Captured, 'neighborhoodStatus' | 'output'> = captured;
   return Object.freeze({
-    ...captured,
+    ...fields,
     neighborhoodStatus,
-    output: Object.freeze({
-      ...captured.output,
-      ...(neighborhoodOutput === undefined ? {} : {neighborhoodStatus: neighborhoodOutput})
-    })
-  }) as Props;
+    output: mergeVecchiaNeighborhoodOutput<
+      Captured['output'],
+      Props['output']['neighborhoodStatus']
+    >(captured.output, neighborhoodOutput)
+  });
 }
 
 /** @internal Explicit fixed formats must be checked before snapshots or length dereferences. */
@@ -123,8 +144,8 @@ export function snapshotCPUVecchiaInput<
     neighborhoodStatus?: object;
     times?: Float32Array;
   }
->(input: Props): Props {
-  return snapshotConstructionFields(input, [
+>(input: Props) {
+  return captureConstructionFields(input, [
     'id',
     'positions',
     'observations',
@@ -190,7 +211,7 @@ export function getCPUVecchiaNeighborhoodStatus(
   status?: {overflow?: Uint32Array; candidateOverflow?: Uint32Array; complete?: Uint32Array}
 ): Uint32Array {
   status =
-    status && snapshotConstructionFields(status, ['overflow', 'candidateOverflow', 'complete']);
+    status && captureConstructionFields(status, ['overflow', 'candidateOverflow', 'complete']);
   validateVecchiaCompleteness(id, status);
   for (const [name, values] of Object.entries(status ?? {}))
     validateRequirement(

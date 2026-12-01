@@ -84,11 +84,6 @@ function packSamplingParameters(
   const noDataPolicy: unknown = settings.noDataPolicy ?? 'propagate';
   validateRequirement(
     name,
-    noDataPolicy !== 'strict',
-    "noDataPolicy 'strict' was removed; use 'propagate'"
-  );
-  validateRequirement(
-    name,
     noDataPolicy === 'propagate' || noDataPolicy === 'renormalize',
     `noDataPolicy must be propagate or renormalize; received ${noDataPolicy}`
   );

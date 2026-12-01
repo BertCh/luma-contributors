@@ -32,11 +32,8 @@ import {
 import {SPATIAL_STATISTICS_COUNTS_WGSL} from '../spatial-weights/spatial-statistics-counts-wgsl';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import type {GPUMultipleTestingMethod} from '../../analysis-core/contracts/index';
-import {
-  MULTIPLE_TESTING_COUNT_OUTPUT_NAMES,
-  validateMultipleTestingCountPorts
-} from './multiple-testing-counts';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {MULTIPLE_TESTING_COUNT_OUTPUT_NAMES} from './multiple-testing-counts';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {MULTIPLE_TESTING_P_VALUE_WGSL} from './multiple-testing-p-value-wgsl';
 
 const OPERATION = 'GPUMultipleTestingAdjustment';
@@ -238,6 +235,14 @@ export function getMultipleTestingAdjustedPValues(
   return result;
 }
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'pValues',
+  'method',
+  'minimumFamilySize',
+  'output'
+] as const satisfies readonly (keyof GPUMultipleTestingAdjustmentProps)[];
+
 /**
  * Multiple-testing adjustment of per-row p-values on the GPU: Bonferroni, Holm, Benjamini-Hochberg
  * and Benjamini-Yekutieli (see {@link getMultipleTestingAdjustedPValues} for the exact formulas,
@@ -267,21 +272,16 @@ export class GPUMultipleTestingAdjustment implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUMultipleTestingAdjustmentProps;
+  readonly props: Readonly<
+    Pick<GPUMultipleTestingAdjustmentProps, (typeof CONSTRUCTION_FIELDS)[number]>
+  >;
 
-  constructor(props: GPUMultipleTestingAdjustmentProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'pValues',
-      'method',
-      'minimumFamilySize',
-      'output'
-    ]);
-    const id = props.id ?? 'multiple-testing-adjustment';
-    validateMultipleTestingCountPorts(id, props.output);
-    props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, [
+  constructor(inputProps: GPUMultipleTestingAdjustmentProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const id = captured.id ?? 'multiple-testing-adjustment';
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, [
         'adjustedPValues',
         ...MULTIPLE_TESTING_COUNT_OUTPUT_NAMES
       ])

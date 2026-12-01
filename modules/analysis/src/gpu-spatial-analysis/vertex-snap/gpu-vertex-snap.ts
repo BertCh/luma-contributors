@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -148,12 +148,12 @@ export class GPUVertexSnap implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUVertexSnapProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUVertexSnapProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUVertexSnapProps) {
+    const capturedProps = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'positions',
@@ -163,12 +163,12 @@ export class GPUVertexSnap implements GPUCommandNodeProducer {
       'parameters',
       'output'
     ]);
-    props = Object.freeze({
-      ...props,
-      ...(props.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(props.spatialContext)}
+    const props = Object.freeze({
+      ...capturedProps,
+      ...(capturedProps.spatialContext
+        ? {spatialContext: snapshotConstructionSpatialContext(capturedProps.spatialContext)}
         : {}),
-      output: snapshotConstructionFields(props.output, ['positions', 'referenceRows'])
+      output: captureConstructionFields(capturedProps.output, ['positions', 'referenceRows'])
     });
     this.id = props.id ?? 'vertex-snap';
     this.spatialContext = resolveGPUSpatialContext(

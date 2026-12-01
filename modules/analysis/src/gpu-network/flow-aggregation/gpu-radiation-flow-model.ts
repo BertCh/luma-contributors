@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {resolveRadiationFlowModelNormalization} from './radiation-flow-model-normalization';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateNetworkViewBindings,
   validateNetworkOutputsDisjointFromInputs,
@@ -122,28 +122,14 @@ export class GPURadiationFlowModel implements GPUCommandNodeProducer {
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
   /** Validated properties. */
-  readonly props: Readonly<GPURadiationFlowModelProps>;
+  readonly props: Readonly<
+    ReturnType<typeof snapshotRadiationFlowModelProps> & {
+      normalization: ReturnType<typeof resolveRadiationFlowModelNormalization>;
+    }
+  >;
 
   constructor(originalProps: GPURadiationFlowModelProps) {
-    const settings = snapshotConstructionFields(originalProps, [
-      'id',
-      'spatialContext',
-      'positions',
-      'populations',
-      'outflows',
-      'normalization',
-      'output'
-    ]);
-    const outputSettings = snapshotConstructionFields(settings.output, ['flows', 'status']);
-    const props = {
-      ...settings,
-      output: {
-        ...outputSettings,
-        ...(outputSettings.status
-          ? {status: snapshotConstructionFields(outputSettings.status, ['invalidInput'])}
-          : {})
-      }
-    };
+    const props = snapshotRadiationFlowModelProps(originalProps);
     const id = props.id ?? 'radiation-flow-model';
     this.spatialContext = resolveGPUSpatialContext(
       id,
@@ -301,4 +287,26 @@ const ZONE_COUNT: u32 = ${zoneCount}u;`,
       })
     ];
   }
+}
+
+function snapshotRadiationFlowModelProps(originalProps: GPURadiationFlowModelProps) {
+  const settings = captureConstructionFields(originalProps, [
+    'id',
+    'spatialContext',
+    'positions',
+    'populations',
+    'outflows',
+    'normalization',
+    'output'
+  ]);
+  const outputSettings = captureConstructionFields(settings.output, ['flows', 'status']);
+  return {
+    ...settings,
+    output: {
+      ...outputSettings,
+      ...(outputSettings.status
+        ? {status: captureConstructionFields(outputSettings.status, ['invalidInput'])}
+        : {})
+    }
+  };
 }

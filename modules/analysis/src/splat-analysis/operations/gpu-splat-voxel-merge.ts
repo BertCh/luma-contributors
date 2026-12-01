@@ -18,7 +18,7 @@ import type {
   GPUStatusScalar
 } from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -165,6 +165,18 @@ export type GPUSplatVoxelMergeProps = GPUSplatVoxelMergeSettings & {
   output: GPUSplatVoxelMergeOutput;
 };
 
+const OUTPUT_NAMES = [
+  'positions',
+  'scales',
+  'rotations',
+  'opacities',
+  'colors',
+  'semanticIds',
+  'sourceCounts',
+  'rowStatus',
+  'mask',
+  'outputRows'
+] as const satisfies readonly (keyof GPUSplatVoxelMergeOutput)[];
 const OUTPUT_FORMATS = {
   positions: 'float32x3',
   scales: 'float32x3',
@@ -176,8 +188,7 @@ const OUTPUT_FORMATS = {
   rowStatus: 'uint32',
   mask: 'uint32',
   outputRows: 'uint32'
-} as const;
-const OUTPUT_NAMES = Object.keys(OUTPUT_FORMATS) as (keyof typeof OUTPUT_FORMATS)[];
+} as const satisfies Record<(typeof OUTPUT_NAMES)[number], string | readonly string[]>;
 const STATUS_NAMES = [
   'count',
   'requiredCount',
@@ -275,7 +286,7 @@ export class GPUSplatVoxelMerge implements GPUCommandNodeProducer {
       spatialContext,
       maximumRowsPerVoxel = GPU_SPLAT_VOXEL_MERGE_DEFAULT_ROWS_PER_VOXEL,
       minimumScale
-    } = snapshotConstructionFields(props, [
+    } = captureConstructionFields(props, [
       'id',
       'scene',
       'grid',
@@ -294,7 +305,7 @@ export class GPUSplatVoxelMerge implements GPUCommandNodeProducer {
       })
     );
     validateRequirement(id, grid != null, 'grid must be given');
-    const gridFields = snapshotConstructionFields(grid, ['origin', 'dimensions', 'cellSize']);
+    const gridFields = captureConstructionFields(grid, ['origin', 'dimensions', 'cellSize']);
     const capturedGrid = {
       ...gridFields,
       origin: gridFields.origin && ([...gridFields.origin] as GPUSplatVoxelGrid['origin']),
@@ -345,10 +356,10 @@ export class GPUSplatVoxelMerge implements GPUCommandNodeProducer {
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateRequirement(id, output != null, 'output must be given');
-    const fields = snapshotConstructionFields(output, [...OUTPUT_NAMES, 'status']);
+    const fields = captureConstructionFields(output, [...OUTPUT_NAMES, 'status']);
     const suppliedStatus = fields.status;
     validateSplatWritableStatus(id, suppliedStatus, STATUS_NAMES);
-    const status = snapshotConstructionFields(suppliedStatus, STATUS_NAMES);
+    const status = captureConstructionFields(suppliedStatus, STATUS_NAMES);
     const outputViews: Record<string, GraphDataView> = {};
     for (const name of OUTPUT_NAMES) {
       const view = fields[name];

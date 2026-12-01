@@ -36,10 +36,11 @@ function makeRaster() {
       cameraParameters: floatView('camera', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
       records: floatView('records', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: integerView('tile-offsets', 3),
-      pairRows: integerView('pair-rows', 2),
+      sceneRows: integerView('scene-rows', 2),
       status: {
         count: integerView('pair-count', 1),
         requiredCount: integerView('required-count', 1),
+        precisionCullCount: integerView('frame-precision-culls', 1),
         overflow: integerView('frame-overflow', 1)
       }
     },
@@ -195,7 +196,7 @@ it.each([
     rowCount: 1,
     records: floatView('single-record', GPU_SPLAT_FRAME_RECORD_STRIDE),
     tileOffsets: integerView('single-tile-offsets', 2),
-    pairRows: integerView('one-pair', 1),
+    sceneRows: integerView('one-pair', 1),
     status: props.frame.status
   };
   const output = {
@@ -209,7 +210,7 @@ it.each([
   ];
   for (const status of statuses) {
     expect(() => new GPUSplatAttributeRaster({frame: {...frame, status}, output})).toThrow(
-      `gpu-splat-attribute-raster frame.status.${name} is unsupported; frame loss must be conveyed by frame.status.overflow`
+      `gpu-splat-attribute-raster frame.status.${name} is unsupported; use frame.status.overflow for capacity and frame.status.precisionCullCount for projection precision`
     );
   }
 });
@@ -266,10 +267,10 @@ it('rejects buffers shared with an input, an output or the frame', () => {
     () =>
       new GPUSplatAttributeRaster({
         ...props,
-        output: {...props.output, validity: props.frame.pairRows}
+        output: {...props.output, validity: props.frame.sceneRows}
       })
   ).toThrow(
-    /^gpu-splat-attribute-raster outputs must not share buffers with inputs: output\.validity conflicts with frame\.pairRows/
+    /^gpu-splat-attribute-raster outputs must not share buffers with inputs: output\.validity conflicts with frame\.sceneRows/
   );
   expect(
     () =>
@@ -294,7 +295,7 @@ it('rejects buffers shared with an input, an output or the frame', () => {
 it('checks graph ownership of attribute and class inputs with zero pair capacity', () => {
   const {graph, props, integerView} = makeRaster();
   const {props: foreign} = makeRaster();
-  const frame = {...props.frame, pairRows: integerView('no-pairs', 0)};
+  const frame = {...props.frame, sceneRows: integerView('no-pairs', 0)};
   expect(() => new GPUSplatAttributeRaster({...props, frame}).getCommandNodes(graph)).not.toThrow();
   for (const inputs of [{attribute: foreign.attribute}, {scene: foreign.scene}]) {
     expect(() =>

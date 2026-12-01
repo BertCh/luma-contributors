@@ -193,7 +193,7 @@ const treeScans = new Map([
     ]
   ],
   [lensesTests, [`${analysisTests}/utils/kernel-resource-configurations.node.spec.ts`]],
-  ...['modules/analysis/docs', 'docs/api'].map((prefix): [string, string[]] => [
+  ...['docs/api'].map((prefix): [string, string[]] => [
     prefix,
     [
       `${administration}/doc-publication.node.spec.ts`,

@@ -7,7 +7,7 @@ import {GPUCommandGraph, GPUGather} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {GPUOrdinaryLeastSquares} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-ordinary-least-squares';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {
   createInputBuffer,

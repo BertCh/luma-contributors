@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import type {GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   isGraphDataView,
   isGraphVectorView,
@@ -18,30 +19,29 @@ export type DataframeOutputSelection<Output> = {
 }[keyof Output];
 
 /** Reject misspellings, then capture option values and nested port maps without cloning resources. @internal */
-export function captureDataframeConstructorProps<Props extends object>(
-  id: string,
-  props: Props,
-  allowedKeys: readonly string[]
-): Props {
+export function captureDataframeConstructorProps<
+  Props extends object,
+  const Keys extends readonly (keyof Props)[]
+>(id: string, props: Props, allowedKeys: Keys & (number extends Keys['length'] ? never : unknown)) {
   let prototype: object | null = props;
   while (prototype !== null && !isDataframeObjectPrototype(prototype)) {
     for (const key of Reflect.ownKeys(prototype)) {
       if (prototype !== props && key === 'constructor') continue;
       validateRequirement(
         id,
-        typeof key === 'string' && allowedKeys.includes(key),
+        typeof key === 'string' && allowedKeys.some(allowed => allowed === key),
         `unknown prop ${String(key)}; accepted props: ${allowedKeys.join(', ')}`
       );
     }
     prototype = Object.getPrototypeOf(prototype);
   }
-  const captured = snapshotConstructionFields(props, allowedKeys as (keyof Props)[]);
-  return captureOptions(captured) as Props;
+  const captured = captureConstructionFields<Props, Keys>(props, allowedKeys);
+  return captureOptions(captured) as DataframeConstructorSnapshot<Pick<Props, Keys[number]>>;
 }
 
 // Declared nested fields are read through property access, including inherited accessors and
 // non-enumerable properties. Remaining own option metadata is retained without cloning resources.
-const NESTED_OPTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
+const NESTED_OPTION_FIELDS = {
   temporalContext: ['unit', 'epoch', 'encoding', 'timeZone', 'axis'],
   axis: ['kind', 'step'],
   step: ['calendarUnit', 'interval'],
@@ -80,27 +80,49 @@ const NESTED_OPTION_FIELDS: Readonly<Record<string, readonly string[]>> = {
   ],
   status: ['invalidCount'],
   rasterStack: ['bands', 'grid'],
-  bands: ['id', 'format', 'storage', 'validity'],
+  bands: ['id', 'format', 'storage', 'validity', 'scale', 'offset', 'noDataValue'],
   storage: ['kind', 'values', 'texture'],
   grid: ['width', 'height', 'affine', 'pixelInterpretation']
+} as const;
+
+type NestedOptionFields = typeof NESTED_OPTION_FIELDS;
+/** Shape of a copied descriptor, with live resource views preserved. @internal */
+export type DataframeConstructorSnapshot<Value> = {
+  readonly [Key in keyof Value]: DataframeOptionSnapshot<Value[Key], Key>;
 };
+
+type DataframeOptionSnapshot<Value, Name> = Value extends GraphDataView | GraphVectorView
+  ? Value
+  : Value extends readonly unknown[]
+    ? {readonly [Index in keyof Value]: DataframeOptionSnapshot<Value[Index], Name>}
+    : Name extends keyof NestedOptionFields
+      ? Value extends object
+        ? DataframeConstructorSnapshot<
+            Pick<Value, Extract<keyof Value, NestedOptionFields[Name][number]>>
+          >
+        : Value
+      : Value;
 
 function captureOptions(value: unknown, name = ''): unknown {
   if (!value || typeof value !== 'object' || isGraphDataView(value) || isGraphVectorView(value))
     return value;
   if (Array.isArray(value)) return Object.freeze(value.map(child => captureOptions(child, name)));
   const prototype = Object.getPrototypeOf(value);
-  const declaredFields = Object.prototype.hasOwnProperty.call(NESTED_OPTION_FIELDS, name)
-    ? NESTED_OPTION_FIELDS[name]
+  const declaredFields = Object.hasOwn(NESTED_OPTION_FIELDS, name)
+    ? NESTED_OPTION_FIELDS[name as keyof NestedOptionFields]
     : undefined;
   if (!declaredFields && prototype !== null && !isDataframeObjectPrototype(prototype)) return value;
-  const fields = new Set<PropertyKey>(Reflect.ownKeys(value));
-  for (const field of declaredFields ?? []) if (field in value) fields.add(field);
-  return Object.freeze(
-    Object.fromEntries(
-      [...fields].map(field => [field, captureOptions(Reflect.get(value, field), String(field))])
-    )
-  );
+  const ownFields = Reflect.ownKeys(value);
+  const declared = new Set<PropertyKey>(declaredFields);
+  const fields = new Set<PropertyKey>([...ownFields, ...declared]);
+  const entries: [PropertyKey, unknown][] = [];
+  for (const field of fields) {
+    const fieldValue = Reflect.get(value, field);
+    if (!declared.has(field) || fieldValue !== undefined || field in value) {
+      entries.push([field, captureOptions(fieldValue, String(field))]);
+    }
+  }
+  return Object.freeze(Object.fromEntries(entries));
 }
 
 /** Recognize the intrinsic Object prototype by identity with its own native constructor's prototype. */

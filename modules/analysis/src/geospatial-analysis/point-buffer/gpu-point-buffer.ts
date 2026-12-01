@@ -136,11 +136,6 @@ export class GPUPointBuffer<
   private readonly coordinateSystem: 'geographic' | 'planar';
   constructor(props: GPUPointBufferProps<Rows>) {
     this.id = props.id ?? 'point-buffer';
-    validateRequirement(
-      this.id,
-      !('coordinateSystem' in props),
-      'coordinateSystem was removed; use spatialContext'
-    );
     const {spatialContext, ...remainingProps} = props;
     validateRequirement(
       this.id,

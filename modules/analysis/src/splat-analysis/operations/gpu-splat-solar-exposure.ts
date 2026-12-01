@@ -17,7 +17,7 @@ import type {
   GPUInvalidStatusPort
 } from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -199,7 +199,7 @@ export class GPUSplatSolarExposure implements GPUCommandNodeProducer {
 
   /** Validates and snapshots all construction fields. */
   constructor(props: GPUSplatSolarExposureProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'spatialContext',
       'scene',
@@ -252,7 +252,7 @@ export class GPUSplatSolarExposure implements GPUCommandNodeProducer {
     const parameterValues = parameters ? undefined : packSolarSettings(id, captured);
     validateRequirement(id, captured.output != null, 'output must be given');
     const {exposures, unobstructedExposures, sunlitWeights, validity, targetStatus, status} =
-      snapshotConstructionFields(captured.output, [
+      captureConstructionFields(captured.output, [
         'exposures',
         'unobstructedExposures',
         'sunlitWeights',
@@ -261,7 +261,7 @@ export class GPUSplatSolarExposure implements GPUCommandNodeProducer {
         'status'
       ]);
     validateSplatWritableStatus(id, status, STATUS_FIELDS);
-    const {candidateOverflow, invalidCount} = snapshotConstructionFields(status, STATUS_FIELDS);
+    const {candidateOverflow, invalidCount} = captureConstructionFields(status, STATUS_FIELDS);
     const normals = incidence === 'surface' ? captured.normals : undefined;
     if (captured.normals && !normals) {
       validateSinglePackedView(captured.normals, ['float32x3'], `${id} normals`);

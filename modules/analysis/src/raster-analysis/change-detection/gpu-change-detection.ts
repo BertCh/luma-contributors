@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   type GPUCommandGraph,
   type GPUCommandNode,
@@ -139,6 +139,22 @@ export type GPUChangeDetectionProps<Rows extends RasterTimeSeriesScalarView = Gr
   output: GPUChangeDetectionOutput<Rows>;
 };
 
+type ChangeDetectionSnapshot<
+  Rows extends RasterTimeSeriesScalarView,
+  Output extends Partial<GPUChangeDetectionOutput<Rows>> = GPUChangeDetectionOutput<Rows>
+> = Readonly<Omit<GPUChangeDetectionProps<Rows>, 'output'> & {output: Readonly<Output>}>;
+
+/** The selected entries come from this snapshot and are reused for output sizing and planning. */
+function validateChangeDetectionOutputSelection<Rows extends RasterTimeSeriesScalarView>(
+  id: string,
+  props: ChangeDetectionSnapshot<Rows, Partial<GPUChangeDetectionOutput<Rows>>>,
+  selectedOutputs: readonly (readonly [string, RasterTimeSeriesScalarView | undefined])[]
+): asserts props is ChangeDetectionSnapshot<Rows> {
+  if (selectedOutputs.length === 0) {
+    throw new Error(`${id} needs at least one output`);
+  }
+}
+
 const SINGLE_BAND_OUTPUTS = [
   'tStatistic',
   'tDegreesOfFreedom',
@@ -198,7 +214,7 @@ export class GPUChangeDetection<Rows extends RasterTimeSeriesScalarView = GraphD
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUChangeDetectionProps<Rows>;
+  readonly props: ChangeDetectionSnapshot<Rows>;
   readonly chunkPlan: RasterTimeSeriesChunkPlan;
   readonly estimatedCommandNodeCount: number;
   /** Resolved band count. */
@@ -207,8 +223,8 @@ export class GPUChangeDetection<Rows extends RasterTimeSeriesScalarView = GraphD
   readonly significanceSource: GPUChangeDetectionSignificanceSource;
   private readonly ticksPerYear: number;
 
-  constructor(props: GPUChangeDetectionProps<Rows> & {slices: Rows}) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUChangeDetectionProps<Rows> & {slices: Rows}) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'slices',
       'parameters',
@@ -221,9 +237,9 @@ export class GPUChangeDetection<Rows extends RasterTimeSeriesScalarView = GraphD
       'dateAxis',
       'output'
     ]);
-    props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output ?? {}, [
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output ?? {}, [
         'difference',
         'logRatio',
         'percentChange',
@@ -240,7 +256,6 @@ export class GPUChangeDetection<Rows extends RasterTimeSeriesScalarView = GraphD
       ])
     });
     this.id = props.id ?? 'change-detection';
-    this.props = props;
     const id = this.id;
     const {cellCount, sliceCount, output} = props;
     const bandCount = props.bandCount ?? 1;
@@ -283,9 +298,8 @@ export class GPUChangeDetection<Rows extends RasterTimeSeriesScalarView = GraphD
     }
     validateRasterParameters(id, props.parameters, GPU_CHANGE_DETECTION_PARAMETER_LENGTH);
     const present = Object.entries(output).filter(([, view]) => view);
-    if (present.length === 0) {
-      throw new Error(`${id} needs at least one output`);
-    }
+    validateChangeDetectionOutputSelection<Rows>(id, props, present);
+    this.props = props;
     for (const name of FLOAT_OUTPUTS) {
       if (output[name]) {
         validateCellViews(output[name], ['float32'], `${id} output.${name}`);

@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-
 /** Number of float32 elements in a {@link GPUNetworkLineGraph} parameter view. */
 export const GPU_NETWORK_LINE_GRAPH_PARAMETER_LENGTH = 8;
 
@@ -49,17 +47,6 @@ export function getGPUNetworkLineGraphParameterValues(
   if (target.length < GPU_NETWORK_LINE_GRAPH_PARAMETER_LENGTH) {
     throw new Error(
       `GPUNetworkLineGraph parameter target must hold ${GPU_NETWORK_LINE_GRAPH_PARAMETER_LENGTH} elements`
-    );
-  }
-  for (const [removed, replacement] of [
-    ['angleCost', 'turnCostPerRadian'],
-    ['straightAngle', 'straightAngleRadians'],
-    ['uTurnAngle', 'uTurnAngleRadians']
-  ] as const) {
-    validateRequirement(
-      'GPUNetworkLineGraph',
-      !(removed in settings),
-      `${removed} was removed; use ${replacement}`
     );
   }
   const turnCostPerRadian = settings.turnCostPerRadian ?? 0;

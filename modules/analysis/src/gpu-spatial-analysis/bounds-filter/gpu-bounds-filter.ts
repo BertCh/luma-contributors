@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotJoinStatus} from '../spatial-join/spatial-join-construction-snapshot';
@@ -175,6 +175,35 @@ export type GPUBoundsFilterProps<MaskRows extends GPUUint32Rows = GraphDataView<
   output: GPUBoundsFilterOutput<MaskRows>;
 };
 
+function snapshotBoundsFilterProps<MaskRows extends GPUUint32Rows>(
+  inputProps: GPUBoundsFilterProps<MaskRows>
+) {
+  const props = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'bounds',
+    'parameters',
+    'mode',
+    'output'
+  ]);
+  const output = captureConstructionFields(props.output, ['ids', 'status', 'outputMask']);
+  const capturedOutput = Object.freeze({
+    ...output,
+    status:
+      output.status && typeof output.status === 'object'
+        ? snapshotJoinStatus(output.status)
+        : output.status
+  });
+  validateCompactOutput(props.id ?? 'bounds-filter', capturedOutput);
+  return Object.freeze({
+    ...props,
+    ...(props.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(props.spatialContext)}
+      : {}),
+    output: capturedOutput
+  });
+}
+
 /**
  * Selects features whose bounding boxes relate to a per-frame box: a GPU `GeoDataFrame.cx[...]`
  * (bounds level) and `gdf.bounds` comparison.
@@ -206,7 +235,7 @@ export class GPUBoundsFilter<MaskRows extends GPUUint32Rows = GraphDataView<'uin
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUBoundsFilterProps<MaskRows>;
+  readonly props: ReturnType<typeof snapshotBoundsFilterProps<MaskRows>>;
   /** Resolved spatial context (planar or longitude/latitude without metric). */
   readonly spatialContext: GPUSpatialContext;
   /** Resolved relation mode. */
@@ -215,31 +244,8 @@ export class GPUBoundsFilter<MaskRows extends GPUUint32Rows = GraphDataView<'uin
   /** Conservative upper bound including the published visibility workflow. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUBoundsFilterProps<MaskRows>) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'bounds',
-      'parameters',
-      'mode',
-      'output'
-    ]);
-    const output = snapshotConstructionFields(props.output, ['ids', 'status', 'outputMask']);
-    const capturedOutput = Object.freeze({
-      ...output,
-      status:
-        output.status && typeof output.status === 'object'
-          ? snapshotJoinStatus(output.status)
-          : output.status
-    });
-    validateCompactOutput(props.id ?? 'bounds-filter', capturedOutput);
-    props = Object.freeze({
-      ...props,
-      ...(props.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(props.spatialContext)}
-        : {}),
-      output: capturedOutput
-    });
+  constructor(inputProps: GPUBoundsFilterProps<MaskRows>) {
+    const props = snapshotBoundsFilterProps(inputProps);
     this.id = props.id ?? 'bounds-filter';
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(

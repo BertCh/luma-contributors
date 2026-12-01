@@ -7,7 +7,7 @@ import {
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUAlternativeRoutes, getGPUAlternativeRoutesOutputLayout} from './gpu-alternative-routes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Graph-value properties. Route and path padding dimensions are explicit. */
 export type AlternativeRoutesOperationProps = {
@@ -30,10 +30,8 @@ export type AlternativeRoutesOperationProps = {
   };
 };
 /** Captures the same values for CPU execution and GPU descriptor construction. @internal */
-export function snapshotAlternativeRoutesOperationProps(
-  props: AlternativeRoutesOperationProps
-): AlternativeRoutesOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotAlternativeRoutesOperationProps(props: AlternativeRoutesOperationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'nodeCount',
     'queryCount',
@@ -47,13 +45,13 @@ export function snapshotAlternativeRoutesOperationProps(
   ]);
   return Object.freeze({
     ...snapshot,
-    topology: snapshotConstructionFields(snapshot.topology, [
+    topology: captureConstructionFields(snapshot.topology, [
       'offsets',
       'neighbors',
       'weights',
       'nodePositions'
     ]),
-    output: snapshotConstructionFields(snapshot.output, [
+    output: captureConstructionFields(snapshot.output, [
       'vertices',
       'edges',
       'lengths',
@@ -104,16 +102,16 @@ export class GPUAlternativeRoutesOperation extends GPUContributorOperation {
         new GPUAlternativeRoutes({
           id: props.id,
           topology: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             nodePositions:
               props.topology.nodePositions === undefined
                 ? undefined
-                : getView<'float32x2'>('nodePositions')
+                : getView('nodePositions', 'float32x2')
           },
-          sources: getView<'uint32'>('sources'),
-          targets: getView<'uint32'>('targets'),
+          sources: getView('sources', 'uint32'),
+          targets: getView('targets', 'uint32'),
           routeCount: props.routeCount,
           maximumExpansions: props.maximumExpansions,
           maximumFrontierSize: props.maximumFrontierSize,

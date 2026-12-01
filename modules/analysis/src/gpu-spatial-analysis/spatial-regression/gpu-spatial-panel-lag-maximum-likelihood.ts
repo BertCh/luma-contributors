@@ -48,33 +48,80 @@ import {getPanelLagPoleAllocationLengths, getPanelLagPoleNodes} from './panel-la
 import {GPU_SPATIAL_EXACT_LOG_DETERMINANT_MAXIMUM_ROW_COUNT} from './spatial-exact-log-determinant';
 import {getRegressionTileLayout, REGRESSION_TILE_MAXIMUM_ROW_COUNT} from './regression-row-tiles';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
-/** @internal Capture weights metadata and declared status fields without copying graph views. */
-export function snapshotPanelLagWeights<
-  Weights extends {
-    offsets: unknown;
-    neighbors: unknown;
-    weights: unknown;
-    distances?: unknown;
-    status?: Partial<Record<keyof NonNullable<GPUSpatialWeights['status']>, unknown>>;
-    information?: GPUSpatialWeights['information'];
-    spatialContext?: GPUSpatialWeights['spatialContext'];
+const PANEL_LAG_WEIGHTS_FIELDS = [
+  'offsets',
+  'neighbors',
+  'weights',
+  'distances',
+  'status',
+  'information',
+  'spatialContext'
+] as const;
+
+const PANEL_LAG_STATUS_FIELDS = [
+  'complete',
+  'count',
+  'requiredCount',
+  'overflow',
+  'candidateOverflow',
+  'uncertainCount',
+  'invalidCount',
+  'iterationCount',
+  'converged',
+  'iterationLimitReached',
+  'approximation'
+] as const satisfies readonly (keyof NonNullable<GPUSpatialWeights['status']>)[];
+
+type PanelLagWeightsInput = {
+  offsets: unknown;
+  neighbors: unknown;
+  weights: unknown;
+  distances?: unknown;
+  status?: Partial<Record<keyof NonNullable<GPUSpatialWeights['status']>, unknown>>;
+  information?: GPUSpatialWeights['information'];
+  spatialContext?: GPUSpatialWeights['spatialContext'];
+};
+
+type PanelLagWeightsSnapshot<Weights extends PanelLagWeightsInput> = Readonly<
+  Pick<
+    Weights,
+    Extract<
+      keyof Weights,
+      Exclude<
+        (typeof PANEL_LAG_WEIGHTS_FIELDS)[number],
+        'status' | 'information' | 'spatialContext'
+      >
+    >
+  > & {
+    information?: Readonly<
+      Omit<NonNullable<GPUSpatialWeights['information']>, 'provenance'> & {
+        provenance?: Readonly<
+          NonNullable<NonNullable<GPUSpatialWeights['information']>['provenance']>
+        >;
+      }
+    >;
+    spatialContext?: Readonly<ReturnType<typeof snapshotConstructionSpatialContext>>;
+    status?: Readonly<
+      Pick<
+        NonNullable<Weights['status']>,
+        Extract<keyof NonNullable<Weights['status']>, (typeof PANEL_LAG_STATUS_FIELDS)[number]>
+      >
+    >;
   }
->(weights: Weights): Weights {
-  const snapshot = snapshotConstructionFields(weights, [
-    'offsets',
-    'neighbors',
-    'weights',
-    'distances',
-    'status',
-    'information',
-    'spatialContext'
-  ]);
+>;
+
+/** @internal Capture weights metadata and declared status fields without copying graph views. */
+export function snapshotPanelLagWeights<Weights extends PanelLagWeightsInput>(
+  weights: Weights
+): PanelLagWeightsSnapshot<Weights>;
+export function snapshotPanelLagWeights(weights: PanelLagWeightsInput) {
+  const snapshot = captureConstructionFields(weights, PANEL_LAG_WEIGHTS_FIELDS);
   const information = snapshot.information
-    ? snapshotConstructionFields(snapshot.information, [
+    ? captureConstructionFields(snapshot.information, [
         'rowCount',
         'transform',
         'symmetric',
@@ -85,28 +132,16 @@ export function snapshotPanelLagWeights<
   return Object.freeze({
     ...snapshot,
     status: snapshot.status
-      ? snapshotConstructionFields(snapshot.status, [
-          'complete',
-          'count',
-          'requiredCount',
-          'overflow',
-          'candidateOverflow',
-          'uncertainCount',
-          'invalidCount',
-          'iterationCount',
-          'converged',
-          'iterationLimitReached',
-          'approximation'
-        ])
+      ? captureConstructionFields(snapshot.status, PANEL_LAG_STATUS_FIELDS)
       : undefined,
     information: information
       ? Object.freeze({
           ...information,
           provenance: information.provenance
-            ? snapshotConstructionFields(information.provenance, [
+            ? captureConstructionFields(information.provenance, [
                 'source',
                 'criterion',
-                'k',
+                'neighborCount',
                 'radius',
                 'order'
               ])
@@ -116,7 +151,7 @@ export function snapshotPanelLagWeights<
     spatialContext: snapshot.spatialContext
       ? snapshotConstructionSpatialContext(snapshot.spatialContext)
       : undefined
-  }) as Weights;
+  });
 }
 
 /** Supplied entity spectra share the existing exact-logdet decomposition envelope. */
@@ -296,9 +331,13 @@ export class GPUSpatialPanelLagMaximumLikelihood implements GPUCommandNodeProduc
   readonly id: string;
   readonly fitMode: 'reference' | 'tiled';
   readonly estimatedCommandNodeCount: number;
-  readonly props: GPUSpatialPanelLagMaximumLikelihoodProps;
+  readonly props: Readonly<
+    Omit<GPUSpatialPanelLagMaximumLikelihoodProps, 'weights'> & {
+      weights: PanelLagWeightsSnapshot<GPUSpatialPanelLagMaximumLikelihoodProps['weights']>;
+    }
+  >;
   constructor(props: GPUSpatialPanelLagMaximumLikelihoodProps) {
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(props, [
       'id',
       'fitMode',
       'eigenvalues',
@@ -317,7 +356,7 @@ export class GPUSpatialPanelLagMaximumLikelihood implements GPUCommandNodeProduc
     props = Object.freeze({
       ...snapshot,
       weights: snapshotPanelLagWeights(snapshot.weights),
-      output: snapshotConstructionFields(snapshot.output, [
+      output: captureConstructionFields(snapshot.output, [
         'coefficients',
         'covariance',
         'summary',
@@ -326,7 +365,7 @@ export class GPUSpatialPanelLagMaximumLikelihood implements GPUCommandNodeProduc
         'residuals'
       ]),
       hausman: snapshot.hausman
-        ? snapshotConstructionFields(snapshot.hausman, ['tests', 'status'])
+        ? captureConstructionFields(snapshot.hausman, ['tests', 'status'])
         : undefined
     });
     this.props = props;

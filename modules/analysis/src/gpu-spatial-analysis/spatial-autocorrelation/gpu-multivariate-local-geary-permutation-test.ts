@@ -41,7 +41,6 @@ import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels
 import {
   getGPUMultivariateLocalGearyPermutationTestParameterValues,
   GPU_MULTIVARIATE_LOCAL_GEARY_PERMUTATION_TEST_PARAMETER_LENGTH,
-  validateMultivariateGearyOptionNames,
   validateMultivariateGearySettings
 } from './multivariate-geary-parameters';
 import {IS_FINITE_BITS_WGSL, GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
@@ -198,13 +197,7 @@ export class GPUMultivariateLocalGearyPermutationTest implements GPUCommandNodeP
       'output'
     ]);
     const id = captured.id ?? 'multivariate-local-geary-permutation-test';
-    validateMultivariateGearyOptionNames(id, props);
     const settings = validateMultivariateGearySettings(id, captured);
-    validateRequirement(
-      id,
-      !('pValues' in captured.output),
-      'output.pValues was removed. Use output.pseudoPValues for raw values or output.adjustedPValues for corrected values'
-    );
     props = Object.freeze({
       ...captured,
       weights: snapshotWeightsDescription(captured.weights),

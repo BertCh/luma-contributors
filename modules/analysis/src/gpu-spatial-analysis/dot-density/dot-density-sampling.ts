@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {Device} from '@luma.gl/core';
 import {
@@ -176,21 +176,13 @@ export type GPUDotDensityOutput = {
 };
 
 /** Captures output descriptors and resolves the slot-start alias once at construction. @internal */
-export function snapshotDotSamplingOutput(
-  id: string,
-  output: GPUDotDensityOutput
-): GPUDotDensityOutput {
+export function snapshotDotSamplingOutput(id: string, output: GPUDotDensityOutput) {
   validateRequirement(
     id,
     Boolean(output && typeof output === 'object'),
     'output must be an output descriptor'
   );
-  validateRequirement(
-    id,
-    !('slotOffsets' in output),
-    'output.slotOffsets was removed; use output.slotStarts'
-  );
-  const captured = snapshotConstructionFields(output, [
+  const captured = captureConstructionFields(output, [
     'positions',
     'dots',
     'categories',
@@ -203,7 +195,7 @@ export function snapshotDotSamplingOutput(
     Boolean(captured.dots && typeof captured.dots === 'object'),
     'output.dots must be a compact output descriptor'
   );
-  const dots = snapshotConstructionFields(captured.dots, ['ids', 'status']);
+  const dots = captureConstructionFields(captured.dots, ['ids', 'status']);
   validateRequirement(
     id,
     Boolean(dots.status && typeof dots.status === 'object'),
@@ -213,14 +205,14 @@ export function snapshotDotSamplingOutput(
     ...captured,
     dots: Object.freeze({
       ...dots,
-      status: snapshotConstructionFields(dots.status, [
+      status: captureConstructionFields(dots.status, [
         'count',
         'overflow',
         'candidateOverflow',
         'requiredCount'
       ])
     }),
-    status: captured.status && snapshotConstructionFields(captured.status, ['failedCount'])
+    status: captured.status && captureConstructionFields(captured.status, ['failedCount'])
   });
 }
 

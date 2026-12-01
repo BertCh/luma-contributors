@@ -13,18 +13,16 @@ import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import type {WGSLKernelBinding} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   getGraphViewChunks,
-  isGraphDataView,
   validateCommandNodeBudget,
   validateMaximumCount,
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
-  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {COLUMN_ORDERED_KEY_WGSL} from './column-classification-shared';
 import {COLOR_SCALE_WGSL} from './color-scale-wgsl';
 import {GPU_COLOR_SCALE_PARAMETER_LENGTH} from './color-scale-parameters';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   type ClassificationRows,
@@ -116,6 +114,28 @@ export type GPUColorScaleProps<
   output: GPUColorScaleOutput<Rows>;
 };
 
+function captureColorScaleProps<Rows extends ClassificationRows<'float32' | 'uint32' | 'sint32'>>(
+  inputProps: GPUColorScaleProps<Rows>
+) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'values',
+    'integerValues',
+    'mask',
+    'domain',
+    'classCount',
+    'palette',
+    'parameters',
+    'maximumDomainCount',
+    'maximumPaletteCount',
+    'output'
+  ]);
+  return Object.freeze({
+    ...captured,
+    output: captureConstructionFields(captured.output, ['colors', 'classIndices', 'classCounts'])
+  });
+}
+
 /**
  * Applies a colour scale to a column on the GPU, with the scale type, domain, and palette all
  * per-frame data, so switching them never rebuilds or recompiles the graph.
@@ -165,33 +185,12 @@ export class GPUColorScale<
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUColorScaleProps<Rows>;
+  readonly props: ReturnType<typeof captureColorScaleProps<Rows>>;
   /** Upper bound for chunk dispatches, including the single counts reset. */
   readonly estimatedCommandNodeCount: number;
 
   constructor(inputProps: GPUColorScaleProps<Rows>) {
-    validateRequirement(
-      inputProps.id ?? 'color-scale',
-      !('domainCount' in inputProps && isGraphDataView(inputProps.domainCount)),
-      'domainCount was removed; use classCount for the resident class count'
-    );
-    const captured = snapshotConstructionFields(inputProps, [
-      'id',
-      'values',
-      'integerValues',
-      'mask',
-      'domain',
-      'classCount',
-      'palette',
-      'parameters',
-      'maximumDomainCount',
-      'maximumPaletteCount',
-      'output'
-    ]);
-    const props = Object.freeze({
-      ...captured,
-      output: snapshotConstructionFields(captured.output, ['colors', 'classIndices', 'classCounts'])
-    });
+    const props = captureColorScaleProps(inputProps);
     this.id = props.id ?? 'color-scale';
     this.props = props;
     const id = this.id;

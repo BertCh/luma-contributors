@@ -301,18 +301,6 @@ it.each(
   ).toThrow();
 });
 
-it('W5-03 retains the five historical guide URLs in navigation', () => {
-  const navigation = readFileSync('docs/table-of-contents.json', 'utf8');
-  for (const page of [
-    'gpu-network/map-matched-edge-volumes-mob05',
-    'gpu-network/network-time-geography-mob09',
-    'gpu-network/flow-models-mob10',
-    'gpu-raster/lagrangian-diagnostics-mob06',
-    'gpu-spatial-analysis/home-range-and-recursion-mob07'
-  ])
-    expect(navigation).toContain(`api/${page}`);
-});
-
 it.each([
   [
     'computation-record',

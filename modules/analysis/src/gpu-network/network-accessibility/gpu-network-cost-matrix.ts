@@ -35,7 +35,7 @@ import {
 import {ACCESSIBILITY_NONE} from './network-accessibility-passes';
 import {recommendLaneCount} from './network-accessibility-lanes';
 import {alignElementCount, getSubView} from '../network-view-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUNetworkCostMatrixResult} from '../../analysis-core/contracts/network-cost-matrix-result';
 
 const OPERATION = 'GPUNetworkCostMatrix';
@@ -154,6 +154,48 @@ export type GPUNetworkCostMatrixProps = (
   output: GPUNetworkCostMatrixOutput;
 };
 
+const NODE_STATUS_FIELDS = ['count'] as const;
+const NODING_STATUS_FIELDS = ['overflow', 'uncertainCount'] as const;
+const PIECE_STATUS_FIELDS = [
+  'count',
+  'overflow',
+  'candidateOverflow',
+  'vertexCount',
+  'requiredVertexCount'
+] as const;
+
+type CostMatrixNodedSnapshot = Readonly<
+  Pick<GPUNodedNetworkTopologyPort, 'topology'> & {
+    status:
+      | Readonly<
+          Pick<
+            NonNullable<GPUNodedNetworkTopologyPort['status']>,
+            (typeof NODING_STATUS_FIELDS)[number]
+          >
+        >
+      | undefined;
+    nodes: Readonly<{
+      status: Readonly<
+        Pick<GPUNodedNetworkTopologyPort['nodes']['status'], (typeof NODE_STATUS_FIELDS)[number]>
+      >;
+    }>;
+    pieces: Readonly<{
+      status: Readonly<
+        Pick<GPUNodedNetworkTopologyPort['pieces']['status'], (typeof PIECE_STATUS_FIELDS)[number]>
+      >;
+    }>;
+  }
+>;
+
+type CapturedCostMatrix = ReturnType<typeof snapshotNetworkCostMatrixProps>;
+type NetworkCostMatrixSnapshot = Readonly<
+  Omit<CapturedCostMatrix['props'], 'topology' | 'nodedTopology'> &
+    (
+      | {topology: CapturedCostMatrix['topology']; nodedTopology?: never}
+      | {topology?: never; nodedTopology: CostMatrixNodedSnapshot}
+    )
+>;
+
 /**
  * Computes a bounded many-to-all cost matrix: one shortest-path search per matrix row, from that
  * row's starts to every node of a directed CSR network.
@@ -179,9 +221,9 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNetworkCostMatrixProps;
+  readonly props: NetworkCostMatrixSnapshot;
   /** Captured CSR fields. The noded port in props retains the producer's CSR object. */
-  private readonly topology: GPUNetworkTopology;
+  private readonly topology: CapturedCostMatrix['topology'];
   /** Number of network nodes. */
   readonly nodeCount: number;
   /** Number of matrix rows. */
@@ -222,116 +264,12 @@ export class GPUNetworkCostMatrix implements GPUCommandNodeProducer {
     });
   }
 
-  constructor(props: GPUNetworkCostMatrixProps) {
+  constructor(originalProps: GPUNetworkCostMatrixProps) {
     const {
-      topology: exactTopology,
-      nodedTopology,
-      ...captured
-    } = snapshotConstructionFields(props, [
-      'id',
-      'topology',
-      'nodedTopology',
-      'direction',
-      'startNodes',
-      'startCosts',
-      'startRows',
-      'startsPerRow',
-      'costLimit',
-      'targetNodes',
-      'laneCount',
-      'maximumIterations',
-      'localIterations',
-      'output'
-    ]);
-    const snapshotId = captured.id ?? 'network-cost-matrix';
-    validateRequirement(
-      snapshotId,
-      (exactTopology === undefined) !== (nodedTopology === undefined),
-      'topology and nodedTopology require exactly one network input'
-    );
-    const output = snapshotConstructionFields(captured.output, ['costs', 'status']);
-    const noded = nodedTopology
-      ? snapshotConstructionFields(nodedTopology, ['topology', 'nodes', 'pieces', 'status'])
-      : undefined;
-    const sourceTopology = noded ? noded.topology : exactTopology;
-    validateRequirement(
-      snapshotId,
-      sourceTopology != null,
-      `${noded ? 'nodedTopology.topology' : 'topology'} is required`
-    );
-    const topology = snapshotConstructionFields(sourceTopology, [
-      'offsets',
-      'neighbors',
-      'weights',
-      'nodePositions'
-    ]);
-    let nodedSnapshot: GPUNodedNetworkTopologyPort | undefined;
-    if (noded) {
-      validateRequirement(
-        snapshotId,
-        Boolean(noded.nodes),
-        'nodedTopology.nodes is required; received missing'
-      );
-      validateRequirement(
-        snapshotId,
-        Boolean(noded.pieces),
-        'nodedTopology.pieces is required; received missing'
-      );
-      const nodes = snapshotConstructionFields(noded.nodes, ['status']);
-      const pieces = snapshotConstructionFields(noded.pieces, ['status']);
-      validateRequirement(
-        snapshotId,
-        Boolean(nodes.status),
-        'nodedTopology.nodes.status is required; received missing'
-      );
-      validateRequirement(
-        snapshotId,
-        Boolean(pieces.status),
-        'nodedTopology.pieces.status is required; received missing'
-      );
-      const nodeStatus = snapshotConstructionFields(nodes.status, ['count']);
-      const pieceStatus = snapshotConstructionFields(pieces.status, [
-        'count',
-        'overflow',
-        'candidateOverflow',
-        'vertexCount',
-        'requiredVertexCount'
-      ]);
-      for (const [name, view] of [
-        ['nodedTopology.nodes.status.count', nodeStatus.count],
-        ['nodedTopology.pieces.status.count', pieceStatus.count],
-        ['nodedTopology.pieces.status.overflow', pieceStatus.overflow]
-      ] as const) {
-        validateRequirement(snapshotId, Boolean(view), `${name} is required; received missing`);
-        validateSinglePackedView(view, ['uint32'], `${snapshotId} ${name}`);
-        validateRequirement(
-          snapshotId,
-          view.length === 1,
-          `${name} length must equal 1; received ${view.length}`
-        );
-      }
-      nodedSnapshot = Object.freeze({
-        topology: noded.topology,
-        nodes: Object.freeze({status: nodeStatus}),
-        pieces: Object.freeze({status: pieceStatus}),
-        status:
-          noded.status && snapshotConstructionFields(noded.status, ['overflow', 'uncertainCount'])
-      });
-    }
-    props = Object.freeze({
-      ...captured,
-      ...(nodedSnapshot ? {nodedTopology: nodedSnapshot} : {topology}),
-      output: Object.freeze({
-        ...output,
-        status:
-          output.status &&
-          snapshotConstructionFields(output.status, [
-            'converged',
-            'iterationLimitReached',
-            'sourceComplete'
-          ])
-      })
-    });
+      props,
+      topology
+    }: {props: NetworkCostMatrixSnapshot; topology: CapturedCostMatrix['topology']} =
+      snapshotNetworkCostMatrixProps(originalProps);
     this.id = props.id ?? 'network-cost-matrix';
     validateNetworkCostMatrixIterations(this.id, props);
     this.props = props;
@@ -919,7 +857,7 @@ function getGreatestCommonDivisor(left: number, right: number): number {
 
 /** Returns every read-only view of a cost matrix. */
 function getInputs(
-  props: GPUNetworkCostMatrixProps,
+  props: NetworkCostMatrixSnapshot,
   topology: GPUNetworkTopology
 ): (GraphDataView | undefined)[] {
   return [
@@ -933,7 +871,7 @@ function getInputs(
   ];
 }
 
-function getNodedInputs(props: GPUNetworkCostMatrixProps): (GraphDataView<'uint32'> | undefined)[] {
+function getNodedInputs(props: NetworkCostMatrixSnapshot): (GraphDataView<'uint32'> | undefined)[] {
   const noded = props.nodedTopology;
   return [
     noded?.nodes.status.count,
@@ -942,6 +880,112 @@ function getNodedInputs(props: GPUNetworkCostMatrixProps): (GraphDataView<'uint3
     noded?.pieces.status.overflow,
     noded?.pieces.status.candidateOverflow
   ];
+}
+
+function snapshotNetworkCostMatrixProps(originalProps: GPUNetworkCostMatrixProps) {
+  const {
+    topology: exactTopology,
+    nodedTopology,
+    ...captured
+  } = captureConstructionFields(originalProps, [
+    'id',
+    'topology',
+    'nodedTopology',
+    'direction',
+    'startNodes',
+    'startCosts',
+    'startRows',
+    'startsPerRow',
+    'costLimit',
+    'targetNodes',
+    'laneCount',
+    'maximumIterations',
+    'localIterations',
+    'output'
+  ]);
+  const snapshotId = captured.id ?? 'network-cost-matrix';
+  validateRequirement(
+    snapshotId,
+    (exactTopology === undefined) !== (nodedTopology === undefined),
+    'topology and nodedTopology require exactly one network input'
+  );
+  const output = captureConstructionFields(captured.output, ['costs', 'status']);
+  const noded = nodedTopology
+    ? captureConstructionFields(nodedTopology, ['topology', 'nodes', 'pieces', 'status'])
+    : undefined;
+  const sourceTopology = noded ? noded.topology : exactTopology;
+  validateRequirement(
+    snapshotId,
+    sourceTopology != null,
+    `${noded ? 'nodedTopology.topology' : 'topology'} is required`
+  );
+  const topology = captureConstructionFields(sourceTopology, [
+    'offsets',
+    'neighbors',
+    'weights',
+    'nodePositions'
+  ]);
+  let nodedSnapshot: CostMatrixNodedSnapshot | undefined;
+  if (noded) {
+    validateRequirement(
+      snapshotId,
+      Boolean(noded.nodes),
+      'nodedTopology.nodes is required; received missing'
+    );
+    validateRequirement(
+      snapshotId,
+      Boolean(noded.pieces),
+      'nodedTopology.pieces is required; received missing'
+    );
+    const nodes = captureConstructionFields(noded.nodes, ['status']);
+    const pieces = captureConstructionFields(noded.pieces, ['status']);
+    validateRequirement(
+      snapshotId,
+      Boolean(nodes.status),
+      'nodedTopology.nodes.status is required; received missing'
+    );
+    validateRequirement(
+      snapshotId,
+      Boolean(pieces.status),
+      'nodedTopology.pieces.status is required; received missing'
+    );
+    const nodeStatus = captureConstructionFields(nodes.status, NODE_STATUS_FIELDS);
+    const pieceStatus = captureConstructionFields(pieces.status, PIECE_STATUS_FIELDS);
+    for (const [name, view] of [
+      ['nodedTopology.nodes.status.count', nodeStatus.count],
+      ['nodedTopology.pieces.status.count', pieceStatus.count],
+      ['nodedTopology.pieces.status.overflow', pieceStatus.overflow]
+    ] as const) {
+      validateRequirement(snapshotId, Boolean(view), `${name} is required; received missing`);
+      validateSinglePackedView(view, ['uint32'], `${snapshotId} ${name}`);
+      validateRequirement(
+        snapshotId,
+        view.length === 1,
+        `${name} length must equal 1; received ${view.length}`
+      );
+    }
+    nodedSnapshot = Object.freeze({
+      topology: noded.topology,
+      nodes: Object.freeze({status: nodeStatus}),
+      pieces: Object.freeze({status: pieceStatus}),
+      status: noded.status && captureConstructionFields(noded.status, NODING_STATUS_FIELDS)
+    });
+  }
+  const props = Object.freeze({
+    ...captured,
+    ...(nodedSnapshot ? {nodedTopology: nodedSnapshot} : {topology}),
+    output: Object.freeze({
+      ...output,
+      status:
+        output.status &&
+        captureConstructionFields(output.status, [
+          'converged',
+          'iterationLimitReached',
+          'sourceComplete'
+        ])
+    })
+  });
+  return {props, topology};
 }
 
 export type {GPUNetworkCostMatrixResult};

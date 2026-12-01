@@ -58,7 +58,7 @@ import {
 } from './cell-validation';
 import {IS_NAN_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
@@ -135,6 +135,22 @@ export type GPUCellAggregationProps = {
   scratchTileSize?: number;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'family',
+  'resolution',
+  'spatialContext',
+  'positions',
+  'cells',
+  'wordOrder',
+  'values',
+  'mask',
+  'sumScale',
+  'output',
+  'scratchMode',
+  'scratchTileSize'
+] as const satisfies readonly (keyof GPUCellAggregationProps)[];
+
 /**
  * Bins rows into discrete global grid cells and aggregates them per cell into a compact, sorted,
  * capacity-bounded cell table.
@@ -168,7 +184,7 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
   readonly usesTiledScratch: boolean;
   private readonly chunkPlan: GraphChunkDispatchPlan;
   /** Validated properties. */
-  readonly props: GPUCellAggregationProps;
+  readonly props: Readonly<Pick<GPUCellAggregationProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
   /** Conservative bound including per-chunk classification and value copies. */
   readonly estimatedCommandNodeCount: number;
   /** Key layout of the output resolution. */
@@ -183,26 +199,12 @@ export class GPUCellAggregation implements GPUCommandNodeProducer {
 
   constructor(props: GPUCellAggregationProps);
   constructor(
-    props: GPUCellAggregationProps,
+    inputProps: GPUCellAggregationProps,
     extraCounts: readonly GraphDataView<'uint32'>[] = [],
     sumAccumulator?: CellTableSumAccumulator
   ) {
-    const fields = snapshotConstructionFields(props, [
-      'id',
-      'family',
-      'resolution',
-      'spatialContext',
-      'positions',
-      'cells',
-      'wordOrder',
-      'values',
-      'mask',
-      'sumScale',
-      'output',
-      'scratchMode',
-      'scratchTileSize'
-    ]);
-    props = Object.freeze({
+    const fields = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const props = Object.freeze({
       ...fields,
       output: snapshotCellTable(fields.output),
       spatialContext: fields.spatialContext

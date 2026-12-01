@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -37,10 +37,8 @@ export type LabelPointOperationProps = Pick<
 };
 
 /** Captures topology and output names for either backend. @internal */
-export function snapshotLabelPointOperationProps(
-  props: LabelPointOperationProps
-): LabelPointOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotLabelPointOperationProps(props: LabelPointOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'spatialContext',
     'initialGridSize',
@@ -56,17 +54,12 @@ export function snapshotLabelPointOperationProps(
     'featureCount',
     'output'
   ]);
-  validateRequirement(
-    captured.id ?? 'label-point',
-    !('distances' in captured.output),
-    'output.distances was removed; use output.publishedCenterClearance'
-  );
   return Object.freeze({
     ...captured,
     ...(captured.spatialContext
       ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
       : {}),
-    output: snapshotConstructionFields(captured.output, [
+    output: captureConstructionFields(captured.output, [
       'points',
 
       'publishedCenterClearance',
@@ -135,10 +128,10 @@ export class GPULabelPointOperation extends GPUContributorOperation {
         new GPULabelPoint({
           ...props,
           id,
-          positions: getView<'float32x2'>('positions'),
-          ringOffsets: getView<'uint32'>('ringOffsets'),
-          polygonOffsets: getView<'uint32'>('polygonOffsets'),
-          featureOffsets: getView<'uint32'>('featureOffsets'),
+          positions: getView('positions', 'float32x2'),
+          ringOffsets: getView('ringOffsets', 'uint32'),
+          polygonOffsets: getView('polygonOffsets', 'uint32'),
+          featureOffsets: getView('featureOffsets', 'uint32'),
           output: {
             publishedCenterClearance:
               props.output.publishedCenterClearance === undefined

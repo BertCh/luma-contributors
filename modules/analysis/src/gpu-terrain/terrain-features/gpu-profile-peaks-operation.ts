@@ -4,7 +4,7 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUProfilePeaks} from './gpu-profile-peaks';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement
@@ -76,10 +76,8 @@ export type ProfilePeaksOperationProps = {
 };
 
 /** @internal Capture operation topology once without enumerating caller getters. */
-export function snapshotProfilePeaksOperationProps(
-  props: ProfilePeaksOperationProps
-): ProfilePeaksOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotProfilePeaksOperationProps(props: ProfilePeaksOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'values',
     'validity',
@@ -93,7 +91,7 @@ export function snapshotProfilePeaksOperationProps(
     'maximumSuppressionIterations',
     'output'
   ]);
-  const output = snapshotConstructionFields(captured.output, [
+  const output = captureConstructionFields(captured.output, [
     'prominence',
     'refinedIndex',
     'refinedValue',
@@ -102,7 +100,7 @@ export function snapshotProfilePeaksOperationProps(
     'status'
   ]);
   const peaks = output.peaks
-    ? snapshotConstructionFields(output.peaks, ['ids', 'capacity', 'status'])
+    ? captureConstructionFields(output.peaks, ['ids', 'capacity', 'status'])
     : undefined;
   if (peaks) {
     validateRequirement(
@@ -119,7 +117,7 @@ export function snapshotProfilePeaksOperationProps(
         peaks: peaks
           ? Object.freeze({
               ...peaks,
-              status: snapshotConstructionFields(peaks.status, [
+              status: captureConstructionFields(peaks.status, [
                 'count',
                 'requiredCount',
                 'overflow',
@@ -128,7 +126,7 @@ export function snapshotProfilePeaksOperationProps(
             })
           : undefined,
         status: output.status
-          ? snapshotConstructionFields(output.status, ['converged', 'iterationLimitReached'])
+          ? captureConstructionFields(output.status, ['converged', 'iterationLimitReached'])
           : undefined
       })
     )
@@ -141,8 +139,8 @@ export function snapshotProfilePeaksOperationProps(
  * iterationLimitReached as well as count/overflow; capacity overflow 0 does not imply completion.
  */
 export class GPUProfilePeaksOperation extends GPUContributorOperation {
-  constructor(props: ProfilePeaksOperationProps) {
-    props = snapshotProfilePeaksOperationProps(props);
+  constructor(inputProps: ProfilePeaksOperationProps) {
+    const props = snapshotProfilePeaksOperationProps(inputProps);
     const id = props.id ?? 'profile-peaks';
     const {output, sampleCount} = props;
     validateCapacity(id, 'sampleCount', sampleCount, 1);
@@ -202,7 +200,7 @@ export class GPUProfilePeaksOperation extends GPUContributorOperation {
         )
       },
       createContributor: getView => {
-        const values = getView<'float32'>('values');
+        const values = getView('values', 'float32');
         validateRequirement(
           id,
           values.length === sampleCount,
@@ -211,9 +209,9 @@ export class GPUProfilePeaksOperation extends GPUContributorOperation {
         return new GPUProfilePeaks({
           id,
           values,
-          validity: props.validity !== undefined ? getView<'uint32'>('validity') : undefined,
-          offsets: getView<'uint32'>('offsets'),
-          parameters: getView<'float32'>('parameters'),
+          validity: props.validity !== undefined ? getView('validity', 'uint32') : undefined,
+          offsets: getView('offsets', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           window: props.window,
           minimumSide: props.minimumSide,
           suppressionRadius: props.suppressionRadius,

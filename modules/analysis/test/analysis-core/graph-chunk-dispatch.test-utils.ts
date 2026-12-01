@@ -24,7 +24,7 @@ import {
   validateCommandNodeBudget,
   validateGraphOutputsDisjointFromInputs
 } from '../../src/analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../src/analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../src/analysis-core/kernels/construction-snapshot';
 
 /** Tiny authoring fixture: output[row] = input[row] * 3 + globalRow + totalRows. */
 export class ExampleChunkContributor implements GPUCommandNodeProducer {
@@ -37,7 +37,7 @@ export class ExampleChunkContributor implements GPUCommandNodeProducer {
     output: GraphVectorView<'uint32'>,
     options: {id?: string; maximumWorkgroupsPerDimension?: number} = {}
   ) {
-    this.options = snapshotConstructionFields(options, ['id', 'maximumWorkgroupsPerDimension']);
+    this.options = captureConstructionFields(options, ['id', 'maximumWorkgroupsPerDimension']);
     this.plan = planGraphChunkDispatch('example', {input, output});
     validateDisjointWritableViews('example', {output});
     validateGraphOutputsDisjointFromInputs('example', [output], [input]);

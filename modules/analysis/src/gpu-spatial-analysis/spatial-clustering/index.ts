@@ -5,8 +5,8 @@
 export {GPUOPTICS, GPU_OPTICS_REASON} from './gpu-optics';
 export type {GPUOPTICSProps, GPUOPTICSOutput} from './gpu-optics';
 
-export {GPU_DBSCAN_MAXIMUM_SORTED_CLUSTER_COUNT, GPUDBSCAN} from './gpu-spatial-clustering';
-export type {GPUDBSCANOutput, GPUDBSCANProps} from './gpu-spatial-clustering';
+export {GPU_DBSCAN_MAXIMUM_SORTED_CLUSTER_COUNT, GPUDBSCAN} from './gpu-dbscan';
+export type {GPUDBSCANOutput, GPUDBSCANProps} from './gpu-dbscan';
 export {
   getGPUDBSCANParameterValues,
   GPU_DBSCAN_NOISE,
@@ -32,8 +32,8 @@ export {
   GPUHDBSCAN,
   GPU_HDBSCAN_MAXIMUM_ROW_COUNT,
   GPU_HDBSCAN_MAXIMUM_SAMPLES
-} from './gpu-hierarchical-density-clustering';
-export type {GPUHDBSCANOutput, GPUHDBSCANProps} from './gpu-hierarchical-density-clustering';
+} from './gpu-hdbscan';
+export type {GPUHDBSCANOutput, GPUHDBSCANProps} from './gpu-hdbscan';
 
 // GPUGraph operation forms and CPU twins (dev-docs/contributor-contract.md, section 14).
 export {computeOPTICSOnCPU, CPUOPTICSOperation} from './cpu-optics-operation';
@@ -46,7 +46,7 @@ export {
 } from './hierarchical-density-clustering-parameters';
 export type {GPUHDBSCANSettings} from './hierarchical-density-clustering-parameters';
 
-export {GPU_HDBSCAN_REFERENCE_MAXIMUM_ROW_COUNT} from './gpu-hierarchical-density-clustering';
+export {GPU_HDBSCAN_REFERENCE_MAXIMUM_ROW_COUNT} from './gpu-hdbscan';
 export {
   GPU_OPTICS_BRUTE_FORCE_MAXIMUM_ROWS,
   GPU_OPTICS_GRID_MAXIMUM_ROWS,

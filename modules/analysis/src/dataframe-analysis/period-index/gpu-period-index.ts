@@ -4,6 +4,7 @@
 
 import {
   captureDataframeConstructorProps,
+  type DataframeConstructorSnapshot,
   type DataframePropKeys
 } from '../calendar-buckets/dataframe-constructor-contracts';
 
@@ -180,6 +181,21 @@ export type GPUPeriodIndexProps<Rows extends GraphDataView | GraphVectorView = G
   output: GPUPeriodIndexOutput<Rows>;
 };
 
+const PERIOD_INDEX_FIELDS = [
+  'id',
+  'temporalContext',
+  'periods',
+  'columns',
+  'timestamps',
+  'mask',
+  'output'
+] as const satisfies readonly (keyof GPUPeriodIndexProps<GraphDataView | GraphVectorView>)[];
+
+type GPUPeriodIndexSnapshot<Props extends GPUPeriodIndexProps<GraphDataView | GraphVectorView>> =
+  DataframeConstructorSnapshot<
+    Pick<Props, Extract<keyof Props, (typeof PERIOD_INDEX_FIELDS)[number]>>
+  >;
+
 /**
  * Period index per row: which regular calendar period or fixed-width bin a time falls in, as a
  * `uint32` that a cell-major cube (`cell * periodCount + period`) or `GPUTemporalReduction`-style
@@ -207,7 +223,7 @@ export class GPUPeriodIndex<
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: Props & GPUPeriodIndexProps<Props['output']['periods']>;
+  readonly props: GPUPeriodIndexSnapshot<Props>;
   /** Number of input rows. */
   readonly rowCount: number;
   /** Validated temporal context of the row times. */
@@ -226,17 +242,14 @@ export class GPUPeriodIndex<
         never
       >
   ) {
-    const props = captureDataframeConstructorProps(input.id ?? 'period-index', input, [
-      'id',
-      'temporalContext',
-      'periods',
-      'columns',
-      'timestamps',
-      'mask',
-      'output'
-    ]);
+    const declaredInput: Props = input;
+    const props = captureDataframeConstructorProps<Props, typeof PERIOD_INDEX_FIELDS>(
+      input.id ?? 'period-index',
+      declaredInput,
+      PERIOD_INDEX_FIELDS
+    );
     this.id = props.id ?? 'period-index';
-    this.props = props as Props & GPUPeriodIndexProps<Props['output']['periods']>;
+    this.props = props;
     const id = this.id;
     const {periods, output} = props;
     this.temporalContext = resolveGPUTemporalContext(

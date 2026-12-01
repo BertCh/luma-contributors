@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {validateRasterExpansionPorts, validateRasterExpansionBand} from './raster-expansion-utils';
 import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
 import {
@@ -207,7 +207,7 @@ export type GPURasterFractionalCoverageProps = {
 function snapshotFractionalCoverageOutput(
   output: GPURasterFractionalCoverageProps['output']
 ): GPURasterFractionalCoverageProps['output'] {
-  const captured = snapshotConstructionFields(output, [
+  const captured = captureConstructionFields(output, [
     'zoneIds',
     'cellIds',
     'fractions',
@@ -217,7 +217,7 @@ function snapshotFractionalCoverageOutput(
   return Object.freeze({
     ...captured,
     status: captured.status
-      ? snapshotConstructionFields(captured.status, [
+      ? captureConstructionFields(captured.status, [
           'count',
           'requiredCount',
           'overflow',
@@ -248,8 +248,8 @@ export class GPURasterFractionalCoverage implements GPUCommandNodeProducer {
   readonly props: GPURasterFractionalCoverageProps;
   readonly candidateCapacity: number;
   readonly estimatedCommandNodeCount: number;
-  constructor(props: GPURasterFractionalCoverageProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterFractionalCoverageProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'zones',
@@ -258,9 +258,9 @@ export class GPURasterFractionalCoverage implements GPUCommandNodeProducer {
       'candidateCapacity',
       'output'
     ]);
-    props = {
+    const props = {
       ...captured,
-      zones: snapshotConstructionFields(captured.zones, [
+      zones: captureConstructionFields(captured.zones, [
         'positions',
         'featureOffsets',
         'polygonOffsets',
@@ -588,8 +588,8 @@ export type GPURasterFractionalZonalStatisticsProps = {
 export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPURasterFractionalZonalStatisticsProps;
-  constructor(props: GPURasterFractionalZonalStatisticsProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterFractionalZonalStatisticsProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -601,11 +601,11 @@ export class GPURasterFractionalZonalStatistics implements GPUCommandNodeProduce
       'parameters',
       'output'
     ]);
-    props = {
+    const props = {
       ...captured,
       input: snapshotRasterBand(captured.input),
       coverage: snapshotFractionalCoverageOutput(captured.coverage),
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'totals',
         'means',
         'coveredArea',

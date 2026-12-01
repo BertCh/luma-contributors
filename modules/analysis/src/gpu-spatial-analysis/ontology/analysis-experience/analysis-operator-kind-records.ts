@@ -623,7 +623,7 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUVariableStandardization: {inputs: ['attributes'], outputs: ['attributes']},
   // dataframe-analysis/group-statistics/gpu-group-statistics.ts
   GPUGroupStatistics: {inputs: ['attributes'], outputs: ['attributes', 'summary']},
-  // dataframe-analysis/key-join/gpu-key-join.ts
+  // dataframe-analysis/key-join/gpu-key-lookup.ts
   GPUKeyLookup: {inputs: ['attributes'], outputs: ['attributes']},
   // dataframe-analysis/column-profile/gpu-column-profile.ts
   GPUColumnProfile: {inputs: ['attributes', 'parameters'], outputs: ['attributes', 'summary']},
@@ -1065,7 +1065,7 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
     inputs: ['points', 'attributes', 'parameters'],
     outputs: ['summary', 'attributes']
   },
-  // gpu-spatial-analysis/spatial-clustering/gpu-spatial-clustering.ts: positions, times, parameters; labels, centroids
+  // gpu-spatial-analysis/spatial-clustering/gpu-dbscan.ts: positions, times, parameters; labels, centroids
   GPUDBSCAN: {
     inputs: ['points', 'attributes', 'parameters'],
     outputs: ['attributes', 'points']
@@ -1214,7 +1214,7 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
     inputs: ['surface', 'attributes', 'parameters'],
     outputs: ['spatial-weights', 'attributes']
   },
-  // gpu-spatial-analysis/areal-interpolation/gpu-pycnophylactic.ts: grid, zones, totals, parameters; mass, density
+  // gpu-spatial-analysis/areal-interpolation/gpu-pycnophylactic-interpolation.ts: grid, zones, totals, parameters; mass, density
   GPUPycnophylacticInterpolation: {
     inputs: ['surface', 'attributes', 'parameters'],
     outputs: ['surface']

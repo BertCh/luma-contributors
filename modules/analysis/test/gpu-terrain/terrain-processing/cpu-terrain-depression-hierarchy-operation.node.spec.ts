@@ -16,7 +16,7 @@ import {
 
 const NONE = 0xffffffff;
 
-it('rejects legacy hierarchy operation outputs with the replacement paths', () => {
+it('requires a named hierarchy operation status map', () => {
   const props = makeHierarchyProps();
   for (const Operation of [
     GPUTerrainDepressionHierarchyOperation,
@@ -30,14 +30,6 @@ it('rejects legacy hierarchy operation outputs with the replacement paths', () =
           output: {...props.output, status: 'status'}
         })
     ).toThrow(/^hierarchy-test output\.status.*output\.status\.count.*requiredCount.*overflow/);
-    expect(
-      () =>
-        new Operation({
-          ...props,
-          // @ts-expect-error The former optional status map has been removed.
-          output: {...props.output, ports: {status: {overflow: 'oldOverflow'}}}
-        })
-    ).toThrow(/^hierarchy-test output\.ports.*output\.status\.count.*requiredCount.*overflow/);
   }
 });
 

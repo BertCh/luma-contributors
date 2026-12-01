@@ -33,7 +33,7 @@ function makeFixture() {
   const field = createTransientView(graph, 'field', 'float32', 24);
   const positions = createTransientView(graph, 'positions', 'float32x3', 6);
   const normals = createTransientView(graph, 'normals', 'float32x3', 6);
-  const sourceCells = createTransientView(graph, 'cells', 'uint32', 2);
+  const extractionCellIndices = createTransientView(graph, 'cells', 'uint32', 2);
   const weights = createTransientView(graph, 'weights', 'float32', 24);
   const parameters = createTransientView(
     graph,
@@ -50,7 +50,7 @@ function makeFixture() {
     field,
     weights,
     parameters,
-    output: {positions, normals, sourceCells, status: {count, requiredCount, overflow}}
+    output: {positions, normals, extractionCellIndices, status: {count, requiredCount, overflow}}
   };
   return {device, graph, props, origin, dimensions};
 }
@@ -81,7 +81,7 @@ it('validates packed formats, exact lengths, scalars and the native Cartesian fr
       () =>
         new GPUSplatToMesh({
           ...props,
-          field: output.sourceCells as unknown as GraphDataView<'float32'>
+          field: output.extractionCellIndices as unknown as GraphDataView<'float32'>
         })
     ).toThrow(/^mesh-validation field must be packed, uint32-aligned float32/);
     expect(() => new GPUSplatToMesh({...props, field: props.parameters!})).toThrow(
@@ -113,14 +113,14 @@ it('validates packed formats, exact lengths, scalars and the native Cartesian fr
       () =>
         new GPUSplatToMesh({
           ...props,
-          output: {...output, sourceCells: output.status.count}
+          output: {...output, extractionCellIndices: output.status.count}
         })
-    ).toThrow(/^mesh-validation output\.sourceCells must have 2 rows$/);
+    ).toThrow(/^mesh-validation output\.extractionCellIndices must have 2 rows$/);
     expect(
       () =>
         new GPUSplatToMesh({
           ...props,
-          output: {...output, status: {...output.status, count: output.sourceCells!}}
+          output: {...output, status: {...output.status, count: output.extractionCellIndices!}}
         })
     ).toThrow(/^mesh-validation output\.status\.count must have 1 rows$/);
     expect(
@@ -242,7 +242,7 @@ it('validates field evidence and its downstream writer before snapshotting the b
       () =>
         new GPUSplatToMesh({
           ...props,
-          fieldStatus: {complete: props.output.sourceCells!},
+          fieldStatus: {complete: props.output.extractionCellIndices!},
           output
         })
     ).toThrow(/^mesh-validation fieldStatus\.complete must have 1 rows$/);
@@ -393,7 +393,7 @@ it('validates inactive view ownership and format without requiring storage bindi
         new GPUSplatToMesh({
           ...props,
           grid,
-          field: props.output.sourceCells as unknown as GraphDataView<'float32'>,
+          field: props.output.extractionCellIndices as unknown as GraphDataView<'float32'>,
           weights: undefined
         })
     ).toThrow(/^mesh-validation field must be packed/);
@@ -446,5 +446,52 @@ it('verifies every classic table entry names a valid edge between opposite signs
         (caseIndex >>> second) & 1
       );
     }
+  }
+});
+
+it('forwards the field precision count and clears the extraction certificate independently', () => {
+  const {device, graph, props} = makeFixture();
+  try {
+    const scalar = (id: string, length = 1) => createTransientView(graph, id, 'uint32', length);
+    const fieldStatus = {
+      overflow: scalar('field-overflow'),
+      candidateOverflow: scalar('field-candidate-overflow'),
+      approximation: scalar('field-approximation'),
+      unresolvedCount: scalar('field-unresolved'),
+      precisionCullCount: scalar('field-precision'),
+      complete: scalar('field-complete')
+    };
+    const status = {
+      ...props.output.status,
+      candidateOverflow: scalar('mesh-candidate-overflow'),
+      approximation: scalar('mesh-approximation'),
+      unresolvedCount: scalar('mesh-unresolved'),
+      complete: scalar('mesh-complete')
+    };
+    const makeMesh = (precisionCullCount?: GraphDataView<'uint32'>) =>
+      new GPUSplatToMesh({
+        ...props,
+        fieldStatus,
+        output: {...props.output, status: {...status, precisionCullCount}}
+      });
+    expect(() => makeMesh()).toThrow(/output\.status\.precisionCullCount must be given/);
+    expect(() => makeMesh(scalar('wide-precision', 2))).toThrow(
+      /output\.status\.precisionCullCount must have 1 rows/
+    );
+    const mesh = makeMesh(scalar('mesh-precision'));
+    const nodes = mesh.getCommandNodes(graph);
+    expect(nodes.length).toBeLessThanOrEqual(mesh.estimatedCommandNodeCount);
+    const sources = getParsedKernelSources(nodes).configurations;
+    expect(sources.find(({id}) => id.endsWith('-projection-precision'))?.source).toContain(
+      'precisionCullCount[precisionCullCountOffset] = fieldPrecisionCullCount[fieldPrecisionCullCountOffset];'
+    );
+    expect(sources.find(({id}) => id.endsWith('-complete'))?.source).toContain(
+      'fieldPrecisionCullCount[fieldPrecisionCullCountOffset] != 0u'
+    );
+    expect(sources.find(({id}) => id.endsWith('-field-loss'))?.source).not.toContain('Precision');
+    for (const {source, constants} of sources)
+      expect(auditWGSLModule(source, constants)).toEqual([]);
+  } finally {
+    device.destroy();
   }
 });

@@ -63,7 +63,7 @@ export type SplatReferenceFrame = {
   records: Float32Array;
   recordsFloat64: Float64Array;
   tileOffsets: Uint32Array;
-  pairRows: Uint32Array;
+  sceneRows: Uint32Array;
   count: number;
   requiredCount: number;
   overflow: number;
@@ -405,14 +405,14 @@ function getSplatLists(records: FrameRecords, shape: FrameShape, pairCapacity?: 
       }
     }
   }
-  const pairRows = new Uint32Array(pairCapacity ?? requiredCount);
+  const sceneRows = new Uint32Array(pairCapacity ?? requiredCount);
   const tileOffsets = new Uint32Array(tiles.length + 1);
   const compareDepth = getDepthComparison(records);
   for (const [tile, rows] of tiles.entries()) {
-    pairRows.set(rows.sort(compareDepth), tileOffsets[tile]);
+    sceneRows.set(rows.sort(compareDepth), tileOffsets[tile]);
     tileOffsets[tile + 1] = tileOffsets[tile] + rows.length;
   }
-  return {tileOffsets, pairRows, count, requiredCount, overflow: Number(count < requiredCount)};
+  return {tileOffsets, sceneRows, count, requiredCount, overflow: Number(count < requiredCount)};
 }
 
 /**
@@ -539,7 +539,7 @@ export function packSplatReferenceFrameForGPU(
   // Hand-built fixtures predating pairCapacity use their supplied pair view as the limit.
   const pairCapacity = Object.hasOwn(frame, 'pairCapacity')
     ? frame.pairCapacity
-    : frame.pairRows.length;
+    : frame.sceneRows.length;
   const shape = {width, height, tileSize};
   const records = Float32Array.from(recordsFloat64);
   for (let offset = 0; offset < records.length; offset += GPU_SPLAT_FRAME_RECORD_STRIDE) {

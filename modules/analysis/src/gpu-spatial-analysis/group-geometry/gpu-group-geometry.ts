@@ -5,7 +5,7 @@
 import type {RequiredGeometryOutput} from './required-geometry-output';
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -167,6 +167,76 @@ export type GPUGroupGeometryProps = {
   output: GPUGroupGeometryOutput;
 };
 
+const GROUP_GEOMETRY_OUTPUT_FIELDS = [
+  'labelsComplete',
+  'counts',
+  'bounds',
+  'meanCenters',
+  'weightedCenters',
+  'weightSums',
+  'medoidIndices',
+  'ellipses',
+  'standardDistances',
+  'status'
+] as const satisfies readonly (keyof GPUGroupGeometryOutput)[];
+
+const GROUP_GEOMETRY_PROPS_FIELDS = [
+  'id',
+  'spatialContext',
+  'positions',
+  'labels',
+  'labelsComplete',
+  'groupCount',
+  'noiseLabel',
+  'weights',
+  'parameters',
+  'medoidMaximumGroupSize',
+  'output'
+] as const satisfies readonly (keyof GPUGroupGeometryProps)[];
+
+const GROUP_GEOMETRY_STATUS_FIELDS = ['overflow'] as const;
+type GroupGeometryStatusSnapshot<Status> = Status extends object
+  ? Readonly<Pick<Status, Extract<keyof Status, (typeof GROUP_GEOMETRY_STATUS_FIELDS)[number]>>>
+  : Status;
+
+type GroupGeometryOutputSnapshot<Output> = Output extends GPUGroupGeometryOutput
+  ? {
+      readonly [Field in keyof Output as Extract<
+        Field,
+        (typeof GROUP_GEOMETRY_OUTPUT_FIELDS)[number]
+      >]: Field extends 'status' ? GroupGeometryStatusSnapshot<Output[Field]> : Output[Field];
+    }
+  : never;
+
+type GroupGeometrySnapshot<Props> = Props extends GPUGroupGeometryProps
+  ? {
+      readonly [Field in keyof Props as Extract<
+        Field,
+        (typeof GROUP_GEOMETRY_PROPS_FIELDS)[number]
+      >]: Field extends 'output' ? GroupGeometryOutputSnapshot<Props[Field]> : Props[Field];
+    }
+  : never;
+
+function snapshotGroupGeometryProps(
+  inputProps: GPUGroupGeometryProps
+): GroupGeometrySnapshot<GPUGroupGeometryProps>;
+function snapshotGroupGeometryProps(inputProps: GPUGroupGeometryProps) {
+  const captured = captureConstructionFields(inputProps, GROUP_GEOMETRY_PROPS_FIELDS);
+  const capturedOutput = captureConstructionFields(captured.output, GROUP_GEOMETRY_OUTPUT_FIELDS);
+  return Object.freeze({
+    ...captured,
+    ...(captured.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
+      : {}),
+    output: Object.freeze({
+      ...capturedOutput,
+      ...(capturedOutput.status
+        ? {status: captureConstructionFields(capturedOutput.status, GROUP_GEOMETRY_STATUS_FIELDS)}
+        : {})
+    })
+  });
+}
+
 /**
  * Per-label geometry summaries over a `uint32` label column: bounds, mean and weighted center,
  * medoid, standard deviational ellipse, count. It is the "cluster, then describe it" step after
@@ -202,7 +272,7 @@ export class GPUGroupGeometry implements GPUCommandNodeProducer {
   /** Solver provenance independent of hull/medoid limits; absent means categorical labels. */
   readonly partitionProvenance: Readonly<{labelsComplete?: GraphDataView<'uint32'>}>;
   /** Validated properties. */
-  readonly props: GPUGroupGeometryProps;
+  readonly props: ReturnType<typeof snapshotGroupGeometryProps>;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of groups. */
@@ -210,44 +280,8 @@ export class GPUGroupGeometry implements GPUCommandNodeProducer {
   /** Medoid group size cap. */
   readonly medoidMaximumGroupSize: number;
 
-  constructor(props: GPUGroupGeometryProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'positions',
-      'labels',
-      'labelsComplete',
-      'groupCount',
-      'noiseLabel',
-      'weights',
-      'parameters',
-      'medoidMaximumGroupSize',
-      'output'
-    ]);
-    const capturedOutput = snapshotConstructionFields(captured.output, [
-      'labelsComplete',
-      'counts',
-      'bounds',
-      'meanCenters',
-      'weightedCenters',
-      'weightSums',
-      'medoidIndices',
-      'ellipses',
-      'standardDistances',
-      'status'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      ...(captured.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
-        : {}),
-      output: Object.freeze({
-        ...capturedOutput,
-        ...(capturedOutput.status
-          ? {status: snapshotConstructionFields(capturedOutput.status, ['overflow'])}
-          : {})
-      })
-    });
+  constructor(inputProps: GPUGroupGeometryProps) {
+    const props = snapshotGroupGeometryProps(inputProps);
     this.id = props.id ?? 'group-geometry';
     this.props = props;
     this.partitionProvenance = captureGeometryPartitionProvenance(

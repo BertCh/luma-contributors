@@ -47,12 +47,12 @@ export class GPUNetworkPointRoutingOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUNetworkPointRouting({
           id: props.id,
-          turns: getView<'uint32x2'>('turns'),
+          turns: getView('turns', 'uint32x2'),
           turnPenalties:
-            props.turnPenalties === undefined ? undefined : getView<'float32'>('turnPenalties'),
-          costs: getView<'float32'>('edgeCosts'),
-          queries: getView<'uint32x2'>('queries'),
-          fractions: getView<'float32x2'>('fractions'),
+            props.turnPenalties === undefined ? undefined : getView('turnPenalties', 'float32'),
+          costs: getView('edgeCosts', 'float32'),
+          queries: getView('queries', 'uint32x2'),
+          fractions: getView('fractions', 'float32x2'),
           mode: props.mode,
           maximumRelaxations: props.maximumRelaxations,
           output: {

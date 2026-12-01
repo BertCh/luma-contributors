@@ -19,7 +19,7 @@ import {
 } from './fitting-utils';
 import {PHILOX_PURPOSES, PHILOX_WGSL} from './philox-random';
 import {createWGSLKernelNode} from './wgsl-kernel-nodes';
-import {snapshotConstructionFields} from './construction-snapshot';
+import {captureConstructionFields} from './construction-snapshot';
 
 /** Upper bound for the published 32-bit radix sort's passes plus key generation. */
 export const GPU_FITTING_MINIBATCH_ORDER_SORT_NODE_ALLOWANCE = 128;
@@ -52,6 +52,22 @@ export function getGPUFittingMinibatchOrderParameterValues(
   return new Uint32Array([seed[0], seed[1], epoch]);
 }
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'rowCount',
+  'parameters',
+  'output'
+] as const satisfies readonly (keyof GPUFittingMinibatchOrderProps)[];
+const OUTPUT_FIELDS = [
+  'order'
+] as const satisfies readonly (keyof GPUFittingMinibatchOrderProps['output'])[];
+
+type GPUFittingMinibatchOrderSnapshot = Readonly<
+  Pick<GPUFittingMinibatchOrderProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<Pick<GPUFittingMinibatchOrderProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * Seeded row permutation for model fitting using Philox keys and published stable GPUSort.
  * Total source rowCount is at most 2^24 (16,777,216). Each packed binding is at most 128 MiB
@@ -63,13 +79,13 @@ export function getGPUFittingMinibatchOrderParameterValues(
  */
 export class GPUFittingMinibatchOrder implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUFittingMinibatchOrderProps;
+  readonly props: GPUFittingMinibatchOrderSnapshot;
   readonly estimatedCommandNodeCount = GPU_FITTING_MINIBATCH_ORDER_SORT_NODE_ALLOWANCE;
 
-  constructor(props: GPUFittingMinibatchOrderProps) {
-    props = Object.freeze({
-      ...snapshotConstructionFields(props, ['id', 'rowCount', 'parameters', 'output']),
-      output: snapshotConstructionFields(props.output, ['order'])
+  constructor(inputProps: GPUFittingMinibatchOrderProps) {
+    const props = Object.freeze({
+      ...captureConstructionFields(inputProps, CONSTRUCTION_FIELDS),
+      output: captureConstructionFields(inputProps.output, OUTPUT_FIELDS)
     });
     this.id = props.id ?? 'fitting-minibatch-order';
     this.props = props;

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement
@@ -28,9 +31,17 @@ const OUTPUT_PORTS = [
   'globalSummary'
 ] as const satisfies readonly (keyof GPUInequalityOutput)[];
 
+type InequalityOperationSnapshot = Readonly<
+  Omit<InequalityOperationProps, 'output'> & {
+    output: Readonly<
+      Partial<Pick<InequalityOperationProps['output'], (typeof OUTPUT_PORTS)[number]>>
+    >;
+  }
+>;
+
 /** Construction-time props and selected graph ports shared by both forms. @internal */
 export type InequalityOperationPorts = Readonly<{
-  props: Readonly<InequalityOperationProps>;
+  props: InequalityOperationSnapshot;
   inputs: Readonly<Record<string, string>>;
   outputs: Readonly<Record<string, GPUContributorOperationOutput>>;
 }>;
@@ -41,23 +52,21 @@ export function getInequalityOperationPorts(
 ): InequalityOperationPorts {
   const id = inputProps.id ?? 'inequality';
   const output = inputProps.output;
-  const keys = Object.keys(output);
-  for (const key of keys) {
+  const keys = Object.keys(output).map(key => {
     if (key === 'weightedGini') validateInequalityOperationOutputNames(id, output);
-    if (!OUTPUT_PORTS.some(port => port === key)) {
+    const port = OUTPUT_PORTS.find(candidate => candidate === key);
+    if (port === undefined) {
       validateRequirement(
         id,
         false,
         `output.${key} is not an output of this operation (known: ${OUTPUT_PORTS.join(', ')})`
       );
     }
-  }
-  const outputFields = [
-    ...keys,
-    ...OUTPUT_PORTS.filter(port => !keys.includes(port))
-  ] as (typeof OUTPUT_PORTS)[number][];
+    return port;
+  });
+  const outputFields = [...keys, ...OUTPUT_PORTS.filter(port => !keys.includes(port))];
   const props = Object.freeze({
-    ...snapshotConstructionFields(inputProps, [
+    ...captureConstructionFields(inputProps, [
       'mode',
       'values',
       'zoneIds',
@@ -68,7 +77,7 @@ export function getInequalityOperationPorts(
       'lorenzKnotCount'
     ]),
     id,
-    output: snapshotConstructionFields(output, outputFields)
+    output: captureConstructionFieldSubset(output, outputFields)
   });
   validateRequirement(
     id,
@@ -124,7 +133,7 @@ export function getInequalityOperationPorts(
 /** Check the shared operation limits once per form, independently of port selection. @internal */
 export function validateInequalityOperationCapacity(
   id: string,
-  props: Readonly<InequalityOperationProps>
+  props: InequalityOperationSnapshot
 ): void {
   const knotCount = props.lorenzKnotCount ?? 11;
   validateCapacity(id, 'zoneCount', props.zoneCount, 1, 0xfffffffe);

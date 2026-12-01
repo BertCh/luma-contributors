@@ -12,7 +12,7 @@ import {GPUInequality} from '../../src/dataframe-analysis/composite-indicators/g
 import {GPUValueCube} from '../../src/dataframe-analysis/value-cube/gpu-value-cube';
 import {GPUTemporalReduction} from '../../src/dataframe-analysis/temporal-reduction/gpu-temporal-reduction';
 import {GPUVariogramModelFit} from '../../src/dataframe-analysis/pair-statistics/gpu-variogram-model-fit';
-import {GPUKeyLookup} from '../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources,

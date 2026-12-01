@@ -168,7 +168,7 @@ function addFrame(
     output: {
       records: view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE), OFFSET)
         .view,
-      pairRows: view('uint32', new Uint32Array(pairCapacity), OFFSET).view,
+      sceneRows: view('uint32', new Uint32Array(pairCapacity), OFFSET).view,
       tileOffsets: view('uint32', new Uint32Array(tileCount + 1), OFFSET).view,
       status: {
         count: view('uint32', new Uint32Array(1), OFFSET).view,

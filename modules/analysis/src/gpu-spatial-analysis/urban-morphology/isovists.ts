@@ -140,7 +140,6 @@ export function addIsovistsRecipe<Parameters>(
   props: GPUIsovistsProps
 ) {
   const id = props.id ?? 'isovists';
-  validateRequirement(id, !('outputs' in props), 'outputs was removed; use output');
   validateRequirement(
     id,
     props.obstacleIndex === undefined ||
@@ -181,11 +180,6 @@ export function addIsovistsRecipe<Parameters>(
     'tolerance must be a positive finite number'
   );
   const suppliedOutput = props.output;
-  validateRequirement(
-    id,
-    !suppliedOutput || !('measures' in suppliedOutput),
-    'output.measures was removed; use output.localMeasures'
-  );
   const output = captureUrbanLandscapeDestinations(id, {output: suppliedOutput}, [
     'endpoints',
     'distances',

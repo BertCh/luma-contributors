@@ -5,7 +5,7 @@
 // A/B timing for the DBSCAN cell-ordered position and core-flag copies (algorithms roadmap P1).
 // Not an assertion spec: it prints the median GPU time per encoding. To compare with the previous
 // row-order scans, run it once on the current tree and once with
-// `src/gpu-spatial-analysis/spatial-clustering/{gpu-spatial-clustering,spatial-clustering-kernels}.ts`
+// `src/gpu-spatial-analysis/spatial-clustering/{gpu-dbscan,spatial-clustering-kernels}.ts`
 // temporarily replaced by the baseline copies the A5-MOVE stream saved (see its handoff):
 //   npx vitest run --project headless modules/analysis/test/gpu-spatial-analysis/spatial-clustering/spatial-clustering-cell-order-ab.spec.ts
 

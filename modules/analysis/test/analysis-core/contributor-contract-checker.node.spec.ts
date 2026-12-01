@@ -40,24 +40,26 @@ function createFixture(files: Record<string, string>, baseline: Baseline = {}): 
   const fixtureFiles = {
     [`${SOURCE_ROOT}/gpu-spatial-analysis/ontology/index.ts`]: '',
     'modules/analysis/package.json': JSON.stringify({
-      exports: Object.fromEntries(
-        [
-          '.',
-          './analysis-core',
-          './gpu-network',
-          './gpu-terrain',
-          './raster-analysis',
-          './dataframe-analysis',
-          './gpu-spatial-analysis',
-          './gpu-spatial-analysis/ontology',
-          './pointcloud-analysis',
-          './geospatial-analysis',
-          './computation-record'
-        ].map(entry => [
-          entry,
-          entry === '.' ? './dist/index.js' : `./dist/${entry.slice(2)}/index.js`
-        ])
-      )
+      exports: {
+        ...Object.fromEntries(
+          [
+            '.',
+            './analysis-core',
+            './gpu-network',
+            './gpu-terrain',
+            './raster-analysis',
+            './dataframe-analysis',
+            './gpu-spatial-analysis',
+            './pointcloud-analysis',
+            './geospatial-analysis',
+            './computation-record'
+          ].map(entry => [
+            entry,
+            entry === '.' ? './dist/index.js' : `./dist/${entry.slice(2)}/index.js`
+          ])
+        ),
+        './catalog': './dist/gpu-spatial-analysis/ontology/index.js'
+      }
     }),
     [BASELINE_PATH]: JSON.stringify(baseline),
     ...files
@@ -1540,7 +1542,7 @@ fs.readdirSync = function(directory, ...arguments_) {
       'modules/analysis/package.json': JSON.stringify({
         exports: {
           './computation-record': './dist/computation-record/index.js',
-          './gpu-spatial-analysis/ontology': './dist/gpu-spatial-analysis/ontology/index.js'
+          './catalog': './dist/gpu-spatial-analysis/ontology/index.js'
         }
       }),
       [`${SOURCE_ROOT}/computation-record/loose.ts`]: 'export const first = 1;',

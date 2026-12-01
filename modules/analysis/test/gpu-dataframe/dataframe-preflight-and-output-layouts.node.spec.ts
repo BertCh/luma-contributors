@@ -27,7 +27,7 @@ import {GPUCalendarBuckets} from '../../src/dataframe-analysis/calendar-buckets/
 import {GPUForestInference} from '../../src/dataframe-analysis/forest-inference/gpu-forest-inference';
 import {GPUPeriodIndex} from '../../src/dataframe-analysis/period-index/gpu-period-index';
 import {GPUInequality} from '../../src/dataframe-analysis/composite-indicators/gpu-inequality';
-import {GPUKeyLookup} from '../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

@@ -99,51 +99,6 @@ it('R9 validates the public parameter layout and refuses physical parameter/outp
     device.destroy();
   }
 });
-it('rejects the retired SUR iteration-count output on all construction forms', () => {
-  const expected = /sur-test.*output\.iterationCount.*output\.iteration\.status\.iterationCount/;
-  const operationProps = {
-    id: 'sur-test',
-    equationCount: 2,
-    predictorCount: 1,
-    rowCount: 8,
-    predictors: 'predictors',
-    responses: 'responses',
-    output: {
-      coefficients: 'coefficients',
-      covariance: 'covariance',
-      residualCovariance: 'residualCovariance',
-      residuals: 'residuals',
-      status: 'status',
-      iterationCount: 'iterations'
-    }
-  };
-  expect(() => new GPUSeeminglyUnrelatedRegressionOperation(operationProps)).toThrow(expected);
-  expect(() => new CPUSeeminglyUnrelatedRegressionOperation(operationProps)).toThrow(expected);
-
-  const device = createNullWebGPUDevice();
-  try {
-    const graph = new GPUCommandGraph(device);
-    let index = 0;
-    const view = <Format extends 'float32' | 'uint32'>(format: Format, length: number) =>
-      createTransientView(graph, `retired-sur-output-${index++}`, format, length);
-    const producerProps = {
-      ...operationProps,
-      predictors: view('float32', 16),
-      responses: view('float32', 16),
-      output: {
-        coefficients: view('float32', 4),
-        covariance: view('float32', 16),
-        residualCovariance: view('float32', 4),
-        residuals: view('float32', 16),
-        status: view('uint32', 1),
-        iterationCount: view('uint32', 1)
-      }
-    };
-    expect(() => new GPUSeeminglyUnrelatedRegression(producerProps)).toThrow(expected);
-  } finally {
-    device.destroy();
-  }
-});
 
 it('R8 rejects stale preceding-round values in each spatial numeric port', () => {
   const fixture = seeded.spatialFinal;

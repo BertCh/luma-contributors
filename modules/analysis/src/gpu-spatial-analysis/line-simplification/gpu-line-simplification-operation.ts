@@ -102,13 +102,13 @@ export class GPULineSimplificationOperation extends GPUContributorOperation {
               maximumIterations: props.maximumIterations,
               finishSpanLimit: props.finishSpanLimit,
               computeImportance: props.computeImportance,
-              positions: getView<'float32x2'>('positions'),
-              lineOffsets: getView<'uint32'>('lineOffsets'),
-              importance: getView<'float32'>('importance'),
+              positions: getView('positions', 'float32x2'),
+              lineOffsets: getView('lineOffsets', 'uint32'),
+              importance: getView('importance', 'float32'),
               timestamps:
-                props.timestamps !== undefined ? getView<'float32'>('timestamps') : undefined,
+                props.timestamps !== undefined ? getView('timestamps', 'float32') : undefined,
               parameters:
-                props.parameters !== undefined ? getView<'float32'>('parameters') : undefined,
+                props.parameters !== undefined ? getView('parameters', 'float32') : undefined,
               output: {
                 ...(props.output?.ids !== undefined
                   ? {

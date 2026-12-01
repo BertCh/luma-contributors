@@ -32,11 +32,15 @@ export function snapshotAlgebraReviewProps<Props extends object>(value: Props): 
     right?: object;
     lags?: readonly object[];
   };
+  const snapshots: NonNullable<Parameters<typeof snapshotWeightsDescription>[1]> = {
+    ports: new WeakMap(),
+    statuses: new WeakMap()
+  };
   return Object.freeze({
     ...captured,
     ...Object.fromEntries(
       (['output', 'weights', 'left', 'right'] as const).flatMap(name =>
-        captured[name] ? [[name, snapshotWeightsDescription(captured[name]!)]] : []
+        captured[name] ? [[name, snapshotWeightsDescription(captured[name]!, snapshots)]] : []
       )
     ),
     ...(captured.lags

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
@@ -163,8 +163,8 @@ export class GPUParticleAdvection implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: Readonly<GPUParticleAdvectionProps>;
 
-  constructor(props: GPUParticleAdvectionProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUParticleAdvectionProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'velocities',
       'fieldWidth',
@@ -175,23 +175,23 @@ export class GPUParticleAdvection implements GPUCommandNodeProducer {
       'output'
     ]);
     const capturedOutput =
-      props.output &&
-      snapshotConstructionFields(props.output, ['previousPositions', 'speeds', 'trails']);
-    props = Object.freeze({
-      ...props,
-      state: snapshotConstructionFields(props.state, ['positions', 'ages', 'generations']),
+      captured.output &&
+      captureConstructionFields(captured.output, ['previousPositions', 'speeds', 'trails']);
+    const props = Object.freeze({
+      ...captured,
+      state: captureConstructionFields(captured.state, ['positions', 'ages', 'generations']),
       output:
         capturedOutput &&
         Object.freeze({
           ...capturedOutput,
           trails:
             capturedOutput.trails &&
-            snapshotConstructionFields(capturedOutput.trails, ['positions', 'length'])
+            captureConstructionFields(capturedOutput.trails, ['positions', 'length'])
         })
     });
     const id = props.id ?? 'particle-advection';
     const {fieldWidth, fieldHeight, state} = props;
-    const output = props.output ?? {};
+    const output: Partial<NonNullable<typeof props.output>> = props.output ?? {};
     const {trails} = output;
     for (const [name, value] of [
       ['fieldWidth', fieldWidth],

@@ -97,14 +97,14 @@ export function getNetworkLouvainOperationPlan(props: NetworkLouvainOperationPro
         ...(usesTopology
           ? {
               topology: {
-                offsets: getView<'uint32'>('offsets'),
-                neighbors: getView<'uint32'>('neighbors'),
-                weights: getView<'float32'>('weights')
+                offsets: getView('offsets', 'uint32'),
+                neighbors: getView('neighbors', 'uint32'),
+                weights: getView('weights', 'float32')
               },
               weights: undefined
             }
-          : {weights: getView<'float32'>('weights'), topology: undefined}),
-        parameters: getView<'float32'>('parameters'),
+          : {weights: getView('weights', 'float32'), topology: undefined}),
+        parameters: getView('parameters', 'float32'),
         output: {
           communities: getView<'uint32'>('communities'),
           objectiveTrace: getView<'float32'>('objectiveTrace'),

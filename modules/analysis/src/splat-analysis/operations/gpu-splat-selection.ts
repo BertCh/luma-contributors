@@ -15,7 +15,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUInvalidStatusPort, GPUStatusScalar} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -285,7 +285,7 @@ export class GPUSplatSelection implements GPUCommandNodeProducer {
 
   /** Validates input and output shapes, criteria and context before declaring work. */
   constructor(props: GPUSplatSelectionProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'scene',
       'criteria',
@@ -297,7 +297,7 @@ export class GPUSplatSelection implements GPUCommandNodeProducer {
     const id = fields.id ?? IDENTIFIER;
     this.id = id;
     validateRequirement(id, fields.criteria != null, 'criteria must be given');
-    const criteriaFields = snapshotConstructionFields(fields.criteria, [
+    const criteriaFields = captureConstructionFields(fields.criteria, [
       'box',
       'sphere',
       'opacityRange',
@@ -307,7 +307,7 @@ export class GPUSplatSelection implements GPUCommandNodeProducer {
     const criteria = Object.freeze({
       ...criteriaFields,
       classes: criteriaFields.classes
-        ? snapshotConstructionFields(criteriaFields.classes, ['mode', 'capacity'])
+        ? captureConstructionFields(criteriaFields.classes, ['mode', 'capacity'])
         : undefined
     });
     validateSelectionCriteria(id, criteria);
@@ -331,9 +331,9 @@ export class GPUSplatSelection implements GPUCommandNodeProducer {
     validateSinglePackedView(fields.parameters, ['uint32'], `${id} parameters`);
     validateViewLength(id, 'parameters', fields.parameters, GPU_SPLAT_SELECTION_PARAMETER_LENGTH);
     validateRequirement(id, fields.output != null, 'output must be given');
-    const output = snapshotConstructionFields(fields.output, ['mask', 'status']);
+    const output = captureConstructionFields(fields.output, ['mask', 'status']);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(output.status, STATUS_FIELDS);
+    const status = captureConstructionFields(output.status, STATUS_FIELDS);
     const outputs = {
       'output.mask': output.mask,
       'output.status.keptCount': status.keptCount,

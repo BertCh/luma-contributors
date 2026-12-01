@@ -11,7 +11,6 @@ import {
   getCPUVectorRows
 } from '../../utils/mixed-execution-test-utils';
 import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {CPUVector} from '@luma.gl/graph/gpu-data';
 import type {MultiscaleGeographicallyWeightedRegressionOperationProps} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-multiscale-geographically-weighted-regression-operation';
 
@@ -202,8 +201,7 @@ it('keeps one validated sweep when the same operation executes twice after calle
     const outputs = ['coefficients', 'fitted', 'codes', 'iterationCount'];
     const compiled = graph.compile(device, {
       outputs,
-      outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const])),
-      lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+      outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const]))
     });
     try {
       for (let execution = 0; execution < 2; execution++) {
@@ -282,8 +280,7 @@ it('clears component search-limit flags when a second submission reaches search 
     const outputs = ['codes', 'fitted', 'searchLimits'];
     const compiled = graph.compile(device, {
       outputs,
-      outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const])),
-      lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+      outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const]))
     });
     try {
       for (let execution = 0; execution < 2; execution++) {

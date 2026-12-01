@@ -12,6 +12,7 @@ export const GPU_SCALAR_SCALE_MAXIMUM_DOMAIN_COUNT = 256;
 export const GPU_SCALAR_SCALE_CODES = {linear: 0, sqrt: 1, log: 2, identity: 3, point: 4} as const;
 export type GPUScalarScaleType = keyof typeof GPU_SCALAR_SCALE_CODES;
 export type GPUScalarScaleSettings = {
+  /** Selects linear, square-root, logarithmic, identity or point-domain mapping. */
   scale: GPUScalarScaleType;
   /** Numeric modes require exactly two entries. Point accepts zero through the capacity. */
   domainCount: number;

@@ -16,7 +16,7 @@ import type {
   GPUBoundedResultStatusPort,
   GPUStatusScalar
 } from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -34,7 +34,7 @@ import {
   type DepthToPointCloudInputs
 } from './gpu-splat-depth-to-point-cloud-nodes';
 import {validateSplatImageSize, type GPUSplatCameraKind} from './splat-camera';
-import {createSplatInputStatusReader} from './splat-frame-port';
+import {createSplatInputStatusReader, validateSplatDepthStatus} from './splat-frame-port';
 import {
   GPU_SPLAT_CAMERA_PARAMETER_LENGTH,
   GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS
@@ -87,10 +87,10 @@ type CompactOutput = PointColumns & {
 /** Caller-owned packed point columns and status for one of the two output layouts. */
 export type GPUSplatDepthToPointCloudOutput = FixedOutput | CompactOutput;
 
-/** Optional raster loss evidence. Nonzero overflow or candidateOverflow, or zero complete, indicates loss. */
+/** Optional raster loss evidence, including projection precision culls and a completeness certificate. */
 export type GPUSplatDepthToPointCloudRasterStatus = Partial<
-  Pick<GPUBoundedResultStatusPort, (typeof LOSS_FIELDS)[number]>
->;
+  Pick<GPUBoundedResultStatusPort, (typeof SHARED_LOSS_FIELDS)[number]>
+> & {precisionCullCount?: GPUStatusScalar};
 
 type RawDepthInputs = {
   /** Camera projection kind. */
@@ -120,7 +120,8 @@ const DEPTH_FIELDS = [
   'validity',
   'depthKind'
 ] as const;
-const LOSS_FIELDS = ['overflow', 'candidateOverflow', 'complete'] as const;
+const SHARED_LOSS_FIELDS = ['overflow', 'candidateOverflow', 'complete'] as const;
+const LOSS_FIELDS = [...SHARED_LOSS_FIELDS, 'precisionCullCount'] as const;
 const FIXED_STATUS_FIELDS = ['invalidDepthCount', 'candidateOverflow'] as const;
 const COMPACT_STATUS_FIELDS = [
   ...FIXED_STATUS_FIELDS,
@@ -177,7 +178,7 @@ function snapshotOutput(
   compact: boolean
 ): GPUSplatDepthToPointCloudOutput {
   validateRequirement(id, output != null, 'output must be given');
-  const fields = snapshotConstructionFields(output, [
+  const fields = captureConstructionFields(output, [
     'positions',
     'normals',
     'normalValidity',
@@ -200,7 +201,7 @@ function snapshotOutput(
       'output.validity is only for fixed output'
     );
     validateRequirement(id, fields.ids !== undefined, 'output.ids is required for compact output');
-    const status = snapshotConstructionFields(
+    const status = captureConstructionFields(
       suppliedStatus as CompactOutput['status'],
       COMPACT_STATUS_FIELDS
     );
@@ -216,7 +217,7 @@ function snapshotOutput(
     ...fields,
     ids: undefined,
     validity: fields.validity,
-    status: snapshotConstructionFields(suppliedStatus, FIXED_STATUS_FIELDS)
+    status: captureConstructionFields(suppliedStatus, FIXED_STATUS_FIELDS)
   };
 }
 
@@ -251,10 +252,10 @@ function snapshotOutput(
  * is present wherever the point is usable. Normals preserve magnitude and colours are copied.
  * Fixed holes and compact tails have NaN xyz. Compact count is the live prefix, requiredCount
  * is the number of usable sampled points before truncation, and overflow reports cloud capacity loss.
- * candidateOverflow ORs nonzero upstream overflow and candidateOverflow and zero complete from
- * depth, normals, and colours without suppressing the bounded results. It is required when any
- * loss view participates, and receives zero if requested without evidence. All accepted status and
- * validity words are rewritten on every run.
+ * candidateOverflow flags nonzero upstream overflow, candidateOverflow or precisionCullCount,
+ * or zero complete from depth, normals and colours. The bounded results are still written.
+ * The flag is required when any loss view participates and receives zero if requested without
+ * evidence. All accepted status and validity words are rewritten on every run.
  *
  * Calculations and positions use float32 in a local linear Cartesian frame. Use GPUSplatTransform
  * to keep a distant scene near its origin for precision. This operation handles one packed
@@ -273,7 +274,7 @@ export class GPUSplatDepthToPointCloud implements GPUCommandNodeProducer {
 
   /** Snapshots all view identities and compile-time options, then validates the layouts. */
   constructor(props: GPUSplatDepthToPointCloudProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'spatialContext',
       ...DEPTH_FIELDS,
@@ -326,8 +327,7 @@ export class GPUSplatDepthToPointCloud implements GPUCommandNodeProducer {
         'supply either depthRaster or raw depth views and metadata'
       );
     }
-    const port =
-      depthRaster && snapshotConstructionFields(depthRaster, [...DEPTH_FIELDS, 'status']);
+    const port = depthRaster && captureConstructionFields(depthRaster, [...DEPTH_FIELDS, 'status']);
     const depthInputs = port ?? (fields as RawDepthInputs);
     const {width, height, cameraKind, cameraParameters, depth, validity, depthKind} = depthInputs;
     validateRequirement(
@@ -403,6 +403,7 @@ export class GPUSplatDepthToPointCloud implements GPUCommandNodeProducer {
       port ? port.status : depthStatus,
       LOSS_FIELDS
     );
+    if (port) validateSplatDepthStatus(id, depthStatusPath, depthStatusSnapshot);
     const upstreamStatus = [
       [depthStatusPath, depthStatusSnapshot],
       ['normalStatus', readStatus('normalStatus', normalStatus, LOSS_FIELDS)],
@@ -420,11 +421,6 @@ export class GPUSplatDepthToPointCloud implements GPUCommandNodeProducer {
       upstreamStatus.flatMap(([path, snapshot]) =>
         Object.entries(snapshot).map(([field, view]) => [`${path}.${field}`, view] as const)
       )
-    );
-    validateRequirement(
-      id,
-      port === undefined || depthStatusSnapshot.candidateOverflow !== undefined,
-      'depthRaster.status.candidateOverflow must be given'
     );
     const {candidateOverflow} = output.status;
     validateRequirement(

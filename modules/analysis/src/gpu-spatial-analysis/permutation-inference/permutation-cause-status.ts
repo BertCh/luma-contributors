@@ -35,10 +35,17 @@ export type GPUPermutationCauseStatus = Partial<
   weightsOverflow?: GraphDataView<'uint32'>;
   /** Requested draws outside [1, maximumPermutations], or a local cutoff outside float32 (0,1). */
   invalidInput?: GraphDataView<'uint32'>;
+  /**
+   * Local inference only. One uint32 row counting analysis rows untested by design: kept
+   * islands, rows with no surviving neighbor, local join counts with zero observed joins,
+   * rows with undefined normalization (esda NaN), and rows that cannot draw the required
+   * number of distinct others.
+   */
+  ineligibleCount?: GraphDataView<'uint32'>;
 };
 
 /** Supported scalar output keys, shared with construction snapshots. @internal */
-export const PERMUTATION_STATUS_FIELDS = [
+export const GLOBAL_PERMUTATION_STATUS_FIELDS = [
   'overflow',
   'candidateOverflow',
   'complete',
@@ -46,6 +53,12 @@ export const PERMUTATION_STATUS_FIELDS = [
   'weightsOverflow',
   'invalidInput'
 ] as const satisfies readonly (keyof GPUPermutationCauseStatus)[];
+
+/** Scalar output keys including local-only design exclusions. @internal */
+export const PERMUTATION_STATUS_FIELDS = [
+  ...GLOBAL_PERMUTATION_STATUS_FIELDS,
+  'ineligibleCount'
+] as const;
 
 /** Reject unsupported output requests before snapshotting. @internal */
 export function validatePermutationStatusKeys(
@@ -56,7 +69,7 @@ export function validatePermutationStatusKeys(
 ) {
   const fields: readonly PropertyKey[] = local
     ? [...PERMUTATION_STATUS_FIELDS, 'neighborOverflow']
-    : PERMUTATION_STATUS_FIELDS;
+    : GLOBAL_PERMUTATION_STATUS_FIELDS;
   for (
     let port: object | null = status;
     port && port !== Object.prototype;

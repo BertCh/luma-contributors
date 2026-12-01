@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {
   validateCapacity,
@@ -192,7 +192,7 @@ export class CPUTrajectorySplitOperation extends GPUCPUOperation {
       ...props,
       staypointStatus:
         staypointStatus &&
-        snapshotConstructionFields(staypointStatus, ['overflow', 'candidateOverflow'])
+        captureConstructionFields(staypointStatus, ['overflow', 'candidateOverflow'])
     };
     const operation = new GPUTrajectorySplitOperation(props);
     const {id} = operation;

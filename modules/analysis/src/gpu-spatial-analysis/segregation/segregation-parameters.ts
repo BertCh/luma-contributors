@@ -6,7 +6,12 @@ import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-u
 
 /** Runtime [selfWeight, atkinsonInequalityAversion], each representable as a valid float32. */
 export const GPU_SEGREGATION_PARAMETER_LENGTH = 2;
-export type GPUSegregationSettings = {selfWeight?: number; atkinsonInequalityAversion?: number};
+export type GPUSegregationSettings = {
+  /** Nonnegative weight of a unit in its own environment, defaulting to 1 with zero excluding it. */
+  selfWeight?: number;
+  /** Atkinson inequality-aversion parameter in (0, 1), defaulting to 0.5. */
+  atkinsonInequalityAversion?: number;
+};
 
 /** Packs per-frame settings; numeric props on the contributor supply identical uploaded defaults. */
 export function getGPUSegregationParameterValues(

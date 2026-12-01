@@ -6,7 +6,7 @@ import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contri
 import type {SpatialWeightsAlgebraGraphInput} from '../spatial-weights/gpu-spatial-weights-algebra-operation';
 import {GPUMaxPRegions, GPU_MAX_P_STATUS_LAYOUT, GPU_MAX_P_EVIDENCE} from './gpu-max-p-regions';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   type RegionalizationWeightsStatus,
   validateRegionalizationWeightsStatus
@@ -33,10 +33,8 @@ export type MaxPRegionsOperationProps = {
 };
 
 /** @internal Capture declared names/options once, including inherited and non-enumerable getters. */
-export function snapshotMaxPRegionsOperationProps(
-  props: MaxPRegionsOperationProps
-): MaxPRegionsOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotMaxPRegionsOperationProps(props: MaxPRegionsOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'rowCount',
     'weights',
@@ -56,7 +54,7 @@ export function snapshotMaxPRegionsOperationProps(
   return Object.freeze({
     ...captured,
     weights,
-    output: snapshotConstructionFields(captured.output, [
+    output: captureConstructionFields(captured.output, [
       'labels',
       'objective',
       'status',
@@ -67,8 +65,8 @@ export function snapshotMaxPRegionsOperationProps(
 
 /** Vector operation form. All numeric props are compile-time; graph values are per-frame. */
 export class GPUMaxPRegionsOperation extends GPUContributorOperation {
-  constructor(props: MaxPRegionsOperationProps) {
-    props = snapshotMaxPRegionsOperationProps(props);
+  constructor(inputProps: MaxPRegionsOperationProps) {
+    const props = snapshotMaxPRegionsOperationProps(inputProps);
     super({
       id: props.id ?? 'max-p-regions',
       inputs: {
@@ -110,26 +108,26 @@ export class GPUMaxPRegionsOperation extends GPUContributorOperation {
           ...props,
           weights: {
             ...props.weights,
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             status: {
               overflow:
                 props.weights.status?.overflow === undefined
                   ? undefined
-                  : getView<'uint32'>('weightsOverflow'),
+                  : getView('weightsOverflow', 'uint32'),
               candidateOverflow:
                 props.weights.status?.candidateOverflow === undefined
                   ? undefined
-                  : getView<'uint32'>('weightsCandidateOverflow')
+                  : getView('weightsCandidateOverflow', 'uint32')
             },
             distances:
-              props.weights.distances === undefined ? undefined : getView<'float32'>('distances')
+              props.weights.distances === undefined ? undefined : getView('distances', 'float32')
           },
-          values: getView<'float32'>('values'),
-          extensiveValues: getView<'float32'>('extensiveValues'),
-          threshold: getView<'float32'>('threshold'),
-          parameters: getView<'uint32'>('parameters'),
+          values: getView('values', 'float32'),
+          extensiveValues: getView('extensiveValues', 'float32'),
+          threshold: getView('threshold', 'float32'),
+          parameters: getView('parameters', 'uint32'),
           output: {
             labels: getView<'uint32'>('labels'),
             objective: getView<'float32'>('objective'),

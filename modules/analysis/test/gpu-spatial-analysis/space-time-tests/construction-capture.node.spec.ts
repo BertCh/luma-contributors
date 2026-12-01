@@ -7,6 +7,7 @@ import {snapshotSpaceTimeTemporalContext} from '../../../src/gpu-spatial-analysi
 import {snapshotSpaceTimeHawkesProps} from '../../../src/gpu-spatial-analysis/space-time-hawkes/space-time-hawkes-construction';
 import {GPUKnoxTest} from '../../../src/gpu-spatial-analysis/space-time-tests/gpu-knox-test';
 import {GPUJacquezTest} from '../../../src/gpu-spatial-analysis/space-time-tests/gpu-jacquez-test';
+import {GPUMantelTest} from '../../../src/gpu-spatial-analysis/space-time-tests/gpu-mantel-test';
 import {GPULocalKnox} from '../../../src/gpu-spatial-analysis/space-time-tests/gpu-local-knox';
 import {GPUSpaceTimeCrossCorrelation} from '../../../src/gpu-spatial-analysis/space-time-statistics/gpu-space-time-cross-correlation';
 import {GPUSpaceTimeHawkes} from '../../../src/gpu-spatial-analysis/space-time-hawkes/gpu-space-time-hawkes';
@@ -266,4 +267,144 @@ it('S1 reads temporal step and Hawkes status getters once', () => {
   });
   expect(statusReads).toBe(1);
   expect(captured.output.status?.iterationCount).toBe('iterations-1');
+});
+
+it('Jacquez captures inherited neighbor counts and protects them from statistics writes', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  try {
+    const neighborCounts = createTransientView(graph, 'neighbor-counts', 'uint32', 4);
+    let reads = 0;
+    const props = {
+      neighbors: {
+        __proto__: {
+          get neighborCounts() {
+            reads++;
+            return neighborCounts;
+          }
+        },
+        offsets: createTransientView(graph, 'offsets', 'uint32', 5),
+        neighbors: createTransientView(graph, 'neighbors', 'uint32', 4),
+        weights: createTransientView(graph, 'weights', 'float32', 4)
+      },
+      times: createTransientView(graph, 'times', 'float32', 4),
+      parameters: createTransientView(graph, 'parameters', 'uint32', 4),
+      neighborCount: 1,
+      maximumPermutations: 3,
+      output: {
+        statistics: createTransientView(graph, 'statistics', 'uint32', 4),
+        summary: createTransientView(graph, 'summary', 'float32', 12)
+      }
+    };
+    const contributor = new GPUJacquezTest(props);
+    expect(contributor.props.neighbors).toHaveProperty('neighborCounts', neighborCounts);
+    expect(contributor.getCommandNodes(graph).length).toBeGreaterThan(0);
+    expect(reads).toBe(1);
+    expect(
+      () =>
+        new GPUJacquezTest({
+          ...props,
+          output: {...props.output, statistics: neighborCounts}
+        })
+    ).toThrow(/output.statistics conflicts with neighbors.neighborCounts/);
+    expect(reads).toBe(2);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  'local Knox',
+  'Knox',
+  'Mantel'
+] as const)('%s ignores the Jacquez-only neighborCounts field', kind => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  let serial = 0;
+  const view = <Format extends 'float32' | 'uint32'>(format: Format, length: number) =>
+    createTransientView(graph, `pair-capture-${serial++}`, format, length);
+  try {
+    const props = {
+      pairs: {
+        offsets: view('uint32', 4),
+        neighbors: view('uint32', 6),
+        weights: view('float32', 6),
+        distances: view('float32', 6),
+        get neighborCounts(): never {
+          throw new Error('pairs.neighborCounts was read');
+        }
+      },
+      times: view('float32', 3),
+      parameters: view('uint32', 8),
+      maximumPermutations: 1
+    };
+    const contributor =
+      kind === 'local Knox'
+        ? new GPULocalKnox({...props, output: {summary: view('float32', 24)}})
+        : kind === 'Knox'
+          ? new GPUKnoxTest({
+              ...props,
+              output: {summary: view('float32', 13), statistics: view('uint32', 2)}
+            })
+          : new GPUMantelTest({
+              ...props,
+              output: {summary: view('float32', 13), statistics: view('float32', 2)}
+            });
+    expect(contributor.getCommandNodes(graph).length).toBeGreaterThan(0);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  'count',
+  'requiredCount',
+  'invalidCount',
+  'distances'
+] as const)('Jacquez protects borrowed %s from early-stopping outputs', field => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  let serial = 0;
+  const view = <Format extends 'float32' | 'uint32'>(format: Format, length: number) =>
+    createTransientView(graph, `jacquez-alias-${serial++}`, format, length);
+  try {
+    const distances = view('float32', 12);
+    const cardinality = view('uint32', 1);
+    let reads = 0;
+    const props = {
+      neighbors: {
+        offsets: view('uint32', 5),
+        neighbors: view('uint32', 12),
+        weights: view('float32', 12),
+        distances,
+        status:
+          field === 'distances'
+            ? undefined
+            : Object.create({
+                get [field]() {
+                  reads++;
+                  return cardinality;
+                }
+              })
+      },
+      times: view('float32', 4),
+      parameters: view('uint32', 4),
+      neighborCount: 1,
+      maximumPermutations: 3,
+      stopAfterExceedances: 1,
+      output: {
+        statistics: view('uint32', 4),
+        summary: field === 'distances' ? distances : view('float32', 12),
+        permutationCount: field === 'distances' ? view('uint32', 1) : cardinality
+      }
+    };
+    const outputField = field === 'distances' ? 'summary' : 'permutationCount';
+    const inputField = field === 'distances' ? field : `status.${field}`;
+    expect(() => new GPUJacquezTest(props)).toThrow(
+      `output.${outputField} conflicts with neighbors.${inputField}`
+    );
+    expect(reads).toBe(field === 'distances' ? 0 : 1);
+  } finally {
+    device.destroy();
+  }
 });

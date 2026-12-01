@@ -72,19 +72,19 @@ async function runCovariance(
         createContributor: getView => {
           const props: GPUInstrumentalVariablesCovarianceProps = {
             ...input,
-            design: getView<'float32'>('design'),
-            instruments: getView<'float32'>('instruments'),
-            residuals: getView<'float32'>('residuals'),
-            clusters: input.clusters ? getView<'uint32'>('clusters') : undefined,
+            design: getView('design', 'float32'),
+            instruments: getView('instruments', 'float32'),
+            residuals: getView('residuals', 'float32'),
+            clusters: input.clusters ? getView('clusters', 'uint32') : undefined,
             kernel: input.kernel
               ? {
-                  offsets: getView<'uint32'>('kernelOffsets'),
-                  neighbors: getView<'uint32'>('kernelNeighbors'),
-                  weights: getView<'float32'>('kernelWeights'),
+                  offsets: getView('kernelOffsets', 'uint32'),
+                  neighbors: getView('kernelNeighbors', 'uint32'),
+                  weights: getView('kernelWeights', 'float32'),
                   status: {
-                    ...(options.overflow ? {overflow: getView<'uint32'>('overflow')} : {}),
+                    ...(options.overflow ? {overflow: getView('overflow', 'uint32')} : {}),
                     ...(options.candidateOverflow
-                      ? {candidateOverflow: getView<'uint32'>('candidateOverflow')}
+                      ? {candidateOverflow: getView('candidateOverflow', 'uint32')}
                       : {})
                   }
                 }

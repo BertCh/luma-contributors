@@ -44,7 +44,7 @@ function assertStatusQueries(
   expect(getGPUAnalysisOperator(exportName)?.status).toEqual(expected);
   expect(getGPUSpatialAnalysisOperator(exportName)?.status).toEqual(expected);
   for (const query of [queryGPUAnalysisOperators, queryGPUSpatialAnalysisOperators])
-    for (const status of FORWARDED_STATUS_KINDS)
+    for (const status of [...FORWARDED_STATUS_KINDS, 'complete', 'inputIncomplete'] as const)
       expect(
         query({status}).some(record => record.exportName === exportName),
         `${exportName}: ${status}`
@@ -56,7 +56,11 @@ it('persists chunked-transpose destination versus matrix status scopes', () => {
     package: '@luma-contributors/analysis/gpu-spatial-analysis',
     exportName: 'GPUChunkedSpatialWeightsTranspose'
   } as const;
-  assertStatusQueries(identity.exportName, [...FORWARDED_STATUS_KINDS, 'complete']);
+  assertStatusQueries(identity.exportName, [
+    ...FORWARDED_STATUS_KINDS,
+    'complete',
+    'inputIncomplete'
+  ]);
   expect(queryGPUAnalysisOperators({package: identity.package, status: 'complete'})).toContain(
     getGPUAnalysisOperator(identity)
   );
@@ -235,16 +239,9 @@ it('B3 discovers loss views forwarded by whole and chunked weights transforms', 
     ).toEqual([...names].sort());
   }
   const transformStatus: GPUSpatialAnalysisStatusKind[] = [
-    'count',
-    'requiredCount',
-    'overflow',
-    'candidateOverflow',
-    'uncertainCount',
-    'invalidCount',
-    'converged',
-    'iterationLimitReached',
-    'iterationCount',
-    'approximation'
+    ...FORWARDED_STATUS_KINDS,
+    'complete',
+    'inputIncomplete'
   ];
   for (const name of names) {
     const expected =

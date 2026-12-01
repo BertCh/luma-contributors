@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import type {TerrainAtLeastOne} from './terrain-output';
 import {
@@ -182,7 +182,7 @@ export function getGPUTerrainFlowParameterValues(
  * ranges, and outputs that one node binds together must also fall in different 256-byte storage
  * binding windows (WebGPU rejects overlapping writable bindings of one buffer in a dispatch).
  */
-function validateTerrainFlowOutputAliasing(id: string, props: GPUTerrainFlowProps): void {
+function validateTerrainFlowOutputAliasing(id: string, props: GPUTerrainFlowSnapshot): void {
   const {output} = props;
   const outputs = [
     ['filledElevation', output.filledElevation],
@@ -411,6 +411,61 @@ export type GPUTerrainFlowProps = {
   output: GPUTerrainFlowOutput;
 };
 
+const OUTPUT_FIELDS = [
+  'filledElevation',
+  'flowDirections',
+  'cellClasses',
+  'accumulation',
+  'streams',
+  'status'
+] as const satisfies readonly (keyof GPUTerrainFlowOutput)[];
+
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'grid',
+  'elevation',
+  'parameters',
+  'cellSizeMode',
+  'fillDepressions',
+  'maximumFillIterations',
+  'resolveFlats',
+  'maximumFlatIterations',
+  'flatContinuation',
+  'flowRouting',
+  'maximumAccumulationIterations',
+  'runoff',
+  'accumulationUnits',
+  'output'
+] as const satisfies readonly (keyof GPUTerrainFlowProps)[];
+const STATUS_FIELDS = [
+  'fillConverged',
+  'accumulationConverged',
+  'flatsConverged',
+  'fillIterationCount',
+  'flatsIterationCount',
+  'accumulationIterationCount'
+] as const satisfies readonly (keyof NonNullable<GPUTerrainFlowProps['output']['status']>)[];
+
+type GPUTerrainFlowOutputSnapshot<Output extends GPUTerrainFlowOutput = GPUTerrainFlowOutput> =
+  Output extends unknown
+    ? Readonly<
+        Pick<Output, Exclude<(typeof OUTPUT_FIELDS)[number], 'status'>> & {
+          status?: Readonly<
+            Pick<
+              NonNullable<GPUTerrainFlowProps['output']['status']>,
+              (typeof STATUS_FIELDS)[number]
+            >
+          >;
+        }
+      >
+    : never;
+
+type GPUTerrainFlowSnapshot = Readonly<
+  Pick<GPUTerrainFlowProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: GPUTerrainFlowOutputSnapshot;
+  }
+>;
+
 /**
  * Terrain hydrology on one raster tile: optional depression filling, D8 flow directions, flow
  * accumulation, and a stream mask.
@@ -488,50 +543,23 @@ export class GPUTerrainFlow implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTerrainFlowProps;
+  readonly props: GPUTerrainFlowSnapshot;
 
-  constructor(props: GPUTerrainFlowProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'grid',
-      'elevation',
-      'parameters',
-      'cellSizeMode',
-      'fillDepressions',
-      'maximumFillIterations',
-      'resolveFlats',
-      'maximumFlatIterations',
-      'flatContinuation',
-      'flowRouting',
-      'maximumAccumulationIterations',
-      'runoff',
-      'accumulationUnits',
-      'output'
-    ]);
-    const capturedOutput = snapshotConstructionFields(props.output, [
-      'filledElevation',
-      'flowDirections',
-      'cellClasses',
-      'accumulation',
-      'streams',
-      'status'
-    ]);
+  constructor(inputProps: GPUTerrainFlowProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const capturedOutput = captureConstructionFields(
+      captured.output,
+      OUTPUT_FIELDS
+    ) as GPUTerrainFlowOutputSnapshot;
     const capturedStatus =
-      capturedOutput.status &&
-      snapshotConstructionFields(capturedOutput.status, [
-        'fillConverged',
-        'accumulationConverged',
-        'flatsConverged',
-        'fillIterationCount',
-        'flatsIterationCount',
-        'accumulationIterationCount'
-      ]);
-    props = {
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      elevation: snapshotRasterBand(props.elevation),
+      capturedOutput.status && captureConstructionFields(capturedOutput.status, STATUS_FIELDS);
+    const props = {
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      elevation: snapshotRasterBand(captured.elevation),
       output: Object.freeze({...capturedOutput, status: capturedStatus}),
-      flatContinuation: props.flatContinuation && captureFlatContinuation(props.flatContinuation)
+      flatContinuation:
+        captured.flatContinuation && captureFlatContinuation(captured.flatContinuation)
     };
     this.id = props.id ?? 'terrain-flow';
     this.props = props;
@@ -890,13 +918,11 @@ export class GPUTerrainFlow implements GPUCommandNodeProducer {
 }
 
 /** Capture declared continuation maps while borrowing their GPU resources. */
-function captureFlatContinuation(
-  continuation: GPUTerrainFlowFlatContinuation
-): GPUTerrainFlowFlatContinuation {
-  const stages = snapshotConstructionFields(continuation, ['lower', 'higher', 'maximum']);
+function captureFlatContinuation(continuation: GPUTerrainFlowFlatContinuation) {
+  const stages = captureConstructionFields(continuation, ['lower', 'higher', 'maximum']);
   return Object.freeze({
-    lower: snapshotConstructionFields(stages.lower, ['state', 'values']),
-    higher: snapshotConstructionFields(stages.higher, ['state', 'values']),
-    maximum: snapshotConstructionFields(stages.maximum, ['state', 'values'])
+    lower: captureConstructionFields(stages.lower, ['state', 'values']),
+    higher: captureConstructionFields(stages.higher, ['state', 'values']),
+    maximum: captureConstructionFields(stages.maximum, ['state', 'values'])
   });
 }

@@ -19,10 +19,7 @@ it('documents positive completeness recovery', () => {
   );
 });
 
-it.each([
-  'own field',
-  'prototype getter'
-])('publishes demand validity from a %s and rejects the retired output', storage => {
+it.each(['own field', 'prototype getter'])('publishes demand validity from a %s', storage => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const memory = createCPUGraphMemory();
@@ -44,7 +41,6 @@ it.each([
     };
     const demand = floats('demand', [NaN]);
     const demandValidity = integers('validity', [99]);
-    const conflicting = integers('conflicting', [99]);
     const captureOutput = <Output extends object>(output: Output) =>
       storage === 'own field'
         ? {...output, demandValidity}
@@ -85,20 +81,6 @@ it.each([
     );
     expect(Array.from(memory.readFloat32(catchmentProps.output.accessibility))).toEqual([0]);
     expect(Array.from(memory.readUint32(demandValidity))).toEqual([0]);
-    expect(
-      () =>
-        new GPUCatchmentAccessibility({
-          ...catchmentProps,
-          output: {...catchmentProps.output, ...{validity: conflicting}}
-        })
-    ).toThrow(/output.validity was removed.*output.demandValidity/);
-    expect(
-      () =>
-        new GPUHuffTradeAreas({
-          ...huffProps,
-          output: {...huffProps.output, ...{validity: demandValidity}}
-        })
-    ).toThrow(/output.validity was removed.*output.demandValidity/);
   } finally {
     device.destroy();
   }

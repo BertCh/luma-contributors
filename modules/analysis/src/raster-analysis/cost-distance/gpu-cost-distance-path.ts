@@ -24,7 +24,7 @@ import {validateRasterWritableDispatches} from '../raster-grid/raster-view-valid
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {createContributorTransientView} from './raster-grid-utils';
 import {GPU_COST_DISTANCE_NONE, GPU_COST_DISTANCE_UNRESOLVED} from './gpu-cost-distance';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 const OPERATION = 'GPUCostDistancePath';
 
@@ -96,22 +96,22 @@ export class GPUCostDistancePath implements GPUCommandNodeProducer {
   readonly props: GPUCostDistancePathProps;
 
   constructor(inputProps: GPUCostDistancePathProps) {
-    const captured = snapshotConstructionFields(inputProps, [
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'backLinks',
       'target',
       'output'
     ]);
-    const output = snapshotConstructionFields(captured.output, ['path', 'status']);
-    const capturedPath = snapshotConstructionFields(output.path, ['ids', 'status']);
-    const pathStatus = snapshotConstructionFields(capturedPath.status, [
+    const output = captureConstructionFields(captured.output, ['path', 'status']);
+    const capturedPath = captureConstructionFields(output.path, ['ids', 'status']);
+    const pathStatus = captureConstructionFields(capturedPath.status, [
       'count',
       'overflow',
       'requiredCount',
       'candidateOverflow'
     ]);
-    const grid = snapshotConstructionFields(captured.grid, [
+    const grid = captureConstructionFields(captured.grid, [
       'width',
       'height',
       'affine',
@@ -130,7 +130,7 @@ export class GPUCostDistancePath implements GPUCommandNodeProducer {
         ...output,
         path: Object.freeze({...capturedPath, status: pathStatus}),
         ...(output.status
-          ? {status: snapshotConstructionFields(output.status, ['iterationLimitReached'])}
+          ? {status: captureConstructionFields(output.status, ['iterationLimitReached'])}
           : {})
       })
     });

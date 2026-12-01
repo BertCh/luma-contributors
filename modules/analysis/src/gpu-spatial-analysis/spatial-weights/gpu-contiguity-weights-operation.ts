@@ -110,10 +110,10 @@ export class GPUContiguityWeightsOperation extends GPUContributorOperation {
           pairCapacity: props.pairCapacity,
           polygons: {
             kind: 'polygons',
-            positions: getView<'float32x2'>('positions'),
-            ringOffsets: getView<'uint32'>('ringOffsets'),
-            polygonOffsets: getView<'uint32'>('polygonOffsets'),
-            featureOffsets: getView<'uint32'>('featureOffsets')
+            positions: getView('positions', 'float32x2'),
+            ringOffsets: getView('ringOffsets', 'uint32'),
+            polygonOffsets: getView('polygonOffsets', 'uint32'),
+            featureOffsets: getView('featureOffsets', 'uint32')
           },
           output: {
             offsets: getView<'uint32'>('offsets'),

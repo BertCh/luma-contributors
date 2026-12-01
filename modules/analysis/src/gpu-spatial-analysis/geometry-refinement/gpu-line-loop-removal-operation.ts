@@ -4,7 +4,7 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPULineLoopRemoval, type GPULineLoopRemovalProps} from './gpu-line-loop-removal';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement
@@ -35,8 +35,8 @@ export type LineLoopRemovalOperationProps = Pick<
 
 /** GPU loop erasure operation. */
 export class GPULineLoopRemovalOperation extends GPUContributorOperation {
-  constructor(props: LineLoopRemovalOperationProps) {
-    props = snapshotLineLoopRemovalOperationProps(props);
+  constructor(input: LineLoopRemovalOperationProps) {
+    const props = snapshotLineLoopRemovalOperationProps(input);
     if (props.lines.featureOffsets)
       validateCapacity(
         props.id ?? 'line-loop-removal',
@@ -86,7 +86,7 @@ export class GPULineLoopRemovalOperation extends GPUContributorOperation {
       },
       createContributor: getView => {
         const features = props.lines.featureOffsets
-          ? getView<'uint32'>('inputFeatures')
+          ? getView('inputFeatures', 'uint32')
           : undefined;
         if (features)
           validateCapacity(
@@ -100,8 +100,8 @@ export class GPULineLoopRemovalOperation extends GPUContributorOperation {
           ...props,
           lines: {
             kind: 'lines',
-            positions: getView<'float32x2'>('inputPositions'),
-            lineOffsets: getView<'uint32'>('inputOffsets'),
+            positions: getView('inputPositions', 'float32x2'),
+            lineOffsets: getView('inputOffsets', 'uint32'),
             ...(features ? {featureOffsets: features} : {})
           },
           output: {
@@ -121,10 +121,8 @@ export class GPULineLoopRemovalOperation extends GPUContributorOperation {
 }
 
 /** @internal Capture graph names and shapes once for both operation forms. */
-export function snapshotLineLoopRemovalOperationProps(
-  props: LineLoopRemovalOperationProps
-): LineLoopRemovalOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotLineLoopRemovalOperationProps(props: LineLoopRemovalOperationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'spatialContext',
     'lines',
@@ -136,12 +134,12 @@ export function snapshotLineLoopRemovalOperationProps(
   ]);
   return Object.freeze({
     ...snapshot,
-    lines: snapshotConstructionFields(snapshot.lines, [
+    lines: captureConstructionFields(snapshot.lines, [
       'positions',
       'lineOffsets',
       'featureOffsets'
     ]),
-    output: snapshotConstructionFields(snapshot.output, [
+    output: captureConstructionFields(snapshot.output, [
       'positions',
       'lineOffsets',
       'featureOffsets',

@@ -45,6 +45,12 @@ function validateKernelBindings({id, source, shaderLayout}: RecordedGPUKernelSou
   expect(accessed.sort(), id).toEqual(supplied.sort());
 }
 
+function hasColors<Output extends {colors?: unknown}>(
+  output: Output
+): output is Output & {colors: NonNullable<Output['colors']>} {
+  return output.colors != null;
+}
+
 function createFixture(lengths = [3, 0, 4]) {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
@@ -163,11 +169,14 @@ it('dispatches apply contributors per nonempty chunk and resets shared counts on
       () =>
         new GPUColorScale({...color.props, output: {colors: rows('wrong-colors', 'uint32', [7])}})
     ).toThrow(/output.colors must match the source topology/);
+    const bivariateOutput = bivariate.props.output;
+    if (!hasColors(bivariateOutput)) throw new Error('Expected captured bivariate colors');
     expect(
       () =>
         new GPUBivariateClassification({
           ...bivariate.props,
-          valuesY: rows('wrong-y', 'float32', [2, 1, 4])
+          valuesY: rows('wrong-y', 'float32', [2, 1, 4]),
+          output: bivariateOutput
         })
     ).toThrow(/valuesY must match the source topology/);
     expect(() => scalar.getCommandNodes(new GPUCommandGraph(device))).toThrow(/target graph/);
@@ -697,10 +706,15 @@ it.each([
       output: {colors: rows('colors', 'uint32')}
     });
     getParsedKernelSources(color.getCommandNodes(graph));
-    if (format === 'uint32')
+    if (format === 'uint32') {
+      const colorOutput = color.props.output;
+      if (!hasColors(colorOutput)) throw new Error('Expected captured ordinal colors');
       getParsedKernelSources(
-        new GPUColorScale({...color.props, id: 'ordinal'}).getCommandNodes(graph)
+        new GPUColorScale({...color.props, id: 'ordinal', output: colorOutput}).getCommandNodes(
+          graph
+        )
       );
+    }
     if (format !== 'sint32')
       getParsedKernelSources(
         new GPUScalarScale({

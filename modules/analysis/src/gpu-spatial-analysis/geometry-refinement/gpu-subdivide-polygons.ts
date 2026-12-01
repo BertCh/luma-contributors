@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
@@ -68,10 +68,10 @@ export type GPUSubdividePolygonsProps = GPUPolygonGeometryFields & {
  */
 export class GPUSubdividePolygons implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUSubdividePolygonsProps;
+  readonly props;
   readonly maximumVertices: number;
-  constructor(props: GPUSubdividePolygonsProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(input: GPUSubdividePolygonsProps) {
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'method',
@@ -84,11 +84,11 @@ export class GPUSubdividePolygons implements GPUCommandNodeProducer {
       'featureOffsets',
       'output'
     ]);
-    props = Object.freeze({
-      ...props,
+    const props = Object.freeze({
+      ...snapshot,
       spatialContext:
-        props.spatialContext && snapshotConstructionSpatialContext(props.spatialContext),
-      output: snapshotConstructionFields(props.output, ['positions', 'pieces', 'status'])
+        snapshot.spatialContext && snapshotConstructionSpatialContext(snapshot.spatialContext),
+      output: captureConstructionFields(snapshot.output, ['positions', 'pieces', 'status'])
     });
     this.id = props.id ?? 'subdivide-polygons';
     this.props = props;

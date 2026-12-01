@@ -40,10 +40,11 @@ function makeSection() {
     cameraParameters: floatView('camera', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
     records: floatView('records', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
     tileOffsets: integerView('tile-offsets', 3),
-    pairRows: integerView('pair-rows', 6),
+    sceneRows: integerView('scene-rows', 6),
     status: {
       count: integerView('pair-count', 1),
       requiredCount: integerView('required-count', 1),
+      precisionCullCount: integerView('frame-precision-culls', 1),
       overflow: integerView('frame-overflow', 1)
     }
   };
@@ -137,8 +138,8 @@ it('validates formats, lengths and required attributes and rejects all output al
   expect(
     construct({output: {...output, status: {candidateOverflow: integerView('long-status', 2)}}})
   ).toThrow(/^gpu-splat-cross-section output\.status\.candidateOverflow must have 1 rows/);
-  expect(construct({output: {...output, validity: frame.pairRows}})).toThrow(
-    /^gpu-splat-cross-section outputs must not share buffers with inputs: output\.validity conflicts with frame\.pairRows/
+  expect(construct({output: {...output, validity: frame.sceneRows}})).toThrow(
+    /^gpu-splat-cross-section outputs must not share buffers with inputs: output\.validity conflicts with frame\.sceneRows/
   );
   expect(
     construct({output: {...output, status: {candidateOverflow: frame.status.overflow}}})
@@ -227,7 +228,7 @@ it.each([
   for (const status of [own, inherited]) {
     expect(() => new GPUSplatCrossSection({...props, frame: {...props.frame, status}})).toThrow(
       new RegExp(
-        `^gpu-splat-cross-section frame\\.status\\.${name} is unsupported; frame loss must be conveyed by frame\\.status\\.overflow$`
+        `^gpu-splat-cross-section frame\\.status\\.${name} is unsupported; use frame\\.status\\.overflow for capacity and frame\\.status\\.precisionCullCount for projection precision$`
       )
     );
   }
@@ -267,19 +268,19 @@ it('validates the scene format and ownership even when only scalar section raste
 it('declares an empty walk without binding an end-of-buffer pair view', () => {
   const {graph, props, integerView} = makeSection();
   const backing = integerView('pair-backing', 1);
-  const pairRows = graph.createDataView(backing.buffer, {
+  const sceneRows = graph.createDataView(backing.buffer, {
     format: 'uint32',
     length: 0,
     byteOffset: 4
   });
-  const section = new GPUSplatCrossSection({...props, frame: {...props.frame, pairRows}});
+  const section = new GPUSplatCrossSection({...props, frame: {...props.frame, sceneRows}});
   expect(section.getCommandNodes(graph)).toHaveLength(3);
 
   const foreignGraph = new GPUCommandGraph(createNullWebGPUDevice());
-  const foreignPairRows = createTransientView(foreignGraph, 'foreign-empty-pairs', 'uint32', 0);
+  const foreignSceneRows = createTransientView(foreignGraph, 'foreign-empty-pairs', 'uint32', 0);
   const foreign = new GPUSplatCrossSection({
     ...props,
-    frame: {...props.frame, pairRows: foreignPairRows}
+    frame: {...props.frame, sceneRows: foreignSceneRows}
   });
   expect(() => foreign.getCommandNodes(graph)).toThrow(/views must belong to the target graph/);
 });

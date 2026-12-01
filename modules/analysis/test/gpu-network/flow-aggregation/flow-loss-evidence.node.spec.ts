@@ -31,18 +31,6 @@ it('CPL-09 refuses bare or conflicting counts and accepts explicit completeness'
     expect(() => new GPUKernelFlowSmoothing(props)).toThrow(
       /requires producer status or completeness/
     );
-    expect(
-      () =>
-        new GPUKernelFlowSmoothing({
-          ...props,
-          flows: {
-            ...props.flows,
-            completeness: 'known-complete',
-            // @ts-expect-error Untyped callers can still supply the retired key.
-            validPairCount: count
-          }
-        })
-    ).toThrow(/flows.validPairCount was removed; use flows.count/);
     expect(() =>
       new GPUKernelFlowSmoothing({
         ...props,

@@ -7,7 +7,7 @@ import {
   getRasterIterationSlotByteLength
 } from './raster-grid/raster-storage-preflight';
 import {validateGPUStatusPort} from '../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {
   getGraphOutputViews,
   validateCommandNodeBudget,
@@ -78,6 +78,49 @@ export type GPURasterReconstructionProps = {
   };
 };
 
+function snapshotReconstructionGrid(grid: GPURasterMetadata) {
+  const captured = captureConstructionFields(grid, [
+    'width',
+    'height',
+    'affine',
+    'pixelInterpretation',
+    'coordinateReferenceSystem',
+    'level',
+    'levelZeroOrigin'
+  ]);
+  return Object.freeze({
+    ...captured,
+    affine: Object.freeze([...captured.affine] as const)
+  });
+}
+
+function snapshotRasterReconstructionProps(inputProps: GPURasterReconstructionProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'grid',
+    'marker',
+    'mask',
+    'method',
+    'connectivity',
+    'maximumIterations',
+    'output'
+  ]);
+  return Object.freeze({
+    ...captured,
+    grid: snapshotReconstructionGrid(captured.grid),
+    marker: captureReconstructionInput(inputProps.marker),
+    mask: captureReconstructionInput(inputProps.mask),
+    output: Object.freeze({
+      ...captureConstructionFields(inputProps.output, ['values', 'validity', 'status']),
+      status: captureConstructionFields(inputProps.output.status, [
+        'converged',
+        'iterationLimitReached',
+        'iterationCount'
+      ])
+    })
+  });
+}
+
 /**
  * Geodesic reconstruction under an explicit mask, using synchronous bounded GPU rounds. One
  * round is a grey dilation (or erosion) over `connectivity` neighbours, 8 by default, clipped by
@@ -89,36 +132,11 @@ export type GPURasterReconstructionProps = {
  */
 export class GPURasterReconstruction implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPURasterReconstructionProps;
+  readonly props: ReturnType<typeof snapshotRasterReconstructionProps>;
   /** Command nodes `getCommandNodes` returns; checked against the node budget. */
   readonly estimatedCommandNodeCount: number;
-  constructor(props: GPURasterReconstructionProps) {
-    props = Object.freeze({
-      ...snapshotConstructionFields(props, [
-        'id',
-        'grid',
-        'marker',
-        'mask',
-        'method',
-        'connectivity',
-        'maximumIterations',
-        'output'
-      ]),
-      grid: Object.freeze({
-        ...props.grid,
-        affine: Object.freeze([...props.grid.affine]) as GPURasterMetadata['affine']
-      }),
-      marker: captureReconstructionInput(props.marker),
-      mask: captureReconstructionInput(props.mask),
-      output: Object.freeze({
-        ...snapshotConstructionFields(props.output, ['values', 'validity', 'status']),
-        status: snapshotConstructionFields(props.output.status, [
-          'converged',
-          'iterationLimitReached',
-          'iterationCount'
-        ])
-      })
-    });
+  constructor(inputProps: GPURasterReconstructionProps) {
+    const props = snapshotRasterReconstructionProps(inputProps);
     this.id = props.id ?? 'raster-reconstruction';
     this.props = props;
     const {id} = this;
@@ -311,6 +329,30 @@ export type GPURasterFillHolesProps = {
   maximumIterations?: number;
   output: {values: GraphDataView<'uint32'>; status: RasterIterationStatusOutputs};
 };
+
+function snapshotRasterFillHolesProps(inputProps: GPURasterFillHolesProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'grid',
+    'input',
+    'connectivity',
+    'maximumIterations',
+    'output'
+  ]);
+  return Object.freeze({
+    ...captured,
+    grid: snapshotReconstructionGrid(captured.grid),
+    output: Object.freeze({
+      ...captureConstructionFields(inputProps.output, ['values', 'status']),
+      status: captureConstructionFields(inputProps.output.status, [
+        'converged',
+        'iterationLimitReached',
+        'iterationCount'
+      ])
+    })
+  });
+}
+
 /**
  * Fills background components not connected to the boundary, using the selected background
  * connectivity. The current fill is always published. When `status.converged` is 0, background
@@ -318,32 +360,11 @@ export type GPURasterFillHolesProps = {
  */
 export class GPURasterFillHoles implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPURasterFillHolesProps;
+  readonly props: ReturnType<typeof snapshotRasterFillHolesProps>;
   /** Command nodes `getCommandNodes` returns; checked against the node budget. */
   readonly estimatedCommandNodeCount: number;
-  constructor(props: GPURasterFillHolesProps) {
-    props = Object.freeze({
-      ...snapshotConstructionFields(props, [
-        'id',
-        'grid',
-        'input',
-        'connectivity',
-        'maximumIterations',
-        'output'
-      ]),
-      grid: Object.freeze({
-        ...props.grid,
-        affine: Object.freeze([...props.grid.affine]) as GPURasterMetadata['affine']
-      }),
-      output: Object.freeze({
-        ...snapshotConstructionFields(props.output, ['values', 'status']),
-        status: snapshotConstructionFields(props.output.status, [
-          'converged',
-          'iterationLimitReached',
-          'iterationCount'
-        ])
-      })
-    });
+  constructor(inputProps: GPURasterFillHolesProps) {
+    const props = snapshotRasterFillHolesProps(inputProps);
     this.id = props.id ?? 'raster-fill-holes';
     this.props = props;
     const {id} = this;
@@ -453,8 +474,6 @@ export class GPURasterFillHoles implements GPUCommandNodeProducer {
 }
 
 /** Captures band metadata while keeping GPU view identities and per-frame contents. */
-function captureReconstructionInput(
-  input: GraphDataView<'float32'> | GPURasterBand
-): GraphDataView<'float32'> | GPURasterBand {
+function captureReconstructionInput(input: GraphDataView<'float32'> | GPURasterBand) {
   return isRasterAlgebraBand(input) ? Object.freeze(snapshotRasterBand(input)) : input;
 }

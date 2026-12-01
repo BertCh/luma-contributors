@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUTrajectorySplit, type GPUTrajectorySplitProps} from './gpu-trajectory-split';
@@ -41,10 +41,10 @@ export class GPUTrajectorySplitOperation extends GPUContributorOperation {
       ...props,
       staypointStatus:
         staypointStatus &&
-        snapshotConstructionFields(staypointStatus, ['overflow', 'candidateOverflow']),
+        captureConstructionFields(staypointStatus, ['overflow', 'candidateOverflow']),
       output: {
         ...destinations,
-        status: snapshotConstructionFields(destinations.status, [
+        status: captureConstructionFields(destinations.status, [
           'count',
           'overflow',
           'requiredCount',
@@ -119,23 +119,23 @@ export class GPUTrajectorySplitOperation extends GPUContributorOperation {
           id,
           mode: props.mode,
           temporalContext: props.temporalContext,
-          positions: getView<'float32x2'>('positions'),
+          positions: getView('positions', 'float32x2'),
           timestamps:
             timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
-          parameters: props.parameters !== undefined ? getView<'float32'>('parameters') : undefined,
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
+          parameters: props.parameters !== undefined ? getView('parameters', 'float32') : undefined,
           staypointIds:
-            props.staypointIds !== undefined ? getView<'uint32'>('staypointIds') : undefined,
+            props.staypointIds !== undefined ? getView('staypointIds', 'uint32') : undefined,
           staypointStatus: {
-            overflow: overflow !== undefined ? getView<'uint32'>('stayOverflow') : undefined,
+            overflow: overflow !== undefined ? getView('stayOverflow', 'uint32') : undefined,
             candidateOverflow:
               candidateOverflow !== undefined
-                ? getView<'uint32'>('stayCandidateOverflow')
+                ? getView('stayCandidateOverflow', 'uint32')
                 : undefined
           },
-          values: props.values !== undefined ? getView<'uint32'>('values') : undefined,
+          values: props.values !== undefined ? getView('values', 'uint32') : undefined,
           output: {
             segmentOffsets: getView<'uint32'>('segmentOffsets'),
             segmentTracks: getView<'uint32'>('segmentTracks'),

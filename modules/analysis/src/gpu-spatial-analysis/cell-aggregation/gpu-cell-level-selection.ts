@@ -16,7 +16,7 @@ import {
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateCellViewBindingRanges, validateCellWritableViews} from './cell-validation';
 
 /** Caller-owned outputs of {@link GPUCellLevelSelection}. */
@@ -48,6 +48,14 @@ export type GPUCellLevelSelectionProps = {
   output: GPUCellLevelSelectionOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'levelCounts',
+  'activeLevel',
+  'levelFirstRows',
+  'output'
+] as const satisfies readonly (keyof GPUCellLevelSelectionProps)[];
+
 /**
  * Publishes the active pyramid level's count, first row and indirect draw arguments from a
  * per-frame level index, so a layer switches levels by rewriting one `uint32` without rebuilding
@@ -57,23 +65,17 @@ export class GPUCellLevelSelection implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUCellLevelSelectionProps;
+  readonly props: Readonly<Pick<GPUCellLevelSelectionProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
 
-  constructor(props: GPUCellLevelSelectionProps) {
-    const fields = snapshotConstructionFields(props, [
-      'id',
-      'levelCounts',
-      'activeLevel',
-      'levelFirstRows',
-      'output'
-    ]);
-    const output = snapshotConstructionFields(fields.output, [
+  constructor(inputProps: GPUCellLevelSelectionProps) {
+    const fields = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const output = captureConstructionFields(fields.output, [
       'status',
       'firstRow',
       'drawArguments'
     ]);
-    const status = snapshotConstructionFields(output.status, ['count', 'requiredCount']);
-    props = Object.freeze({
+    const status = captureConstructionFields(output.status, ['count', 'requiredCount']);
+    const props = Object.freeze({
       ...fields,
       levelFirstRows: fields.levelFirstRows ? Object.freeze([...fields.levelFirstRows]) : undefined,
       output: Object.freeze({...output, status})

@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {
   CPUTerrainCatchmentSummaryOperation as PublicCPUTerrainCatchmentSummaryOperation,
   type CPUTerrainCatchmentSummaryOperationProps
 } from '@luma-contributors/analysis/gpu-terrain';
-import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
+import {GPUGraph, GPUGraphCompiler} from '@luma.gl/graph/gpu-core';
 import {GPUTerrainCatchmentSummary} from '../../../src/gpu-terrain/terrain-processing/gpu-terrain-catchment-summary';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
@@ -260,41 +259,23 @@ it('declares and binds omitted, solitary and combined aggregate status names', (
       expect(operation.outputs[port]).toEqual({value, format: 'uint32', length: 1});
     }
     const device = createNullWebGPUDevice();
-    const graph = new GPUCommandGraph(device);
-    const views: Record<string, GraphDataView> = {};
+    const graph = new GPUGraph();
     for (const [port, shape] of Object.entries(shapes)) {
-      views[operation.inputs[port]] = createTransientView(graph, port, shape.format, shape.length);
+      graph.vector(operation.inputs[port], shape.format, shape.length);
     }
-    for (const [port, shape] of Object.entries(operation.outputs)) {
-      views[shape.value] = createTransientView(graph, port, shape.format, shape.length);
-    }
-    const resolved: string[] = [];
-    let lowered = false;
-    const context = {
-      resolveVector(value: string) {
-        resolved.push(value);
-        return {data: [views[value]]};
-      },
-      lower(contributor: GPUTerrainCatchmentSummary) {
-        lowered = true;
-        expect(contributor).toBeInstanceOf(GPUTerrainCatchmentSummary);
-        expect(Object.keys(contributor.props.output.status ?? {})).toEqual(
-          Object.keys(status ?? {})
-        );
-        for (const [port, name] of Object.entries(status ?? {})) {
-          expect(
-            contributor.props.output.status?.[
-              port as 'converged' | 'invalidCount' | 'iterationLimitReached'
-            ]
-          ).toBe(views[name]);
-        }
-      }
-    } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
+    graph.add(operation);
+    const factory = vi.spyOn(operation, 'createContributor');
     try {
-      GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context);
-      expect(lowered).toBe(true);
-      expect(resolved).toEqual(expect.arrayContaining(Object.values(status ?? {})));
+      const {vectors} = new GPUGraphCompiler(device).compile(graph);
+      const contributor = factory.mock.results[0].value;
+      expect(contributor).toBeInstanceOf(GPUTerrainCatchmentSummary);
+      const statusViews = (contributor as GPUTerrainCatchmentSummary).props.output.status;
+      expect(Object.keys(statusViews ?? {})).toEqual(Object.keys(status ?? {}));
+      for (const [port, name] of Object.entries(status ?? {})) {
+        expect(statusViews?.[port as keyof typeof all]).toBe(vectors.get(name)?.data[0]);
+      }
     } finally {
+      operation.destroy();
       device.destroy();
     }
     const cpu = new CPUTerrainCatchmentSummaryOperation(props);

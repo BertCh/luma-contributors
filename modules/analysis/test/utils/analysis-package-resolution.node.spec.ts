@@ -16,6 +16,7 @@ import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import typescript from 'typescript';
 import {afterEach, expect, it} from 'vitest';
+import {getModuleAliases} from '../../../../examples/vite.config.shared';
 import checkoutConfiguration from '../../../../vitest.config';
 import {createServer} from 'vite';
 
@@ -70,6 +71,7 @@ it('ENT-11 maps exactly the manifest production entries and rejects private sour
   }
   for (const suffix of [
     'gpu-spatial-analysis/spatial-interpolation',
+    'gpu-spatial-analysis/ontology',
     'testing',
     'test/utils/gpu-contributor-test-utils'
   ]) {
@@ -82,6 +84,49 @@ it('ENT-11 maps exactly the manifest production entries and rejects private sour
       ).resolvedModule,
       suffix
     ).toBeUndefined();
+  }
+});
+
+it('resolves the example catalog and refuses its retired public path', async () => {
+  const aliases = getModuleAliases();
+  for (const [specifier, source] of [
+    ['@luma-contributors/analysis', 'index.ts'],
+    ['@luma-contributors/analysis/catalog', 'gpu-spatial-analysis/ontology/index.ts'],
+    [
+      '@luma-contributors/analysis/gpu-spatial-analysis/spatial-interpolation',
+      'gpu-spatial-analysis/spatial-interpolation'
+    ]
+  ]) {
+    const alias = aliases.find(alias => alias.find instanceof RegExp && alias.find.test(specifier));
+    expect(alias && specifier.replace(alias.find, alias.replacement)).toBe(
+      join(ROOT, 'modules/analysis/src', source)
+    );
+  }
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'example-catalog-resolution-')));
+  directories.push(directory);
+  const server = await createServer({
+    configFile: false,
+    root: ROOT,
+    cacheDir: join(directory, 'vite-cache'),
+    resolve: {alias: aliases},
+    server: {middlewareMode: true, watch: null, hmr: false, preTransformRequests: false},
+    optimizeDeps: {noDiscovery: true, include: []},
+    logLevel: 'silent'
+  });
+  try {
+    const importer = join(ROOT, 'examples/deck/kepler-compute/src/analysis-runtime.ts');
+    const resolveId = (specifier: string) =>
+      server.environments['client']!.pluginContainer.resolveId(specifier, importer);
+    await expect(resolveId('@luma-contributors/analysis/catalog')).resolves.toMatchObject({
+      id: join(ROOT, 'modules/analysis/src/gpu-spatial-analysis/ontology/index.ts')
+    });
+    for (const suffix of ['', '/index', '/analysis-experience']) {
+      await expect(
+        resolveId(`@luma-contributors/analysis/gpu-spatial-analysis/ontology${suffix}`)
+      ).rejects.toThrow(/gpu-spatial-analysis\/ontology.*is not exported/i);
+    }
+  } finally {
+    await server.close();
   }
 });
 

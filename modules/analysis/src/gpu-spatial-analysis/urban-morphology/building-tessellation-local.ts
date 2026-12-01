@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {captureUrbanLandscapeDestinations} from '../landscape-ecology/urban-landscape-destinations';
 import {getSpatialAnalysisPackedKernelNodes} from '../geographic-distribution/spatial-analysis-packed-kernel';
 import {
@@ -181,8 +181,7 @@ export function addLocalBuildingTessellationRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUBuildingTessellationLocalProps
 ) {
-  const hasRemovedOutputs = 'outputs' in props;
-  props = snapshotConstructionFields(props, [
+  props = captureConstructionFields(props, [
     'id',
     'mode',
     'segments',
@@ -205,7 +204,6 @@ export function addLocalBuildingTessellationRecipe<Parameters>(
   ]);
 
   const id = props.id ?? 'building-tessellation';
-  validateRequirement(id, !hasRemovedOutputs, 'outputs was removed; use output');
   props = {
     ...props,
     output: captureUrbanLandscapeDestinations(id, {output: props.output}, [

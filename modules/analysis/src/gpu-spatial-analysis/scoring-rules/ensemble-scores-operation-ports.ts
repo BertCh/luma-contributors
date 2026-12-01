@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  validateOperationGraphNames,
-  type GPUContributorOperationOutput
-} from '../../analysis-core/operations/gpu-contributor-operation';
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
+import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   captureEnsembleScoreOutputs,
   resolveEnsembleScoresEstimator,
@@ -21,33 +21,28 @@ const OUTPUT_PORTS = [
 ] as const satisfies readonly EnsembleScore[];
 
 /** Construction-time props and selected graph ports shared by both forms. @internal */
-export type EnsembleScoresOperationPorts = Readonly<{
-  props: Readonly<EnsembleScoresOperationProps>;
-  inputs: Readonly<Record<string, string>>;
-  outputs: Readonly<Record<string, GPUContributorOperationOutput>>;
-}>;
+export type EnsembleScoresOperationPorts = ReturnType<typeof getEnsembleScoresOperationPorts>;
 
 /** Capture and validate a single selection for both graph backends. @internal */
-export function getEnsembleScoresOperationPorts(
-  inputProps: EnsembleScoresOperationProps
-): EnsembleScoresOperationPorts {
+export function getEnsembleScoresOperationPorts(inputProps: EnsembleScoresOperationProps) {
   const id = inputProps.id ?? 'ensemble-scores';
   const output = inputProps.output;
   const keys = Object.keys(output);
+  const outputFields: EnsembleScore[] = [];
   for (const key of keys) {
-    if (!OUTPUT_PORTS.some(port => port === key)) {
+    const port = OUTPUT_PORTS.find(port => port === key);
+    if (port === undefined) {
       validateRequirement(
         id,
         false,
         `output.${key} is not an output of this operation (known: ${OUTPUT_PORTS.join(', ')})`
       );
+    } else {
+      outputFields.push(port);
     }
   }
-  const outputFields = [
-    ...keys,
-    ...OUTPUT_PORTS.filter(port => !keys.includes(port))
-  ] as (typeof OUTPUT_PORTS)[number][];
-  const snapshot = snapshotConstructionFields(inputProps, [
+  outputFields.push(...OUTPUT_PORTS.filter(port => !keys.includes(port)));
+  const snapshot = captureConstructionFields(inputProps, [
     'ensemble',
     'observations',
     'memberCount',
@@ -65,7 +60,7 @@ export function getEnsembleScoresOperationPorts(
     ...snapshot,
     id,
     estimator: resolveEnsembleScoresEstimator(id, estimatorOptions),
-    output: snapshotConstructionFields(output, outputFields)
+    output: captureConstructionFieldSubset(output, outputFields)
   });
   const selected = captureEnsembleScoreOutputs(id, props.output);
   const inputs = Object.freeze({

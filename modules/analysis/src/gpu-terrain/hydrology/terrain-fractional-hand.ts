@@ -9,7 +9,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -48,7 +48,7 @@ export function createTerrainFractionalHANDNodes<Parameters>(
   }
 ): GPUCommandNode<Parameters>[] {
   const {id, grid, output: requestedOutput, maximumIterations} = props;
-  const capturedOutput = snapshotConstructionFields(requestedOutput, [
+  const capturedOutput = captureConstructionFields(requestedOutput, [
     'heightAboveDrainage',
     'drainageCells',
     'status'
@@ -57,7 +57,7 @@ export function createTerrainFractionalHANDNodes<Parameters>(
     ...capturedOutput,
     status:
       capturedOutput.status &&
-      snapshotConstructionFields(capturedOutput.status, [
+      captureConstructionFields(capturedOutput.status, [
         'converged',
         'iterationLimitReached',
         'iterationCount'

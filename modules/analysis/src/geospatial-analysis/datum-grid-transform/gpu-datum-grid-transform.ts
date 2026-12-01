@@ -17,7 +17,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {Kernel} from '@luma.gl/graph';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -139,6 +139,41 @@ export type GPUDatumGridTransformProps<
   };
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'positions',
+  'positionsLow',
+  'samples',
+  'mask',
+  'grids',
+  'operation',
+  'direction',
+  'sourceVerticalReference',
+  'targetVerticalReference',
+  'heightUnitMeters',
+  'maximumIterations',
+  'tolerance',
+  'output'
+] as const satisfies readonly (keyof GPUDatumGridTransformProps)[];
+const OUTPUT_FIELDS = [
+  'positions',
+  'positionsLow',
+  'status'
+] as const satisfies readonly (keyof GPUDatumGridTransformProps['output'])[];
+
+type GPUDatumGridTransformSnapshot<
+  Rows extends GraphDataView<'float32x3'> | GraphVectorView<'float32x3'>
+> = Readonly<
+  Pick<
+    GPUDatumGridTransformProps<Rows>,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>
+  > & {
+    output: Readonly<
+      Pick<GPUDatumGridTransformProps<Rows>['output'], (typeof OUTPUT_FIELDS)[number]>
+    >;
+  }
+>;
+
 /**
  * GPU-resident bilinear datum shift with ordered grids and bounded inverse iteration.
  * Positions, optional low words and all outputs accept identical ordered chunk lengths; the
@@ -156,45 +191,30 @@ export class GPUDatumGridTransform<
   private readonly chunkPlan: GraphChunkDispatchPlan;
   /** The sample mask, `props.mask`. */
   readonly mask: GraphDataView<'uint32'>;
-  readonly props: GPUDatumGridTransformProps<Rows>;
-  constructor(props: GPUDatumGridTransformProps<Rows>) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'positions',
-      'positionsLow',
-      'samples',
-      'mask',
-      'grids',
-      'operation',
-      'direction',
-      'sourceVerticalReference',
-      'targetVerticalReference',
-      'heightUnitMeters',
-      'maximumIterations',
-      'tolerance',
-      'output'
-    ]);
-    this.id = props.id ?? 'datum-grid-transform';
+  readonly props: GPUDatumGridTransformSnapshot<Rows>;
+  constructor(inputProps: GPUDatumGridTransformProps<Rows>) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'datum-grid-transform';
     validateRequirement(
       this.id,
-      props.operation === 'horizontal' ||
-        props.operation === 'vertical' ||
-        props.operation === 'combined',
-      `operation received ${String(props.operation)}; accepted values are horizontal, vertical, combined`
+      captured.operation === 'horizontal' ||
+        captured.operation === 'vertical' ||
+        captured.operation === 'combined',
+      `operation received ${String(captured.operation)}; accepted values are horizontal, vertical, combined`
     );
     validateRequirement(
       this.id,
-      props.direction === undefined ||
-        props.direction === 'forward' ||
-        props.direction === 'inverse',
-      `direction received ${String(props.direction)}; accepted values are forward, inverse`
+      captured.direction === undefined ||
+        captured.direction === 'forward' ||
+        captured.direction === 'inverse',
+      `direction received ${String(captured.direction)}; accepted values are forward, inverse`
     );
-    this.props = props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, ['positions', 'positionsLow', 'status']),
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, OUTPUT_FIELDS),
       grids: Object.freeze(
-        props.grids.map(grid => {
-          const fields = snapshotConstructionFields(grid, [
+        captured.grids.map(grid => {
+          const fields = captureConstructionFields(grid, [
             'width',
             'height',
             'sampleOffset',
@@ -209,6 +229,7 @@ export class GPUDatumGridTransform<
         })
       )
     });
+    this.props = props;
     const {mask} = props;
     validateRequirement(this.id, mask !== undefined, 'mask must be given');
     this.mask = mask;

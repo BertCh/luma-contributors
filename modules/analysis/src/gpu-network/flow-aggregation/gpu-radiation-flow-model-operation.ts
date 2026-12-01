@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
@@ -33,8 +33,8 @@ export type RadiationFlowModelOperationProps = Pick<
 /** @internal Capture every declared field once, including inherited getters and context metadata. */
 export function snapshotRadiationFlowModelOperationProps(
   originalProps: RadiationFlowModelOperationProps
-): RadiationFlowModelOperationProps {
-  const props = snapshotConstructionFields(originalProps, [
+) {
+  const props = captureConstructionFields(originalProps, [
     'id',
     'zoneCount',
     'positions',
@@ -52,7 +52,7 @@ export function snapshotRadiationFlowModelOperationProps(
     ),
     spatialContext:
       props.spatialContext && snapshotConstructionSpatialContext(props.spatialContext),
-    output: snapshotConstructionFields(props.output, ['flows', 'invalidInput'])
+    output: captureConstructionFields(props.output, ['flows', 'invalidInput'])
   });
 }
 
@@ -88,9 +88,9 @@ export class GPURadiationFlowModelOperation extends GPUContributorOperation {
           id,
           spatialContext: props.spatialContext,
           normalization: props.normalization,
-          positions: getView<'float32x2'>('positions'),
-          populations: getView<'float32'>('populations'),
-          outflows: getView<'float32'>('outflows'),
+          positions: getView('positions', 'float32x2'),
+          populations: getView('populations', 'float32'),
+          outflows: getView('outflows', 'float32'),
           output: {
             flows: getView<'float32'>('flows'),
             ...(props.output.invalidInput !== undefined

@@ -106,7 +106,7 @@ import {
   planSpatialJoinCandidatePages
 } from './spatial-join-candidate-pages';
 import {validateGraphChunkGroupKernelSupport} from '../../analysis-core/kernels/graph-chunk-groups';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getMultipartPointCountNodes} from './multipart-point-reduction';
 
 const OPERATION = 'GPUPointInPolygonJoin';
@@ -421,7 +421,7 @@ export class GPUPointInPolygonJoin<
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUPointInPolygonJoinProps<TruncationRows, Parameters>;
+  readonly props: Readonly<GPUPointInPolygonJoinProps<TruncationRows, Parameters>>;
   /** Number of features, `featureOffsets.length - 1`. */
   readonly featureCount: number;
   /** Resolved BVH leaf capacity. */
@@ -448,18 +448,8 @@ export class GPUPointInPolygonJoin<
     this.id = inputProps.id ?? 'point-in-polygon-join';
     const {id} = this;
     const {output: requestedOutput, ...remainingProps} = inputProps;
-    validateRequirement(
-      id,
-      !('featureCounts' in requestedOutput),
-      'output.featureCounts was removed; use output.polygonAssignmentCounts or output.polygonMembershipCounts'
-    );
-    const capturedPoints = snapshotConstructionFields(inputProps.points, [
-      'kind',
-      'positions',
-      'featureOffsets',
-      'sourceIds'
-    ]);
-    const capturedOutput = snapshotConstructionFields(requestedOutput, [
+    const pointsSnapshot = capturePointInPolygonPoints(inputProps.points);
+    const capturedOutput = captureConstructionFields(requestedOutput, [
       'pointFeatureIds',
       'pointFeatureRows',
       'polygonAssignmentCounts',
@@ -471,17 +461,12 @@ export class GPUPointInPolygonJoin<
       'status'
     ]);
     const capturedMatches = capturedOutput.matches
-      ? snapshotConstructionFields(capturedOutput.matches, ['ids', 'status'])
+      ? captureConstructionFields(capturedOutput.matches, ['ids', 'status'])
       : undefined;
     const props: GPUPointInPolygonJoinProps<TruncationRows, Parameters> = Object.freeze({
       ...remainingProps,
-      points: Object.freeze({
-        kind: capturedPoints.kind,
-        positions: capturedPoints.positions,
-        featureOffsets: capturedPoints.featureOffsets,
-        sourceIds: capturedPoints.sourceIds
-      }),
-      polygons: snapshotConstructionFields(inputProps.polygons, [
+      points: normalizePointInPolygonPoints(pointsSnapshot),
+      polygons: captureConstructionFields(inputProps.polygons, [
         'kind',
         'positions',
         'featureOffsets',
@@ -491,7 +476,7 @@ export class GPUPointInPolygonJoin<
       ]),
       output: Object.freeze({
         ...capturedOutput,
-        status: snapshotConstructionFields(capturedOutput.status, [
+        status: captureConstructionFields(capturedOutput.status, [
           'overflow',
           'candidateOverflow',
           'candidateCount',
@@ -502,7 +487,7 @@ export class GPUPointInPolygonJoin<
         matches: capturedMatches
           ? Object.freeze({
               ...capturedMatches,
-              status: snapshotConstructionFields(capturedMatches.status, [
+              status: captureConstructionFields(capturedMatches.status, [
                 'count',
                 'overflow',
                 'requiredCount',
@@ -1632,6 +1617,32 @@ fn classifySlabs(point: vec2f, partStart: u32, partEnd: u32) -> u32 {
   pairClassifications[pairClassificationsOffset + index] = classification;`
     });
   }
+}
+
+const POINT_FIELDS = ['kind', 'positions', 'featureOffsets', 'sourceIds'] as const;
+type PointInPolygonPoints = GPUPointGeometryPort | GPUMultipartPointGeometryPort;
+type PointInPolygonPointsSnapshot<Points = PointInPolygonPoints> =
+  Points extends PointInPolygonPoints
+    ? Readonly<Pick<Points, (typeof POINT_FIELDS)[number]>>
+    : never;
+
+// The common field list retains the offset requirement for multipart points.
+function capturePointInPolygonPoints(points: PointInPolygonPoints): PointInPolygonPointsSnapshot;
+function capturePointInPolygonPoints(points: PointInPolygonPoints) {
+  return captureConstructionFields(points, POINT_FIELDS);
+}
+
+// Recreate the descriptor with explicit keys after capturing the output maps.
+function normalizePointInPolygonPoints(
+  points: PointInPolygonPointsSnapshot
+): PointInPolygonPointsSnapshot;
+function normalizePointInPolygonPoints(points: PointInPolygonPointsSnapshot) {
+  return Object.freeze({
+    kind: points.kind,
+    positions: points.positions,
+    featureOffsets: points.featureOffsets,
+    sourceIds: points.sourceIds
+  });
 }
 
 function getInputs(

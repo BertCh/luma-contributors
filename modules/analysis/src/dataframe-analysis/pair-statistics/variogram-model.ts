@@ -2,10 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {
-  validateCapacity,
-  validateRequirement
-} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 /** Variogram model families supported by {@link fitVariogramModel}. */
 export type VariogramModelType =
@@ -264,11 +261,6 @@ export function fitVariogramModelWithDiagnostics(
   input: VariogramModelInput,
   options: VariogramModelOptions
 ): VariogramModelFitDiagnostics {
-  validateRequirement(
-    'fitVariogramModel',
-    !('diagnostics' in options),
-    'diagnostics was removed. Use fitVariogramModelWithDiagnostics to return diagnostics'
-  );
   const searchOptions = getVariogramModelSearchOptions(options);
   const {model} = options;
   const weighting = options.weighting ?? 'cressie';

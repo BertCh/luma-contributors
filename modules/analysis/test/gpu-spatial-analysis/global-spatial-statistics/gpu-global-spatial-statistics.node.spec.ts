@@ -319,12 +319,6 @@ it('GPUGlobalSpatialStatistics resolves islands and alternative and rejects perm
   expect(
     () =>
       new GPUGlobalSpatialStatistics(
-        createProps(graph, {analyticAlternative: 'greater', ...{alternative: 'lesser'}})
-      )
-  ).toThrow(/alternative was removed.*analyticAlternative/);
-  expect(
-    () =>
-      new GPUGlobalSpatialStatistics(
         createProps(graph, {
           analyticAlternative: 'folded' as NonNullable<
             GPUGlobalSpatialStatisticsProps['analyticAlternative']

@@ -133,30 +133,6 @@ it('NAM-03 rejects an unknown tie selector with the accepted values', () => {
     device.destroy();
   }
 });
-it('rejects the retired nearest-feature join spellings at construction', () => {
-  const {device, integers, positions} = fixture();
-  try {
-    const props = {
-      queries: {kind: 'points', positions: positions(1)},
-      features: {kind: 'points', positions: positions(2)},
-      neighborCount: 1,
-      output: {
-        neighborIds: integers(1),
-        neighborCounts: integers(1),
-        status: {overflow: integers(1)}
-      }
-    } as const;
-    const oldProps = {...props, k: 1};
-    expect(() => new GPUNearestFeatureJoin(oldProps)).toThrow(
-      'nearest-feature-join: k was renamed; use neighborCount'
-    );
-    expect(() => new GPUNearestFeatureJoin({...props, ties: 'lowest-id' as never})).toThrow(
-      "ties 'lowest-id' was renamed; use 'lowest-row'"
-    );
-  } finally {
-    device.destroy();
-  }
-});
 it('ENT-02 CommonJS-created chunked values select atomic zonal output handling', () => {
   const {device, graph, integers} = fixture();
   try {

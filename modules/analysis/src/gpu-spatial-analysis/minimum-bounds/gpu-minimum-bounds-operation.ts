@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -55,6 +55,78 @@ export type MinimumBoundsOperationProps = {
     }
 );
 
+const MINIMUM_BOUNDS_OPERATION_FIELDS = [
+  'id',
+  'spatialContext',
+  'storage',
+  'positions',
+  'rowCount',
+  'maximumHullVertices',
+  'output',
+  'labels',
+  'labelsComplete',
+  'groupCount',
+  'ringOffsets',
+  'polygonOffsets',
+  'featureOffsets',
+  'featureCount'
+] as const satisfies readonly (keyof MinimumBoundsOperationProps)[];
+
+const MINIMUM_BOUNDS_OPERATION_OUTPUT_FIELDS = [
+  'rectangleCorners',
+  'rectangleSizes',
+  'circles',
+  'longestLines',
+  'diameters',
+
+  'sourceBounds',
+  'labelsComplete',
+  'precisionLimited',
+  'hullSizes',
+  'status'
+] as const satisfies readonly (keyof MinimumBoundsOperationProps['output'])[];
+const MINIMUM_BOUNDS_OPERATION_STATUS_FIELDS = ['overflow', 'groupOverflow'] as const;
+
+type MinimumBoundsOperationOutputSnapshot = Readonly<
+  Pick<
+    MinimumBoundsOperationProps['output'],
+    Exclude<(typeof MINIMUM_BOUNDS_OPERATION_OUTPUT_FIELDS)[number], 'status'>
+  >
+> & {
+  readonly status: Readonly<
+    Pick<
+      MinimumBoundsOperationProps['output']['status'],
+      (typeof MINIMUM_BOUNDS_OPERATION_STATUS_FIELDS)[number]
+    >
+  >;
+};
+
+type MinimumBoundsOperationSnapshot<Props extends MinimumBoundsOperationProps> =
+  Props extends MinimumBoundsOperationProps
+    ? Readonly<Pick<Props, Exclude<(typeof MINIMUM_BOUNDS_OPERATION_FIELDS)[number], 'output'>>> & {
+        readonly output: MinimumBoundsOperationOutputSnapshot;
+      }
+    : never;
+
+/** @internal Capture both routes in the same order and retain the label/offset correlation. */
+export function captureMinimumBoundsOperation(
+  inputProps: MinimumBoundsOperationProps
+): MinimumBoundsOperationSnapshot<MinimumBoundsOperationProps>;
+export function captureMinimumBoundsOperation(inputProps: MinimumBoundsOperationProps) {
+  const captured = captureConstructionFields(inputProps, MINIMUM_BOUNDS_OPERATION_FIELDS);
+  const output = captureConstructionFields(captured.output, MINIMUM_BOUNDS_OPERATION_OUTPUT_FIELDS);
+  return Object.freeze({
+    ...captured,
+    ...(captured.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
+      : {}),
+    output: Object.freeze({
+      ...output,
+      status: captureConstructionFields(output.status, MINIMUM_BOUNDS_OPERATION_STATUS_FIELDS)
+    })
+  });
+}
+
 /**
  * GPU minimum bounds operation.
  * At lowering, positions must contain exactly `rowCount` rows. On the polygon route,
@@ -63,51 +135,8 @@ export type MinimumBoundsOperationProps = {
 export class GPUMinimumBoundsOperation extends GPUContributorOperation {
   /** Label provenance alongside the incumbent geometry; omission denotes categorical labels. */
   readonly partitionProvenance: Readonly<{labelsComplete?: string}>;
-  constructor(props: MinimumBoundsOperationProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'storage',
-      'positions',
-      'rowCount',
-      'maximumHullVertices',
-      'output',
-      'labels',
-      'labelsComplete',
-      'groupCount',
-      'ringOffsets',
-      'polygonOffsets',
-      'featureOffsets',
-      'featureCount'
-    ]);
-    validateRequirement(
-      props.id ?? 'minimum-bounds',
-      !('bounds' in props.output),
-      'output.bounds was removed; use output.sourceBounds'
-    );
-    const output = snapshotConstructionFields(props.output, [
-      'rectangleCorners',
-      'rectangleSizes',
-      'circles',
-      'longestLines',
-      'diameters',
-
-      'sourceBounds',
-      'labelsComplete',
-      'precisionLimited',
-      'hullSizes',
-      'status'
-    ]);
-    props = Object.freeze({
-      ...props,
-      ...(props.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(props.spatialContext)}
-        : {}),
-      output: Object.freeze({
-        ...output,
-        status: snapshotConstructionFields(output.status, ['overflow', 'groupOverflow'])
-      })
-    });
+  constructor(inputProps: MinimumBoundsOperationProps) {
+    const props = captureMinimumBoundsOperation(inputProps);
     const id = props.id ?? 'minimum-bounds';
     validateRequirement(
       id,
@@ -172,7 +201,7 @@ export class GPUMinimumBoundsOperation extends GPUContributorOperation {
       },
       outputs,
       createContributor: getView => {
-        const positions = getView<'float32x2'>('positions');
+        const positions = getView('positions', 'float32x2');
         validateRequirement(
           id,
           positions.length === props.rowCount,
@@ -180,9 +209,9 @@ export class GPUMinimumBoundsOperation extends GPUContributorOperation {
         );
         const input =
           props.labels !== undefined
-            ? {positions, labels: getView<'uint32'>('labels'), groupCount: props.groupCount}
+            ? {positions, labels: getView('labels', 'uint32'), groupCount: props.groupCount}
             : (() => {
-                const featureOffsets = getView<'uint32'>('featureOffsets');
+                const featureOffsets = getView('featureOffsets', 'uint32');
                 validateRequirement(
                   id,
                   featureOffsets.length === props.featureCount + 1,
@@ -190,8 +219,8 @@ export class GPUMinimumBoundsOperation extends GPUContributorOperation {
                 );
                 return {
                   positions,
-                  ringOffsets: getView<'uint32'>('ringOffsets'),
-                  polygonOffsets: getView<'uint32'>('polygonOffsets'),
+                  ringOffsets: getView('ringOffsets', 'uint32'),
+                  polygonOffsets: getView('polygonOffsets', 'uint32'),
                   featureOffsets
                 };
               })();
@@ -202,7 +231,7 @@ export class GPUMinimumBoundsOperation extends GPUContributorOperation {
           labelsComplete:
             props.labelsComplete === undefined
               ? undefined
-              : getView<'uint32'>('inputLabelsComplete'),
+              : getView('inputLabelsComplete', 'uint32'),
           ...input,
           output: {
             rectangleCorners:

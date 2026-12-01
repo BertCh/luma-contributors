@@ -21,7 +21,7 @@ import {
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateGPUStorageBindingByteLength} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -93,6 +93,18 @@ export type GPUVecchiaLogLikelihoodProps = {
   output: GPUVecchiaLogLikelihoodOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'neighborCount',
+  'neighborhoodOffsets',
+  'neighborhoods',
+  'observations',
+  'output',
+  'parameters',
+  'positions',
+  'spatialContext'
+] as const satisfies readonly (keyof GPUVecchiaLogLikelihoodProps)[];
+
 /**
  * Log-likelihood of a zero-mean Gaussian process under the Vecchia approximation
  * (Vecchia 1988; Datta et al. 2016): `log L = sum_i -1/2 [log 2 pi + log d_i + r_i^2 / d_i]`, where
@@ -124,29 +136,20 @@ export class GPUVecchiaLogLikelihood implements GPUCommandNodeProducer {
   readonly id: string;
   /** Resolved coordinate space (native planar when `spatialContext` was omitted). */
   readonly spatialContext: GPUSpatialContext;
-  readonly props: GPUVecchiaLogLikelihoodProps;
+  readonly props: Readonly<
+    Pick<GPUVecchiaLogLikelihoodProps, (typeof CONSTRUCTION_FIELDS)[number] | 'neighborhoodStatus'>
+  >;
   readonly rowCount: number;
   private readonly kriging: GPULocalKriging;
 
-  constructor(props: GPUVecchiaLogLikelihoodProps) {
-    validateVecchiaPorts(props.id ?? 'vecchia-log-likelihood', props, false, false);
-    const originalProps = props;
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'neighborCount',
-      'neighborhoodOffsets',
-      'neighborhoods',
-      'observations',
-      'output',
-      'parameters',
-      'positions',
-      'spatialContext'
-    ]);
-    this.props = props = Object.freeze({
+  constructor(inputProps: GPUVecchiaLogLikelihoodProps) {
+    validateVecchiaPorts(inputProps.id ?? 'vecchia-log-likelihood', inputProps, false, false);
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const construction = Object.freeze({
       ...captured,
       spatialContext:
         captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'conditionals',
         'conditionalStatus',
         'siteTerms',
@@ -155,7 +158,9 @@ export class GPUVecchiaLogLikelihood implements GPUCommandNodeProducer {
         'status'
       ])
     });
-    this.props = props = snapshotVecchiaLossProps(originalProps, () => props);
+    this.props = construction;
+    const props = snapshotVecchiaLossProps(inputProps, () => construction);
+    this.props = props;
     const lossViews = getInterpolationNeighborhoodLossViews(
       props.id ?? 'vecchia-log-likelihood',
       props

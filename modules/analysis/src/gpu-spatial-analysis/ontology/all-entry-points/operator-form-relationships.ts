@@ -26,14 +26,14 @@ export const OPERATOR_FORM_RELATIONSHIPS: Readonly<Record<string, GPUAnalysisOpe
   [`${SPATIAL}:GPUSpatialWeightsTranspose`]: {
     variants: [
       chunked('GPUChunkedSpatialWeightsTranspose', [
-        'Accepts chunked input and packed or chunked output. For chunked output inspect outputWeights.status.overflow for any dropped output slots and outputWeights.status.candidateOverflow for inherited input loss; returned chunk descriptions omit loss flags. Caller-owned output chunk ports receive local overflow and reset candidateOverflow to zero, so chunk diagnostics do not certify matrix completeness.'
+        'Accepts chunked input and packed or chunked output. For chunked output inspect outputWeights.status.overflow for any dropped output slots and outputWeights.status.candidateOverflow for inherited capacity loss. Read outputWeights.status.complete when supplied. Optional output.status.inputIncomplete identifies a failed input certificate. Returned chunk descriptions omit loss flags. Caller-owned output chunk ports receive local overflow and reset candidateOverflow to zero.'
       ])
     ]
   },
   [`${SPATIAL}:GPUSpatialWeightsTransform`]: {
     variants: [
       chunked('GPUChunkedSpatialWeightsTransform', [
-        'Input and output are chunked CSR; inspect each chunk loss status.'
+        'Input and output are chunked CSR. Capacity flags remain at the root and in each chunk. Read the matrix outputWeights.status.complete when supplied. Optional output.status.inputIncomplete identifies a failed input certificate.'
       ])
     ]
   },

@@ -31,7 +31,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {GPUIsobands} from './gpu-isobands';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {snapshotRasterBand, validateRasterBand} from '../raster-band-utils';
 
@@ -153,9 +153,9 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: GPUIsobandRingsProps;
 
-  constructor(props: GPUIsobandRingsProps) {
-    const id = props.id ?? 'isoband-rings';
-    validateGraphPorts(id, props, {
+  constructor(inputProps: GPUIsobandRingsProps) {
+    const id = inputProps.id ?? 'isoband-rings';
+    validateGraphPorts(id, inputProps, {
       breaks: {required: true, viewType: 'data', formats: ['float32']},
       parameters: {required: true, viewType: 'data', formats: ['float32']},
       mask: {required: false, viewType: 'data', formats: ['uint32']},
@@ -183,31 +183,31 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
       'output.status.polygonCount': {required: false, viewType: 'data', formats: ['uint32']},
       'output.status.complete': {required: false, viewType: 'data', formats: ['uint32']},
       'output.polygons.positions': {
-        required: Boolean(props.output?.polygons),
+        required: Boolean(inputProps.output?.polygons),
         viewType: 'data',
         formats: ['float32x2']
       },
       'output.polygons.ringOffsets': {
-        required: Boolean(props.output?.polygons),
+        required: Boolean(inputProps.output?.polygons),
         viewType: 'data',
         formats: ['uint32']
       },
       'output.polygons.polygonOffsets': {
-        required: Boolean(props.output?.polygons),
+        required: Boolean(inputProps.output?.polygons),
         viewType: 'data',
         formats: ['uint32']
       },
       'output.polygons.featureOffsets': {
-        required: Boolean(props.output?.polygons),
+        required: Boolean(inputProps.output?.polygons),
         viewType: 'data',
         formats: ['uint32']
       },
       'output.polygons.shellGroups': {required: false, viewType: 'data', formats: ['uint32']}
     });
-    if (props.values && 'storage' in props.values) {
-      validateGraphPorts(id, props, {
+    if (inputProps.values && 'storage' in inputProps.values) {
+      validateGraphPorts(id, inputProps, {
         'values.validity': {required: false, viewType: 'data', formats: ['uint32']},
-        ...(props.values.storage?.kind === 'buffer'
+        ...(inputProps.values.storage?.kind === 'buffer'
           ? {
               'values.storage.values': {
                 required: true,
@@ -217,21 +217,21 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
             }
           : {})
       });
-      if (props.values.storage?.kind === 'buffer') {
+      if (inputProps.values.storage?.kind === 'buffer') {
         validateRequirement(
           id,
-          props.values.storage.values.format === props.values.format,
-          `values.storage.values format must match values.format ${props.values.format}; received ${props.values.storage.values.format}`
+          inputProps.values.storage.values.format === inputProps.values.format,
+          `values.storage.values format must match values.format ${inputProps.values.format}; received ${inputProps.values.storage.values.format}`
         );
       }
-      validateRasterBand(props.values, props.grid, `${id} values`);
+      validateRasterBand(inputProps.values, inputProps.grid, `${id} values`);
     } else {
-      validateGraphPorts(id, props, {
+      validateGraphPorts(id, inputProps, {
         values: {required: true, viewType: 'data', formats: ['float32']}
       });
     }
-    validateRasterAlgebraInput(id, 'values', props.values, props.grid);
-    const captured = snapshotConstructionFields(props, [
+    validateRasterAlgebraInput(id, 'values', inputProps.values, inputProps.grid);
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'values',
@@ -244,7 +244,7 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
       'splitTouchingRings',
       'output'
     ]);
-    const grid = snapshotConstructionFields(captured.grid, [
+    const grid = captureConstructionFields(captured.grid, [
       'width',
       'height',
       'affine',
@@ -253,7 +253,7 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
       'level',
       'levelZeroOrigin'
     ]);
-    const output = snapshotConstructionFields(captured.output, [
+    const output = captureConstructionFields(captured.output, [
       'ringOffsets',
       'positions',
       'ringAreas',
@@ -266,7 +266,7 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
       'polygons',
       'status'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       grid: Object.freeze({
         ...grid,
@@ -278,7 +278,7 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
       values: 'storage' in captured.values ? snapshotRasterBand(captured.values) : captured.values,
       output: Object.freeze({
         ...output,
-        status: snapshotConstructionFields(output.status, [
+        status: captureConstructionFields(output.status, [
           'count',
           'overflow',
           'requiredCount',
@@ -292,7 +292,7 @@ export class GPUIsobandRings implements GPUCommandNodeProducer {
         ]),
         polygons:
           output.polygons &&
-          snapshotConstructionFields(output.polygons, [
+          captureConstructionFields(output.polygons, [
             'kind',
             'positions',
             'ringOffsets',

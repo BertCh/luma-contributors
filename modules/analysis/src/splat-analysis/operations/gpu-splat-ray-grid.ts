@@ -14,7 +14,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -115,11 +115,11 @@ export type GPUSplatRayGridProps = {
  * For each Gaussian with scene covariance `Sigma = R diag(scale²) Rᵀ`, it bins the
  * support box `centre ± supportSigma * sqrt(Sigma_kk)` on each axis `k`, using float32.
  * Cells use x-fastest order. Each cell lists its intersecting support boxes in ascending
- * scene row order. Only `pairRows[0 .. status.count)` is live.
+ * scene row order. Only `sceneRows[0 .. status.count)` is live.
  *
  * Per-frame: contents of `scene` and `parameters` (origin, cell edge, support sigma).
  * Compile-time: packed scene shape and bindings, `dimensions`, output and status bindings,
- * pair capacity (`output.pairRows.length`), `maximumRowCells`, `spatialContext` and `id`.
+ * pair capacity (`output.sceneRows.length`), `maximumRowCells`, `spatialContext` and `id`.
  * The parameter view has `GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH` (8) float32 words.
  * `GPU_SPLAT_RAY_DEFAULT_SUPPORT_SIGMA` (3.33) is the packer's default support multiplier.
  *
@@ -167,8 +167,8 @@ export class GPUSplatRayGrid implements GPUCommandNodeProducer {
   private readonly workingPairCount: number;
 
   /** Snapshots and validates the view shapes and settings that determine GPU work. */
-  constructor(props: GPUSplatRayGridProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatRayGridProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'scene',
       'dimensions',
@@ -211,9 +211,9 @@ export class GPUSplatRayGrid implements GPUCommandNodeProducer {
     const dimensions = Object.freeze([columns, rows, layers] as const);
 
     validateRequirement(id, Boolean(props.output), 'output must be given');
-    const output = snapshotConstructionFields(props.output, ['cellOffsets', 'pairRows', 'status']);
+    const output = captureConstructionFields(props.output, ['cellOffsets', 'sceneRows', 'status']);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(output.status, STATUS_FIELDS);
+    const status = captureConstructionFields(output.status, STATUS_FIELDS);
     validateRequirement(
       id,
       Boolean(status.candidateOverflow),
@@ -234,10 +234,10 @@ export class GPUSplatRayGrid implements GPUCommandNodeProducer {
       GPU_SPLAT_RAY_GRID_MAXIMUM_CELL_COUNT,
       'GPU_SPLAT_RAY_GRID_MAXIMUM_CELL_COUNT'
     );
-    const pairCapacity = output.pairRows.length;
+    const pairCapacity = output.sceneRows.length;
     validateCapacity(
       id,
-      'output.pairRows.length',
+      'output.sceneRows.length',
       pairCapacity,
       0,
       GPU_SPLAT_RAY_GRID_MAXIMUM_PAIR_COUNT,
@@ -303,7 +303,7 @@ export class GPUSplatRayGrid implements GPUCommandNodeProducer {
       ...(hasSceneRows
         ? []
         : [scene.positions, scene.scales, scene.rotations, scene.opacities, scene.mask]),
-      hasPairWork ? undefined : rayGrid.pairRows
+      hasPairWork ? undefined : rayGrid.sceneRows
     ]);
     validateGPUStorageBindingByteLength(
       graph.device,
@@ -317,7 +317,7 @@ export class GPUSplatRayGrid implements GPUCommandNodeProducer {
       id,
       'pair scratch',
       this.workingPairCount * Uint32Array.BYTES_PER_ELEMENT,
-      'reduce output.pairRows.length'
+      'reduce output.sceneRows.length'
     );
     validateGraphChunkBindingRanges(graph, id, {
       'scene.positions': hasSceneRows ? scene.positions : undefined,
@@ -327,7 +327,7 @@ export class GPUSplatRayGrid implements GPUCommandNodeProducer {
       'scene.mask': hasSceneRows ? scene.mask : undefined,
       parameters: rayGrid.parameters,
       ...this.getOutputViews(),
-      'output.pairRows': hasPairWork ? rayGrid.pairRows : undefined
+      'output.sceneRows': hasPairWork ? rayGrid.sceneRows : undefined
     });
     return getSplatRayGridNodes(graph, {
       id,
@@ -340,10 +340,10 @@ export class GPUSplatRayGrid implements GPUCommandNodeProducer {
   }
 
   private getOutputViews() {
-    const {cellOffsets, pairRows, status} = this.rayGrid;
+    const {cellOffsets, sceneRows, status} = this.rayGrid;
     return {
       'output.cellOffsets': cellOffsets,
-      'output.pairRows': pairRows,
+      'output.sceneRows': sceneRows,
       'output.status.count': status.count,
       'output.status.requiredCount': status.requiredCount,
       'output.status.overflow': status.overflow,

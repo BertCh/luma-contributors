@@ -23,6 +23,11 @@ import {
 import {GPUCellLevelSelection} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-level-selection';
 import {GPUCellRollup} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-rollup';
 import {GPUCellPyramid} from '../../../src/gpu-spatial-analysis/cell-aggregation/gpu-cell-pyramid';
+import {createCellRowKernelNode} from '../../../src/gpu-spatial-analysis/cell-aggregation/cell-row-kernel';
+import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {
   createNullWebGPUDevice,
   createVectorView,
@@ -74,6 +79,45 @@ function createTable(graph: GPUCommandGraph, capacity = 16) {
     }
   };
 }
+
+it('generates and records the same captured cell-row author text', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const body = 'result[resultOffset + index] = cellValue();';
+    const declarations = 'fn cellValue() -> u32 { return 1u; }';
+    const getBody = vi.fn(() => 'result[resultOffset + index] = 2u;').mockReturnValueOnce(body);
+    const getDeclarations = vi.fn(() => '').mockReturnValueOnce(declarations);
+    const result = createTransientView(graph, 'result', 'uint32', 1);
+    const node = createCellRowKernelNode(graph, {
+      id: 'cell-row-author-text',
+      operation: 'CellRowProbe',
+      variant: 'copy',
+      length: 1,
+      parameters: createTransientView(graph, 'chunk-parameters', 'uint32', 3),
+      bindings: [{name: 'result', view: result, type: 'u32', access: 'read_write', components: 1}],
+      get body() {
+        return getBody();
+      },
+      get declarations() {
+        return getDeclarations();
+      }
+    });
+    expect(getBody).toHaveBeenCalledOnce();
+    expect(getDeclarations).toHaveBeenCalledOnce();
+    if (node.type !== 'compute') throw new Error('Expected a cell-row compute node');
+    expect(node.kernel?.source).toContain(body);
+    expect(node.kernel?.source).toContain(declarations);
+    expect(getWGSLKernelNodeRecord(graph, node.id)).toMatchObject({
+      source: node.kernel?.source,
+      body,
+      declarations
+    });
+  } finally {
+    device.destroy();
+  }
+});
 
 it('point-to-cell mirrors uneven chunks and skips empty batches without global scratch', () => {
   const device = createNullWebGPUDevice();

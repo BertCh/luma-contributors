@@ -109,28 +109,37 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPUSpatialWeightsTransform: {
     limitation:
-      'outputWeights forwards input status views when supplied; these kinds are preserved evidence, not newly computed counters.'
+      'outputWeights forwards capacity flags. A supplied input certificate enables outputWeights.status.complete, which accounts for both the certificate and capacity flags. Optional output.status.inputIncomplete reports a zero input certificate on the current submission.'
+  },
+  GPUSpatialWeightsAlgebra: {
+    limitation:
+      'candidateOverflow reports intermediate and inherited capacity loss. A supplied operand certificate enables outputWeights.status.complete. Optional output.status.inputIncomplete reports a zero operand certificate.'
+  },
+  GPUChunkedSpatialWeightsAlgebra: {
+    limitation:
+      'Matrix candidateOverflow aggregates capacity loss. A supplied root or chunk certificate enables matrix complete. Optional output.status.inputIncomplete reports a zero root or chunk operand certificate.'
   },
   GPUSpatialWeightsTranspose: {
     limitation:
-      'outputWeights preserves supplied input diagnostic status views but omits count and requiredCount because a rectangular transpose can drop columns. Transpose does not clear prior input loss.'
+      'outputWeights forwards input loss and omits count and requiredCount because a rectangular transpose can drop columns. A supplied input certificate enables outputWeights.status.complete, which accounts for both the certificate and capacity flags. Optional output.status.inputIncomplete reports a zero input certificate.'
   },
   GPUChunkedSpatialWeightsTransform: {
     limitation:
-      'outputWeights preserves supplied outer status and each chunk status independently; no combined scalar is synthesized.'
+      'outputWeights preserves capacity flags at the root and in each chunk. If any root or chunk supplies a certificate, the matrix publishes complete accounting for every input certificate and capacity flag. Optional output.status.inputIncomplete reports a zero input certificate.'
   },
   GPUChunkedSpatialWeightsTranspose: {
     limitation:
       'For chunked output, outputWeights.chunks[i].weights.status publishes destination count and requiredCount. ' +
       'Matrix-level outputWeights.status.overflow aggregates destination overflow. ' +
-      'Packed output without child overflow, candidateOverflow or complete views forwards the supplied root complete view by identity. ' +
+      'Packed output without child overflow, candidateOverflow or complete views forwards the supplied root complete view by identity when there are no root capacity flags. ' +
       'Packed output with any of those child views and all chunked output aggregate inherited capacity loss in candidateOverflow. ' +
-      'On those aggregating routes, a supplied root or child certificate enables a derived complete word. ' +
+      'On both layouts, a supplied root or child certificate enables a derived complete word. ' +
       'The derived word is zero if any supplied certificate is zero or capacity loss occurred. ' +
       'Both layouts forward other supplied matrix-level diagnostics and omit input cardinalities. ' +
       'Read offsets[columnCount] for the packed retained count. ' +
       "A supplied input requiredCount needs the producer's final overflow flag. " +
-      'Stopping and unresolved-work ports require a verified complete CSR without those views.'
+      'Stopping and unresolved-work ports require a verified complete CSR without those views. ' +
+      'Both layouts accept optional output.status.inputIncomplete, which reports a zero input certificate.'
   },
   GPUSpatialWeightsValidation: {
     limitation:
@@ -335,7 +344,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
       }
     ],
     limitation:
-      'Per-variable type-5 membership intersection, with common-mask and per-variable missing-value omission. Empty intersections remain empty; no bivariate no-colocation fallback. Legacy directed p-values can be anti-conservative. The eight-column inference scratch matrix must fit one device storage binding.'
+      'Per-variable type-5 membership intersection, with common-mask and per-variable missing-value omission. Empty intersections remain empty; no bivariate no-colocation fallback. Legacy directed p-values can be anti-conservative. The eight inference preparation columns use separate device storage bindings. The complete word certifies every eligible row in a nonempty, failure-free analysis. The ineligibleCount word counts analysis rows untested by design, including nonmembers and zero joins.'
   },
   GPUCoregionalizationFit: {
     tier: 'reference',
@@ -398,22 +407,19 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         maximum: 4194304,
         reason:
           'Default BVH core distances; compact BVH and tree scratch are device-binding bound, up to 4,194,304 rows.',
-        source:
-          'modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hierarchical-density-clustering.ts'
+        source: 'modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan.ts'
       },
       {
         name: 'minimumSamples',
         maximum: 32,
         reason: 'Bounds the indexed per-query top-k list.',
-        source:
-          'modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hierarchical-density-clustering.ts'
+        source: 'modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan.ts'
       },
       {
         name: 'positions.length (coreDistanceSearch neighbor-search)',
         maximum: 1048576,
         reason: 'Explicit packed CSR reference; planar points without times only.',
-        source:
-          'modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hierarchical-density-clustering.ts'
+        source: 'modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan.ts'
       }
     ],
     limitation:
@@ -1686,7 +1692,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUSplatChangeDetection: {
     tier: 'scale',
     limitation:
-      'Depth comparisons require camera-z values. Typed depth descriptors must agree on the statistic. Typed elevation variance requires an explicit splatDepth mode. Supply varianceRaster only when the descriptor has a variance view.',
+      'Depth comparisons require camera-z values. Typed depth descriptors must supply status.candidateOverflow and status.precisionCullCount and agree on the statistic. Typed elevation variance requires an explicit splatDepth mode. Supply varianceRaster only when the descriptor has a variance view.',
     limits: [
       splatImageAxisLimit,
       splatCommandNodeLimit,
@@ -1782,7 +1788,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUSplatDepthToPointCloud: {
     tier: 'scale',
     limitation:
-      'Camera coordinates and the inverse calculation must fit finite float32. Large camera translations can erase small offsets before rotation. Use a local origin near the camera. Typed depthRaster.status accepts optional overflow and complete views alongside its required candidateOverflow. Any nonzero producer overflow or zero complete sets output.status.candidateOverflow.',
+      'Camera coordinates and the inverse calculation must fit finite float32. Large camera translations can erase small offsets before rotation. Use a local origin near the camera. Typed depthRaster.status requires candidateOverflow and precisionCullCount and accepts optional overflow and complete. Nonzero capacity or precision loss, or zero complete, sets output.status.candidateOverflow.',
     limits: [splatImageAxisLimit, splatCommandNodeLimit]
   },
   GPUSplatDepthVariance: {
@@ -1835,7 +1841,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   GPUSplatNormals: {
     tier: 'scale',
     limitation:
-      'The depth route accepts camera-z rasters. An oblique perspective view can reverse a nearly tangent covariance normal when its tangent plane lies within the rounding error of the reconstructed camera eye.',
+      'The depth route accepts camera-z rasters. Typed depth descriptors require status.candidateOverflow and status.precisionCullCount. An oblique perspective view can reverse a nearly tangent covariance normal when its tangent plane lies within the rounding error of the reconstructed camera eye.',
     limits: [splatImageAxisLimit, splatTileEdgeLimit, splatTileWalkLimit, splatCommandNodeLimit]
   },
   GPUSplatOrthomosaic: {
@@ -4054,7 +4060,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
   },
   GPULocalPermutationTest: {
     limitation:
-      'Scalable rows are bounded by 4,294,963,199 and device bindings. Integer count outputs preserve exact populations; float32 statistics remain rounded. Global statistics and descriptive multivariate Geary default to tiled reductions, with explicit mode reference retaining its prior limits.',
+      'Scalable rows are bounded by 4,294,963,199 and device bindings. Integer count outputs preserve exact populations; float32 statistics remain rounded. Global statistics and descriptive multivariate Geary default to tiled reductions, with explicit mode reference retaining its prior limits. The complete word certifies every eligible row in a nonempty, failure-free analysis. The ineligibleCount word counts analysis rows untested by design.',
     limits: [
       {
         name: 'rows (scalable)',
@@ -4136,7 +4142,7 @@ export const OPERATOR_ANNOTATIONS: Readonly<Record<string, OperatorAnnotation>> 
         name: 'right rows',
         maximum: 2147483648,
         reason: 'Published sort ceiling.',
-        source: 'modules/analysis/src/dataframe-analysis/key-join/gpu-key-join.ts'
+        source: 'modules/analysis/src/dataframe-analysis/key-join/gpu-key-lookup.ts'
       }
     ]
   },

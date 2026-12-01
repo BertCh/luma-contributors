@@ -45,7 +45,7 @@ import {
   requireRasterLength
 } from './raster-expansion-utils';
 import {createWGSLKernelNode} from '../analysis-core/kernels/wgsl-kernel-nodes';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 
 // Published GPURasterNeighborhood and GPURasterTextureToBuffer each emit one conversion pass.
 // Keep the allowance explicit and test the actual graph against the construction estimate.
@@ -94,8 +94,8 @@ export class GPURasterTileReprojection implements GPUCommandNodeProducer {
   private readonly constructionProps: GPURasterTileReprojectionProps;
   private reprojection?: GPURasterReprojection;
 
-  constructor(props: GPURasterTileReprojectionProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterTileReprojectionProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'sourceGrid',
       'destinationGrid',
@@ -106,15 +106,15 @@ export class GPURasterTileReprojection implements GPUCommandNodeProducer {
       'parameters',
       'output'
     ]);
-    const sourceGrid = snapshotRasterGrid(props.sourceGrid);
-    const destinationGrid = snapshotRasterGrid(props.destinationGrid);
+    const sourceGrid = snapshotRasterGrid(captured.sourceGrid);
+    const destinationGrid = snapshotRasterGrid(captured.destinationGrid);
     // Capture the lattice used by both tile-bound validation and the later mosaic/sampler.
     // In particular, do not leave affine arrays aliased to caller-owned metadata.
-    props = {
-      ...props,
+    const props = {
+      ...captured,
       sourceGrid,
       destinationGrid,
-      output: snapshotConstructionFields(props.output, ['values', 'validity', 'labels'])
+      output: captureConstructionFields(captured.output, ['values', 'validity', 'labels'])
     };
     this.id = props.id ?? 'raster-tile-reprojection';
     validateRasterOption(this.id, 'method', props.method ?? 'bilinear', ['nearest', 'bilinear']);
@@ -141,7 +141,7 @@ export class GPURasterTileReprojection implements GPUCommandNodeProducer {
     // Clone metadata and bindings, retaining caller-owned GPU view identities and buffer contents.
     this.sourceTiles = Object.freeze(
       props.sources.map(source => {
-        const captured = snapshotConstructionFields(source, ['pixelBounds', 'input']);
+        const captured = captureConstructionFields(source, ['pixelBounds', 'input']);
         return Object.freeze({
           pixelBounds: Object.freeze([...captured.pixelBounds]) as typeof source.pixelBounds,
           input: snapshotRasterBand(captured.input)

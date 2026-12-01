@@ -9,7 +9,7 @@ import type {
   GPUCommandNodeProducer
 } from '@luma.gl/graph/gpu-core';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
   validateCapacity,
@@ -114,9 +114,9 @@ export class GPURasterEmbeddingPyramidLevel implements GPUCommandNodeProducer {
   private readonly verticalScale: number;
   readonly props: GPURasterEmbeddingPyramidLevelProps;
 
-  constructor(props: GPURasterEmbeddingPyramidLevelProps) {
-    props = Object.freeze({
-      ...snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterEmbeddingPyramidLevelProps) {
+    const props = Object.freeze({
+      ...captureConstructionFields(inputProps, [
         'id',
         'sourceWidth',
         'sourceHeight',
@@ -129,13 +129,13 @@ export class GPURasterEmbeddingPyramidLevel implements GPUCommandNodeProducer {
         'output'
       ]),
       scale:
-        typeof props.scale === 'number'
-          ? props.scale
-          : (Object.freeze([...props.scale]) as readonly [number, number]),
+        typeof inputProps.scale === 'number'
+          ? inputProps.scale
+          : (Object.freeze([...inputProps.scale]) as readonly [number, number]),
       aggregation:
-        props.aggregation &&
-        snapshotConstructionFields(props.aggregation, ['vectorSums', 'validCount']),
-      output: snapshotConstructionFields(props.output, [
+        inputProps.aggregation &&
+        captureConstructionFields(inputProps.aggregation, ['vectorSums', 'validCount']),
+      output: captureConstructionFields(inputProps.output, [
         'vectors',
         'vectorSums',
         'validity',

@@ -5,6 +5,7 @@
 import {resolveRecipeDestinations} from './recipe-utils';
 
 import {addPreparedRecipe, writeRecipeParameters} from './prepared-recipe';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -52,6 +53,7 @@ import {
 } from '../../analysis-core/contracts/index';
 import {
   GPUParameterBuffer,
+  validateGraphOutputsDisjointFromInputs,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUNeighborSearch} from '../neighbor-search/index';
@@ -70,6 +72,7 @@ import {
   GPU_SPATIAL_AUTOCORRELATION_STATISTICS_LENGTH,
   type GPUSpatialAutocorrelationSettings
 } from '../spatial-autocorrelation/index';
+import {snapshotWeightsStatus} from '../spatial-weights/weights-construction-snapshot';
 import {GPULatticeWeights} from '../spatial-weights/index';
 import type {
   GPULatticeCriterion,
@@ -227,7 +230,8 @@ type GPUHotSpotPermutationStatus = Required<
     GPULocalPermutationTestOutput['status'],
     'overflow' | 'weightsOverflow' | 'candidateOverflow' | 'invalidInput' | 'invalidCount'
   >
->;
+> &
+  Partial<Pick<GPULocalPermutationTestOutput['status'], 'complete' | 'ineligibleCount'>>;
 
 /** Optional pseudo p-value confirmation of the Gi* hot spots. */
 export type GPUHotSpotPermutationOptions = {
@@ -486,7 +490,9 @@ type GPUHotSpotAnalysisRecipeViews = {
       code?: GPUStatusScalar;
       status: GPURecipeStatusPort['stages'][number]['status'] &
         Pick<GPUCellTable['status'], 'sumOverflow'> &
-        Partial<Pick<GPUHotSpotPermutationStatus, 'weightsOverflow' | 'invalidInput'>>;
+        Partial<
+          Pick<GPUHotSpotPermutationStatus, 'weightsOverflow' | 'invalidInput' | 'ineligibleCount'>
+        >;
     }[];
   };
   /** Present when `color` was requested. */
@@ -576,7 +582,8 @@ function getDiskNeighborCount(family: GPUCellAggregationFamily, rings: number): 
  * required count, rejected and latitude-limited features), `study-table` and `point-aggregation`
  * (count, overflow, required count, plus point sumOverflow for weighted points) for a points source;
  * `weights` (overflow, plus the unclamped neighbor total for a lattice or distance band and the dropped rows of a distance band);
- * `minimum-neighbors`; and with `permutation`, `permutation`.
+ * `minimum-neighbors`; and with `permutation`, `permutation`. When supplied, the permutation
+ * `complete` view certifies eligible tests and `ineligibleCount` counts design exclusions.
  */
 export function addHotSpotAnalysisRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
@@ -585,11 +592,28 @@ export function addHotSpotAnalysisRecipe<Parameters>(
   return addPreparedRecipe(graph, props, declareHotSpotAnalysisRecipe);
 }
 
+function snapshotHotSpotCellTable(table: ProvidedCellTable | undefined) {
+  const fields = captureConstructionFields(table ?? {}, ['cells', 'counts', 'sumValues', 'status']);
+  return Object.freeze({
+    ...fields,
+    status:
+      fields.status &&
+      captureConstructionFields(fields.status, [
+        'count',
+        'overflow',
+        'requiredCount',
+        'candidateOverflow',
+        'sumOverflow'
+      ])
+  });
+}
+
 function declareHotSpotAnalysisRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUHotSpotAnalysisRecipeProps
 ): GPUHotSpotAnalysisRecipeResult {
   const id = props.id ?? 'hot-spot-recipe';
+  const {source, permutation} = props;
   const destinations = resolveRecipeDestinations(id, props);
   const spatialContext = props.spatialContext ?? {
     coordinateSpace: 'longitude-latitude',
@@ -609,40 +633,166 @@ function declareHotSpotAnalysisRecipe<Parameters>(
       throw new Error(`${id} prepare needs preparationParameters`);
     }
   }
-  if (props.prepare && props.source.kind !== 'points') {
+  if (props.prepare && source.kind !== 'points') {
     throw new Error(`${id} prepare needs a points source`);
   }
   const builder = new RecipeBuilder(graph);
-  const outputs = destinations ?? {};
+  const {
+    status: statusDestinations,
+    studyArea: studyAreaDestinations,
+    permutation: permutationDestinations,
+    color: colorDestinations,
+    ...analytic
+  } = captureConstructionFields(destinations ?? {}, [
+    'status',
+    'studyArea',
+    'permutation',
+    'color',
+    'zScores',
+    'bins',
+    'pValues',
+    'neighborCounts',
+    'globalStatistics'
+  ]);
+  const status = captureConstructionFields(statusDestinations ?? {}, [
+    'weightsOverflow',
+    'weightsRequiredCount',
+    'weightsInvalidCount',
+    'invalidCount',
+    'pointsOutsideStudyArea'
+  ]);
+  const studyAreaStatus = captureConstructionFields(studyAreaDestinations?.status ?? {}, [
+    'requiredCount',
+    'invalidCount',
+    'uncertainCount'
+  ]);
+  const colorOptions = props.color;
+  const color =
+    colorOptions &&
+    captureConstructionFields(colorOptions, [
+      'classBreaksParameters',
+      'maximumClassCount',
+      'methods',
+      'colorScaleParameters',
+      'palette',
+      'maximumPaletteCount'
+    ]);
+  const providedColor = captureConstructionFields(colorDestinations ?? {}, [
+    'breaks',
+    'classCount',
+    'colors',
+    'classIndices'
+  ]);
   validateRequirement(
     id,
-    outputs.permutation === undefined || Boolean(props.permutation),
+    permutationDestinations === undefined || Boolean(permutation),
     'output.permutation requires permutation; received a destination for a disabled stage'
   );
   validateRequirement(
     id,
-    outputs.color === undefined || Boolean(props.color),
+    colorDestinations === undefined || Boolean(color),
     'output.color requires color; received a destination for a disabled stage'
   );
 
   validateRequirement(
     id,
-    outputs.studyArea === undefined || props.source.kind === 'points',
+    studyAreaDestinations === undefined || source.kind === 'points',
     'output.studyArea requires source.kind points; received a destination for a disabled stage'
   );
   validateRequirement(
     id,
-    outputs.status?.pointsOutsideStudyArea === undefined || props.source.kind === 'points',
+    status.pointsOutsideStudyArea === undefined || source.kind === 'points',
     'output.status.pointsOutsideStudyArea requires source.kind points; received a destination for a disabled stage'
   );
   validateRequirement(
     id,
-    outputs.status?.weightsInvalidCount === undefined ||
-      (props.source.kind === 'points' && Boolean(props.source.distanceBand)),
+    status.weightsInvalidCount === undefined ||
+      (source.kind === 'points' && Boolean(source.distanceBand)),
     'output.status.weightsInvalidCount requires a points source with distanceBand; received a destination for a disabled stage'
   );
+  const capturedPermutation = captureConstructionFields(permutationDestinations ?? {}, [
+    'status',
+    'exceedances',
+    'pseudoPValues',
+    'significant',
+    'observed'
+  ]);
+  const {status: permutationStatus, ...permutationRows} = capturedPermutation;
+  const {complete, ineligibleCount, ...permutationCauses} = captureConstructionFields(
+    permutationStatus ?? {},
+    [
+      'overflow',
+      'weightsOverflow',
+      'candidateOverflow',
+      'invalidInput',
+      'invalidCount',
+      'complete',
+      'ineligibleCount'
+    ]
+  );
   const scratch = props.scratch ?? {};
-  const {source} = props;
+  const pointScratch = captureConstructionFields(
+    source.kind === 'points' || complete || ineligibleCount ? scratch : {},
+    ['centers', 'values', 'mask', 'pointKeys', 'table', 'pointTable']
+  );
+  const studyProvided = snapshotHotSpotCellTable(pointScratch.table);
+  const pointProvided = snapshotHotSpotCellTable(pointScratch.pointTable);
+  const weightDestinations = scratch.weights;
+  const scratchWeights = captureConstructionFields(weightDestinations ?? {}, [
+    'offsets',
+    'neighbors',
+    'weights',
+    'distances'
+  ]);
+  if (complete || ineligibleCount) {
+    const scratchWeightsStatus = weightDestinations?.status;
+    validateGraphOutputsDisjointFromInputs(
+      id,
+      {
+        'output.permutation.status.complete': complete,
+        'output.permutation.status.ineligibleCount': ineligibleCount
+      },
+      [
+        ...Object.values(analytic),
+        ...Object.values(status),
+        ...Object.values(studyAreaStatus),
+        ...Object.values(providedColor),
+        color?.palette,
+        color?.classBreaksParameters,
+        color?.colorScaleParameters,
+        ...Object.values(permutationRows),
+        ...Object.values(permutationCauses),
+        source.values,
+        source.mask,
+        ...(source.kind === 'points'
+          ? [
+              source.positions,
+              source.studyArea.positions,
+              source.studyArea.featureOffsets,
+              source.studyArea.polygonOffsets,
+              source.studyArea.ringOffsets,
+              source.studyArea.sourceIds,
+              source.distanceBand?.neighborSearchParameters,
+              props.prepare ? props.preparationParameters : undefined
+            ]
+          : []),
+        pointScratch.centers,
+        pointScratch.values,
+        pointScratch.mask,
+        pointScratch.pointKeys,
+        studyProvided.cells,
+        studyProvided.counts,
+        studyProvided.sumValues,
+        ...Object.values(studyProvided.status ?? {}),
+        pointProvided.cells,
+        pointProvided.counts,
+        pointProvided.sumValues,
+        ...Object.values(pointProvided.status ?? {}),
+        ...Object.values(scratchWeights),
+        ...Object.values(scratchWeightsStatus ? snapshotWeightsStatus(scratchWeightsStatus) : {})
+      ]
+    );
+  }
   const minimumNeighbors = props.minimumNeighbors ?? GPU_HOT_SPOT_DEFAULT_MINIMUM_NEIGHBORS;
   assertRecipe(
     ID,
@@ -657,17 +807,17 @@ function declareHotSpotAnalysisRecipe<Parameters>(
   );
   assertRecipe(
     ID,
-    !props.permutation || props.permutation.parameters.length >= GPU_PERMUTATION_PARAMETER_LENGTH,
+    !permutation || permutation.parameters.length >= GPU_PERMUTATION_PARAMETER_LENGTH,
     `permutation.parameters needs ${GPU_PERMUTATION_PARAMETER_LENGTH} values`
   );
   // The permutation test has a fixed focal weight (1 for 'localGStar', none for 'localG'), so it
   // confirms the mapped statistic only when `selfWeight` is that weight.
   const selfWeight = props.selfWeight ?? 1;
   const permutationStatistic: GPULocalPermutationStatistic =
-    props.permutation?.statistic ?? (selfWeight === 0 ? 'localG' : 'localGStar');
+    permutation?.statistic ?? (selfWeight === 0 ? 'localG' : 'localGStar');
   assertRecipe(
     ID,
-    !props.permutation ||
+    !permutation ||
       ((permutationStatistic !== 'localGStar' || selfWeight === 1) &&
         (permutationStatistic !== 'localG' || selfWeight === 0)),
     `permutation statistic '${permutationStatistic}' needs selfWeight ${permutationStatistic === 'localG' ? 0 : 1}, not ${selfWeight}: the permutation test cannot reproduce another focal weight`
@@ -687,14 +837,14 @@ function declareHotSpotAnalysisRecipe<Parameters>(
     `${id}-weights-overflow`,
     'uint32',
     1,
-    outputs.status?.weightsOverflow
+    status.weightsOverflow
   );
   const weightsRequiredCount = getOrCreateView(
     graph,
     `${id}-weights-required-count`,
     'uint32',
     1,
-    outputs.status?.weightsRequiredCount
+    status.weightsRequiredCount
   );
   const weightsStatus = {overflow: weightsOverflow, requiredCount: weightsRequiredCount};
 
@@ -742,8 +892,6 @@ function declareHotSpotAnalysisRecipe<Parameters>(
       distanceBand?.neighborCapacity ?? source.neighborCapacity ?? rowCount * neighborsPerDisk;
     const pointCapacity = source.pointCellCapacity ?? rowCount;
     const coverCapacity = source.studyArea.coverCapacity ?? rowCount;
-    const studyProvided = scratch.table ?? {};
-    const pointProvided = scratch.pointTable ?? {};
 
     // Study area: cover cells, then dedupe and sort them with a cell aggregation on the keys.
     const cover = {
@@ -756,7 +904,7 @@ function declareHotSpotAnalysisRecipe<Parameters>(
           `${id}-cover-required-count`,
           'uint32',
           1,
-          outputs.studyArea?.status?.requiredCount
+          studyAreaStatus.requiredCount
         ),
         overflow: createTransientView(graph, `${id}-cover-overflow`, 'uint32', 1),
         candidateOverflow: createTransientView(
@@ -770,14 +918,14 @@ function declareHotSpotAnalysisRecipe<Parameters>(
           `${id}-study-invalid-count`,
           'uint32',
           1,
-          outputs.studyArea?.status?.invalidCount
+          studyAreaStatus.invalidCount
         ),
         uncertainCount: getOrCreateView(
           graph,
           `${id}-study-uncertain-count`,
           'uint32',
           1,
-          outputs.studyArea?.status?.uncertainCount
+          studyAreaStatus.uncertainCount
         )
       }
     };
@@ -1011,7 +1159,7 @@ function declareHotSpotAnalysisRecipe<Parameters>(
         `${id}-point-keys`,
         'uint32x2',
         source.positions.length,
-        scratch.pointKeys
+        pointScratch.pointKeys
       );
       builder.add(
         new GPUPointToCell({
@@ -1098,7 +1246,7 @@ function declareHotSpotAnalysisRecipe<Parameters>(
       `${id}-points-outside`,
       'uint32',
       1,
-      outputs.status?.pointsOutsideStudyArea
+      status.pointsOutsideStudyArea
     );
     builder.addGlue(
       'points-outside-clear',
@@ -1140,7 +1288,7 @@ function declareHotSpotAnalysisRecipe<Parameters>(
       })
     );
 
-    centers = getOrCreateView(graph, `${id}-centers`, 'float32x2', rowCount, scratch.centers);
+    centers = getOrCreateView(graph, `${id}-centers`, 'float32x2', rowCount, pointScratch.centers);
     builder.add(
       new GPUCellGeometry({
         id: `${id}-geometry`,
@@ -1151,8 +1299,8 @@ function declareHotSpotAnalysisRecipe<Parameters>(
     );
 
     // Analysis values: count or sum, divided by the cell area for density; mask = study rows.
-    values = getOrCreateView(graph, `${id}-values`, 'float32', rowCount, scratch.values);
-    mask = getOrCreateView(graph, `${id}-mask`, 'uint32', rowCount, scratch.mask);
+    values = getOrCreateView(graph, `${id}-values`, 'float32', rowCount, pointScratch.values);
+    mask = getOrCreateView(graph, `${id}-mask`, 'uint32', rowCount, pointScratch.mask);
     let areas: GraphDataView<'float32'> | undefined;
     if (analyze === 'density' && source.family === 'h3') {
       areas = createTransientView(graph, `${id}-areas`, 'float32', rowCount);
@@ -1211,7 +1359,7 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
       `${id}-weights`,
       rowCount,
       neighborCapacity,
-      {...scratch.weights, status: weightsStatus}
+      {...scratchWeights, status: weightsStatus}
     );
     weights = diskWeights;
     if (distanceBand) {
@@ -1220,7 +1368,7 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
         `${id}-weights-invalid-count`,
         'uint32',
         1,
-        outputs.status?.weightsInvalidCount
+        status.weightsInvalidCount
       );
       const search = new GPUNeighborSearch({
         id: `${id}-neighbors`,
@@ -1331,7 +1479,7 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
       `${id}-weights`,
       rowCount,
       source.neighborCapacity,
-      {...scratch.weights, status: weightsStatus}
+      {...scratchWeights, status: weightsStatus}
     );
     const lattice = new GPULatticeWeights({
       id: `${id}-lattice`,
@@ -1392,22 +1540,22 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
     );
   }
 
-  const zScores = getOrCreateView(graph, `${id}-z-scores`, 'float32', rowCount, outputs.zScores);
-  const bins = getOrCreateView(graph, `${id}-bins`, 'sint32', rowCount, outputs.bins);
-  const pValues = getOrCreateView(graph, `${id}-p-values`, 'float32', rowCount, outputs.pValues);
+  const zScores = getOrCreateView(graph, `${id}-z-scores`, 'float32', rowCount, analytic.zScores);
+  const bins = getOrCreateView(graph, `${id}-bins`, 'sint32', rowCount, analytic.bins);
+  const pValues = getOrCreateView(graph, `${id}-p-values`, 'float32', rowCount, analytic.pValues);
   const neighborCounts = getOrCreateView(
     graph,
     `${id}-neighbor-counts`,
     'uint32',
     rowCount,
-    outputs.neighborCounts
+    analytic.neighborCounts
   );
   const globalStatistics = getOrCreateView(
     graph,
     `${id}-global-statistics`,
     'float32',
     GPU_SPATIAL_AUTOCORRELATION_STATISTICS_LENGTH,
-    outputs.globalStatistics
+    analytic.globalStatistics
   );
   const hotSpots = builder.add(
     new GPUHotSpotAnalysis({
@@ -1430,7 +1578,7 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
     `${id}-invalid-count`,
     'uint32',
     1,
-    outputs.status?.invalidCount
+    status.invalidCount
   );
   builder.addGlue(
     'invalid-clear',
@@ -1493,10 +1641,9 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
     }
   };
 
-  const {permutation} = props;
   let permutationTest: GPULocalPermutationTest | undefined;
   if (permutation) {
-    const provided = outputs.permutation ?? {};
+    const provided = permutationRows;
     const permutationOutputs = {
       exceedances: getOrCreateView(
         graph,
@@ -1526,36 +1673,38 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
           `${id}-permutation-overflow`,
           'uint32',
           1,
-          provided.status?.overflow
+          permutationCauses.overflow
         ),
         weightsOverflow: getOrCreateView(
           graph,
           `${id}-permutation-weights-overflow`,
           'uint32',
           1,
-          provided.status?.weightsOverflow
+          permutationCauses.weightsOverflow
         ),
         candidateOverflow: getOrCreateView(
           graph,
           `${id}-permutation-candidate-overflow`,
           'uint32',
           1,
-          provided.status?.candidateOverflow
+          permutationCauses.candidateOverflow
         ),
         invalidInput: getOrCreateView(
           graph,
           `${id}-permutation-invalid-input`,
           'uint32',
           1,
-          provided.status?.invalidInput
+          permutationCauses.invalidInput
         ),
         invalidCount: getOrCreateView(
           graph,
           `${id}-permutation-invalid-count`,
           'uint32',
           1,
-          provided.status?.invalidCount
-        )
+          permutationCauses.invalidCount
+        ),
+        ...(complete ? {complete} : {}),
+        ...(ineligibleCount ? {ineligibleCount} : {})
       }
     };
     const permutationAlternative = permutation.alternative ?? GPU_DEFAULT_INFERENCE_ALTERNATIVE;
@@ -1617,9 +1766,8 @@ ${quadbinDensity ? getQuadbinAreaWGSL() : ''}`,
   }
   writeSettings(props.settings ?? {});
 
-  const {color} = props;
   if (color) {
-    const provided = outputs.color ?? {};
+    const provided = providedColor;
     const colorOutputs = {
       breaks: getOrCreateView(
         graph,

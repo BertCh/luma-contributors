@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUAnalyticAlternative} from '../../analysis-core/contracts/inference';
 import {
   validatePairStatisticsBounds,
@@ -102,16 +101,6 @@ export function getGPUPointPatternIndicesParameterValues(
       `GPUPointPatternIndices target must hold ${GPU_POINT_PATTERN_INDICES_PARAMETER_LENGTH} elements`
     );
   }
-  validateRequirement(
-    'GPUPointPatternIndices',
-    !('maximumDistance' in settings),
-    'maximumDistance was removed. Use indexCellSizeHint'
-  );
-  validateRequirement(
-    'GPUPointPatternIndices',
-    !('alternative' in settings),
-    'alternative was removed. Use analyticAlternative'
-  );
   const {indexCellSizeHint} = settings;
   validatePositiveFloat32('GPUPointPatternIndices', 'indexCellSizeHint', indexCellSizeHint);
   validatePairStatisticsBounds('GPUPointPatternIndices', settings.bounds, indexCellSizeHint);

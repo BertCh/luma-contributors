@@ -541,7 +541,15 @@ it('checks only the scratch actually used by group standard distances', () => {
 it('ignores unused group weights when only an unweighted mean is requested', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
-  const props = (factories['GPUGroupGeometry'](graph).producer as GPUGroupGeometry).props;
+  const {view} = createViews(graph);
+  const groupCount = 2;
+  const props = {
+    positions: view('float32x2', 16, true),
+    labels: view('uint32', 16, true),
+    parameters: view('float32', 8, true),
+    groupCount,
+    output: {counts: view('uint32', groupCount), meanCenters: view('float32x2', groupCount)}
+  };
   const weights = createTransientView(graph, 'unused-group-weights', 'float32', 16);
   Object.defineProperty(weights.buffer, 'usage', {value: Buffer.COPY_SRC});
   expect(() =>

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {createSaturatedScanTotalNodes} from '../../analysis-core/kernels/scan-total';
 import {
@@ -230,7 +230,7 @@ export class GPUNetworkCostWeights implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNetworkCostWeightsProps;
+  readonly props: ReturnType<typeof snapshotNetworkCostWeightsProps>;
   /** Resolved orientation. */
   readonly orientation: 'rows' | 'columns';
   /** Number of matrix rows. */
@@ -252,38 +252,8 @@ export class GPUNetworkCostWeights implements GPUCommandNodeProducer {
    * @throws If a view has the wrong format or length, `rowCount` does not divide `costs.length`, the
    * orientation is unknown, or an output shares a buffer with an input.
    */
-  constructor(props: GPUNetworkCostWeightsProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'costs',
-      'costsComplete',
-      'costLimit',
-      'rowCount',
-      'columns',
-      'orientation',
-      'parameters',
-      'output'
-    ]);
-    const outputSnapshot = snapshotConstructionFields(captured.output, [
-      'offsets',
-      'neighbors',
-      'weights',
-      'distances',
-      'status'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      output: Object.freeze({
-        ...outputSnapshot,
-        status:
-          outputSnapshot.status &&
-          snapshotConstructionFields(outputSnapshot.status, [
-            'overflow',
-            'requiredCount',
-            'complete'
-          ])
-      })
-    });
+  constructor(originalProps: GPUNetworkCostWeightsProps) {
+    const props = snapshotNetworkCostWeightsProps(originalProps);
     const id = props.id ?? 'network-cost-weights';
     this.id = id;
     this.props = props;
@@ -662,4 +632,34 @@ function getOutputs(props: GPUNetworkCostWeightsProps): (GraphDataView | undefin
     output.status?.requiredCount,
     output.status?.complete
   ];
+}
+
+function snapshotNetworkCostWeightsProps(originalProps: GPUNetworkCostWeightsProps) {
+  const captured = captureConstructionFields(originalProps, [
+    'id',
+    'costs',
+    'costsComplete',
+    'costLimit',
+    'rowCount',
+    'columns',
+    'orientation',
+    'parameters',
+    'output'
+  ]);
+  const outputSnapshot = captureConstructionFields(captured.output, [
+    'offsets',
+    'neighbors',
+    'weights',
+    'distances',
+    'status'
+  ]);
+  return Object.freeze({
+    ...captured,
+    output: Object.freeze({
+      ...outputSnapshot,
+      status:
+        outputSnapshot.status &&
+        captureConstructionFields(outputSnapshot.status, ['overflow', 'requiredCount', 'complete'])
+    })
+  });
 }

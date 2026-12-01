@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   GPUPolygonTriangulationOperation,
@@ -29,7 +29,7 @@ export type ConstrainedDelaunayTriangulationOperationProps = Omit<
  */
 export class GPUConstrainedDelaunayTriangulationOperation extends GPUContributorOperation {
   constructor(props: ConstrainedDelaunayTriangulationOperationProps) {
-    props = snapshotConstructionFields(props, [
+    props = captureConstructionFields(props, [
       'id',
       'spatialContext',
       'positions',
@@ -54,7 +54,7 @@ export class GPUConstrainedDelaunayTriangulationOperation extends GPUContributor
       ...snapshot,
       output: Object.freeze({
         ...snapshot.output,
-        status: snapshotConstructionFields(props.output.status, ['converged'])
+        status: captureConstructionFields(props.output.status, ['converged'])
       })
     });
     const id = props.id ?? 'constrained-delaunay';
@@ -82,10 +82,10 @@ export class GPUConstrainedDelaunayTriangulationOperation extends GPUContributor
           maximumFlips: props.maximumFlips,
           flipMethod: props.flipMethod,
           maximumVerticesPerPolygon: props.maximumVerticesPerPolygon,
-          positions: getView<'float32x2'>('positions'),
-          featureOffsets: getView<'uint32'>('featureOffsets'),
-          polygonOffsets: getView<'uint32'>('polygonOffsets'),
-          ringOffsets: getView<'uint32'>('ringOffsets'),
+          positions: getView('positions', 'float32x2'),
+          featureOffsets: getView('featureOffsets', 'uint32'),
+          polygonOffsets: getView('polygonOffsets', 'uint32'),
+          ringOffsets: getView('ringOffsets', 'uint32'),
           output: {
             indices: getView<'uint32'>('indices'),
             valid: getView<'uint32'>('valid'),

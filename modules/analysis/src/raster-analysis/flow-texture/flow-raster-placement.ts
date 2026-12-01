@@ -15,10 +15,8 @@ type PlacementTuple = readonly [number, number, number, number];
 export function resolveFlowRasterPlacement<Name extends string>(
   id: string,
   settings: Record<NoInfer<Name>, FlowRasterPlacement>,
-  name: Name,
-  removedName: string
+  name: Name
 ): PlacementTuple {
-  validateRequirement(id, !(removedName in settings), `${removedName} was removed; use ${name}`);
   const placement = settings[name];
   validateRequirement(
     id,

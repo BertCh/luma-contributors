@@ -3,7 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
+  captureConstructionFieldSubset,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {Device} from '@luma.gl/core';
@@ -342,18 +343,7 @@ export class GPULinearReferencing<
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan: GraphChunkDispatchPlan;
   /** Validated properties. */
-  readonly props: GPULinearReferencingProps<
-    LineRows,
-    SegmentRows,
-    FractionRows,
-    FootPointRows,
-    DistanceRows,
-    MeasureRows,
-    NormalizedMeasureRows,
-    SideRows,
-    SignedOffsetRows,
-    QueryRows
-  >;
+  readonly props;
   /** Number of lines. */
   readonly lineCount: number;
   /** Resolved spatial context (planar unless given). */
@@ -364,7 +354,7 @@ export class GPULinearReferencing<
   private readonly sphereRadius: number;
 
   constructor(
-    props: GPULinearReferencingProps<
+    inputProps: GPULinearReferencingProps<
       LineRows,
       SegmentRows,
       FractionRows,
@@ -377,7 +367,7 @@ export class GPULinearReferencing<
       QueryRows
     >
   ) {
-    props = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'positions',
@@ -401,20 +391,22 @@ export class GPULinearReferencing<
       'signedOffsets',
       'vertexMeasures',
       'status'
-    ] as const;
-    const outputSnapshot = snapshotConstructionFields(props.output, [
-      ...new Set<keyof typeof props.output>([
-        ...outputFields,
-        ...(Object.keys(props.output) as (keyof typeof props.output)[])
-      ])
+    ] as const satisfies readonly [...(keyof typeof captured.output)[], 'status'];
+    const outputSource: typeof captured.output & Record<string, unknown> = captured.output;
+    const outputSnapshot: Readonly<
+      Partial<Pick<typeof captured.output, (typeof outputFields)[number]>>
+    > = captureConstructionFieldSubset(outputSource, [
+      ...new Set([...outputFields, ...Object.keys(outputSource)])
     ]);
-    props = Object.freeze({
-      ...props,
+    // The fixed prefix always selects status. Extra enumerable keys follow that prefix.
+    const capturedStatus = outputSnapshot.status as (typeof captured.output)['status'];
+    const props = Object.freeze({
+      ...captured,
       spatialContext:
-        props.spatialContext && snapshotConstructionSpatialContext(props.spatialContext),
+        captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
       output: Object.freeze({
         ...outputSnapshot,
-        status: snapshotConstructionFields(outputSnapshot.status, [
+        status: captureConstructionFields(capturedStatus, [
           'candidateOverflow',
           'requiredCandidateCount'
         ])

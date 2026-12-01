@@ -18,7 +18,7 @@ import type {GPUTemporalContext} from '../../analysis-core/contracts/temporal-co
 import {resolveGPUTrajectoryTemporalContext} from '../trajectory-analysis/trajectory-common';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext,
@@ -323,8 +323,8 @@ function declareFleetDwellRecipe<Parameters>(
     SPATIAL_CONTEXT_SUPPORT
   );
   const builder = new RecipeBuilder(graph);
-  const outputs = snapshotConstructionFields(destinations ?? {}, ['stops', 'table', 'status']);
-  const scratch = snapshotConstructionFields(props.scratch ?? {}, ['stopMask', 'stopZones']);
+  const outputs = captureConstructionFields(destinations ?? {}, ['stops', 'table', 'status']);
+  const scratch = captureConstructionFields(props.scratch ?? {}, ['stopMask', 'stopZones']);
   const capacity = props.stopCapacity;
   const zoneCount = props.zones.featureOffsets.length - 1;
   const {trajectories} = props;
@@ -336,7 +336,7 @@ function declareFleetDwellRecipe<Parameters>(
   );
   assertRecipe(ID, capacity >= 1, 'stopCapacity must be positive');
   assertRecipe(ID, zoneCount >= 1, 'needs at least one zone');
-  const capturedStops = snapshotConstructionFields(outputs.stops ?? {}, [
+  const capturedStops = captureConstructionFields(outputs.stops ?? {}, [
     'ids',
     'centroids',
     'durations',
@@ -348,7 +348,7 @@ function declareFleetDwellRecipe<Parameters>(
     ...capturedStops,
     ...(capturedStops.status
       ? {
-          status: snapshotConstructionFields(capturedStops.status, [
+          status: captureConstructionFields(capturedStops.status, [
             'count',
             'overflow',
             'requiredCount'

@@ -131,7 +131,7 @@ it("GPUSpatialWeightsTransform 'kernel' requires a bandwidth and kNN weights for
       rowCount: 4,
       transform: 'raw',
       symmetric: false,
-      provenance: {source: 'GPUNeighborSearch', criterion: 'knn', k: 3}
+      provenance: {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: 3}
     }
   };
   expect(() => new GPUSpatialWeightsTransform({operation: 'kernel', weights: input})).toThrow(

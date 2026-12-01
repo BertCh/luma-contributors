@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {RequireRasterOutput} from './raster-required-output';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getFusedStatisticsNodes} from './raster-zonal-fused-statistics';
 import {
   getRasterZonalMomentNodes,
@@ -356,6 +356,25 @@ const MOMENT_COLUMNS = [
   'standardDeviations'
 ] as const;
 
+type RasterZonalStatisticsSnapshot = Readonly<
+  Omit<GPURasterZonalStatisticsProps, 'output'> & {
+    output: Readonly<Partial<RasterZonalStatisticsSelectedOutput>>;
+  }
+>;
+
+function validateRasterZonalOutputSelection(
+  id: string,
+  props: RasterZonalStatisticsSnapshot
+): asserts props is GPURasterZonalStatisticsProps {
+  const columns = [
+    ...COLUMN_OPERATIONS.filter(([name]) => props.output[name]),
+    ...MOMENT_COLUMNS.filter(name => props.output[name])
+  ];
+  if (columns.length === 0) {
+    throw new Error(`${id} requires at least one output`);
+  }
+}
+
 /**
  * Area in square meters of one cell of row `row` of a geographic raster on the authalic sphere,
  * using the latitude-strip formula R² |Δlongitude (sin(top) - sin(bottom))|. This differs from
@@ -468,8 +487,8 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
   /** Validated sum order. */
   readonly sumOrder: GPURasterZonalStatisticsSumOrder;
 
-  constructor(props: GPURasterZonalStatisticsProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterZonalStatisticsProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'zones',
@@ -485,7 +504,7 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
       'sumOrder',
       'output'
     ]);
-    const capturedOutput = snapshotConstructionFields(props.output, [
+    const capturedOutput = captureConstructionFields(captured.output, [
       'cellCounts',
       'valueCounts',
       'sums',
@@ -500,16 +519,16 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
       'denseZoneRows',
       'status'
     ]);
-    props = {
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      values: snapshotRasterBand(props.values),
-      incompleteSources: props.incompleteSources ? [...props.incompleteSources] : undefined,
+    const props = {
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      values: snapshotRasterBand(captured.values),
+      incompleteSources: captured.incompleteSources ? [...captured.incompleteSources] : undefined,
       output: {
         ...capturedOutput,
         ...(capturedOutput.status
           ? {
-              status: snapshotConstructionFields(capturedOutput.status, [
+              status: captureConstructionFields(capturedOutput.status, [
                 'incomplete',
                 'overflow',
                 'invalidCount'
@@ -519,7 +538,6 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
       }
     };
     this.id = props.id ?? 'raster-zonal-statistics';
-    this.props = props;
     const {id} = this;
     this.sumOrder = props.sumOrder ?? 'sorted';
     if (this.sumOrder !== 'atomic' && this.sumOrder !== 'sorted') {
@@ -628,15 +646,10 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
         MAXIMUM_ZONE_DICTIONARY_VALIDATION_COUNT
       );
     }
-    const columns = [
-      ...COLUMN_OPERATIONS.filter(([name]) => props.output[name]),
-      ...MOMENT_COLUMNS.filter(name => props.output[name])
-    ];
-    if (columns.length === 0) {
-      throw new Error(`${id} requires at least one output`);
-    }
+    validateRasterZonalOutputSelection(id, props);
+    this.props = props;
     for (const [name, operation] of COLUMN_OPERATIONS) {
-      const view = props.output[name];
+      const view = output[name];
       if (!view) {
         continue;
       }
@@ -650,7 +663,7 @@ export class GPURasterZonalStatistics implements GPUCommandNodeProducer {
       }
     }
     for (const name of MOMENT_COLUMNS) {
-      const view = props.output[name];
+      const view = output[name];
       if (view) {
         validateSinglePackedView(view, ['float32'], `${id} output.${name}`);
         if (view.length !== props.zoneCapacity) {
@@ -1241,7 +1254,7 @@ ${weighted && part.contributions ? getCellWeightWGSL(width, height, props.parame
 /** Reuse values only when conversion is unnecessary and no new input/output binding alias is introduced. */
 function canReuseRasterZonalValues(
   band: GPURasterBand,
-  output: GPURasterZonalStatisticsProps['output'],
+  output: RasterZonalStatisticsSnapshot['output'],
   cellCount: number
 ): band is GPURasterBufferBand<'float32'> {
   if (

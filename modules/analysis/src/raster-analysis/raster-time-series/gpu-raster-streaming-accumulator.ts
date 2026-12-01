@@ -72,8 +72,8 @@ export type GPURasterStreamingAccumulatorSettings = {
   /** Slices of this chunk that hold data; defaults to the whole chunk. */
   activeSliceCount?: number;
   /**
-   * Largest absolute sample the stream can hold. It sets the fixed-point unit of the sums: declare
-   * it tightly, because a sample above it is treated as missing, and the unit is about
+   * Absolute sample bound in input value units, above which the streaming accumulator skips
+   * samples when building its state. It sets the fixed-point unit of the sums, about
    * `maximumValueMagnitude * 2^-70` at the default stream length.
    */
   maximumValueMagnitude: number;
@@ -83,11 +83,17 @@ export type GPURasterStreamingAccumulatorSettings = {
 
 /** Immutable units and headroom of one retained stream; replace only when resetting state. */
 export type GPURasterStreamingAccumulatorEncodingPlan = Readonly<{
+  /** Identifies the streaming accumulator encoding plan. */
   kind: 'raster-streaming-accumulator';
+  /** Slices allocated per chunk, from 1 to 256. */
   chunkSliceCount: number;
+  /** Absolute sample bound in input value units, above which the streaming accumulator skips samples when building its state. */
   maximumValueMagnitude: number;
+  /** Declared maximum number of slices in the stream, with zero reserved for an empty reset. */
   maximumStreamSliceCount: number;
+  /** Base-2 exponent of one fixed-point unit of the sample sum, in input value units. */
   sumUnitExponent: number;
+  /** Base-2 exponent of one fixed-point unit of the sum of squared deviations, in squared input value units. */
   momentUnitExponent: number;
 }>;
 

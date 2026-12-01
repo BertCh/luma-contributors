@@ -31,7 +31,7 @@ import {
 } from './gpu-raster-streaming-accumulator';
 import {FIXED_POINT_WGSL} from '../../analysis-core/kernels/fixed-point-accumulator';
 import {getRasterFixedPointStateWGSL} from './raster-fixed-point-state-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {RASTER_CLIMATE_RESIDUAL_WGSL} from './raster-climate-residual-wgsl';
 
 /** Properties of {@link GPURasterClimateAnomaly}. */
@@ -92,7 +92,7 @@ export class GPURasterClimateAnomaly<
   readonly estimatedCommandNodeCount: number;
   private readonly chunkProps: readonly GPURasterClimateAnomalyProps<Rows>[];
   constructor(readonly props: GPURasterClimateAnomalyProps<Rows>) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'cellCount',
       'slotCount',
@@ -104,24 +104,24 @@ export class GPURasterClimateAnomaly<
       'standardized',
       'output'
     ]);
-    props = Object.freeze({
+    const snapshot = Object.freeze({
       ...captured,
-      state: snapshotConstructionFields(captured.state, ['counts', 'sums', 'moments', 'status']),
+      state: captureConstructionFields(captured.state, ['counts', 'sums', 'moments', 'status']),
       output:
         captured.output &&
-        snapshotConstructionFields(captured.output, [
+        captureConstructionFields(captured.output, [
           'climatologyMean',
           'standardDeviation',
           'anomaly'
         ])
     });
-    this.props = props;
+    this.props = snapshot;
     validateRequirement(
-      props.id ?? 'raster-climate-anomaly',
-      props.output !== null && typeof props.output === 'object',
-      `output must be a required map; received ${props.output}`
+      snapshot.id ?? 'raster-climate-anomaly',
+      snapshot.output !== null && typeof snapshot.output === 'object',
+      `output must be a required map; received ${snapshot.output}`
     );
-    validateGraphPorts(props.id ?? 'raster-climate-anomaly', props, {
+    validateGraphPorts(snapshot.id ?? 'raster-climate-anomaly', snapshot, {
       'state.counts': {required: true, viewType: 'either', formats: ['uint32']},
       'state.sums': {required: true, viewType: 'either', formats: ['uint32']},
       'state.moments': {required: false, viewType: 'either', formats: ['uint32']},
@@ -133,15 +133,15 @@ export class GPURasterClimateAnomaly<
       'output.standardDeviation': {required: false, viewType: 'either', formats: ['float32']},
       'output.anomaly': {required: false, viewType: 'either', formats: ['float32']}
     });
-    const id = props.id ?? 'raster-climate-anomaly';
+    const id = snapshot.id ?? 'raster-climate-anomaly';
     this.id = id;
-    const {cellCount, slotCount, state, output, standardized} = props;
+    const {cellCount, slotCount, state, output, standardized} = snapshot;
     validateCapacity(id, 'cellCount', cellCount);
     validateCapacity(id, 'slotCount', slotCount, 1, MAXIMUM_RASTER_STREAM_SLOT_COUNT);
     validateCapacity(id, 'cellCount times slotCount', cellCount * slotCount);
     validateRequirement(
       id,
-      props.accumulatorParameters.length >= GPU_RASTER_STREAMING_ACCUMULATOR_PARAMETER_LENGTH,
+      snapshot.accumulatorParameters.length >= GPU_RASTER_STREAMING_ACCUMULATOR_PARAMETER_LENGTH,
       `accumulatorParameters must hold ${GPU_RASTER_STREAMING_ACCUMULATOR_PARAMETER_LENGTH} entries`
     );
     validateRequirement(
@@ -173,32 +173,32 @@ export class GPURasterClimateAnomaly<
       'output.climatologyMean and output.standardDeviation must hold cellCount times slotCount entries'
     );
     if (output.anomaly) {
-      const chunk = props.chunkSliceCount ?? 0;
+      const chunk = snapshot.chunkSliceCount ?? 0;
       validateCapacity(id, 'chunkSliceCount', chunk, 1, MAXIMUM_RASTER_STREAM_CHUNK_SLICE_COUNT);
       validateRequirement(
         id,
-        !!props.values &&
-          !!props.slotIndices &&
-          props.values.length >= cellCount * chunk &&
-          props.slotIndices.length >= chunk &&
+        !!snapshot.values &&
+          !!snapshot.slotIndices &&
+          snapshot.values.length >= cellCount * chunk &&
+          snapshot.slotIndices.length >= chunk &&
           output.anomaly.length >= cellCount * chunk,
         'output.anomaly requires values and slotIndices holding one entry per chunk observation'
       );
     }
-    this.chunkProps = planRasterTimeSeriesChunks(id, props, {
-      'state.counts': props.slotCount,
-      'state.sums': props.slotCount * 3,
-      'state.moments': props.slotCount * 3,
-      'state.status': props.slotCount,
-      values: props.chunkSliceCount ?? 1,
-      'output.climatologyMean': props.slotCount,
-      'output.standardDeviation': props.slotCount,
-      'output.anomaly': props.chunkSliceCount ?? 1
+    this.chunkProps = planRasterTimeSeriesChunks(id, snapshot, {
+      'state.counts': snapshot.slotCount,
+      'state.sums': snapshot.slotCount * 3,
+      'state.moments': snapshot.slotCount * 3,
+      'state.status': snapshot.slotCount,
+      values: snapshot.chunkSliceCount ?? 1,
+      'output.climatologyMean': snapshot.slotCount,
+      'output.standardDeviation': snapshot.slotCount,
+      'output.anomaly': snapshot.chunkSliceCount ?? 1
     });
     this.estimatedCommandNodeCount =
       this.chunkProps.length *
-      ((props.output.climatologyMean || props.output.standardDeviation ? 1 : 0) +
-        (props.output.anomaly ? 1 : 0));
+      ((snapshot.output.climatologyMean || snapshot.output.standardDeviation ? 1 : 0) +
+        (snapshot.output.anomaly ? 1 : 0));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
     validateRasterTimeSeriesViews(id, this.getInputs(), this.getOutputs());
   }

@@ -52,7 +52,7 @@ import {
   STUDY_WINDOW_SUMMARY_RINGS_PER_PARTIAL
 } from './study-window-summary';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {EXACT_GEOMETRY_WGSL} from '../../analysis-core/kernels/exact-geometry-wgsl';
@@ -165,7 +165,7 @@ export class GPUStudyWindowPreparation<Parameters = unknown>
   /** Number of source vertex rows, including any rows outside rings. */
   readonly vertexCount: number;
   /** Validated compile-time properties. */
-  readonly props: GPUStudyWindowPreparationProps<Parameters>;
+  readonly props;
   /** Sampler columns and rows. */
   readonly sampleGrid: readonly [number, number];
   /** CPU refresh-request encodings, including discarded requests; excludes automatic GPU retries. */
@@ -181,8 +181,8 @@ export class GPUStudyWindowPreparation<Parameters = unknown>
   private readonly rebuildGeneration = new Uint32Array([1, 0]);
   private encodingRequestPending = true;
 
-  constructor(props: GPUStudyWindowPreparationProps<Parameters>) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUStudyWindowPreparationProps<Parameters>) {
+    const capturedProps = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'positions',
@@ -195,17 +195,18 @@ export class GPUStudyWindowPreparation<Parameters = unknown>
       'rebuildWhen',
       'output'
     ]);
-    const samplingGrid = Object.freeze([...(props.samplingGrid ?? [256, 256])]) as readonly [
-      number,
-      number
-    ];
-    props = Object.freeze({
-      ...props,
+    const samplingGrid = Object.freeze([
+      ...(capturedProps.samplingGrid ?? [256, 256])
+    ]) as readonly [number, number];
+    const props = Object.freeze({
+      ...capturedProps,
       samplingGrid,
-      ...(props.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(props.spatialContext)}
+      ...(capturedProps.spatialContext
+        ? {spatialContext: snapshotConstructionSpatialContext(capturedProps.spatialContext)}
         : {}),
-      ...(props.output ? {output: snapshotConstructionFields(props.output, ['summary'])} : {})
+      ...(capturedProps.output
+        ? {output: captureConstructionFields(capturedProps.output, ['summary'])}
+        : {})
     });
     this.id = props.id ?? 'study-window';
     this.spatialContext = resolveGPUSpatialContext(
@@ -303,7 +304,7 @@ export class GPUStudyWindowPreparation<Parameters = unknown>
       this.failedDeclaration && !this.graph,
       'setRetryViews requires a failed declaration and a fresh graph before graph.add'
     );
-    const captured = snapshotConstructionFields(views, [
+    const captured = captureConstructionFields(views, [
       'positions',
       'featureOffsets',
       'polygonOffsets',
@@ -312,7 +313,7 @@ export class GPUStudyWindowPreparation<Parameters = unknown>
     ]);
     const inputs = Object.freeze({
       ...captured,
-      ...(captured.output ? {output: snapshotConstructionFields(captured.output, ['summary'])} : {})
+      ...(captured.output ? {output: captureConstructionFields(captured.output, ['summary'])} : {})
     });
     for (const name of ['positions', 'featureOffsets', 'polygonOffsets', 'ringOffsets'] as const) {
       validateRequirement(
@@ -505,7 +506,7 @@ export class GPUStudyWindowPreparation<Parameters = unknown>
       }
     });
     props = {
-      ...snapshotConstructionFields(props, [
+      ...captureConstructionFields(props, [
         'id',
         'spatialContext',
         'positions',

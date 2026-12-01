@@ -41,7 +41,7 @@ export class GPUSeeminglyUnrelatedRegressionOperation extends GPUContributorOper
     props = {
       ...props,
       iteration: props.iteration ? {...props.iteration} : undefined,
-      output: snapshotSURIterationOutput(id, props.output),
+      output: snapshotSURIterationOutput(props.output),
       spatial: props.spatial
         ? {...props.spatial, weights: {...props.spatial.weights}, output: {...props.spatial.output}}
         : undefined
@@ -117,19 +117,19 @@ export class GPUSeeminglyUnrelatedRegressionOperation extends GPUContributorOper
           predictorCount: props.predictorCount,
           rowCount: props.rowCount,
           iteration: props.iteration,
-          parameters: props.parameters ? getView<'float32'>('parameters') : undefined,
-          predictors: getView<'float32'>('predictors'),
-          responses: getView<'float32'>('responses'),
-          mask: props.mask ? getView<'uint32'>('mask') : undefined,
+          parameters: props.parameters ? getView('parameters', 'float32') : undefined,
+          predictors: getView('predictors', 'float32'),
+          responses: getView('responses', 'float32'),
+          mask: props.mask ? getView('mask', 'uint32') : undefined,
           initialResiduals: props.initialResiduals
-            ? getView<'float32'>('initialResiduals')
+            ? getView('initialResiduals', 'float32')
             : undefined,
           spatial: props.spatial
             ? {
                 weights: {
-                  offsets: getView<'uint32'>('spatialOffsets'),
-                  neighbors: getView<'uint32'>('spatialNeighbors'),
-                  weights: getView<'float32'>('spatialWeights')
+                  offsets: getView('spatialOffsets', 'uint32'),
+                  neighbors: getView('spatialNeighbors', 'uint32'),
+                  weights: getView('spatialWeights', 'float32')
                 },
                 output: {
                   parameters: getView<'float32'>('spatialParameters'),

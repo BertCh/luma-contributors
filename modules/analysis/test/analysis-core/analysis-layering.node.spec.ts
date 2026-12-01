@@ -616,7 +616,7 @@ it.each([
 });
 
 function getEntryExports(): EntryExportSnapshot {
-  const files: string[] = [];
+  const files: string[] = [join(SOURCE_ROOT, 'index.ts')];
   for (const entry of [...ENTRY_ORDER, ...SHARED_LAYERS, ...UPSTREAM_ENTRIES]) {
     files.push(join(SOURCE_ROOT, entry, 'index.ts'));
     for (const index of getSubdirectoryIndexes(entry)) {
@@ -828,13 +828,20 @@ describe('analysis entry barrels', () => {
     }
   });
 
-  it('publishes ontology exports exclusively through the ontology entry', () => {
-    const ontologyExports = exportsByFile.get(spatialOntologyFile)!;
+  it('publishes catalog lookup at the root and keeps the catalog separate from spatial operators', () => {
+    const catalogExports = exportsByFile.get(spatialOntologyFile)!;
     const parentExports = exportsByFile.get(join('gpu-spatial-analysis', 'index.ts'))!;
-    expect(exportsByFile.get(`runtime:${spatialOntologyFile}`)).toContain(
-      'AnalysisGeographicExtentAccumulator'
-    );
-    expect([...ontologyExports].filter(name => parentExports.has(name))).toEqual([]);
+    const catalogRuntime = exportsByFile.get(`runtime:${spatialOntologyFile}`)!;
+    const rootRuntime = exportsByFile.get('runtime:index.ts')!;
+    expect([...rootRuntime].sort()).toEqual([
+      'getGPUAnalysisOperator',
+      'getGPUAnalysisOperatorForms',
+      'queryGPUAnalysisOperators',
+      'searchGPUAnalysisTasks'
+    ]);
+    expect([...rootRuntime].filter(name => !catalogRuntime.has(name))).toEqual([]);
+    expect(catalogRuntime).toContain('AnalysisGeographicExtentAccumulator');
+    expect([...catalogExports].filter(name => parentExports.has(name))).toEqual([]);
   });
 
   it('reaches every documented contributor and recipe from its entry', () => {

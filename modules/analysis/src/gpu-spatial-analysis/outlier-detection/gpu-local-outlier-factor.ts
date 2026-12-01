@@ -31,7 +31,7 @@ import {validateSpatialStatisticsBindings} from '../spatial-weights/spatial-stat
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
@@ -137,23 +137,23 @@ export class GPULocalOutlierFactor implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPULocalOutlierFactorProps;
+  readonly props;
 
-  constructor(props: GPULocalOutlierFactorProps) {
-    const construction = snapshotConstructionFields(props, [
+  constructor(inputProps: GPULocalOutlierFactorProps) {
+    const construction = captureConstructionFields(inputProps, [
       'id',
       'neighbors',
       'spatialContext',
       'parameters',
       'output'
     ]);
-    props = {
+    const props = {
       ...construction,
       neighbors: snapshotWeightsPort(construction.neighbors),
       spatialContext: construction.spatialContext
         ? snapshotConstructionSpatialContext(construction.spatialContext)
         : undefined,
-      output: snapshotConstructionFields(construction.output, [
+      output: captureConstructionFields(construction.output, [
         'kDistance',
         'localReachabilityDensity',
         'lof',

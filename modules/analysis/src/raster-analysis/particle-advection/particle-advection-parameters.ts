@@ -94,8 +94,7 @@ export function getGPUParticleAdvectionParameterValues(
   const [originX, originY, cellWidth, cellHeight] = resolveFlowRasterPlacement(
     'GPUParticleAdvection',
     settings,
-    'fieldPlacement',
-    'fieldExtent'
+    'fieldPlacement'
   );
   validateNonZeroFiniteNumber('GPUParticleAdvection', 'fieldPlacement cellWidth', cellWidth);
   validateNonZeroFiniteNumber('GPUParticleAdvection', 'fieldPlacement cellHeight', cellHeight);

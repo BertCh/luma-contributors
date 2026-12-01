@@ -51,9 +51,9 @@ export class GPURasterGeometricMedianCompositeOperation extends GPUContributorOp
         new GPURasterGeometricMedianComposite({
           ...props,
           id,
-          values: getView<'float32'>('values'),
-          parameters: getView<'float32'>('parameters'),
-          mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
+          values: getView('values', 'float32'),
+          parameters: getView('parameters', 'float32'),
+          mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
           output: {
             composite: getView<'float32'>('composite'),
             status: getView<'uint32'>('status'),

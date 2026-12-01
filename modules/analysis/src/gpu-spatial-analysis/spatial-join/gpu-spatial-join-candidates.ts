@@ -4,7 +4,7 @@
 
 import type {Device} from '@luma.gl/core';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotJoinGeometry, snapshotJoinPairs} from './spatial-join-construction-snapshot';
@@ -141,7 +141,7 @@ export class GPUSpatialJoinCandidates<Parameters = unknown> implements GPUComman
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialJoinCandidatesProps<Parameters>;
+  readonly props: Readonly<GPUSpatialJoinCandidatesProps<Parameters>>;
   /** Number of left features. */
   readonly leftCount: number;
   /** Number of right features. */
@@ -154,7 +154,7 @@ export class GPUSpatialJoinCandidates<Parameters = unknown> implements GPUComman
   readonly spatialContext: GPUSpatialContext;
 
   constructor(props: GPUSpatialJoinCandidatesProps<Parameters>) {
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(props, [
       'id',
       'spatialContext',
       'rightSpatialContext',

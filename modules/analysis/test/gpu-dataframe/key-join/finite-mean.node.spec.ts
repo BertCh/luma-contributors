@@ -4,7 +4,7 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

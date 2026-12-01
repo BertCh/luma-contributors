@@ -14,7 +14,7 @@ import {
 } from '../../../src/gpu-spatial-analysis/trajectory-restriction/gpu-trajectory-restriction-operation';
 import {CPUTrajectoryRestrictionOperation} from '../../../src/gpu-spatial-analysis/trajectory-restriction/cpu-trajectory-restriction-operation';
 
-it('rejects each removed restriction operation key and names its replacement', () => {
+it('requires timestamps and trackOffsets in restriction operations', () => {
   const props: TrajectoryRestrictionOperationProps = {
     positions: 'positions',
     timestamps: 'timestamps',
@@ -31,16 +31,9 @@ it('rejects each removed restriction operation key and names its replacement', (
   };
   for (const Operation of [GPUTrajectoryRestrictionOperation, CPUTrajectoryRestrictionOperation]) {
     expect(() => new Operation(props)).not.toThrow();
-    for (const [removed, replacement] of [
-      ['times', 'timestamps'],
-      ['offsets', 'trackOffsets']
-    ]) {
-      expect(() => new Operation({...props, [removed]: 'legacy'})).toThrow(
-        new RegExp(`${removed} was removed.*${replacement}`)
-      );
+    for (const name of ['timestamps', 'trackOffsets']) {
       expect(
-        () =>
-          new Operation({...props, [replacement]: undefined} as TrajectoryRestrictionOperationProps)
+        () => new Operation({...props, [name]: undefined} as TrajectoryRestrictionOperationProps)
       ).toThrow(/timestamps and trackOffsets are required/);
     }
   }
@@ -54,18 +47,12 @@ it('clips the canonical CPU input to the hand-computed box interval', () => {
   expect(Array.from(result.intervals.slice(0, 2))).toEqual([1, 3]);
 });
 
-it('rejects each removed CPU restriction input key and names its replacement', () => {
+it('requires timestamps and trackOffsets in the CPU restriction input', () => {
   const {input, options} = createRectangleScene();
-  for (const [removed, replacement] of [
-    ['times', 'timestamps'],
-    ['offsets', 'trackOffsets']
-  ] as const) {
-    expect(() =>
-      computeTrajectoryRestrictionOnCPU({...input, [removed]: input[replacement]}, options)
-    ).toThrow(new RegExp(`${removed} was removed.*${replacement}`));
+  for (const name of ['timestamps', 'trackOffsets'] as const) {
     expect(() =>
       computeTrajectoryRestrictionOnCPU(
-        {...input, [replacement]: undefined} as CPUTrajectoryRestrictionInput,
+        {...input, [name]: undefined} as CPUTrajectoryRestrictionInput,
         options
       )
     ).toThrow(/timestamps and trackOffsets are required/);

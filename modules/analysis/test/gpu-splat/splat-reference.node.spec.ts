@@ -216,7 +216,7 @@ it('uses conservative tile coverage, includes right-hand tangencies and ignores 
   // Row 1 ends exactly at x = y = 3, so it belongs to all four tiles.
   // Row 2 begins at x = 6 and is entirely outside the image.
   expect([...full.tileOffsets]).toEqual([0, 2, 3, 4, 5]);
-  expect([...full.pairRows]).toEqual([1, 0, 1, 1, 1]);
+  expect([...full.sceneRows]).toEqual([1, 0, 1, 1, 1]);
   expect(full.recordsFloat64[23]).toBe(0);
   const bounded = computeSplatFrameOnCPU(scene, ORTHOGRAPHIC_CAMERA, {
     ...settings,
@@ -224,7 +224,7 @@ it('uses conservative tile coverage, includes right-hand tangencies and ignores 
   });
   expect([bounded.count, bounded.requiredCount, bounded.overflow]).toEqual([2, 5, 1]);
   expect([...bounded.tileOffsets]).toEqual([0, 2, 2, 2, 2]);
-  expect([...bounded.pairRows]).toEqual([1, 0]);
+  expect([...bounded.sceneRows]).toEqual([1, 0]);
 
   const position = [3, 1] as const;
   const options = {minimumAlpha: 0.0001};
@@ -370,8 +370,8 @@ it('keeps float64 depth order and rebuilds packed pair order when uploaded depth
   const frame = computeSplatFrameOnCPU(scene, camera, {width: 1, height: 1});
   const packed = packSplatReferenceFrameForGPU(frame);
   expect([packed.records[2], packed.records[10]]).toEqual([1000, 1000]);
-  expect([...frame.pairRows]).toEqual([1, 0]);
-  expect([...packed.pairRows]).toEqual([0, 1]);
+  expect([...frame.sceneRows]).toEqual([1, 0]);
+  expect([...packed.sceneRows]).toEqual([0, 1]);
   expect([...packed.tileOffsets]).toEqual([0, 2]);
   expect(compositeSplatPositionOnCPU(frame, [0.5, 0.5]).contributions[0].row).toBe(1);
 });

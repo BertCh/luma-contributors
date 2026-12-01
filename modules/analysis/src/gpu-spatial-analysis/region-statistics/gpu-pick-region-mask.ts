@@ -23,7 +23,7 @@ import {
   type GPULonLatPolygonStatusPort,
   type GPUOverflowStatusPort
 } from '../../analysis-core/contracts/index';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Caller-owned outputs of {@link GPUPickRegionMask}, both written on every submission. */
 export type GPUPickRegionMaskOutput = {
@@ -59,6 +59,13 @@ export type GPUPickRegionMaskProps = {
   output: GPUPickRegionMaskOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'picks',
+  'batchIndex',
+  'output'
+] as const satisfies readonly (keyof GPUPickRegionMaskProps)[];
+
 /**
  * Converts a capacity-bounded index-picking region result into a deduplicated source-aligned 0/1
  * mask. The application adds `GPUIndexPickingTarget.addRegionPass` before this contributor; the graph
@@ -68,12 +75,12 @@ export class GPUPickRegionMask implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUPickRegionMaskProps;
+  readonly props: Readonly<Pick<GPUPickRegionMaskProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
 
-  constructor(props: GPUPickRegionMaskProps) {
-    const construction = snapshotConstructionFields(props, ['id', 'picks', 'batchIndex', 'output']);
+  constructor(inputProps: GPUPickRegionMaskProps) {
+    const construction = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     const id = construction.id ?? 'pick-region-mask';
-    const capturedOutput = snapshotConstructionFields(construction.output, ['mask', 'status']);
+    const capturedOutput = captureConstructionFields(construction.output, ['mask', 'status']);
     const status: GPUOverflowStatusPort & GPULonLatPolygonStatusPort = capturedOutput.status;
     for (const name of ['antimeridianUncertainCount', 'poleUncertainCount'] as const) {
       validateRequirement(
@@ -82,11 +89,11 @@ export class GPUPickRegionMask implements GPUCommandNodeProducer {
         `output.status.${name} must be omitted because the pick route has no geographic polygon diagnostics`
       );
     }
-    props = Object.freeze({
+    const props = Object.freeze({
       ...construction,
       output: Object.freeze({
         ...capturedOutput,
-        status: snapshotConstructionFields(status, ['overflow'])
+        status: captureConstructionFields(status, ['overflow'])
       })
     });
     this.id = id;

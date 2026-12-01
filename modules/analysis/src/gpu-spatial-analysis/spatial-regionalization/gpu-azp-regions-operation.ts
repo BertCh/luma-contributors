@@ -6,7 +6,7 @@ import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contri
 import type {SpatialWeightsAlgebraGraphInput} from '../spatial-weights/gpu-spatial-weights-algebra-operation';
 import {GPUAZPRegions, GPU_AZP_STATUS_LAYOUT} from './gpu-azp-regions';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   type RegionalizationWeightsStatus,
   validateRegionalizationWeightsStatus
@@ -34,10 +34,8 @@ export type AZPRegionsOperationProps = {
 };
 
 /** @internal Capture declared names/options once, including inherited and non-enumerable getters. */
-export function snapshotAZPRegionsOperationProps(
-  props: AZPRegionsOperationProps
-): AZPRegionsOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotAZPRegionsOperationProps(props: AZPRegionsOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'rowCount',
     'weights',
@@ -58,14 +56,14 @@ export function snapshotAZPRegionsOperationProps(
   return Object.freeze({
     ...captured,
     weights,
-    output: snapshotConstructionFields(captured.output, ['labels', 'objective', 'status'])
+    output: captureConstructionFields(captured.output, ['labels', 'objective', 'status'])
   });
 }
 
 /** Vector operation form. Numeric props are compile-time; graph values are per-frame. */
 export class GPUAZPRegionsOperation extends GPUContributorOperation {
-  constructor(props: AZPRegionsOperationProps) {
-    props = snapshotAZPRegionsOperationProps(props);
+  constructor(inputProps: AZPRegionsOperationProps) {
+    const props = snapshotAZPRegionsOperationProps(inputProps);
     super({
       id: props.id ?? 'azp-regions',
       inputs: {
@@ -97,31 +95,31 @@ export class GPUAZPRegionsOperation extends GPUContributorOperation {
           ...props,
           weights: {
             ...props.weights,
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             status: {
               overflow:
                 props.weights.status?.overflow === undefined
                   ? undefined
-                  : getView<'uint32'>('weightsOverflow'),
+                  : getView('weightsOverflow', 'uint32'),
               candidateOverflow:
                 props.weights.status?.candidateOverflow === undefined
                   ? undefined
-                  : getView<'uint32'>('weightsCandidateOverflow')
+                  : getView('weightsCandidateOverflow', 'uint32')
             },
             distances:
-              props.weights.distances === undefined ? undefined : getView<'float32'>('distances')
+              props.weights.distances === undefined ? undefined : getView('distances', 'float32')
           },
-          values: getView<'float32'>('values'),
-          initialLabels: getView<'uint32'>('initialLabels'),
+          values: getView('values', 'float32'),
+          initialLabels: getView('initialLabels', 'uint32'),
           extensiveValues:
-            props.extensiveValues === undefined ? undefined : getView<'float32'>('extensiveValues'),
+            props.extensiveValues === undefined ? undefined : getView('extensiveValues', 'float32'),
           extensiveThreshold:
             props.extensiveThreshold === undefined
               ? undefined
-              : getView<'float32'>('extensiveThreshold'),
-          parameters: getView<'uint32'>('parameters'),
+              : getView('extensiveThreshold', 'float32'),
+          parameters: getView('parameters', 'uint32'),
           output: {
             labels: getView<'uint32'>('labels'),
             objective: getView<'float32'>('objective'),

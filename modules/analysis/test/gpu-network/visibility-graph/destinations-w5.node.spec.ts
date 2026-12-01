@@ -30,34 +30,6 @@ it('W5-01 preserves degree and metrics destinations supplied through output', ()
   }
 });
 
-it('W5-01 rejects the retired outputs prop before preflight or construction mutation', () => {
-  const device = createNullWebGPUDevice();
-  const graph = new GPUCommandGraph(device);
-  try {
-    const props = {
-      mode: 'csr' as const,
-      positions: createTransientView(graph, 'positions', 'float32x2', 3),
-      segments: createTransientView(graph, 'segments', 'float32x4', 1),
-      maximumDistance: 1.1,
-      edgeCapacity: 4,
-      output: {metrics: createTransientView(graph, 'first', 'float32x4', 3)},
-      outputs: {metrics: createTransientView(graph, 'second', 'float32x4', 3)}
-    };
-    const state = graph as unknown as {nodes: unknown[]; buffers: Map<string, unknown>};
-    const bufferCount = state.buffers.size;
-    for (const invoke of [
-      () => addVisibilityGraphRecipe.getExecutionPlan(graph, props),
-      () => addVisibilityGraphRecipe(graph, props)
-    ]) {
-      expect(invoke).toThrow(/outputs was removed; use output/);
-      expect(state.nodes).toHaveLength(0);
-      expect(state.buffers.size).toBe(bufferCount);
-    }
-  } finally {
-    device.destroy();
-  }
-});
-
 it('W5-01 captures getter-backed destination maps once and retains their views', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);

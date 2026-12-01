@@ -155,7 +155,6 @@ function addVisibilityGraphReferenceRecipe<Parameters>(
   props: GPUVisibilityGraphProps
 ) {
   const id = props.id ?? 'visibility-graph';
-  validateRequirement(id, !('outputs' in props), 'outputs was removed; use output');
   validateRequirement(
     id,
     props.obstacleIndex === undefined ||

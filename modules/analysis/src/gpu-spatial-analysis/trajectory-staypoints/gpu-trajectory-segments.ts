@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateTrajectoryBindings,
   validateTrajectoryScratch,
@@ -175,10 +175,10 @@ export type GPUTrajectorySegmentsProps = GPUTrajectoryGeometryFields & {
  */
 export class GPUTrajectorySegments implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUTrajectorySegmentsProps;
+  readonly props;
 
-  constructor(props: GPUTrajectorySegmentsProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(input: GPUTrajectorySegmentsProps) {
+    const snapshot = captureConstructionFields(input, [
       'id',
       'positions',
       'timestamps',
@@ -189,9 +189,13 @@ export class GPUTrajectorySegments implements GPUCommandNodeProducer {
       'parameters',
       'output'
     ]);
-    const outputSnapshot = snapshotConstructionFields(props.output, ['triplegs', 'trips']);
-    const snapshotTable = <Table extends GPUTrajectoryTriplegOutput>(table: Table): Table => {
-      const captured = snapshotConstructionFields(table, [
+    const outputSnapshot = captureConstructionFields(snapshot.output, ['triplegs', 'trips']);
+    const snapshotTable = <
+      Table extends GPUTrajectoryTriplegOutput & Partial<GPUTrajectoryTripOutput>
+    >(
+      table: Table
+    ) => {
+      const captured = captureConstructionFields(table, [
         'ids',
         'status',
         'startRows',
@@ -201,10 +205,10 @@ export class GPUTrajectorySegments implements GPUCommandNodeProducer {
         'originStaypoints',
         'destinationStaypoints',
         'triplegTripIds'
-      ] as (keyof Table)[]);
+      ]);
       return {
         ...captured,
-        status: snapshotConstructionFields(captured.status, [
+        status: captureConstructionFields(captured.status, [
           'count',
           'overflow',
           'requiredCount',
@@ -213,23 +217,23 @@ export class GPUTrajectorySegments implements GPUCommandNodeProducer {
       };
     };
     const stays =
-      props.staypoints &&
-      snapshotConstructionFields(props.staypoints, [
+      snapshot.staypoints &&
+      captureConstructionFields(snapshot.staypoints, [
         'tracks',
         'startRows',
         'finishRows',
         'durations',
         'status'
       ]);
-    props = {
-      ...props,
+    const props = {
+      ...snapshot,
       output: {
         triplegs: snapshotTable(outputSnapshot.triplegs),
         trips: outputSnapshot.trips && snapshotTable(outputSnapshot.trips)
       },
       staypoints: stays && {
         ...stays,
-        status: snapshotConstructionFields(stays.status, ['count', 'overflow', 'candidateOverflow'])
+        status: captureConstructionFields(stays.status, ['count', 'overflow', 'candidateOverflow'])
       }
     };
     this.id = props.id ?? 'trajectory-segments';

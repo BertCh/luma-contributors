@@ -161,10 +161,6 @@ it('checks malformed arrays and both operation constructors', () => {
   ).toThrow(/triplegs.startRows/);
   const props = getModalProps('count', true);
   for (const Operation of [GPUModalSplitOperation, CPUModalSplitOperation]) {
-    const retired = {...props, modeSpeedBreaks: props.modeSpeedUpperBoundsFloat32};
-    expect(() => new Operation(retired)).toThrow(
-      /^modal-test modeSpeedBreaks was removed.*modeSpeedUpperBoundsFloat32/
-    );
     expect(() => new Operation({...props, modeCount: 0})).toThrow(/^modal-test /);
     expect(
       () => new Operation({...props, output: {...props.output, modalSplit: 'positions'}})

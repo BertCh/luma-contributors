@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {
   GPUCommandGraph,
@@ -190,6 +190,46 @@ export const GPU_POINT_CLOUD_GROUND_STATUS_UNSUPPORTED = 1;
 /** `GPUPointCloudGround` status bit 2: the final morphology window has incomplete support. */
 export const GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW = 2;
 
+const CONSTRUCTION_FIELDS = [
+  'gridParameters',
+  'parameters',
+  'id',
+  'positions',
+  'classifications',
+  'grid',
+  'minimumSurface',
+  'coverage',
+  'radii',
+  'initialThreshold',
+  'slope',
+  'maximumThreshold',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudGroundProps)[];
+const OUTPUT_FIELDS = [
+  'groundMask',
+  'outputClassifications',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudGroundProps['output'])[];
+
+const GRID_FIELDS = [
+  'origin',
+  'cellSize',
+  'width',
+  'height',
+  'rowDirection'
+] as const satisfies readonly (keyof PointCloudRasterGrid)[];
+
+type GPUPointCloudGroundSnapshot<
+  Props extends GPUPointCloudGroundProps = GPUPointCloudGroundProps
+> = Props extends unknown
+  ? Readonly<
+      Pick<Props, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'grid'>> & {
+        grid: Readonly<Pick<PointCloudRasterGrid, (typeof GRID_FIELDS)[number]>>;
+        output: Readonly<Pick<GPUPointCloudGroundProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+      }
+    >
+  : never;
+
 /**
  * Bounded square-window progressive morphological filter. The threshold at stage `k` is
  * `min(maximumThreshold, initialThreshold + slope * cellSize * (radii[k] - radii[k - 1]))`,
@@ -203,27 +243,15 @@ export const GPU_POINT_CLOUD_GROUND_STATUS_INCOMPLETE_WINDOW = 2;
  * constructor-time behavior. Point rows and outputs accept identical aligned chunks; the raster stays packed.
  */
 export class GPUPointCloudGround implements GPUCommandNodeProducer {
+  readonly props: GPUPointCloudGroundSnapshot;
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan: GraphChunkDispatchPlan;
-  constructor(readonly props: GPUPointCloudGroundProps) {
-    props = snapshotConstructionFields(props, [
-      'gridParameters',
-      'parameters',
-      'id',
-      'positions',
-      'classifications',
-      'grid',
-      'minimumSurface',
-      'coverage',
-      'radii',
-      'initialThreshold',
-      'slope',
-      'maximumThreshold',
-      'output'
-    ]);
-    this.id = props.id ?? DEFAULT_IDENTIFIER;
-    validateGraphPorts(this.id, props, {
+  constructor(inputProps: GPUPointCloudGroundProps) {
+    this.props = inputProps;
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? DEFAULT_IDENTIFIER;
+    validateGraphPorts(this.id, captured, {
       positions: {required: true, viewType: 'either', formats: ['float32x3']},
       classifications: {required: true, viewType: 'either', formats: ['uint32']},
       gridParameters: {required: false, viewType: 'data', formats: ['float32']},
@@ -236,29 +264,20 @@ export class GPUPointCloudGround implements GPUCommandNodeProducer {
     });
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      captured.output !== undefined && captured.output !== null,
       'output must be given'
     );
-    const grid = snapshotConstructionFields(props.grid, [
-      'origin',
-      'cellSize',
-      'width',
-      'height',
-      'rowDirection'
-    ]);
-    this.props = props = Object.freeze({
-      ...props,
+    const grid = captureConstructionFields(captured.grid, GRID_FIELDS);
+    const props = Object.freeze({
+      ...captured,
       grid: Object.freeze({
         ...grid,
         origin: Object.freeze([grid.origin[0], grid.origin[1]] as const)
       }),
-      radii: Object.freeze([...props.radii]),
-      output: snapshotConstructionFields(props.output, [
-        'groundMask',
-        'outputClassifications',
-        'status'
-      ])
-    });
+      radii: Object.freeze([...captured.radii]),
+      output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
+    }) as GPUPointCloudGroundSnapshot;
+    this.props = props;
     validatePointCloudGrid(props.grid, this.id);
     validatePointCloudGridParameters(this.id, props.gridParameters);
     validateGroundRadii(this.id, props.radii);

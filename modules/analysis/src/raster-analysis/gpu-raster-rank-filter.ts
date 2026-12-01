@@ -32,7 +32,7 @@ import {
   validateRasterExpansionBand,
   validateRasterExpansionViews
 } from './raster-expansion-utils';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 
 /** Largest footprint radius; each cell insertion-sorts (2 radius + 1) squared values in private memory. */
 const MAXIMUM_RADIUS = 8;
@@ -69,8 +69,8 @@ export class GPURasterRankFilter implements GPUCommandNodeProducer, GPURasterHal
   readonly props: GPURasterRankFilterProps;
   /** Receptive field in pixels (`GPURasterHaloStage` contract): the square footprint radius. */
   readonly requiredHalo: number;
-  constructor(props: GPURasterRankFilterProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterRankFilterProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -80,11 +80,11 @@ export class GPURasterRankFilter implements GPUCommandNodeProducer, GPURasterHal
       'noDataPolicy',
       'output'
     ]);
-    props = {
-      ...props,
-      input: snapshotRasterBand(props.input),
-      grid: snapshotRasterGrid(props.grid),
-      output: snapshotConstructionFields(props.output, ['values', 'validity', 'changed'])
+    const props = {
+      ...captured,
+      input: snapshotRasterBand(captured.input),
+      grid: snapshotRasterGrid(captured.grid),
+      output: captureConstructionFields(captured.output, ['values', 'validity', 'changed'])
     };
     this.id = props.id ?? 'raster-rank-filter';
     validateRasterOption(this.id, 'borderMode', props.borderMode ?? 'clamp', ['clamp', 'nodata']);

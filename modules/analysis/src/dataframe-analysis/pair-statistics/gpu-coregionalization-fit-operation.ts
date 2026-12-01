@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUCoregionalizationFit} from './gpu-coregionalization-fit';
 import type {CoregionalizationFitOptions} from './coregionalization-parameters';
 
@@ -32,7 +32,7 @@ export type CoregionalizationFitOperationProps = CoregionalizationFitOptions & {
 export function snapshotCoregionalizationFitOperationProps(
   props: CoregionalizationFitOperationProps
 ): CoregionalizationFitOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+  const snapshot = captureConstructionFields(props, [
     'id',
     'variableCount',
     'structureCount',
@@ -43,7 +43,7 @@ export function snapshotCoregionalizationFitOperationProps(
     'parameters',
     'output'
   ]);
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'matrices',
     'loadings',
     'diagnostics',
@@ -53,7 +53,7 @@ export function snapshotCoregionalizationFitOperationProps(
     ...snapshot,
     output: Object.freeze({
       ...output,
-      status: snapshotConstructionFields(output.status, [
+      status: captureConstructionFields(output.status, [
         'validity',
         'iterationCount',
         'converged',
@@ -95,10 +95,10 @@ export class GPUCoregionalizationFitOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUCoregionalizationFit({
           ...props,
-          distances: getView<'float32'>('distances'),
-          semivariances: getView<'float32'>('semivariances'),
-          pairCounts: getView<'uint32'>('pairCounts'),
-          parameters: getView<'float32'>('parameters'),
+          distances: getView('distances', 'float32'),
+          semivariances: getView('semivariances', 'float32'),
+          pairCounts: getView('pairCounts', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           output: {
             matrices: getView<'float32'>('matrices'),
             loadings: getView<'float32'>('loadings'),

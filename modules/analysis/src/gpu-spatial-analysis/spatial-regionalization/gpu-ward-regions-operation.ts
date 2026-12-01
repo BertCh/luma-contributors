@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   type RegionalizationWeightsStatus,
@@ -39,11 +39,37 @@ export type WardRegionsOperationProps = {
   output: {labels: string; objective: string; status: string};
 };
 
+type WardWeightsStatus = RegionalizationWeightsStatus<string> & {
+  complete?: unknown;
+  converged?: unknown;
+  iterationLimitReached?: unknown;
+  unresolvedCount?: unknown;
+};
+
+const WARD_WEIGHTS_STATUS_FIELDS = [
+  'overflow',
+  'candidateOverflow',
+  'requiredCount',
+  'complete',
+  'converged',
+  'iterationLimitReached',
+  'unresolvedCount'
+] as const satisfies readonly (keyof WardWeightsStatus)[];
+type WardWeightsStatusSnapshot<Status> = Status extends WardWeightsStatus
+  ? Readonly<Pick<Status, (typeof WARD_WEIGHTS_STATUS_FIELDS)[number]>>
+  : never;
+
+// Preserve the correlation between overflow and requiredCount in the captured status.
+function snapshotWardWeightsStatus(
+  status: WardWeightsStatus
+): WardWeightsStatusSnapshot<WardWeightsStatus>;
+function snapshotWardWeightsStatus(status: WardWeightsStatus) {
+  return captureConstructionFields(status, WARD_WEIGHTS_STATUS_FIELDS);
+}
+
 /** @internal Capture declared graph names and fit options, including inherited getters. */
-export function snapshotWardOperationProps(
-  props: WardRegionsOperationProps
-): WardRegionsOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotWardOperationProps(props: WardRegionsOperationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'weights',
     'rowCount',
@@ -57,23 +83,13 @@ export function snapshotWardOperationProps(
     'statusLength',
     'output'
   ]);
-  const weights = snapshotConstructionFields(snapshot.weights, [
+  const weights = captureConstructionFields(snapshot.weights, [
     'offsets',
     'neighbors',
     'weights',
     'status'
   ]);
-  const status = weights.status
-    ? snapshotConstructionFields(weights.status, [
-        'overflow',
-        'candidateOverflow',
-        'requiredCount',
-        'complete',
-        'converged',
-        'iterationLimitReached',
-        'unresolvedCount'
-      ] as never[])
-    : undefined;
+  const status = weights.status ? snapshotWardWeightsStatus(weights.status) : undefined;
   validateRegionalizationWeightsStatus(snapshot.id ?? 'ward-regions', status);
   for (const name of ['overflow', 'candidateOverflow'] as const) {
     const value = status?.[name];
@@ -89,7 +105,7 @@ export function snapshotWardOperationProps(
       ...weights,
       status
     }),
-    output: snapshotConstructionFields(snapshot.output, ['labels', 'objective', 'status'])
+    output: captureConstructionFields(snapshot.output, ['labels', 'objective', 'status'])
   });
 }
 
@@ -125,20 +141,20 @@ export class GPUWardRegionsOperation extends GPUContributorOperation {
           ...props,
           id,
           weights: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             status: {
               overflow: props.weights.status?.overflow
-                ? getView<'uint32'>('weightsOverflow')
+                ? getView('weightsOverflow', 'uint32')
                 : undefined,
               candidateOverflow: props.weights.status?.candidateOverflow
-                ? getView<'uint32'>('weightsCandidateOverflow')
+                ? getView('weightsCandidateOverflow', 'uint32')
                 : undefined
             }
           },
-          values: getView<'float32'>('values'),
-          parameters: getView<'uint32'>('parameters'),
+          values: getView('values', 'float32'),
+          parameters: getView('parameters', 'uint32'),
           output: {
             labels: getView<'uint32'>('labels'),
             objective: getView<'float32'>('objective'),

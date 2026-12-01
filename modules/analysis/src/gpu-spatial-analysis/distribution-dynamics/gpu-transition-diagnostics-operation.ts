@@ -102,7 +102,7 @@ export function getTransitionDiagnosticsOperationProps(
       new GPUTransitionDiagnostics({
         ...props,
         id,
-        counts: getView<'uint32'>('counts'),
+        counts: getView('counts', 'uint32'),
         output: {
           homogeneity: output.homogeneity ? getView<'float32'>('homogeneity') : undefined,
           steadyStates: output.steadyStates ? getView<'float32'>('steadyStates') : undefined,

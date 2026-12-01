@@ -109,7 +109,7 @@ it('CPL-14 publishes provisional and complete partition words without changing g
   }
 });
 
-it('UGE-04 and UGE-05 reject retired aliases and declare publication kernels', () => {
+it('UGE-04 and UGE-05 declare publication kernels', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   let sequence = 0;
@@ -125,8 +125,6 @@ it('UGE-04 and UGE-05 reject retired aliases and declare publication kernels', (
       groupCount: 1,
       output: {sourceBounds, status: {overflow: view('uint32')}}
     };
-    const legacyBounds = {...props, output: {...props.output, bounds: sourceBounds}};
-    expect(() => new GPUMinimumBounds(legacyBounds)).toThrow(/bounds.*sourceBounds/);
     expect(() => new GPUMinimumBounds(props)).not.toThrow();
     const publishedCenterClearance = view('float32');
     const label = {
@@ -140,8 +138,6 @@ it('UGE-04 and UGE-05 reject retired aliases and declare publication kernels', (
         precisionLimited: view('uint32')
       }
     };
-    const legacyLabel = {...label, output: {...label.output, distances: publishedCenterClearance}};
-    expect(() => new GPULabelPoint(legacyLabel)).toThrow(/distances.*publishedCenterClearance/);
     const nodes = new GPULabelPoint(label).getCommandNodes(graph);
     const publish = nodes.find(node => node.id.endsWith('-published-clearance'));
     expect(publish).toBeDefined();

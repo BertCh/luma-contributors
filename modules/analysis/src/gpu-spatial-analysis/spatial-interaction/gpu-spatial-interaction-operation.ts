@@ -96,11 +96,11 @@ export class GPUSpatialInteractionOperation extends GPUContributorOperation {
         new GPUSpatialInteraction({
           ...props,
           id,
-          origins: getView<'uint32'>('origins'),
-          destinations: getView<'uint32'>('destinations'),
-          flows: getView<'float32'>('flows'),
-          covariate: getView<'float32'>('covariate'),
-          pairState: props.pairState ? getView<'uint32'>('pairState') : undefined,
+          origins: getView('origins', 'uint32'),
+          destinations: getView('destinations', 'uint32'),
+          flows: getView('flows', 'float32'),
+          covariate: getView('covariate', 'float32'),
+          pairState: props.pairState ? getView('pairState', 'uint32') : undefined,
           output: {
             predictions: getView<'float32'>('predictions'),
             summary: getView<'float32'>('summary'),

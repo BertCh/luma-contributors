@@ -4,7 +4,7 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPUSpatialRegressionDiagnostics,
   type GPUSpatialRegressionDiagnosticsProps
@@ -43,7 +43,7 @@ export type SpatialRegressionDiagnosticsOperationProps = Pick<
 export function snapshotDiagnosticsOperationProps(
   props: SpatialRegressionDiagnosticsOperationProps
 ): SpatialRegressionDiagnosticsOperationProps {
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(props, [
     'id',
     'rowCount',
     'predictorCount',
@@ -56,20 +56,20 @@ export function snapshotDiagnosticsOperationProps(
     'mask',
     'output'
   ]);
-  const weights = snapshotConstructionFields(captured.weights, [
+  const weights = captureConstructionFields(captured.weights, [
     'offsets',
     'neighbors',
     'weights',
     'status'
   ]);
-  const output = snapshotConstructionFields(captured.output, ['tests', 'summary', 'status']);
+  const output = captureConstructionFields(captured.output, ['tests', 'summary', 'status']);
   return Object.freeze({
     ...captured,
     weights: Object.freeze({
       ...weights,
       ...(weights.status
         ? {
-            status: snapshotConstructionFields(weights.status, [
+            status: captureConstructionFields(weights.status, [
               'complete',
               'overflow',
               'candidateOverflow',
@@ -79,7 +79,7 @@ export function snapshotDiagnosticsOperationProps(
           }
         : {})
     }),
-    output: Object.freeze({...output, status: snapshotConstructionFields(output.status, ['code'])})
+    output: Object.freeze({...output, status: captureConstructionFields(output.status, ['code'])})
   });
 }
 
@@ -135,37 +135,37 @@ export class GPUSpatialRegressionDiagnosticsOperation extends GPUContributorOper
       createContributor: getView => {
         validateRequirement(
           id,
-          getView('response').length === props.rowCount,
+          getView('response', 'float32').length === props.rowCount,
           'response length must equal rowCount'
         );
         return new GPUSpatialRegressionDiagnostics({
           ...props,
           id,
           weights: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             status: {
               complete:
                 props.weights.status?.complete !== undefined
-                  ? getView<'uint32'>('complete')
+                  ? getView('complete', 'uint32')
                   : undefined,
-              count: props.weights.status?.count ? getView<'uint32'>('weightsCount') : undefined,
+              count: props.weights.status?.count ? getView('weightsCount', 'uint32') : undefined,
               requiredCount: props.weights.status?.requiredCount
-                ? getView<'uint32'>('weightsRequiredCount')
+                ? getView('weightsRequiredCount', 'uint32')
                 : undefined,
               overflow: props.weights.status?.overflow
-                ? getView<'uint32'>('weightsOverflow')
+                ? getView('weightsOverflow', 'uint32')
                 : undefined,
               candidateOverflow: props.weights.status?.candidateOverflow
-                ? getView<'uint32'>('weightsCandidateOverflow')
+                ? getView('weightsCandidateOverflow', 'uint32')
                 : undefined
             }
           },
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
-          residuals: getView<'float32'>('residuals'),
-          mask: props.mask ? getView<'uint32'>('mask') : undefined,
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
+          residuals: getView('residuals', 'float32'),
+          mask: props.mask ? getView('mask', 'uint32') : undefined,
           output: {
             tests: getView<'float32'>('tests'),
             summary: getView<'float32'>('summary'),

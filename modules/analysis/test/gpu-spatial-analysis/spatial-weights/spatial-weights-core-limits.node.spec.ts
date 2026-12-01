@@ -181,7 +181,7 @@ describe('spatial weights at core limits', () => {
               rowCount: ROWS,
               transform: 'raw',
               symmetric: 'unknown',
-              provenance: {source: 'test', criterion: 'knn', k: SLOTS}
+              provenance: {source: 'test', criterion: 'knn', neighborCount: SLOTS}
             }
           },
           output: view('float32', ROWS * SLOTS),

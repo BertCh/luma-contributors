@@ -92,7 +92,12 @@ for (var remaining = ${vertexCount}u; remaining > 1u; remaining--) {
 }
 
 /** Per-frame Louvain controls packed for a two-row GPUParameterBuffer. */
-export type GPUNetworkLouvainSettings = {resolution?: number; minimumGain?: number};
+export type GPUNetworkLouvainSettings = {
+  /** Nonnegative multiplier on the modularity penalty, defaulting to 1. */
+  resolution?: number;
+  /** Nonnegative modularity gain a move must exceed, defaulting to zero. */
+  minimumGain?: number;
+};
 
 /** Packs [resolution, minimumGain]; both values must be finite nonnegative float32 numbers. */
 export function getGPUNetworkLouvainParameterValues(

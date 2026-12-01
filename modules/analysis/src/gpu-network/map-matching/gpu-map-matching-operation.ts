@@ -142,15 +142,15 @@ export class GPUMapMatchingOperation extends GPUContributorOperation {
         new GPUMapMatching({
           id: props.id,
           spatialContext: props.spatialContext,
-          positions: getView<'float32x2'>('positions'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
-          parameters: getView<'float32'>('parameters'),
+          positions: getView('positions', 'float32x2'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           topology: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            nodePositions: getView<'float32x2'>('nodePositions'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            nodePositions: getView('nodePositions', 'float32x2'),
             weights:
-              props.topology.weights === undefined ? undefined : getView<'float32'>('weights')
+              props.topology.weights === undefined ? undefined : getView('weights', 'float32')
           },
           candidateCount: props.candidateCount,
           cellSize: props.cellSize,
@@ -161,15 +161,15 @@ export class GPUMapMatchingOperation extends GPUContributorOperation {
           traversedEdgeCapacity: props.traversedEdgeCapacity,
           routeTable: routeTable
             ? {
-                offsets: getView<'uint32'>('tableOffsets'),
-                targets: getView<'uint32'>('tableTargets'),
-                costs: getView<'float32'>('tableCosts'),
-                builtCostLimit: getView<'float32'>('tableCostLimit'),
+                offsets: getView('tableOffsets', 'uint32'),
+                targets: getView('tableTargets', 'uint32'),
+                costs: getView('tableCosts', 'float32'),
+                builtCostLimit: getView('tableCostLimit', 'float32'),
                 status: {
                   complete:
                     routeTable.status?.complete === undefined
                       ? undefined
-                      : getView<'uint32'>('tableComplete')
+                      : getView('tableComplete', 'uint32')
                 }
               }
             : undefined,

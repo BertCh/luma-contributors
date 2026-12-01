@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
@@ -121,8 +121,8 @@ export class GPULineIntegralConvolution implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: Readonly<GPULineIntegralConvolutionProps>;
 
-  constructor(props: GPULineIntegralConvolutionProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPULineIntegralConvolutionProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'velocities',
       'fieldWidth',
@@ -133,10 +133,10 @@ export class GPULineIntegralConvolution implements GPUCommandNodeProducer {
       'uint32Parameters',
       'output'
     ]);
-    props = Object.freeze({
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      output: snapshotConstructionFields(props.output, ['values', 'speeds', 'texture'])
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      output: captureConstructionFields(captured.output, ['values', 'speeds', 'texture'])
     });
     const id = props.id ?? 'line-integral-convolution';
     for (const [name, value] of [

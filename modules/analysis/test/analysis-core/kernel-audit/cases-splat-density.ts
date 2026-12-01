@@ -10,7 +10,12 @@ import {
 } from '@luma-contributors/analysis/splat-analysis';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
-function buildDensity(context: KernelAuditContext, rows: number, capacity: number, k?: number) {
+function buildDensity(
+  context: KernelAuditContext,
+  rows: number,
+  capacity: number,
+  neighborCount?: number
+) {
   const {graph, view} = context;
   graph.add(
     context.construct(GPUSplatDensity, {
@@ -28,9 +33,9 @@ function buildDensity(context: KernelAuditContext, rows: number, capacity: numbe
         squaredDistances: view('float32', rows * capacity),
         status: view('uint32', rows)
       },
-      ...(k === undefined
+      ...(neighborCount === undefined
         ? {parameters: view('float32', GPU_SPLAT_DENSITY_PARAMETER_LENGTH)}
-        : {radius: 1, k}),
+        : {radius: 1, neighborCount}),
       output: {
         fieldDensities: view('float32', rows),
         neighborDensities: view('float32', rows),
@@ -65,12 +70,12 @@ export const SPLAT_DENSITY_CASES: KernelAuditCase[] = [
   },
   {
     exportName: 'GPUSplatDensity',
-    name: 'literal k one above the neighbor capacity',
+    name: 'literal neighborCount one above the neighbor capacity',
     build: context => buildDensity(context, 1, 2, 3)
   },
   {
     exportName: 'GPUSplatDensity',
-    name: 'literal k at the local neighbor capacity',
+    name: 'literal neighborCount at the local neighbor capacity',
     build: context => buildDensity(context, 1, 2, 2)
   }
 ];

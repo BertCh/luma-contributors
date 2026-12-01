@@ -493,7 +493,7 @@ function createGridStatusNode<Parameters>(
   {id, rayGrid}: RayGridNodeProps,
   unresolvedCount?: GraphDataView<'uint32'>
 ): GPUCommandNode<Parameters> {
-  const {pairRows, status} = rayGrid;
+  const {sceneRows, status} = rayGrid;
   return createWGSLKernelNode(graph, {
     id: `${id}-status`,
     operation: OPERATION,
@@ -520,7 +520,7 @@ function createGridStatusNode<Parameters>(
     invocationCount: 1,
     declarations: `${RAY_GRID_SETTINGS_WGSL}
 override PAIR_CAPACITY: u32;`,
-    constants: {PAIR_CAPACITY: pairRows.length},
+    constants: {PAIR_CAPACITY: sceneRows.length},
     body: `${
       unresolvedCount
         ? 'let required = requiredCount[requiredCountOffset];\n  let unresolved = unresolvedCount[unresolvedCountOffset];'
@@ -609,11 +609,11 @@ override GRID_CELL_COUNT: u32;`,
       bindings: [
         getWGSLKernelBinding('count', rayGrid.status.count),
         getWGSLKernelBinding('sortedRows', sortedRows),
-        getWGSLKernelBinding('pairRows', rayGrid.pairRows, 'read_write')
+        getWGSLKernelBinding('sceneRows', rayGrid.sceneRows, 'read_write')
       ],
       invocationCount: workingPairCount,
       body: `if (index < count[countOffset]) {
-    pairRows[pairRowsOffset + index] = sortedRows[sortedRowsOffset + index];
+    sceneRows[sceneRowsOffset + index] = sortedRows[sortedRowsOffset + index];
   }`
     }),
     createSortedSegmentOffsetsNode(graph, {

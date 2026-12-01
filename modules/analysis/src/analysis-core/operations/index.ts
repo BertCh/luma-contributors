@@ -6,8 +6,6 @@
 // (dev-docs/contributor-contract.md, section 14).
 export {
   GPUContributorOperation,
-  GPU_CONTRIBUTOR_OPERATION_LOWERING,
-  GPU_CONTRIBUTOR_OPERATION_TYPE,
   validateOperationGraphNames
 } from './gpu-contributor-operation';
 export type {

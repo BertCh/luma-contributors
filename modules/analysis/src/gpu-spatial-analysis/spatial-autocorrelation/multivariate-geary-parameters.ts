@@ -22,26 +22,11 @@ export type GPUMultivariateLocalGearyPermutationTestSettings = {
   permutationCount?: number;
 };
 
-/** Checks old prop keys before construction copies the canonical ones. @internal */
-export function validateMultivariateGearyOptionNames(id: string, settings: object): void {
-  validateRequirement(
-    id,
-    !('significance' in settings),
-    'significance was removed. Use significanceLevel'
-  );
-  validateRequirement(
-    id,
-    !('maximumPermutations' in settings),
-    'maximumPermutations was removed. Use permutationCount'
-  );
-}
-
 /** Validates defaults and the public packer's settings identically. @internal */
 export function validateMultivariateGearySettings(
   id: string,
   settings: GPUMultivariateLocalGearyPermutationTestSettings
 ): {seed: readonly [number, number]; significanceLevel: number; permutationCount: number} {
-  validateMultivariateGearyOptionNames(id, settings);
   if (typeof settings.seed === 'number') {
     validateRequirement(
       id,

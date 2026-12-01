@@ -36,7 +36,7 @@ import {
 import {validateAngularTolerance} from '../global-coordinates/spherical-limits';
 import {S2_ANALYSIS_WGSL} from './s2-analysis-wgsl';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -161,6 +161,28 @@ export type GPUS2CapCoveringProps = {
   };
 };
 
+function snapshotS2CapCoveringProps(inputProps: GPUS2CapCoveringProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'caps',
+    'level',
+    'mode',
+    'capacity',
+    'tolerance',
+    'refinement',
+    'frontierCapacity',
+    'output'
+  ]);
+  return Object.freeze({
+    ...captured,
+    output: captureConstructionFields(captured.output, ['cells', 'counts', 'status']),
+    ...(captured.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
+      : {})
+  });
+}
+
 /**
  * Bounded uniform-level spherical-cap covering. The `'uniform'` enumeration is the reference tier
  * for levels up to 8; `refinement: 'level-synchronous'` refines from the six face cells and is
@@ -174,27 +196,10 @@ export class GPUS2CapCovering implements GPUCommandNodeProducer {
   readonly frontierCapacity: number;
   /** Exact number of command nodes `getCommandNodes` returns. */
   readonly estimatedCommandNodeCount: number;
-  readonly props: GPUS2CapCoveringProps;
-  constructor(props: GPUS2CapCoveringProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'caps',
-      'level',
-      'mode',
-      'capacity',
-      'tolerance',
-      'refinement',
-      'frontierCapacity',
-      'output'
-    ]);
-    props = this.props = Object.freeze({
-      ...captured,
-      output: snapshotConstructionFields(captured.output, ['cells', 'counts', 'status']),
-      ...(captured.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
-        : {})
-    });
+  readonly props: ReturnType<typeof snapshotS2CapCoveringProps>;
+  constructor(inputProps: GPUS2CapCoveringProps) {
+    const props = snapshotS2CapCoveringProps(inputProps);
+    this.props = props;
     this.id = props.id ?? 's2-cap-covering';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,

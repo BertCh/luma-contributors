@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateSinkhornTransportRadiusOption} from './sinkhorn-transport-radius';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {
   GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,
@@ -139,7 +138,6 @@ export function computeSinkhornDivergenceOnCPU(
   parameters: Float32Array,
   options: CPUSinkhornDivergenceOptions
 ): CPUSinkhornDivergenceResult {
-  validateSinkhornTransportRadiusOption('computeSinkhornDivergenceOnCPU', options);
   validateTransportOptions('computeSinkhornDivergenceOnCPU', options);
   const {width, height} = options.grid;
   const count = width * height;
@@ -309,7 +307,6 @@ export function computeSinkhornDivergenceOnCPU(
 export class CPUSinkhornDivergenceOperation extends GPUCPUOperation {
   constructor(props: SinkhornDivergenceOperationProps) {
     const id = props.id ?? 'sinkhorn-divergence';
-    validateSinkhornTransportRadiusOption(id, props);
     props = {
       ...props,
       grid: {...props.grid},

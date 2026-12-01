@@ -29,7 +29,10 @@ import {
 import {GPURasterBufferToTexture} from '@luma.gl/graph/gpu-raster';
 import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {snapshotDensityConstructionProps} from './density-construction-snapshot';
+import {
+  snapshotDensityConstructionProps,
+  type DensityConstructionSnapshot
+} from './density-construction-snapshot';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral
@@ -383,6 +386,45 @@ export type GPUPointDensityExecutionShape = {
   boundsView?: boolean;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'scratchTileSize',
+  'spatialContext',
+  'positions',
+  'weights',
+  'mask',
+  'bounds',
+  'gridSize',
+  'binning',
+  'hexagonRadius',
+  'hexagonAssignment',
+  'sumAccumulation',
+  'statistic',
+  'smoothing',
+  'output'
+] as const;
+const CONSTRUCTION_OUTPUT_FIELDS = [
+  'values',
+  'counts',
+  'sums',
+  'means',
+  'extent',
+  'histogram',
+  'texture',
+  'status'
+] as const;
+const CONSTRUCTION_STATUS_FIELDS = ['overflow'] as const;
+
+type PointDensityConstructionSnapshot<
+  Positions extends GPUFloat32Positions,
+  Weights extends GraphDataView<'float32'> | GraphVectorView<'float32'>
+> = DensityConstructionSnapshot<
+  GPUPointDensityProps<Positions, Weights>,
+  (typeof CONSTRUCTION_FIELDS)[number],
+  (typeof CONSTRUCTION_OUTPUT_FIELDS)[number],
+  (typeof CONSTRUCTION_STATUS_FIELDS)[number]
+>;
+
 /**
  * Bins points into a square or hexagonal grid and writes per-cell count, sum, mean, a heatmap
  * field, its extent and histogram, and an optional `r32float` texture, all on the GPU.
@@ -679,7 +721,7 @@ export class GPUPointDensity<
   readonly scratchTileSize: number;
   readonly usesTiledScratch: boolean;
   /** Validated properties. */
-  readonly props: GPUPointDensityProps<Positions, Weights>;
+  readonly props: PointDensityConstructionSnapshot<Positions, Weights>;
   /** Resolved coordinate and metric contract (planar/native). */
   readonly spatialContext: GPUSpatialContext;
   /** Resolved cell shape. */
@@ -699,25 +741,9 @@ export class GPUPointDensity<
   constructor(inputProps: GPUPointDensityProps<Positions, Weights>) {
     const props = snapshotDensityConstructionProps(
       inputProps,
-      [
-        'id',
-        'scratchTileSize',
-        'spatialContext',
-        'positions',
-        'weights',
-        'mask',
-        'bounds',
-        'gridSize',
-        'binning',
-        'hexagonRadius',
-        'hexagonAssignment',
-        'sumAccumulation',
-        'statistic',
-        'smoothing',
-        'output'
-      ],
-      ['values', 'counts', 'sums', 'means', 'extent', 'histogram', 'texture', 'status'],
-      ['overflow']
+      CONSTRUCTION_FIELDS,
+      CONSTRUCTION_OUTPUT_FIELDS,
+      CONSTRUCTION_STATUS_FIELDS
     );
     this.id = props.id ?? 'point-density';
     this.props = props;

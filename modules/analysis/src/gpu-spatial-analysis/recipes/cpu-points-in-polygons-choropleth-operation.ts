@@ -5,7 +5,7 @@ import {resolveChoroplethOptions} from './choropleth-options';
 import {snapshotRecipeGeometryRows} from './recipe-utils';
 import {getCPUOperationFloat32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {CPUSpatialJoinGeometry} from '../spatial-join/cpu-feature-join';
 import {
   computePointInPolygonJoinOnCPU,
@@ -131,8 +131,8 @@ export function computePointsInPolygonsChoroplethOnCPU(
   };
 }
 /** Aggregate rows are feature rows, independently of caller identities or property ownership. */
-function snapshotChoroplethGeometry(geometry: CPUSpatialJoinGeometry): CPUSpatialJoinGeometry {
-  return snapshotConstructionFields(geometry, [
+function snapshotChoroplethGeometry(geometry: CPUSpatialJoinGeometry) {
+  return captureConstructionFields(geometry, [
     'kind',
     'positions',
     'featureOffsets',

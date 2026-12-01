@@ -141,8 +141,6 @@ function getExpectedForms(): Set<string> {
 it('analysis-core exports the operation form and the CPU row helpers', () => {
   for (const name of [
     'GPUContributorOperation',
-    'GPU_CONTRIBUTOR_OPERATION_LOWERING',
-    'GPU_CONTRIBUTOR_OPERATION_TYPE',
     'getCPUOperationFloat32Rows',
     'getCPUOperationInt32Rows',
     'getCPUOperationUint32Rows',

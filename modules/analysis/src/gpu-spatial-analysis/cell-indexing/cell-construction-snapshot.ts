@@ -5,27 +5,42 @@ import type {Buffer} from '@luma.gl/core';
 import type {GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
-  snapshotConstructionFields,
+  captureConstructionFieldSubset,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
-type KeysOfUnion<Props> = Props extends object ? keyof Props : never;
+type InvalidSpatialContext<Props> = Props extends object
+  ? 'spatialContext' extends keyof Props
+    ? Props['spatialContext'] extends GPUSpatialContext | undefined
+      ? never
+      : Props
+    : never
+  : never;
 
-type CellNestedFields<Props> = Props extends object
-  ? {
-      [Field in keyof Props]-?: NonNullable<Props[Field]> extends object
-        ? NonNullable<Props[Field]> extends GraphDataView | GraphVectorView | Buffer
-          ? never
-          : readonly [Field, CellConstructionFields<NonNullable<Props[Field]>>]
-        : never;
-    }[keyof Props]
+type CellPropertyKeys<Props> = Props extends object ? keyof Props : never;
+type CellPropertyValue<Props, Field extends PropertyKey> = Props extends object
+  ? Field extends keyof Props
+    ? Props[Field]
+    : undefined
+  : never;
+
+type CellNestedFields<
+  Props,
+  Field extends CellPropertyKeys<Props> = CellPropertyKeys<Props>
+> = Field extends unknown
+  ? Exclude<CellPropertyValue<Props, Field>, undefined> extends infer Value
+    ? [Value] extends [object]
+      ? [Extract<Value, GraphDataView | GraphVectorView | Buffer>] extends [never]
+        ? readonly [Field, CellConstructionFields<Value>]
+        : never
+      : never
+    : never
   : never;
 
 /** Explicit configuration fields; graph views are leaves and keep their live identity. @internal */
-export type CellConstructionFields<Props> = readonly (
-  | KeysOfUnion<Props>
-  | CellNestedFields<Props>
-)[];
+export type CellConstructionFields<Props> = [InvalidSpatialContext<Props>] extends [never]
+  ? readonly (CellPropertyKeys<Props> | CellNestedFields<Props>)[]
+  : never;
 
 type FieldSelection = readonly (PropertyKey | readonly [PropertyKey, FieldSelection])[];
 
@@ -33,23 +48,55 @@ type SelectedKey<Selection> = Selection extends readonly [infer Key, FieldSelect
   ? Key
   : Selection;
 
-type NestedFields<Selection, Field> = Selection extends readonly [
-  Field,
-  infer Nested extends FieldSelection
-]
-  ? Nested
+type SingleLiteralKey<Key extends PropertyKey, Whole = Key> = Key extends unknown
+  ? [Whole] extends [Key]
+    ? {} extends Record<Key, unknown>
+      ? never
+      : Key
+    : never
   : never;
 
-type CellConstructionSnapshot<Props, Fields extends FieldSelection> = {
-  readonly [Field in keyof Props as Extract<
-    Field,
-    SelectedKey<Fields[number]>
-  >]: Field extends 'spatialContext'
-    ? ReturnType<typeof snapshotConstructionSpatialContext> | Extract<Props[Field], undefined>
-    : [NestedFields<Fields[number], Field>] extends [never]
-      ? Props[Field]
-      : CellConstructionSnapshot<Props[Field], NestedFields<Fields[number], Field>>;
+// Only a fixed tuple position with one literal key guarantees that key was selected.
+type GuaranteedKeys<Fields extends FieldSelection> = [Fields] extends [
+  readonly [infer Head extends FieldSelection[number], ...infer Tail extends FieldSelection]
+]
+  ? SingleLiteralKey<SelectedKey<Head>> | GuaranteedKeys<Tail>
+  : never;
+
+type NestedFields<Selection, Field> = Selection extends readonly [
+  infer Key,
+  infer Nested extends FieldSelection
+]
+  ? Field extends Key
+    ? Nested
+    : never
+  : never;
+
+type CellFieldSnapshot<Value, Field, Selection> = Field extends 'spatialContext'
+  ? ReturnType<typeof snapshotConstructionSpatialContext> | Extract<Value, undefined>
+  :
+      | (Field extends Extract<Selection, PropertyKey> ? Value : never)
+      | ([NestedFields<Selection, Field>] extends [never]
+          ? never
+          : CellConstructionSnapshot<Value, NestedFields<Selection, Field>>);
+
+type CellSnapshotFields<Props, Fields extends FieldSelection> = {
+  readonly [Field in keyof Props as Field extends GuaranteedKeys<Fields>
+    ? Field
+    : never]: CellFieldSnapshot<Props[Field], Field, Fields[number]>;
+} & {
+  readonly [Field in keyof Props as Field extends SelectedKey<Fields[number]>
+    ? Field extends GuaranteedKeys<Fields>
+      ? never
+      : Field
+    : never]?: CellFieldSnapshot<Props[Field], Field, Fields[number]>;
 };
+
+type MergeSnapshot<Snapshot> = {[Field in keyof Snapshot]: Snapshot[Field]};
+
+type CellConstructionSnapshot<Props, Fields extends FieldSelection> = Props extends object
+  ? MergeSnapshot<CellSnapshotFields<Props, Fields>>
+  : Props;
 
 /** Capture validated cell configuration, including nested options and output selections. @internal */
 export function snapshotCellConstruction<
@@ -72,7 +119,7 @@ function captureCellFields(props: Record<PropertyKey, unknown>, fields: FieldSel
     }
     selectedKeys.add(propertyKey);
   }
-  const captured = snapshotConstructionFields(props, [...selectedKeys]);
+  const captured = captureConstructionFieldSubset(props, [...selectedKeys]);
   const result = {...captured};
   for (const field of fields) {
     if (typeof field === 'object' && captured[field[0]] !== undefined) {

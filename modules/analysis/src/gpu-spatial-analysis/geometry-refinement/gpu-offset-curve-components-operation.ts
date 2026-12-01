@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   GPUOffsetCurveComponents,
@@ -26,7 +26,7 @@ export type OffsetCurveComponentsOperationProps = Pick<
 /** GPU component operation. */
 export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
   constructor(props: OffsetCurveComponentsOperationProps) {
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(props, [
       'id',
       'original',
       'raw',
@@ -42,13 +42,13 @@ export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
     ]);
     props = Object.freeze({
       ...snapshot,
-      original: snapshotConstructionFields(snapshot.original, [
+      original: captureConstructionFields(snapshot.original, [
         'positions',
         'lineOffsets',
         'featureOffsets'
       ]),
-      raw: snapshotConstructionFields(snapshot.raw, ['positions', 'lineOffsets', 'featureOffsets']),
-      output: snapshotConstructionFields(snapshot.output, [
+      raw: captureConstructionFields(snapshot.raw, ['positions', 'lineOffsets', 'featureOffsets']),
+      output: captureConstructionFields(snapshot.output, [
         'positions',
         'components',
         'sourceEdges',
@@ -92,16 +92,16 @@ export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
         new GPUOffsetCurveComponents({
           ...props,
           original: {
-            positions: getView<'float32x2'>('originalPositions'),
-            lineOffsets: getView<'uint32'>('originalOffsets'),
+            positions: getView('originalPositions', 'float32x2'),
+            lineOffsets: getView('originalOffsets', 'uint32'),
             featureOffsets: props.original.featureOffsets
-              ? getView<'uint32'>('originalFeatures')
+              ? getView('originalFeatures', 'uint32')
               : undefined
           },
           raw: {
-            positions: getView<'float32x2'>('rawPositions'),
-            lineOffsets: getView<'uint32'>('rawOffsets'),
-            featureOffsets: props.raw.featureOffsets ? getView<'uint32'>('rawFeatures') : undefined
+            positions: getView('rawPositions', 'float32x2'),
+            lineOffsets: getView('rawOffsets', 'uint32'),
+            featureOffsets: props.raw.featureOffsets ? getView('rawFeatures', 'uint32') : undefined
           },
           output: {
             positions: getView<'float32x2'>('positions'),

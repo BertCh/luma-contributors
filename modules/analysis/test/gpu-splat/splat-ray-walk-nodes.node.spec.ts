@@ -30,7 +30,7 @@ it('declares a generated-ray product with typed inputs, per-frame parameters and
       dimensions: [1, 1, 1] as const,
       rowCount: 1,
       cellOffsets: view('offsets', 'uint32', 2),
-      pairRows: view('pairs', 'uint32', 1),
+      sceneRows: view('pairs', 'uint32', 1),
       parameters: view('grid-parameter', 'float32', 8),
       status: {
         count: view('count', 'uint32', 1),

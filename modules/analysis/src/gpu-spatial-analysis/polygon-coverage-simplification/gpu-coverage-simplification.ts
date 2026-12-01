@@ -20,14 +20,13 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {createFillNode, createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getNextPowerOfTwo,
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
   validateMaximumCount,
-  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUPolygonGeometryFields} from '../../analysis-core/contracts/index';
@@ -259,17 +258,12 @@ export class GPUCoverageSimplification implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUCoverageSimplificationProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUCoverageSimplificationProps) {
-    validateRequirement(
-      props.id ?? 'coverage-simplification',
-      !('snapTolerance' in props),
-      'snapTolerance was removed; use snapGridSize'
-    );
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUCoverageSimplificationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'positions',
@@ -284,18 +278,18 @@ export class GPUCoverageSimplification implements GPUCommandNodeProducer {
       'topologyPairCapacity',
       'output'
     ]);
-    const capturedOutput = snapshotConstructionFields(captured.output, [
+    const capturedOutput = captureConstructionFields(captured.output, [
       'positions',
       'ringOffsets',
       'outputMask',
       'topologyStatistics',
       'status'
     ]);
-    props = Object.freeze({
+    const capturedProps = Object.freeze({
       ...captured,
       output: Object.freeze({
         ...capturedOutput,
-        status: snapshotConstructionFields(capturedOutput.status, [
+        status: captureConstructionFields(capturedOutput.status, [
           'converged',
           'overflow',
           'requiredCount',
@@ -303,16 +297,16 @@ export class GPUCoverageSimplification implements GPUCommandNodeProducer {
         ])
       })
     });
-    const id = props.id ?? 'coverage-simplification';
+    const id = capturedProps.id ?? 'coverage-simplification';
     this.id = id;
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
-      props.spatialContext,
+      capturedProps.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
-    props = Object.freeze({
-      ...props,
-      snapGridSize: resolveCoverageSnapGridSize(id, props)
+    const props = Object.freeze({
+      ...capturedProps,
+      snapGridSize: resolveCoverageSnapGridSize(id, capturedProps)
     });
     this.props = props;
     if (props.maximumIterations !== undefined) {

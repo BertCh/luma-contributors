@@ -51,9 +51,6 @@ it('validates radius spellings at named operation construction and captures them
     output: {divergence: 'divergence'},
     transportRadius: 1
   };
-  expect(() => new GPUSinkhornDivergenceOperation({...props, ...{blurRadius: 1}})).toThrow(
-    /blurRadius was removed.*transportRadius/
-  );
   const operation = new GPUSinkhornDivergenceOperation(props);
   props.transportRadius = 0;
   const device = createNullWebGPUDevice();

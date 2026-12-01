@@ -27,19 +27,6 @@ it('accepts the producer result directly and preserves candidate loss', () => {
     );
     expect(Array.from(result.table)).toEqual([NaN, NaN]);
   }
-  for (const name of ['candidateOverflow', 'weightsCandidateOverflow'] as const) {
-    const conflictingEvidence = {
-      ...complete,
-      [name]: Uint32Array.of(1),
-      status: {...complete.status, candidateOverflow: Uint32Array.of(0)}
-    };
-    expect(() =>
-      computeNeighborhoodSummaryOnCPU(
-        {...conflictingEvidence, values: Float32Array.of(10, 20)},
-        {statistics: ['count']}
-      )
-    ).toThrow(`weights.${name} was removed; use weights.status.candidateOverflow`);
-  }
   expect(
     Array.from(
       computeNeighborhoodSummaryOnCPU(

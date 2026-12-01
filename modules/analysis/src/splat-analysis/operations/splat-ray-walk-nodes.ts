@@ -71,7 +71,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -207,7 +207,7 @@ const RESERVED_NAMES = new Set([
   'rayScene',
   'rayDetails',
   'rayOffsets',
-  'rayPairs',
+  'sceneRows',
   'rayRecords',
   'rayResults',
   'rayOverflow',
@@ -279,12 +279,12 @@ function getRayLiteralParameters(
 
 function snapshotRayDispatch(dispatch: SplatRayWalkDispatch): SplatRayWalkDispatch {
   if (dispatch.kind === 'generated') {
-    return snapshotConstructionFields(dispatch, ['kind', 'generate', 'rayCount']);
+    return captureConstructionFields(dispatch, ['kind', 'generate', 'rayCount']);
   }
   if (dispatch.targets !== undefined) {
-    return snapshotConstructionFields(dispatch, ['kind', 'origins', 'targets']);
+    return captureConstructionFields(dispatch, ['kind', 'origins', 'targets']);
   }
-  const views = snapshotConstructionFields(dispatch, [
+  const views = captureConstructionFields(dispatch, [
     'kind',
     'origins',
     'directions',
@@ -322,7 +322,7 @@ function validateRayParameter(
 
 /** Validates the views and snapshots the builder inputs and hook choices. @internal */
 export function prepareSplatRayWalk(props: SplatRayWalkProps) {
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(props, [
     'id',
     'operation',
     'scene',
@@ -360,12 +360,12 @@ export function prepareSplatRayWalk(props: SplatRayWalkProps) {
   validateRequirement(id, captured.rayGrid != null, 'rayGrid must be given');
   validateRequirement(id, captured.dispatch != null, 'dispatch must be given');
   const scene = snapshotSplatScene(captured.scene);
-  const grid = snapshotConstructionFields(captured.rayGrid, [
+  const grid = captureConstructionFields(captured.rayGrid, [
     'dimensions',
     'rowCount',
     'parameters',
     'cellOffsets',
-    'pairRows',
+    'sceneRows',
     'status'
   ]);
   const gridWithStatus = {...grid, status: snapshotSplatRayGridStatus(id, grid.status)};
@@ -374,7 +374,7 @@ export function prepareSplatRayWalk(props: SplatRayWalkProps) {
     ...gridWithStatus,
     dimensions: [...gridWithStatus.dimensions]
   };
-  validateCapacity(id, 'rayGrid.pairRows length', rayGrid.pairRows.length, 0);
+  validateCapacity(id, 'rayGrid.sceneRows length', rayGrid.sceneRows.length, 0);
   const rowCount = validateSplatScene(id, scene);
   validateCapacity(
     id,
@@ -498,7 +498,7 @@ export function prepareSplatRayWalk(props: SplatRayWalkProps) {
     ...Object.fromEntries(Object.entries(scene).map(([name, view]) => [`scene.${name}`, view])),
     'rayGrid.parameters': rayGrid.parameters,
     'rayGrid.cellOffsets': rayGrid.cellOffsets,
-    'rayGrid.pairRows': rayGrid.pairRows,
+    'rayGrid.sceneRows': rayGrid.sceneRows,
     ...Object.fromEntries(
       Object.entries(rayGrid.status).map(([name, view]) => [`rayGrid.status.${name}`, view])
     ),
@@ -520,7 +520,7 @@ export function prepareSplatRayWalk(props: SplatRayWalkProps) {
     );
     outputBuffers.set(buffer, name);
   }
-  const hasCandidates = rowCount > 0 && rayGrid.pairRows.length > 0;
+  const hasCandidates = rowCount > 0 && rayGrid.sceneRows.length > 0;
   const literalParameters = getRayLiteralParameters(
     dispatch,
     minimumAlpha,
@@ -578,7 +578,7 @@ export function getSplatRayWalkNodes<Parameters>(
     ...Object.values(scene),
     rayGrid.parameters,
     rayGrid.cellOffsets,
-    rayGrid.pairRows,
+    rayGrid.sceneRows,
     ...Object.values(rayGrid.status),
     ...Object.values(rayInputs),
     ...Object.values(inputs),
@@ -642,7 +642,7 @@ export function getSplatRayWalkNodes<Parameters>(
           sceneMask: scene.mask,
           gridCount: rayGrid.status.count,
           offsets: rayGrid.cellOffsets,
-          pairs: rayGrid.pairRows
+          sceneRows: rayGrid.sceneRows
         }
       : {})
   });
@@ -796,7 +796,7 @@ ${rayInputs.segments ? 'let segment = readSegments(index); rayRecords[address + 
         ? [
             getWGSLKernelBinding('rayScene', rayScene),
             getWGSLKernelBinding('rayOffsets', rayGrid.cellOffsets),
-            getWGSLKernelBinding('rayPairs', rayGrid.pairRows)
+            getWGSLKernelBinding('sceneRows', rayGrid.sceneRows)
           ]
         : []),
       ...(rayRecords ? [getWGSLKernelBinding('rayRecords', rayRecords)] : []),
@@ -1140,7 +1140,7 @@ fn cellContainsDensityRow(row: u32, firstPair: u32, lastPair: u32) -> bool {
   for (var search = 0u; search < ${MAXIMUM_DENSITY_CSR_SEARCH_STEPS}u; search++) {
     if (low >= high) { break; }
     let middle = low + (high - low) / 2u;
-    let candidate = rayPairs[rayPairsOffset + middle];
+    let candidate = sceneRows[sceneRowsOffset + middle];
     if (candidate == row) { return true; }
     if (candidate < row) { low = middle + 1u; }
     else { high = middle; }
@@ -1270,7 +1270,7 @@ if (!invalidRay && !zeroLength && gridValid) {
     rayGridPlane(shape.z, cellSize));
   let clipped = clipRayToBox(originInGrid, preciseDirection, gridSpanPrecise, vec2f(tMin, 0.0), rayUpper);
   missedGrid = !clipped.valid;
-  ${hasCandidates ? `let gridPairCount = min(rayDetails[rayDetailsOffset + 6u], ${rayGrid.pairRows.length}u);` : ''}
+  ${hasCandidates ? `let gridPairCount = min(rayDetails[rayDetailsOffset + 6u], ${rayGrid.sceneRows.length}u);` : ''}
   ${responseWalk}
   ${densityWalk}
 }
@@ -1408,7 +1408,7 @@ var hasPreviousRow = false;
 ${density ? 'var sortedCell = true;' : ''}
 for (var candidate = 0u; candidate < ${maximumCellSplats}u; candidate++) {
   if (candidate >= listed) { break; }
-  let row = rayPairs[rayPairsOffset + firstPair + candidate];
+  let row = sceneRows[sceneRowsOffset + firstPair + candidate];
   if (row >= ${rowCount}u || (hasPreviousRow && row <= previousRow)) {
     truncated = true;
     ${density ? 'sortedCell = false;' : ''}

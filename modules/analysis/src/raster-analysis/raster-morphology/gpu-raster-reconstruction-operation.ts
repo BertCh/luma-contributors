@@ -72,15 +72,15 @@ export class GPURasterReconstructionOperation extends GPUContributorOperation {
           ...props,
           marker:
             typeof props.marker === 'string'
-              ? getView<'float32'>('marker')
-              : resolveRasterOperationBand(props.marker, name =>
-                  getView(name === 'values' ? 'marker' : 'markerValidity')
+              ? getView('marker', 'float32')
+              : resolveRasterOperationBand(props.marker, (name, format) =>
+                  getView(name === 'values' ? 'marker' : 'markerValidity', format)
                 ),
           mask:
             typeof props.mask === 'string'
-              ? getView<'float32'>('mask')
-              : resolveRasterOperationBand(props.mask, name =>
-                  getView(name === 'values' ? 'mask' : 'maskValidity')
+              ? getView('mask', 'float32')
+              : resolveRasterOperationBand(props.mask, (name, format) =>
+                  getView(name === 'values' ? 'mask' : 'maskValidity', format)
                 ),
           output: {
             values: getView<'float32'>('values'),

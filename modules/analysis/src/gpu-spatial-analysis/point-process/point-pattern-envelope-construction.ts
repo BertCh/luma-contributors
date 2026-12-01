@@ -2,21 +2,32 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import type {PointPatternEnvelopeOperationProps} from './gpu-point-pattern-envelope-operation';
+
+type EnvelopeConstructionProps = Omit<
+  PointPatternEnvelopeOperationProps,
+  'observed' | 'simulations' | 'reference' | 'integrationWeights' | 'curveRowCount' | 'output'
+> & {
+  observed: unknown;
+  simulations: unknown;
+  reference?: unknown;
+  integrationWeights?: unknown;
+  curveRowCount?: number;
+  output: {
+    lower: unknown;
+    upper: unknown;
+    statistics: unknown;
+    status: unknown;
+    pValueInterval?: unknown;
+  };
+};
 
 /** Capture compile-time envelope settings and output presence for contributors and operations. @internal */
-export function snapshotEnvelopeConstruction<
-  T extends {
-    output: {
-      lower: unknown;
-      upper: unknown;
-      statistics: unknown;
-      status: unknown;
-      pValueInterval?: unknown;
-    };
-  }
->(props: T): T {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotEnvelopeConstruction<Props extends EnvelopeConstructionProps>(
+  props: Props
+) {
+  const keys = [
     'id',
     'observed',
     'simulations',
@@ -30,17 +41,23 @@ export function snapshotEnvelopeConstruction<
     'nullModel',
     'fittedParameters',
     'output'
-  ] as readonly (keyof T)[]);
-  return Object.freeze({
+  ] as const satisfies readonly (keyof EnvelopeConstructionProps)[];
+  const captured = captureConstructionFields<Props, typeof keys>(props, keys);
+  const output: Props['output'] = captured.output;
+  const result = Object.freeze({
     ...captured,
-    output: snapshotConstructionFields(captured.output, [
+    output: captureConstructionFields(output, [
       'lower',
       'upper',
       'statistics',
       'status',
       'pValueInterval'
     ])
-  }) as T;
+  });
+  return result as Readonly<
+    Pick<Props, Exclude<Extract<keyof Props, (typeof keys)[number]>, 'output'>> &
+      Pick<typeof result, 'output'>
+  >;
 }
 
 /** Resolve an exact replicate-major curve count without discarding trailing ordinates. @internal */

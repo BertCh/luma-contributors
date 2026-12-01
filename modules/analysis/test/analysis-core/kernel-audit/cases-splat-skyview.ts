@@ -81,7 +81,7 @@ function buildSkyView(
         rowCount: sceneRows,
         parameters: view('float32', GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH),
         cellOffsets: view('uint32', dimensions.reduce((product, axis) => product * axis, 1) + 1),
-        pairRows: view('uint32', pairCapacity ?? (maximal ? maximumRows(4) : 16)),
+        sceneRows: view('uint32', pairCapacity ?? (maximal ? maximumRows(4) : 16)),
         status: {
           count: view('uint32', 1),
           requiredCount: view('uint32', 1),

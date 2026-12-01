@@ -32,7 +32,7 @@ import {
   type GPUFlowAggregationOutput
 } from './gpu-flow-aggregation';
 import {GPU_FLOW_AGGREGATION_MAXIMUM_PACKED_ZONE_COUNT} from './flow-aggregation-pairs';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 const OPERATION = 'GPUMapMatchedEdgeVolumes';
 
@@ -104,6 +104,30 @@ export type GPUMapMatchedEdgeVolumesProps = {
   };
 };
 
+const TRAVERSED_EDGE_FIELDS = [
+  'edges',
+  'counts',
+  'status',
+  'completeness'
+] as const satisfies readonly (keyof GPUMapMatchedEdgeVolumesTraversedEdges)[];
+
+const TRAVERSED_STATUS_FIELDS = ['overflow', 'candidateOverflow'] as const;
+
+type TraversedStatusSnapshot<Status> = Status extends object
+  ? Readonly<Pick<Status, keyof Status & (typeof TRAVERSED_STATUS_FIELDS)[number]>>
+  : Status;
+
+type TraversedEdgesSnapshot<
+  Edges extends GPUMapMatchedEdgeVolumesTraversedEdges = GPUMapMatchedEdgeVolumesTraversedEdges
+> = Edges extends GPUMapMatchedEdgeVolumesTraversedEdges
+  ? Readonly<{
+      [Field in keyof Edges as Field &
+        (typeof TRAVERSED_EDGE_FIELDS)[number]]: Field extends 'status'
+        ? TraversedStatusSnapshot<Edges[Field]>
+        : Edges[Field];
+    }>
+  : never;
+
 /**
  * Edge volumes of map-matched tracks: how many traversals each network edge received, and which
  * edge-to-edge movements the tracks made.
@@ -121,89 +145,12 @@ export type GPUMapMatchedEdgeVolumesProps = {
  */
 export class GPUMapMatchedEdgeVolumes implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUMapMatchedEdgeVolumesProps;
+  readonly props: ReturnType<typeof snapshotMapMatchedEdgeVolumesProps>;
   /** Rows of the traversed-route list: `trackCount * traversedEdgeCapacity`. */
   readonly rowCount: number;
 
-  constructor(props: GPUMapMatchedEdgeVolumesProps) {
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'traversedEdges',
-      'trackCount',
-      'traversedEdgeCapacity',
-      'edgeCount',
-      'transitionPairCapacity',
-      'maximumProbeCount',
-      'output'
-    ]);
-    const traversedEdges = snapshotConstructionFields(snapshot.traversedEdges, [
-      'edges',
-      'counts',
-      'status',
-      'completeness'
-    ]);
-    const output = snapshotConstructionFields(snapshot.output, [
-      'edgeVolumes',
-      'transitions',
-      'status'
-    ]);
-    const transitions =
-      output.transitions &&
-      snapshotConstructionFields(output.transitions as GPUFlowAggregationOutput, [
-        'ids',
-        'status',
-        'flowOriginZoneIds',
-        'flowDestinationZoneIds',
-        'flowCounts',
-        'flowWeights',
-        'zoneOutCounts',
-        'zoneInCounts',
-        'zoneOutWeights',
-        'zoneInWeights',
-        'drawInstanceCount',
-        'zoneOutCountExtent',
-        'zoneInCountExtent'
-      ]);
-    const unsupportedWeight =
-      transitions &&
-      (['zoneOutWeights', 'zoneInWeights'] as const).find(name => transitions[name] !== undefined);
-    validateRequirement(
-      snapshot.id ?? 'map-matched-edge-volumes',
-      !unsupportedWeight,
-      `output.transitions.${unsupportedWeight} requires a weight input, but traversals are unweighted; use output.transitions.zoneOutCounts or output.transitions.zoneInCounts`
-    );
-    props = Object.freeze({
-      ...snapshot,
-      traversedEdges: Object.freeze({
-        ...traversedEdges,
-        ...(traversedEdges.status
-          ? {
-              status: snapshotConstructionFields(traversedEdges.status, [
-                'overflow',
-                'candidateOverflow'
-              ])
-            }
-          : {})
-      }),
-      output: Object.freeze({
-        ...output,
-        status: output.status && snapshotConstructionFields(output.status, ['candidateOverflow']),
-        ...(transitions
-          ? {
-              transitions: Object.freeze({
-                ...transitions,
-                status: snapshotConstructionFields(transitions.status, [
-                  'count',
-                  'overflow',
-                  'requiredCount',
-                  'candidateOverflow',
-                  'pairOverflow'
-                ])
-              })
-            }
-          : {})
-      })
-    }) as GPUMapMatchedEdgeVolumesProps;
+  constructor(originalProps: GPUMapMatchedEdgeVolumesProps) {
+    const props = snapshotMapMatchedEdgeVolumesProps(originalProps);
     this.id = props.id ?? 'map-matched-edge-volumes';
     this.props = props;
     const {id} = this;
@@ -458,4 +405,78 @@ destinations[destinationsOffset + index] = next;`
     }
     return nodes;
   }
+}
+
+function snapshotMapMatchedEdgeVolumesProps(originalProps: GPUMapMatchedEdgeVolumesProps) {
+  const snapshot = captureConstructionFields(originalProps, [
+    'id',
+    'traversedEdges',
+    'trackCount',
+    'traversedEdgeCapacity',
+    'edgeCount',
+    'transitionPairCapacity',
+    'maximumProbeCount',
+    'output'
+  ]);
+  const traversedEdges = captureConstructionFields(snapshot.traversedEdges, TRAVERSED_EDGE_FIELDS);
+  const output = captureConstructionFields(snapshot.output, [
+    'edgeVolumes',
+    'transitions',
+    'status'
+  ]);
+  const transitions =
+    output.transitions &&
+    captureConstructionFields(output.transitions as GPUFlowAggregationOutput, [
+      'ids',
+      'status',
+      'flowOriginZoneIds',
+      'flowDestinationZoneIds',
+      'flowCounts',
+      'flowWeights',
+      'zoneOutCounts',
+      'zoneInCounts',
+      'zoneOutWeights',
+      'zoneInWeights',
+      'drawInstanceCount',
+      'zoneOutCountExtent',
+      'zoneInCountExtent'
+    ]);
+  const unsupportedWeight =
+    transitions &&
+    (['zoneOutWeights', 'zoneInWeights'] as const).find(name => transitions[name] !== undefined);
+  validateRequirement(
+    snapshot.id ?? 'map-matched-edge-volumes',
+    !unsupportedWeight,
+    `output.transitions.${unsupportedWeight} requires a weight input, but traversals are unweighted; use output.transitions.zoneOutCounts or output.transitions.zoneInCounts`
+  );
+  return Object.freeze({
+    ...snapshot,
+    // Copying the fields of each input variant preserves the completeness/status union.
+    traversedEdges: Object.freeze({
+      ...traversedEdges,
+      ...(traversedEdges.status
+        ? {
+            status: captureConstructionFields(traversedEdges.status, TRAVERSED_STATUS_FIELDS)
+          }
+        : {})
+    }) as TraversedEdgesSnapshot,
+    output: Object.freeze({
+      ...output,
+      status: output.status && captureConstructionFields(output.status, ['candidateOverflow']),
+      ...(transitions
+        ? {
+            transitions: Object.freeze({
+              ...transitions,
+              status: captureConstructionFields(transitions.status, [
+                'count',
+                'overflow',
+                'requiredCount',
+                'candidateOverflow',
+                'pairOverflow'
+              ])
+            })
+          }
+        : {})
+    })
+  });
 }

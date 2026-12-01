@@ -70,6 +70,9 @@ it('ENT-09 generates installed imports from qualified manifest identities despit
       `Import from \`@luma-contributors/analysis/${entryPoint}\`: \`GPUExample\`.`
     );
     expect(pages.get(page)).toContain('## `GPUExample`');
+    expect(pages.get(page)).toContain(
+      'Parameter-buffer settings packed by `getGPUExampleParameterValues`:'
+    );
     expect(pages.get(page)?.match(/parameters: GPUExample /g)).toHaveLength(1);
   }
 });
@@ -111,6 +114,9 @@ it('W5-16 reads calibration layout from the implementation and presents both pub
     // Seven words: reset, live slices, location, three exponents, magnitude bound.
     expect(packer.length).toBe('`GPU_RASTER_STANDARDIZED_CALIBRATION_PARAMETER_LENGTH` (7)');
   }
+  expect(renderClassParameters(entry, 4)).toContain(
+    'Parameter-buffer settings packed by `getGPURasterStandardizedIndexCalibrationParameterValues(settings, chunkSliceCount)` for `GPURasterStandardizedIndexCalibrationSettings`:'
+  );
 });
 
 it('W5-16 documents the three public neighbor-search settings forms', () => {
@@ -155,7 +161,7 @@ it('documents Calendar Buckets as a signed packer without a destination settings
   expect(rendered).toContain(
     '`getGPUCalendarBucketsParameterValues(utcOffsetMinutes, firstDayOfWeek?)`, writes `GPU_CALENDAR_BUCKETS_PARAMETER_LENGTH` (2) `sint32` values.'
   );
-  expect(rendered).not.toContain('Settings of');
+  expect(rendered).not.toContain('Parameter-buffer settings packed by');
 });
 
 it('W5-17 pins flow diagnostics to the canonical real page even with compatibility headings', () => {
@@ -164,7 +170,10 @@ it('W5-17 pins flow diagnostics to the canonical real page even with compatibili
   expect(entries).toHaveLength(3);
   const canonical = 'gpu-raster/flow-map-and-particle-diagnostics.md';
   const compatibility = 'gpu-raster/lagrangian-diagnostics-mob06.md';
-  const source = new Map([canonical, compatibility].map(page => [page, readDocPage(page)]));
+  const source = new Map([
+    [canonical, readDocPage(canonical)],
+    [compatibility, '# Flow diagnostics compatibility reference\n']
+  ]);
   for (const compatibilityHeadings of [false, true]) {
     const input = new Map(source);
     if (compatibilityHeadings)

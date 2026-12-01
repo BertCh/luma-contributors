@@ -58,7 +58,7 @@ it('unprojects nadir splat depth into a point-cloud surface on the DSM grid', as
     fixture.graph.add(depthProducer);
     const depthRaster = depthProducer.port.firstSurface;
     expect(depthRaster.statistic, 'typed raster identifies its depth statistic').toBe(
-      'firstSurface'
+      'first-surface'
     );
     const positions = fixture.view('float32x3', new Float32Array(3 * pixels).fill(NaN));
     const pointValidity = bridgeUint(fixture, pixels);

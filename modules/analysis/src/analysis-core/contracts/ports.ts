@@ -18,7 +18,10 @@ import {
   validateSinglePackedView
 } from '../kernels/gpu-contributor-utils';
 import {getBinarySearchWGSL} from '../kernels/binary-search-wgsl';
-import {snapshotConstructionFields} from '../kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../kernels/wgsl-kernel-nodes';
 import type {
   GPUBoundedResultStatusPort,
@@ -81,16 +84,24 @@ export type GPUMultipartLineGeometryPort = Omit<GPULineGeometryPort, 'featureOff
 /** Point or line features with an explicit feature-to-part level. */
 export type GPUMultipartGeometryPort = GPUMultipartPointGeometryPort | GPUMultipartLineGeometryPort;
 
+type GeometrySnapshot<Geometry extends GPUFeatureGeometryPort> =
+  Geometry extends GPUFeatureGeometryPort
+    ? Readonly<
+        Pick<
+          Geometry,
+          Extract<keyof Extract<GPUFeatureGeometryPort, {kind: Geometry['kind']}>, keyof Geometry>
+        >
+      >
+    : never;
+
 /** Captures a single-part consumer's port before unpacking can discard grouping. @internal */
 export function snapshotSinglePartGeometryPort<Geometry extends GPUFeatureGeometryPort>(
   id: string,
   name: string,
   geometry: Geometry
-): Readonly<Geometry> {
-  const identity = snapshotConstructionFields(geometry, [
-    'kind',
-    'featureOffsets'
-  ] as (keyof Geometry)[]);
+): GeometrySnapshot<Geometry> {
+  const source: GPUFeatureGeometryPort & {featureOffsets?: GraphDataView<'uint32'>} = geometry;
+  const identity = captureConstructionFields(source, ['kind', 'featureOffsets']);
   validateRequirement(
     id,
     (identity.kind !== 'points' && identity.kind !== 'lines') ||
@@ -107,8 +118,13 @@ export function snapshotSinglePartGeometryPort<Geometry extends GPUFeatureGeomet
           : [];
   const fields = Array.from(
     new Set(['positions', 'sourceIds', ...topologyFields, ...Object.keys(geometry)])
-  ).filter(field => field !== 'kind' && field !== 'featureOffsets') as (keyof Geometry)[];
-  return Object.freeze({...snapshotConstructionFields(geometry, fields), ...identity});
+  ).filter(field => field !== 'kind' && field !== 'featureOffsets');
+  const enumerableSource: Record<string, unknown> = geometry;
+  // The fixed fields for each kind are captured even when they are absent from Object.keys.
+  return Object.freeze({
+    ...captureConstructionFieldSubset(enumerableSource, fields),
+    ...identity
+  }) as GeometrySnapshot<Geometry>;
 }
 
 /** Missing owner written for a part outside the supplied feature-offset range. */
@@ -449,8 +465,8 @@ export function createGPUMultipartRowOwnersNode<Parameters>(
 export function validateGPUCompactPairPort(id: string, pairs: GPUCompactPairPort): void {
   validateRequirement(
     id,
-    Boolean(pairs.leftRows && pairs.rightRows) && !('leftIds' in pairs) && !('rightIds' in pairs),
-    'pairs.leftRows and pairs.rightRows are required; leftIds and rightIds are unsupported application-ID names'
+    Boolean(pairs.leftRows && pairs.rightRows),
+    'pairs.leftRows and pairs.rightRows are required'
   );
   validateFormat(id, 'leftRows', pairs.leftRows, 'uint32');
   validateFormat(id, 'rightRows', pairs.rightRows, 'uint32');

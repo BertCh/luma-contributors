@@ -4,7 +4,7 @@
 
 import {getPointCloudReadbackLaneReader} from './pointcloud-readback';
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {
   GPUCommandGraph,
@@ -74,6 +74,7 @@ export type GPUPointCloudChangeProps = {
   radius: number;
   /** Cylinder half depth in input coordinate units; must remain finite and strictly positive in float32. */
   halfDepth: number;
+  /** Minimum points required in each epoch's cylinder, an integer of at least 2 that defaults to 3. */
   minimumSupport?: number;
   /** Nonnegative registration uncertainty in coordinate units, added to the sampling standard error. */
   registrationError?: number;
@@ -292,6 +293,38 @@ function validatePointCloudChangeSettings(
   }
 }
 
+const CONSTRUCTION_FIELDS = [
+  'parameters',
+  'id',
+  'reference',
+  'comparison',
+  'cores',
+  'normals',
+  'alignment',
+  'radius',
+  'halfDepth',
+  'minimumSupport',
+  'registrationError',
+  'registrationCovariance',
+  'uncertaintyCombination',
+  'confidenceMultiplier',
+  'samplingCovariance',
+  'grid',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudChangeProps)[];
+const OUTPUT_FIELDS = [
+  'changes',
+  'roughness',
+  'counts',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudChangeProps['output'])[];
+
+type GPUPointCloudChangeSnapshot = Readonly<
+  Pick<GPUPointCloudChangeProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<Pick<GPUPointCloudChangeProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * M3C2-style cylindrical mean differences with explicit orientation, alignment and support.
  *
@@ -311,38 +344,22 @@ function validatePointCloudChangeSettings(
  * and uncertainty props retain their constructor-time behavior.
  */
 export class GPUPointCloudChange implements GPUCommandNodeProducer {
+  readonly props: GPUPointCloudChangeSnapshot;
   readonly id: string;
-  constructor(readonly props: GPUPointCloudChangeProps) {
-    props = snapshotConstructionFields(props, [
-      'parameters',
-      'id',
-      'reference',
-      'comparison',
-      'cores',
-      'normals',
-      'alignment',
-      'radius',
-      'halfDepth',
-      'minimumSupport',
-      'registrationError',
-      'registrationCovariance',
-      'uncertaintyCombination',
-      'confidenceMultiplier',
-      'samplingCovariance',
-      'grid',
-      'output'
-    ]);
-    this.id = props.id ?? 'gpu-pointcloud-change';
+  constructor(inputProps: GPUPointCloudChangeProps) {
+    this.props = inputProps;
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'gpu-pointcloud-change';
     // Capture the nested descriptor before validating its handle, so later edits/getters cannot
     // redirect the alignment stage to a different resource.
-    props = {
-      ...props,
+    const normalized = {
+      ...captured,
       alignment:
-        typeof props.alignment === 'object' && props.alignment !== null
-          ? snapshotConstructionFields(props.alignment, ['transform'])
-          : props.alignment
+        typeof captured.alignment === 'object' && captured.alignment !== null
+          ? captureConstructionFields(captured.alignment, ['transform'])
+          : captured.alignment
     };
-    validateGraphPorts(this.id, props, {
+    validateGraphPorts(this.id, normalized, {
       reference: {required: true, viewType: 'data', formats: ['float32x3']},
       comparison: {required: true, viewType: 'data', formats: ['float32x3']},
       cores: {required: true, viewType: 'data', formats: ['float32x3']},
@@ -356,13 +373,14 @@ export class GPUPointCloudChange implements GPUCommandNodeProducer {
     });
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      normalized.output !== undefined && normalized.output !== null,
       'output must be given'
     );
-    this.props = props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, ['changes', 'roughness', 'counts', 'status'])
+    const props = Object.freeze({
+      ...normalized,
+      output: captureConstructionFields(normalized.output, OUTPUT_FIELDS)
     });
+    this.props = props;
     validateRequirement(
       this.id,
       props.alignment === 'already-aligned' ||

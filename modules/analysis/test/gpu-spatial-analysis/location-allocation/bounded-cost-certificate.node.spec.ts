@@ -40,19 +40,6 @@ it('separates bounded enumeration from complete travel costs and recovers', () =
       }
     });
     expect(model.status.complete).toBe(complete);
-    expect(
-      () =>
-        new GPUBoundedFacilityAllocation({
-          ...model.props,
-          output: {
-            ...model.props.output,
-            // @ts-expect-error The direct scalar shorthand has been retired.
-            complete
-          }
-        })
-    ).toThrow(
-      /^bounded-facility-allocation output.complete was removed; use output.ports.status.complete$/
-    );
     const nodes = model
       .getCommandNodes(graph)
       .filter(node => node.id.endsWith('-cost-certificate'));

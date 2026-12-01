@@ -61,23 +61,23 @@ export class GPURasterFractionalZonalStatisticsOperation extends GPUContributorO
       createContributor: getView =>
         new GPURasterFractionalZonalStatistics({
           ...props,
-          input: resolveRasterOperationBand(props.input, port =>
-            getView(port === 'validity' ? 'inputValidity' : port)
+          input: resolveRasterOperationBand(props.input, (port, format) =>
+            getView(port === 'validity' ? 'inputValidity' : port, format)
           ),
-          parameters: props.parameters !== undefined ? getView<'float32'>('parameters') : undefined,
-          cellAreas: props.cellAreas !== undefined ? getView<'float32'>('cellAreas') : undefined,
+          parameters: props.parameters !== undefined ? getView('parameters', 'float32') : undefined,
+          cellAreas: props.cellAreas !== undefined ? getView('cellAreas', 'float32') : undefined,
           coverage: {
-            zoneIds: getView<'uint32'>('zoneIds'),
-            cellIds: getView<'uint32'>('cellIds'),
-            fractions: getView<'float32'>('fractions'),
-            zoneValidity: getView<'uint32'>('zoneValidity'),
+            zoneIds: getView('zoneIds', 'uint32'),
+            cellIds: getView('cellIds', 'uint32'),
+            fractions: getView('fractions', 'float32'),
+            zoneValidity: getView('zoneValidity', 'uint32'),
             status: {
-              count: getView<'uint32'>('count'),
-              requiredCount: getView<'uint32'>('requiredCount'),
-              overflow: getView<'uint32'>('overflow'),
+              count: getView('count', 'uint32'),
+              requiredCount: getView('requiredCount', 'uint32'),
+              overflow: getView('overflow', 'uint32'),
               candidateOverflow:
                 props.coverage.status.candidateOverflow !== undefined
-                  ? getView<'uint32'>('candidateOverflow')
+                  ? getView('candidateOverflow', 'uint32')
                   : undefined
             }
           },

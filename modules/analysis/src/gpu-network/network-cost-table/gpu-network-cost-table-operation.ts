@@ -122,15 +122,15 @@ export class GPUNetworkCostTableOperation extends GPUContributorOperation {
         new GPUNetworkCostTable({
           id: props.id,
           topology: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             nodePositions:
               props.topology.nodePositions === undefined
                 ? undefined
-                : getView<'float32x2'>('nodePositions')
+                : getView('nodePositions', 'float32x2')
           },
-          costLimit: getView<'float32'>('costLimit'),
+          costLimit: getView('costLimit', 'float32'),
           laneCount: props.laneCount,
           maximumIterations: props.maximumIterations,
           localIterations: props.localIterations,

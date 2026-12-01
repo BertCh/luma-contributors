@@ -2,13 +2,19 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPURasterWalkingCostModel} from '../gpu-raster-walking-cost';
 
 /** Captures declared grid fields and CRS JSON without retaining caller metadata. @internal */
-export function snapshotRasterGrid(grid: GPURasterMetadata): GPURasterMetadata {
-  const captured = snapshotConstructionFields(grid, [
+export function snapshotRasterGrid(grid: GPURasterMetadata): Readonly<
+  Omit<GPURasterMetadata, 'coordinateReferenceSystem'> & {
+    coordinateReferenceSystem?: Readonly<
+      NonNullable<GPURasterMetadata['coordinateReferenceSystem']>
+    >;
+  }
+> {
+  const captured = captureConstructionFields(grid, [
     'width',
     'height',
     'affine',
@@ -27,7 +33,7 @@ export function snapshotRasterGrid(grid: GPURasterMetadata): GPURasterMetadata {
       ? Object.freeze(
           JSON.parse(
             JSON.stringify(
-              snapshotConstructionFields(captured.coordinateReferenceSystem, [
+              captureConstructionFields(captured.coordinateReferenceSystem, [
                 'authority',
                 'wellKnownText',
                 'projectionJson'
@@ -43,7 +49,7 @@ export function snapshotRasterGrid(grid: GPURasterMetadata): GPURasterMetadata {
 export function snapshotRasterWalkingModel(
   model: GPURasterWalkingCostModel | undefined,
   id = 'snapshotRasterWalkingModel'
-): GPURasterWalkingCostModel | undefined {
+) {
   if (model === undefined) return undefined;
   if (model === null || typeof model !== 'object') {
     validateRequirement(
@@ -60,7 +66,7 @@ export function snapshotRasterWalkingModel(
   );
   if (kind === 'tobler') return Object.freeze({kind});
   // The discriminator was captured and checked before reading GRASS-only options.
-  const captured = snapshotConstructionFields(
+  const captured = captureConstructionFields(
     model as Extract<GPURasterWalkingCostModel, {kind: 'grass'}>,
     ['coefficients', 'downhillSlopeThreshold']
   );

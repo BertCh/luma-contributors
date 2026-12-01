@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {
   GPUCommandGraph,
@@ -151,6 +151,36 @@ type RasterViews = Record<
   GraphDataView<'float32'> | GraphDataView<'uint32'> | GraphDataView<'float32x3'>
 >;
 
+const CONSTRUCTION_FIELDS = [
+  'parameters',
+  'id',
+  'positions',
+  'classifications',
+  'mask',
+  'grid',
+  'slope',
+  'scalar',
+  'threshold',
+  'window',
+  'cut',
+  'groundClass',
+  'otherClass',
+  'onlyGround',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudSMRFProps)[];
+const OUTPUT_FIELDS = [
+  'groundSurface',
+  'groundMask',
+  'outputClassifications',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudSMRFProps['output'])[];
+
+type GPUPointCloudSMRFSnapshot = Readonly<
+  Pick<GPUPointCloudSMRFProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<Pick<GPUPointCloudSMRFProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * Simple morphological filtering following the PDAL 2.8.4 SMRF stages: diamond openings,
  * low outliers, optional net cuts, eight-neighbor inpainting and slope-scaled classification.
@@ -162,14 +192,15 @@ type RasterViews = Record<
  * Without parameters, threshold props retain their constructor-time behavior.
  */
 export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
+  readonly props: GPUPointCloudSMRFSnapshot;
   readonly id: string;
   readonly maximumRadius: number;
   readonly cutRadius: number;
   readonly estimatedCommandNodeCount: number;
-  constructor(readonly props: GPUPointCloudSMRFProps) {
-    const identifier = props.id ?? 'gpu-pointcloud-smrf';
-    validateRequirement(identifier, !('selection' in props), 'selection was removed; use mask');
-    validateGraphPorts(identifier, props, {
+  constructor(inputProps: GPUPointCloudSMRFProps) {
+    this.props = inputProps;
+    const identifier = inputProps.id ?? 'gpu-pointcloud-smrf';
+    validateGraphPorts(identifier, inputProps, {
       positions: {required: true, viewType: 'data', formats: ['float32x3']},
       classifications: {required: true, viewType: 'data', formats: ['uint32']},
       mask: {required: false, viewType: 'data', formats: ['uint32']},
@@ -179,38 +210,18 @@ export class GPUPointCloudSMRF implements GPUCommandNodeProducer {
       'output.outputClassifications': {required: true, viewType: 'data', formats: ['uint32']},
       'output.status': {required: true, viewType: 'data', formats: ['uint32']}
     });
-    props = snapshotConstructionFields(props, [
-      'parameters',
-      'id',
-      'positions',
-      'classifications',
-      'mask',
-      'grid',
-      'slope',
-      'scalar',
-      'threshold',
-      'window',
-      'cut',
-      'groundClass',
-      'otherClass',
-      'onlyGround',
-      'output'
-    ]);
-    this.id = props.id ?? 'gpu-pointcloud-smrf';
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'gpu-pointcloud-smrf';
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      captured.output !== undefined && captured.output !== null,
       'output must be given'
     );
-    this.props = props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, [
-        'groundSurface',
-        'groundMask',
-        'outputClassifications',
-        'status'
-      ])
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
     });
+    this.props = props;
     validatePointCloudGrid(props.grid, this.id);
     // One-sided slope differences require at least two rows and columns.
     validateCapacity(this.id, 'grid.width', props.grid.width, 2);

@@ -6,7 +6,7 @@ import {validatePermutationInputBindings} from '../permutation-inference/permuta
 import {validatePermutationStatusKeys} from '../permutation-inference/permutation-cause-status';
 import {PERMUTATION_SIGNIFICANCE_WGSL} from '../permutation-inference/permutation-significance';
 import type {GPUQuantileLISAAlternative} from '../../analysis-core/contracts/inference';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsDescription} from '../spatial-weights/weights-construction-snapshot';
 import {snapshotSpatialAutocorrelationProps} from './spatial-autocorrelation-construction';
 
@@ -113,6 +113,9 @@ export type GPUQuantileLISAProps = {
  * deliberately corrected). Requires 'greater', 'two-sided' (inclusive ties) or 'geoda-legacy'
  * (the former implicit, anti-conservative strict-complement rule). Optional output.tested distinguishes
  * untested rows without changing existing class codes.
+ * Status.complete certifies every eligible analysis row in a nonempty, failure-free run, even
+ * if no rows are eligible. Status.ineligibleCount counts analysis rows untested by design,
+ * including nonmembers and members with zero observed joins.
  * Quantile each variable independently, then intersect the indicators and finite-row masks.
  * An empty intersection stays empty; no bivariate no-colocation fallback is applied.
  * Per-frame: values, common mask, quantile settings, weights, permutation parameters.
@@ -127,8 +130,8 @@ export class GPUQuantileLISA implements GPUCommandNodeProducer {
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
   private readonly variables: readonly GPUQuantileLISAVariable[];
-  constructor(readonly props: GPUQuantileLISAProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(readonly props: Readonly<GPUQuantileLISAProps>) {
+    props = captureConstructionFields(props, [
       'id',
       'values',
       'additionalVariables',
@@ -141,7 +144,7 @@ export class GPUQuantileLISA implements GPUCommandNodeProducer {
       'alternative',
       'output'
     ]);
-    const capturedOutput = snapshotConstructionFields(props.output, [
+    const capturedOutput = captureConstructionFields(props.output, [
       'analysisCount',
       'islandCount',
       'exceedances',
@@ -160,17 +163,22 @@ export class GPUQuantileLISA implements GPUCommandNodeProducer {
     const tested = props.output.tested;
     const id = props.id ?? 'quantile-lisa';
     if (props.output.status) validatePermutationStatusKeys(id, props.output.status, true);
-    const status = snapshotConstructionFields(props.output.status, [
+    const status = captureConstructionFields(props.output.status, [
       'overflow',
       'complete',
       'invalidCount',
       'weightsOverflow',
       'candidateOverflow',
       'neighborOverflow',
-      'invalidInput'
+      'invalidInput',
+      'ineligibleCount'
     ]);
     const weights = snapshotWeightsDescription(props.weights);
-    props = snapshotSpatialAutocorrelationProps({...props, output: {...props.output, status}});
+    props = snapshotSpatialAutocorrelationProps({
+      ...props,
+      weights,
+      output: {...props.output, status}
+    });
     props = Object.freeze({
       ...props,
       weights,

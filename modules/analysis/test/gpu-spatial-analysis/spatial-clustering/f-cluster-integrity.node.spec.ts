@@ -18,8 +18,8 @@ import {
 import {expect, it, vi} from 'vitest';
 import {GPUDorlingCartogram} from '../../../src/gpu-spatial-analysis/dorling-cartogram/gpu-dorling-cartogram';
 import {GPUSpatialKMeans} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-spatial-kmeans';
-import {GPUDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-spatial-clustering';
-import {GPUHDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-hierarchical-density-clustering';
+import {GPUDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-dbscan';
+import {GPUHDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan';
 import {GPUStudyWindowPreparation} from '../../../src/gpu-spatial-analysis/study-window/gpu-study-window-preparation';
 import {GPUInhomogeneousPointPattern} from '../../../src/gpu-spatial-analysis/point-process/gpu-inhomogeneous-point-pattern';
 import {GPUPointPatternEnvelope} from '../../../src/gpu-spatial-analysis/point-process/gpu-point-pattern-envelope';

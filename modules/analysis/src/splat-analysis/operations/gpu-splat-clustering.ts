@@ -17,7 +17,7 @@ import type {
   GPUInvalidStatusPort,
   GPUIterationStatusPort
 } from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -99,7 +99,7 @@ export function getGPUSplatClusteringParameterValues(
 ): Float32Array {
   return packClusteringParameters(
     CLUSTERING_ID,
-    snapshotConstructionFields(settings, PARAMETER_FIELDS)
+    captureConstructionFields(settings, PARAMETER_FIELDS)
   );
 }
 
@@ -250,7 +250,7 @@ export class GPUSplatClustering implements GPUCommandNodeProducer {
 
   /** Snapshots and validates views, distance mode, and iteration budget. */
   constructor(props: GPUSplatClusteringProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'scene',
       'neighbors',
@@ -325,7 +325,7 @@ export class GPUSplatClustering implements GPUCommandNodeProducer {
     );
 
     validateRequirement(id, fields.output != null, 'output must be given');
-    const outputFields = snapshotConstructionFields(fields.output, [
+    const outputFields = captureConstructionFields(fields.output, [
       'labels',
       'clusterSizes',
       'denseLabels',
@@ -333,7 +333,7 @@ export class GPUSplatClustering implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSplatWritableStatus(id, outputFields.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(outputFields.status, STATUS_FIELDS);
+    const status = captureConstructionFields(outputFields.status, STATUS_FIELDS);
     const output = {...outputFields, status};
     const outputs: Record<string, GraphDataView> = {};
     for (const name of ['labels', 'clusterSizes', 'denseLabels', 'rowStatus'] as const) {

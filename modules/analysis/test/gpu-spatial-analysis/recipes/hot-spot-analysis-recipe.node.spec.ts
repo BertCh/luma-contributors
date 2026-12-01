@@ -6,6 +6,10 @@ import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {addHotSpotAnalysisRecipe} from '../../../src/gpu-spatial-analysis/recipes/index';
 import {GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH} from '../../../src/gpu-spatial-analysis/spatial-autocorrelation/index';
+import {
+  getGPUClassBreaksParameterLength,
+  GPU_COLOR_SCALE_PARAMETER_LENGTH
+} from '../../../src/dataframe-analysis/column-classification/index';
 import {GPUParameterBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {computeHotSpotOracle} from '../spatial-autocorrelation/spatial-autocorrelation-oracle';
@@ -344,5 +348,191 @@ it('weighted points retain their exact sum-loss word on the stage and joined tab
         expect(stage?.status.sumOverflow).toBe(sumOverflow);
       }
     }
+  }
+});
+
+it('rejects conditional-permutation diagnostics that alias the minimum-neighbors stage', () => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const parameters = new GPUParameterBuffer(device, {
+    id: 'analytic-parameters',
+    format: 'float32',
+    length: GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH
+  });
+  const permutationParameters = new GPUParameterBuffer(device, {
+    id: 'permutation-parameters',
+    format: 'uint32',
+    length: GPU_PERMUTATION_PARAMETER_LENGTH
+  });
+  const values = createTransientView(graph, 'values', 'float32', 9);
+  const shared = createTransientView(graph, 'shared-diagnostic', 'uint32', 1);
+  try {
+    for (const field of ['complete', 'ineligibleCount'] as const) {
+      expect(() =>
+        addHotSpotAnalysisRecipe(graph, {
+          source: {kind: 'lattice', values, width: 3, height: 3, neighborCapacity: 40},
+          parameters,
+          permutation: {parameters: permutationParameters, maximumPermutations: 9},
+          output: {
+            status: {invalidCount: shared},
+            permutation: {status: {[field]: shared}}
+          }
+        })
+      ).toThrow(new RegExp(`output.permutation.status.${field} conflicts`));
+    }
+  } finally {
+    permutationParameters.destroy();
+    parameters.destroy();
+    device.destroy();
+  }
+});
+
+it.each([
+  'complete',
+  'ineligibleCount'
+] as const)('rejects %s aliasing a point source mask', field => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const mask = createTransientView(graph, 'point-mask', 'uint32', 1);
+  const props = createProps(graph, {
+    positions: createTransientView(graph, 'one-point', 'float32x2', 1),
+    mask
+  });
+  const permutationParameters = new GPUParameterBuffer(device, {
+    id: 'permutation-parameters',
+    format: 'uint32',
+    length: GPU_PERMUTATION_PARAMETER_LENGTH
+  });
+  try {
+    const options = {
+      ...props,
+      permutation: {parameters: permutationParameters, maximumPermutations: 9}
+    };
+    expect(() =>
+      addHotSpotAnalysisRecipe(graph, {
+        ...options,
+        output: {permutation: {status: {[field]: mask}}}
+      })
+    ).toThrow(new RegExp(`output.permutation.status.${field} conflicts`));
+    const independent = createTransientView(graph, 'diagnostic', 'uint32', 1);
+    let reads = 0;
+    const status = Object.defineProperty({overflow: undefined}, field, {
+      get() {
+        return ++reads === 1 ? independent : mask;
+      }
+    });
+    const result = addHotSpotAnalysisRecipe(graph, {
+      ...options,
+      output: {permutation: {status}}
+    });
+    expect(result.permutation?.status[field]).toBe(independent);
+    expect(reads).toBe(1);
+  } finally {
+    permutationParameters.destroy();
+    props.parameters.destroy();
+    device.destroy();
+  }
+});
+
+it.each([
+  'output.status.invalidCount',
+  'scratch.pointTable.status.overflow',
+  'color.palette',
+  'color.classBreaksParameters',
+  'color.colorScaleParameters'
+] as const)('rejects a permutation certificate sharing storage with %s', port => {
+  const device = createNullWebGPUDevice();
+  const graph = new GPUCommandGraph(device);
+  const props = createProps(graph);
+  const permutationParameters = new GPUParameterBuffer(device, {
+    id: 'permutation-parameters',
+    format: 'uint32',
+    length: GPU_PERMUTATION_PARAMETER_LENGTH
+  });
+  try {
+    let borrowedReads = 0;
+    let certificateReads = 0;
+    const shared = createTransientView(graph, 'shared-diagnostic', 'uint32', 1);
+    const maximumClassCount = 3;
+    const classBreaksParameters = createTransientView(
+      graph,
+      'class-breaks-parameters',
+      'float32',
+      getGPUClassBreaksParameterLength(maximumClassCount)
+    );
+    const colorScaleParameters = createTransientView(
+      graph,
+      'color-scale-parameters',
+      'float32',
+      GPU_COLOR_SCALE_PARAMETER_LENGTH
+    );
+    const palette = createTransientView(graph, 'palette', 'uint32', 1);
+    const color = {
+      maximumClassCount,
+      maximumPaletteCount: 1,
+      get classBreaksParameters() {
+        if (port === 'color.classBreaksParameters') borrowedReads++;
+        return classBreaksParameters;
+      },
+      get colorScaleParameters() {
+        if (port === 'color.colorScaleParameters') borrowedReads++;
+        return colorScaleParameters;
+      },
+      get palette() {
+        if (port === 'color.palette') borrowedReads++;
+        return palette;
+      }
+    };
+    const certificate =
+      port === 'color.palette'
+        ? palette
+        : port === 'color.classBreaksParameters' || port === 'color.colorScaleParameters'
+          ? graph.createDataView(
+              (port === 'color.classBreaksParameters'
+                ? classBreaksParameters
+                : colorScaleParameters
+              ).buffer,
+              {format: 'uint32', length: 1}
+            )
+          : shared;
+    const status = Object.create({
+      get invalidCount() {
+        borrowedReads++;
+        return shared;
+      }
+    });
+    const pointTableStatus = Object.defineProperty({}, 'overflow', {
+      get() {
+        borrowedReads++;
+        return shared;
+      }
+    });
+    const options = {
+      ...props,
+      permutation: {parameters: permutationParameters, maximumPermutations: 9},
+      ...(port.startsWith('color.') ? {color} : {}),
+      ...(port === 'scratch.pointTable.status.overflow'
+        ? {scratch: {pointTable: {status: pointTableStatus}}}
+        : {}),
+      output: {
+        ...(port === 'output.status.invalidCount' ? {status} : {}),
+        permutation: {
+          status: {
+            get complete() {
+              certificateReads++;
+              return certificate;
+            }
+          }
+        }
+      }
+    };
+    expect(() => addHotSpotAnalysisRecipe(graph, options)).toThrow(
+      /output.permutation.status.complete conflicts/
+    );
+    expect([borrowedReads, certificateReads]).toEqual([1, 1]);
+  } finally {
+    permutationParameters.destroy();
+    props.parameters.destroy();
+    device.destroy();
   }
 });

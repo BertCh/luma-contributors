@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {DataframePropKeys} from '../calendar-buckets/dataframe-constructor-contracts';
 import {
   createTransientView,
@@ -310,6 +310,41 @@ const FLOAT_OUTPUTS = [
   'zScores'
 ] as const;
 
+const GROUP_STATISTICS_FIELDS = [
+  'id',
+  'keys',
+  'mask',
+  'keyCount',
+  'columns',
+  'variance',
+  'probabilities',
+  'sumScale',
+  'scratchMode',
+  'scratchTileSize',
+  'scaleMode',
+  'output'
+] as const satisfies readonly (keyof GPUGroupStatisticsProps<GroupKeyRows, GroupValueRows>)[];
+
+const GROUP_STATISTICS_OUTPUT_FIELDS = ['keys', 'counts', 'status'] as const;
+const GROUP_STATISTICS_STATUS_FIELDS = ['count', 'overflow', 'requiredCount'] as const;
+
+type GroupStatisticsSnapshot<Props extends GPUGroupStatisticsProps<GroupKeyRows, GroupValueRows>> =
+  Readonly<
+    Pick<Props, Exclude<(typeof GROUP_STATISTICS_FIELDS)[number], 'columns' | 'output'>> & {
+      columns: readonly Readonly<GPUGroupStatisticsColumn<Props['columns'][number]['values']>>[];
+      output: Readonly<
+        Pick<
+          Props['output'],
+          Exclude<(typeof GROUP_STATISTICS_OUTPUT_FIELDS)[number], 'status'>
+        > & {
+          status: Readonly<
+            Pick<Props['output']['status'], (typeof GROUP_STATISTICS_STATUS_FIELDS)[number]>
+          >;
+        }
+      >;
+    }
+  >;
+
 /**
  * Groups rows by a 32- or 64-bit key and computes kepler-style statistics per group and column
  * entirely on the GPU, into a capacity-bounded table with ascending keys.
@@ -379,7 +414,7 @@ export class GPUGroupStatistics<
   readonly scratchTileSize: number;
   readonly usesTiledScratch: boolean;
   /** Validated properties. */
-  readonly props: Props;
+  readonly props: GroupStatisticsSnapshot<Props>;
   /** Variance kind used by variance, standard deviation and z-scores. */
   readonly variance: 'sample' | 'population';
   /** Fixed-point scale of the `sums` words. */
@@ -388,7 +423,7 @@ export class GPUGroupStatistics<
   readonly estimatedCommandNodeCount: number;
 
   constructor(
-    props: Props &
+    inputProps: Props &
       Record<
         Exclude<
           DataframePropKeys<Props>,
@@ -397,62 +432,39 @@ export class GPUGroupStatistics<
         never
       >
   ) {
-    const allowed = [
-      'id',
-      'keys',
-      'mask',
-      'keyCount',
-      'columns',
-      'variance',
-      'probabilities',
-      'sumScale',
-      'scratchMode',
-      'scratchTileSize',
-      'scaleMode',
-      'output'
-    ];
-    const declaredProps = snapshotConstructionFields(props, allowed as (keyof typeof props)[]);
+    const allowed = GROUP_STATISTICS_FIELDS;
+    const declaredInput: Props = inputProps;
+    const declaredProps = captureConstructionFields<Props, typeof allowed>(declaredInput, allowed);
     const instanceId = declaredProps.id ?? 'group-statistics';
-    validateRequirement(
-      instanceId,
-      !('percentiles' in props),
-      'percentiles was removed; use probabilities'
-    );
-    for (const field of Object.keys(props)) {
+    for (const field of Object.keys(inputProps)) {
       validateRequirement(
         instanceId,
-        allowed.includes(field),
+        allowed.some(key => key === field),
         `unknown prop ${field}; accepted props: ${allowed.join(', ')}`
       );
     }
-    props = declaredProps;
-    const tableOutput = snapshotConstructionFields(props.output, ['keys', 'counts', 'status']);
-    props = {
-      ...props,
+    const tableOutput = captureConstructionFields<
+      Props['output'],
+      typeof GROUP_STATISTICS_OUTPUT_FIELDS
+    >(declaredProps.output, GROUP_STATISTICS_OUTPUT_FIELDS);
+    const capturedTable = {
+      ...declaredProps,
       output: {
         ...tableOutput,
-        status: snapshotConstructionFields(tableOutput.status, [
-          'count',
-          'overflow',
-          'requiredCount'
-        ])
+        status: captureConstructionFields<
+          Props['output']['status'],
+          typeof GROUP_STATISTICS_STATUS_FIELDS
+        >(tableOutput.status, GROUP_STATISTICS_STATUS_FIELDS)
       }
-    } as typeof props;
-    props = {
-      ...props,
-      columns: props.columns.map((column, columnIndex) => {
-        column = snapshotConstructionFields(column, ['values', 'statistics', 'output']);
-        validateRequirement(
-          instanceId,
-          !('sumOverflow' in column.output),
-          `columns[${columnIndex}].output.sumOverflow was removed; use columns[${columnIndex}].output.status.sumOverflow`
-        );
-        validateRequirement(
-          instanceId,
-          !('percentiles' in column.output),
-          `columns[${columnIndex}].output.percentiles was removed; use columns[${columnIndex}].output.quantiles`
-        );
-        const {status: declaredStatus, ...output} = snapshotConstructionFields(column.output, [
+    };
+    const columnsToCapture: readonly GPUGroupStatisticsColumn<
+      Props['columns'][number]['values']
+    >[] = capturedTable.columns;
+    const capturedColumns = {
+      ...capturedTable,
+      columns: columnsToCapture.map(column => {
+        column = captureConstructionFields(column, ['values', 'statistics', 'output']);
+        const {status: declaredStatus, ...output} = captureConstructionFields(column.output, [
           'counts',
           'sums',
           'status',
@@ -470,8 +482,7 @@ export class GPUGroupStatistics<
           'uniqueCounts',
           'zScores'
         ]);
-        const status =
-          declaredStatus && snapshotConstructionFields(declaredStatus, ['sumOverflow']);
+        const status = declaredStatus && captureConstructionFields(declaredStatus, ['sumOverflow']);
         return {
           ...column,
           statistics: [...column.statistics],
@@ -481,20 +492,19 @@ export class GPUGroupStatistics<
           }
         };
       })
-    } as typeof props;
-    this.id = props.id ?? 'group-statistics';
-    props = Object.freeze({
-      ...props,
+    };
+    this.id = capturedColumns.id ?? 'group-statistics';
+    const props = Object.freeze({
+      ...capturedColumns,
       output: Object.freeze({
-        ...snapshotConstructionFields(props.output, ['keys', 'counts', 'status']),
-        status: snapshotConstructionFields(props.output.status, [
-          'count',
-          'overflow',
-          'requiredCount'
-        ])
+        ...captureConstructionFields(capturedColumns.output, GROUP_STATISTICS_OUTPUT_FIELDS),
+        status: captureConstructionFields(
+          capturedColumns.output.status,
+          GROUP_STATISTICS_STATUS_FIELDS
+        )
       }),
       columns: Object.freeze(
-        props.columns.map(column =>
+        capturedColumns.columns.map(column =>
           Object.freeze({
             ...column,
             statistics: Object.freeze([...column.statistics]),
@@ -502,7 +512,7 @@ export class GPUGroupStatistics<
           })
         )
       )
-    }) as typeof props;
+    });
     this.props = props;
     const id = this.id;
     this.variance = props.variance ?? 'sample';

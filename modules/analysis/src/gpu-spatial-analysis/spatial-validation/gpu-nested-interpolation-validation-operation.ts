@@ -64,11 +64,11 @@ export class GPUNestedInterpolationValidationOperation extends GPUContributorOpe
       createContributor: getView =>
         new GPUNestedInterpolationValidation({
           ...props,
-          positions: getView<'float32x2'>('positions'),
-          response: getView<'float32'>('response'),
-          training: getView<'uint32'>('training'),
-          testing: getView<'uint32'>('testing'),
-          innerBlocks: getView<'uint32'>('innerBlocks'),
+          positions: getView('positions', 'float32x2'),
+          response: getView('response', 'float32'),
+          training: getView('training', 'uint32'),
+          testing: getView('testing', 'uint32'),
+          innerBlocks: getView('innerBlocks', 'uint32'),
           output: {
             selected: getView<'uint32'>('selected'),
             scores: getView<'float32'>('scores'),

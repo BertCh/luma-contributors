@@ -45,13 +45,13 @@ export class GPUSpatialLagImpactsOperation extends GPUContributorOperation {
         new GPUSpatialLagImpacts({
           ...props,
           id,
-          coefficients: getView<'float32'>('coefficients'),
+          coefficients: getView('coefficients', 'float32'),
           traces: {
-            powerTraces: getView<'float32'>('powerTraces'),
-            powerSums: getView<'float32'>('powerSums'),
-            infinityNorm: getView<'float32'>('infinityNorm')
+            powerTraces: getView('powerTraces', 'float32'),
+            powerSums: getView('powerSums', 'float32'),
+            infinityNorm: getView('infinityNorm', 'float32')
           },
-          status: props.status !== undefined ? getView<'uint32'>('status') : undefined,
+          status: props.status !== undefined ? getView('status', 'uint32') : undefined,
           output: {impacts: getView<'float32'>('impacts')}
         })
     });

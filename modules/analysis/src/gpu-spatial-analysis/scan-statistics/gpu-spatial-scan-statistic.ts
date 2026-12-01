@@ -85,7 +85,7 @@ import {
   SCAN_EXACT_POPULATION_LIMIT_WGSL
 } from './scan-statistic-nearest-zones';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -355,7 +355,7 @@ export class GPUSpatialScanStatistic implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialScanStatisticProps;
+  readonly props;
   /** Resolved coordinate space, distance metric and length unit of the scan windows. */
   readonly spatialContext: GPUSpatialContext;
   /** Number of zones. */
@@ -394,8 +394,8 @@ export class GPUSpatialScanStatistic implements GPUCommandNodeProducer {
   readonly temporalMode: 'retrospective' | 'prospective';
 
   constructor(props: GPUSpatialScanStatisticProps);
-  constructor(props: GPUSpatialScanStatisticProps, batchReplicates?: number) {
-    const construction = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUSpatialScanStatisticProps, batchReplicates?: number) {
+    const construction = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'model',
@@ -413,7 +413,7 @@ export class GPUSpatialScanStatistic implements GPUCommandNodeProducer {
       'parallelDraws',
       'temporalMode'
     ]);
-    const constructionOutput = snapshotConstructionFields(construction.output, [
+    const constructionOutput = captureConstructionFields(construction.output, [
       'clusterIndices',
       'clusterStatistics',
       'statistics',
@@ -421,7 +421,7 @@ export class GPUSpatialScanStatistic implements GPUCommandNodeProducer {
       'zoneStatistics',
       'status'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...construction,
       ...(construction.spatialContext
         ? {spatialContext: snapshotConstructionSpatialContext(construction.spatialContext)}
@@ -429,7 +429,7 @@ export class GPUSpatialScanStatistic implements GPUCommandNodeProducer {
       output: Object.freeze({
         ...constructionOutput,
         ...(constructionOutput.status
-          ? {status: snapshotConstructionFields(constructionOutput.status, ['invalidCount'])}
+          ? {status: captureConstructionFields(constructionOutput.status, ['invalidCount'])}
           : {})
       })
     });

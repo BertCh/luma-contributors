@@ -104,7 +104,8 @@ it('rejects incompatible declared contexts at CPU construction and GPU host lowe
     status: {
       overflow: Uint32Array.of(0),
       requiredCount: Uint32Array.of(2),
-      candidateOverflow: Uint32Array.of(0)
+      candidateOverflow: Uint32Array.of(0),
+      inputIncomplete: Uint32Array.of(0)
     }
   };
   expect(
@@ -276,7 +277,14 @@ it('truncates an exact-order generation prefix before sorting and computes the u
     weights: GRAPH_SOURCE,
     order: 2,
     workCapacity: 1,
-    output: {...OUTPUT, status: {...OUTPUT.status, candidateOverflow: 'candidateOverflow'}}
+    output: {
+      ...OUTPUT,
+      status: {
+        ...OUTPUT.status,
+        candidateOverflow: 'candidateOverflow',
+        inputIncomplete: 'inputIncomplete'
+      }
+    }
   };
   const operation = new CPUSpatialWeightsAlgebraOperation(props);
   const vector = (format: 'uint32' | 'float32', values: Uint32Array | Float32Array) => ({
@@ -302,7 +310,8 @@ it('truncates an exact-order generation prefix before sorting and computes the u
     weights: bounded.weights,
     overflow: bounded.status.overflow,
     requiredCount: bounded.status.requiredCount,
-    candidateOverflow: bounded.status.candidateOverflow
+    candidateOverflow: bounded.status.candidateOverflow,
+    inputIncomplete: Uint32Array.of(0)
   });
 });
 

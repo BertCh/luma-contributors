@@ -34,7 +34,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {type GPUIterationStatusPort} from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -253,33 +253,89 @@ export function createGTWRResidualCorrectionNodes<Parameters>(
   }
 }
 
+type GTWRSnapshotInput = Omit<GPUGeographicallyTemporallyWeightedRegressionProps, 'output'> & {
+  iterationCount?: number;
+  output: Omit<GPUGeographicallyTemporallyWeightedRegressionOutput, 'hatDiagonal' | 'summary'> &
+    Partial<
+      Pick<GPUGeographicallyTemporallyWeightedRegressionOutput, 'hatDiagonal' | 'summary'>
+    > & {
+      scores?: GraphDataView<'float32'>;
+    };
+};
+
+const GTWR_FIELDS = [
+  'id',
+  'positions',
+  'times',
+  'temporalContext',
+  'spatialContext',
+  'predictors',
+  'predictorCount',
+  'response',
+  'mask',
+  'kernel',
+  'adaptive',
+  'searchStructure',
+  'gaussianCutoff',
+  'bandwidthSearch',
+  'parameters',
+  'iterationCount',
+  'output'
+] as const satisfies readonly (keyof GTWRSnapshotInput)[];
+const GTWR_OUTPUT_FIELDS = [
+  'coefficients',
+  'fitted',
+  'residuals',
+  'hatDiagonal',
+  'localStatus',
+  'summary',
+  'scores',
+  'selectedParameters',
+  'status'
+] as const satisfies readonly (keyof GTWRSnapshotInput['output'])[];
+
+const GTWR_STATUS_FIELDS = [
+  'iterationCount',
+  'converged',
+  'iterationLimitReached'
+] as const satisfies readonly (keyof GPUIterationStatusPort)[];
+
+type GTWRSnapshot<Props extends GTWRSnapshotInput> = Readonly<
+  Pick<
+    Props,
+    Extract<
+      keyof Props,
+      Exclude<
+        (typeof GTWR_FIELDS)[number],
+        'output' | 'temporalContext' | 'spatialContext' | 'bandwidthSearch'
+      >
+    >
+  > & {
+    temporalContext: Readonly<GPUTemporalContext>;
+    spatialContext: Readonly<ReturnType<typeof snapshotConstructionSpatialContext>> | undefined;
+    bandwidthSearch:
+      | Readonly<Pick<GPUGTWRBandwidthSearch, 'parameters' | 'maximumIterations'>>
+      | undefined;
+    output: Readonly<
+      Pick<
+        Props['output'],
+        Extract<keyof Props['output'], Exclude<(typeof GTWR_OUTPUT_FIELDS)[number], 'status'>>
+      > & {
+        status:
+          | Readonly<Pick<GPUIterationStatusPort, (typeof GTWR_STATUS_FIELDS)[number]>>
+          | undefined;
+      }
+    >;
+  }
+>;
+
 /** Capture compile-time records while retaining the caller-owned GPU views. @internal */
-export function snapshotGTWRProps<
-  Props extends Pick<
-    GPUGeographicallyTemporallyWeightedRegressionProps,
-    'temporalContext' | 'spatialContext' | 'bandwidthSearch'
-  > & {output: {status?: GPUIterationStatusPort}}
->(props: Props): Props {
-  const snapshot = snapshotConstructionFields(props, [
-    'id',
-    'positions',
-    'times',
-    'temporalContext',
-    'spatialContext',
-    'predictors',
-    'predictorCount',
-    'response',
-    'mask',
-    'kernel',
-    'adaptive',
-    'searchStructure',
-    'gaussianCutoff',
-    'bandwidthSearch',
-    'parameters',
-    'iterationCount',
-    'output'
-  ] as (keyof Props)[]);
-  const context = snapshotConstructionFields(snapshot.temporalContext, [
+export function snapshotGTWRProps<Props extends GTWRSnapshotInput>(
+  props: Props
+): GTWRSnapshot<Props>;
+export function snapshotGTWRProps(props: GTWRSnapshotInput) {
+  const snapshot = captureConstructionFields(props, GTWR_FIELDS);
+  const context = captureConstructionFields(snapshot.temporalContext, [
     'unit',
     'epoch',
     'encoding',
@@ -288,50 +344,37 @@ export function snapshotGTWRProps<
   ]);
   const axis = context.axis;
   const axisKind = axis?.kind;
-  const step = axisKind === 'regular' ? axis.step : undefined;
-  const output = snapshotConstructionFields<Props['output']>(snapshot.output, [
-    'coefficients',
-    'fitted',
-    'residuals',
-    'hatDiagonal',
-    'localStatus',
-    'summary',
-    'scores',
-    'selectedParameters',
-    'status'
-  ] as (keyof Props['output'])[]);
+  const declaredAxis =
+    axisKind === 'regular' ? {kind: axisKind, step: axis.step} : axis && {kind: axisKind};
+  const output = captureConstructionFields(snapshot.output, GTWR_OUTPUT_FIELDS);
   return Object.freeze({
     ...snapshot,
     temporalContext: Object.freeze({
       ...context,
       axis:
-        axisKind === 'regular'
+        declaredAxis?.kind === 'regular'
           ? Object.freeze({
-              kind: axisKind,
+              kind: declaredAxis.kind,
               step:
-                typeof step === 'object' && step !== null
-                  ? snapshotConstructionFields(step, ['calendarUnit', 'interval'])
-                  : step
+                typeof declaredAxis.step === 'object' && declaredAxis.step !== null
+                  ? captureConstructionFields(declaredAxis.step, ['calendarUnit', 'interval'])
+                  : declaredAxis.step
             })
-          : axis && Object.freeze({kind: axisKind})
+          : declaredAxis && Object.freeze(declaredAxis)
     }),
     spatialContext: snapshot.spatialContext
       ? snapshotConstructionSpatialContext(snapshot.spatialContext)
       : undefined,
     bandwidthSearch: snapshot.bandwidthSearch
-      ? snapshotConstructionFields(snapshot.bandwidthSearch, ['parameters', 'maximumIterations'])
+      ? captureConstructionFields(snapshot.bandwidthSearch, ['parameters', 'maximumIterations'])
       : undefined,
     output: Object.freeze({
       ...output,
       status: output.status
-        ? snapshotConstructionFields(output.status, [
-            'iterationCount',
-            'converged',
-            'iterationLimitReached'
-          ])
+        ? captureConstructionFields(output.status, GTWR_STATUS_FIELDS)
         : undefined
     })
-  }) as Props;
+  });
 }
 
 /**
@@ -380,9 +423,9 @@ export class GPUGeographicallyTemporallyWeightedRegression implements GPUCommand
   readonly rows: number;
   readonly estimatedCommandNodeCount: number;
   readonly searchStructure: 'grid' | 'brute-force';
-  readonly props: GPUGeographicallyTemporallyWeightedRegressionProps;
-  constructor(props: GPUGeographicallyTemporallyWeightedRegressionProps) {
-    props = snapshotGTWRProps(props);
+  readonly props: GTWRSnapshot<GPUGeographicallyTemporallyWeightedRegressionProps>;
+  constructor(inputProps: GPUGeographicallyTemporallyWeightedRegressionProps) {
+    const props = snapshotGTWRProps(inputProps);
     this.props = props;
     this.id = props.id ?? 'geographically-temporally-weighted-regression';
     const {id} = this;

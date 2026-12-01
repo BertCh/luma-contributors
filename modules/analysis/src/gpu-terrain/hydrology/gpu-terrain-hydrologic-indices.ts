@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {TerrainAtLeastOne} from './terrain-output';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateTerrainBindings} from '../terrain-processing/terrain-binding-preflight';
 import {
   type GPUCommandGraph,
@@ -23,7 +23,6 @@ import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import {
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
-  validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -135,6 +134,37 @@ export type GPUTerrainHydrologicIndicesProps = {
   output: GPUTerrainHydrologicIndicesOutput;
 };
 
+const OUTPUT_FIELDS = [
+  'descentTangent',
+  'specificCatchmentArea',
+  'wetnessIndex',
+  'streamPowerIndex'
+] as const satisfies readonly (keyof GPUTerrainHydrologicIndicesOutput)[];
+
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'grid',
+  'elevation',
+  'accumulation',
+  'parameters',
+  'cellSizeMode',
+  'output'
+] as const satisfies readonly (keyof GPUTerrainHydrologicIndicesProps)[];
+
+type GPUTerrainHydrologicIndicesOutputSnapshot<
+  Output extends
+    GPUTerrainHydrologicIndicesProps['output'] = GPUTerrainHydrologicIndicesProps['output']
+> = Output extends unknown ? Readonly<Pick<Output, (typeof OUTPUT_FIELDS)[number]>> : never;
+
+type GPUTerrainHydrologicIndicesSnapshot = Readonly<
+  Pick<
+    GPUTerrainHydrologicIndicesProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>
+  > & {
+    output: GPUTerrainHydrologicIndicesOutputSnapshot;
+  }
+>;
+
 /**
  * Flow-accumulation-based terrain indices on one raster tile: specific catchment area, the
  * topographic wetness index (Beven and Kirkby 1979) and the stream power index (Moore, Grayson and
@@ -157,32 +187,17 @@ export class GPUTerrainHydrologicIndices implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTerrainHydrologicIndicesProps;
+  readonly props: GPUTerrainHydrologicIndicesSnapshot;
 
   constructor(inputProps: GPUTerrainHydrologicIndicesProps) {
-    const captured = snapshotConstructionFields(inputProps, [
-      'id',
-      'grid',
-      'elevation',
-      'accumulation',
-      'parameters',
-      'cellSizeMode',
-      'output'
-    ]);
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     const id = captured.id ?? 'terrain-hydrologic-indices';
-    validateRequirement(
-      id,
-      !('slope' in captured.output),
-      'output.slope was removed; use output.descentTangent'
-    );
     const props = Object.freeze({
       ...captured,
-      output: snapshotConstructionFields(captured.output, [
-        'descentTangent',
-        'specificCatchmentArea',
-        'wetnessIndex',
-        'streamPowerIndex'
-      ])
+      output: captureConstructionFields(
+        captured.output,
+        OUTPUT_FIELDS
+      ) as GPUTerrainHydrologicIndicesOutputSnapshot
     });
     this.id = id;
     this.props = props;

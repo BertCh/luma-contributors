@@ -51,26 +51,16 @@ it('STA-01 composes intact CPU results and honors each named loss cause', () => 
     {requiredCount: Uint32Array.of(3)}
   ]) {
     const weights = {...clean, status: {...clean.status, ...status}};
-    expect(
-      computeSpatialWeightsAlgebraOnCPU(
-        {weights},
-        {operation: 'selfWeight', selfWeight: 0, capacity: 6}
-      ).status.candidateOverflow[0]
-    ).toBe(1);
+    // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+    const output = computeSpatialWeightsAlgebraOnCPU(
+      {weights},
+      {operation: 'selfWeight', selfWeight: 0, capacity: 6}
+    ).status;
+    expect(output.candidateOverflow[0]).toBe('complete' in status ? 0 : 1);
+    expect(output.complete?.[0]).toBe('complete' in status ? 0 : undefined);
+    expect(output.inputIncomplete[0]).toBe('complete' in status ? 1 : 0);
     expect(() => computeSpatialWeightsTracesOnCPU({weights}, {maximumPower: 2})).toThrow(
       /incomplete/
-    );
-  }
-  for (const field of ['candidateOverflow', 'weightsCandidateOverflow'] as const) {
-    // Old JavaScript inputs must fail closed, even with clear named status.
-    const weights = {...clean, [field]: Uint32Array.of(1)};
-    expect(() =>
-      computeSpatialWeightsAlgebraOnCPU(
-        {weights},
-        {operation: 'selfWeight', selfWeight: 0, capacity: 6}
-      )
-    ).toThrow(
-      new RegExp(`weights\\.${field} was removed; use weights\\.status\\.candidateOverflow`)
     );
   }
 });
@@ -127,5 +117,31 @@ it('NAM-09 computes symmetric difference and rejects the historical spelling', (
     expect(() =>
       computeSpatialWeightsAlgebraOnCPU({left: rows, right: rows}, {...options, operation} as never)
     ).toThrow(/operation.*union.*intersection.*symmetric-difference/);
+  }
+});
+
+it('CPU algebra tracks a chunk certificate independently from capacity and can recover', () => {
+  const complete = Uint32Array.of(1);
+  const overflow = Uint32Array.of(0);
+  const weights = {
+    offsets: Uint32Array.of(0, 1, 2),
+    neighbors: Uint32Array.of(1, 0),
+    weights: Float32Array.of(2, 4),
+    chunks: [{weights: {status: {complete, overflow}}}]
+  };
+  for (const [certificate, capacity, expected] of [
+    [0, 0, [0, 0, 1]],
+    [1, 1, [1, 0, 0]],
+    [1, 0, [0, 1, 0]]
+  ] as const) {
+    complete[0] = certificate;
+    overflow[0] = capacity;
+    const result = computeSpatialWeightsAlgebraOnCPU(
+      {weights},
+      {operation: 'selfWeight', selfWeight: 1, capacity: 4}
+    ).status;
+    expect([result.candidateOverflow[0], result.complete?.[0], result.inputIncomplete[0]]).toEqual(
+      expected
+    );
   }
 });

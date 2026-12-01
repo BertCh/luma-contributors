@@ -6,7 +6,7 @@ import {GPU_WGS84_FLATTENING, GPU_WGS84_SEMI_MAJOR_AXIS_METERS} from './earth';
 import {WEB_MERCATOR_EARTH_RADIUS} from '@luma.gl/graph/gpu-project';
 import {validateCapacity, validateRequirement} from '../kernels/gpu-contributor-utils';
 import {getWGSLFloatLiteral} from '../kernels/wgsl-kernel-nodes';
-import {snapshotConstructionFields} from '../kernels/construction-snapshot';
+import {captureConstructionFields} from '../kernels/construction-snapshot';
 
 /**
  * How raster and terrain kernels convert grid cell sizes into ground meters per pixel.
@@ -334,18 +334,18 @@ export function resolveGPURasterContext(
   id: string,
   options: GPURasterContextOptions
 ): GPUResolvedRasterContext {
-  const capturedOptions = snapshotConstructionFields(options, [
+  const capturedOptions = captureConstructionFields(options, [
     'grid',
     'cellSizeMode',
     'localOrigin'
   ]);
-  const capturedGrid = snapshotConstructionFields(capturedOptions.grid, [
+  const capturedGrid = captureConstructionFields(capturedOptions.grid, [
     'width',
     'height',
     'affine',
     'pixelInterpretation'
   ]);
-  const grid: RasterGridAffine = {
+  const grid = {
     ...capturedGrid,
     affine: Object.freeze([...capturedGrid.affine]) as RasterGridAffine['affine']
   };

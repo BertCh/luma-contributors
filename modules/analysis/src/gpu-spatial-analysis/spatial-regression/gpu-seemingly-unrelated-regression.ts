@@ -127,7 +127,7 @@ export class GPUSeeminglyUnrelatedRegression implements GPUCommandNodeProducer {
     this.props = {
       ...props,
       iteration: props.iteration ? {...props.iteration} : undefined,
-      output: snapshotSURIterationOutput(this.id, props.output),
+      output: snapshotSURIterationOutput(props.output),
       spatial: props.spatial
         ? {
             ...props.spatial,

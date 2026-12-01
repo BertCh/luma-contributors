@@ -116,6 +116,8 @@ it('binds separate loss causes and a completeness certificate in the local infer
   expect(section).toContain('invalidInput: permutationInvalidInput');
   expect(section).toContain('complete: permutationComplete');
   expect(section).toContain('permutationComplete = 1');
+  expect(section).toContain('ineligibleCount: permutationIneligibleCount');
+  expect(section).toContain('inference for every eligible');
 });
 
 it('routes primary setup instructions to the landed typecheck runner and exclusion manifest', () => {

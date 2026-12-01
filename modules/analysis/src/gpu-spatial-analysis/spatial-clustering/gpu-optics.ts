@@ -344,11 +344,6 @@ export class GPUOPTICS implements GPUCommandNodeProducer {
   constructor(props: GPUOPTICSProps) {
     this.props = props;
     this.id = props.id ?? 'optics';
-    validateRequirement(
-      this.id,
-      !('status' in props.output),
-      'output.status was removed; use output.ports.status for iterationCount, converged and invalidCount'
-    );
     this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext, {
       ...GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
       measure: 'distance'

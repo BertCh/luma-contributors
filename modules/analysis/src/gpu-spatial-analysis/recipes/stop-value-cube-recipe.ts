@@ -8,7 +8,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {GPUPointToCell, type GPUPointToCellProps} from '../cell-indexing/gpu-point-to-cell';
-import {GPUKeyLookup} from '../../dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../dataframe-analysis/key-join/gpu-key-lookup';
 import {
   GPUPeriodIndex,
   type GPUPeriodIndexProps

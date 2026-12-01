@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {snapshotProbitRegressionProps} from './probit-regression-construction';
 import {
   createTransientView,
   type GPUCommandGraph,
@@ -365,27 +366,7 @@ export class GPUProbitRegression implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
   readonly props: GPUProbitRegressionProps;
   constructor(props: GPUProbitRegressionProps) {
-    this.props = props = {
-      ...props,
-      output: {...props.output},
-      spatialDiagnostics: props.spatialDiagnostics
-        ? {
-            ...props.spatialDiagnostics,
-            weights: {
-              ...props.spatialDiagnostics.weights,
-              status: {...props.spatialDiagnostics.weights.status}
-            },
-            output: {...props.spatialDiagnostics.output}
-          }
-        : undefined,
-      spatialLag: props.spatialLag
-        ? {
-            ...props.spatialLag,
-            weights: {...props.spatialLag.weights, status: {...props.spatialLag.weights.status}},
-            output: {...props.spatialLag.output}
-          }
-        : undefined
-    };
+    this.props = props = snapshotProbitRegressionProps(props);
     this.id = props.id ?? 'probit-regression';
     const rows = props.response.length;
     const columns = props.predictorCount;
@@ -514,16 +495,6 @@ export class GPUProbitRegression implements GPUCommandNodeProducer {
           getProbitWeightsStatusNodeCount(props.spatialLag.weights)
         : 0);
     validateCommandNodeBudget(this.id, this.estimatedCommandNodeCount);
-    for (const spatial of [props.spatialLag, props.spatialDiagnostics]) {
-      if (spatial) {
-        Object.freeze(spatial.output);
-        Object.freeze(spatial.weights.status);
-        Object.freeze(spatial.weights);
-        Object.freeze(spatial);
-      }
-    }
-    Object.freeze(props.output);
-    Object.freeze(props);
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>

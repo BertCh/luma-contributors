@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -126,6 +126,54 @@ export type GPUHilbertKeysProps = Omit<
     | {positions?: never; minima: GraphDataView<'float32x2'>; maxima: GraphDataView<'float32x2'>}
   );
 
+const HILBERT_KEYS_PROPS_FIELDS = [
+  'id',
+  'spatialContext',
+  'order',
+  'positions',
+  'minima',
+  'maxima',
+  'bounds',
+  'output'
+] as const satisfies readonly (keyof GPUHilbertKeysProps)[];
+
+const HILBERT_KEYS_OUTPUT_FIELDS = [
+  'keys',
+  'sortedRows',
+  'sortedKeys'
+] as const satisfies readonly (keyof GPUHilbertKeysOutput)[];
+
+type HilbertKeysSnapshot<Props> = Props extends GPUHilbertKeysProps
+  ? {
+      readonly [Field in keyof Props as Extract<
+        Field,
+        (typeof HILBERT_KEYS_PROPS_FIELDS)[number]
+      >]: Field extends 'output'
+        ? Readonly<
+            Pick<
+              Props[Field],
+              Extract<keyof Props[Field], (typeof HILBERT_KEYS_OUTPUT_FIELDS)[number]>
+            >
+          >
+        : Props[Field];
+    }
+  : never;
+
+function snapshotHilbertKeysProps(
+  inputProps: GPUHilbertKeysProps
+): HilbertKeysSnapshot<GPUHilbertKeysProps>;
+function snapshotHilbertKeysProps(inputProps: GPUHilbertKeysProps) {
+  const captured = captureConstructionFields(inputProps, HILBERT_KEYS_PROPS_FIELDS);
+  const capturedOutput = captureConstructionFields(captured.output, HILBERT_KEYS_OUTPUT_FIELDS);
+  return Object.freeze({
+    ...captured,
+    ...(captured.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
+      : {}),
+    output: Object.freeze({...capturedOutput})
+  });
+}
+
 /**
  * Computes 2D Hilbert curve indices for points or feature-box centers within bounds ("Hilbert
  * keys next to `GPUBVH`") and, optionally, the curve-ordered permutation through the gpgpu
@@ -156,7 +204,7 @@ export class GPUHilbertKeys implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUHilbertKeysProps;
+  readonly props: ReturnType<typeof snapshotHilbertKeysProps>;
   /** Resolved spatial context (planar or longitude/latitude without metric). */
   readonly spatialContext: GPUSpatialContext;
   /** Curve order. */
@@ -164,29 +212,8 @@ export class GPUHilbertKeys implements GPUCommandNodeProducer {
   /** Number of items. */
   readonly itemCount: number;
 
-  constructor(props: GPUHilbertKeysProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'order',
-      'positions',
-      'minima',
-      'maxima',
-      'bounds',
-      'output'
-    ]);
-    const capturedOutput = snapshotConstructionFields(captured.output, [
-      'keys',
-      'sortedRows',
-      'sortedKeys'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      ...(captured.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
-        : {}),
-      output: Object.freeze({...capturedOutput})
-    });
+  constructor(inputProps: GPUHilbertKeysProps) {
+    const props = snapshotHilbertKeysProps(inputProps);
     const id = props.id ?? 'hilbert-keys';
     this.id = id;
     this.props = props;

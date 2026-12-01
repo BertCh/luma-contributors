@@ -54,10 +54,6 @@ it('CORE-14: maximumIterations resolves once and sizes history and actual iterat
     expect(create({}, 20).maximumIterations).toBe(20);
     expect(create({maximumIterations: 1}, 1).maximumIterations).toBe(1);
     expect(create({maximumIterations: 100}, 100).maximumIterations).toBe(100);
-    const retiredBudget = {iterations: 2, maximumIterations: 2};
-    expect(() => create(retiredBudget, 2)).toThrow(
-      /icp-alias-\d+.*iterations.*removed.*use maximumIterations/
-    );
     for (const value of [0, 101, 1.5]) {
       expect(() => create({maximumIterations: value}, 1)).toThrow(/maximumIterations.*1.*100/);
     }

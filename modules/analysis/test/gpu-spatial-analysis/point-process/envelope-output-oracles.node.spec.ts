@@ -20,7 +20,7 @@ it('extreme-rank inference reduces parallel curve decisions before constant-work
   let sources: ReturnType<typeof getGPUCommandNodeKernelSources> = [];
   operation.createContributor = getView => {
     const contributor = factory(getView) as GPUPointPatternEnvelope;
-    const graph = getView('observed').buffer.graph;
+    const graph = getView('observed', 'float32').buffer.graph;
     if (!(graph instanceof GPUCommandGraph))
       throw new Error('test views must belong to a GPUCommandGraph');
     sources = getGPUCommandNodeKernelSources(contributor.getCommandNodes(graph));

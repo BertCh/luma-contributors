@@ -397,7 +397,7 @@ export class GPUCellTopology implements GPUCommandNodeProducer {
       .map(chunk => {
         const isH3 = family === 'h3';
         const isS2 = family === 's2';
-        const bindings: WGSLKernelBinding[] = [
+        const bindings = [
           {name: 'chunkParameters', view: slots[chunk.chunkIndex], type: 'u32', access: 'read'},
           {name: 'cells', view: chunk.views['cells'], type: 'u32', access: 'read'},
           ...(props.mask
@@ -429,7 +429,8 @@ export class GPUCellTopology implements GPUCommandNodeProducer {
                 } as const
               ]
             : [])
-        ];
+        ] satisfies WGSLKernelBinding[];
+        const kernelBindings = Object.freeze(bindings.map(binding => Object.freeze(binding)));
 
         const isNeighborhood = operation.type === 'disk' || operation.type === 'ring';
         const radius = isNeighborhood ? operation.k : 0;
@@ -516,7 +517,7 @@ export class GPUCellTopology implements GPUCommandNodeProducer {
           id: `${id}-topology`,
           operation: OPERATION,
           variant: `${family}-${operation.type}`,
-          bindings,
+          bindings: kernelBindings,
           invocationCount: chunk.length * invocationsPerRow,
           declarations: `const STRIDE: u32 = ${stride}u;
 const CELL_TOPOLOGY_K: u32 = ${radius}u;
@@ -579,18 +580,33 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   ${kernelProps.body}
 }`;
         sharedShaderSource = source;
-        const kernelBindings = kernelProps.bindings;
+        const kernelDescription = Object.freeze({
+          entryPoint: 'main',
+          workgroupSize: Object.freeze([CHUNK_WORKGROUP_SIZE, 1, 1] as const),
+          bindings: Object.freeze(
+            kernelBindings.map((binding, location) =>
+              Object.freeze({
+                name: binding.name,
+                group: 0,
+                location,
+                type:
+                  binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+              })
+            )
+          ),
+          source
+        });
         const operationName = kernelProps.operation;
         const layout = layouts[chunk.chunkIndex];
         const kernelRecord: WGSLKernelNodeRecord = {
           id: `${kernelProps.id}-${chunk.chunkIndex}`,
           operation: operationName,
           ...(kernelProps.variant ? {variant: kernelProps.variant} : {}),
-          source,
+          source: kernelDescription.source,
           body: kernelProps.body,
           declarations: kernelProps.declarations,
-          entryPoint: 'main',
-          workgroupSize: [CHUNK_WORKGROUP_SIZE, 1, 1],
+          entryPoint: kernelDescription.entryPoint,
+          workgroupSize: kernelDescription.workgroupSize,
           workgroups: [layout.x, layout.y, layout.z],
           invocationCount: chunk.length * invocationsPerRow,
           constants: {},
@@ -601,7 +617,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
         registerWGSLKernelNodeRecord(graph, kernelRecord);
         return createGPUComputeCommandNode<Parameters>({
           id: `${kernelProps.id}-${chunk.chunkIndex}`,
-          resources: kernelProps.bindings.map(binding => ({
+          kernel: kernelDescription,
+          resources: kernelBindings.map(binding => ({
             buffer: binding.view,
             usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
           })),
@@ -615,15 +632,8 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           compile: function compileRecordedKernel({device}) {
             const kernel = new Kernel(device, {
               id: operationName,
-              source,
-              shaderLayout: {
-                bindings: kernelBindings.map((binding, location) => ({
-                  name: binding.name,
-                  group: 0,
-                  location,
-                  type: binding.access === 'read' ? 'read-only-storage' : 'storage'
-                }))
-              }
+              source: kernelDescription.source,
+              shaderLayout: {bindings: [...kernelDescription.bindings]}
             });
             registerCompiledWGSLKernelNodeRecord(graph, kernelRecord, compileRecordedKernel);
             return {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createTransientView,
   getViewBindingRange,
@@ -150,22 +150,22 @@ export type GPUTrajectorySplitProps = GPUTrajectoryGeometryFields & {
  */
 export class GPUTrajectorySplit implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUTrajectorySplitProps;
+  readonly props;
   readonly segmentCapacity: number;
   readonly rowCapacity: number;
   /** Upper bound including both published uint64 scans and optional geometry gathering. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUTrajectorySplitProps) {
-    const {staypointStatus, output: destinations} = props;
-    props = {
-      ...props,
+  constructor(input: GPUTrajectorySplitProps) {
+    const {staypointStatus, output: destinations} = input;
+    const props = {
+      ...input,
       staypointStatus:
         staypointStatus &&
-        snapshotConstructionFields(staypointStatus, ['overflow', 'candidateOverflow']),
+        captureConstructionFields(staypointStatus, ['overflow', 'candidateOverflow']),
       output: {
         ...destinations,
-        status: snapshotConstructionFields(destinations.status, [
+        status: captureConstructionFields(destinations.status, [
           'count',
           'overflow',
           'requiredCount',

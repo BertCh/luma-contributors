@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUInferenceMetadata} from '../../analysis-core/contracts/inference';
 import {
   getTypedArrayName,
@@ -21,6 +22,20 @@ export type GPUPermutationInferenceMetadata = Omit<GPUInferenceMetadata, 'permut
   actualPermutationCount?: number;
   stoppingRule: {method: 'fixed-count'} | {method: 'besag-clifford'; stopAfterExceedances: number};
 };
+
+function snapshotPermutationInferenceMetadata(metadata: GPUPermutationInferenceMetadata) {
+  return captureConstructionFields(metadata, [
+    'alternative',
+    'seed',
+    'multipleTesting',
+    'significanceLevel',
+    'testedRowsDefinition',
+    'pValueConstruction',
+    'requestedPermutationCount',
+    'actualPermutationCount',
+    'stoppingRule'
+  ]);
+}
 
 function getReadbackWords<Value extends Float32Array | Uint32Array>(
   id: string,
@@ -45,14 +60,6 @@ function getReadbackWords<Value extends Float32Array | Uint32Array>(
   ) as Value;
 }
 
-function validatePermutationInferenceCountName(id: string, metadata: object): void {
-  validateRequirement(
-    id,
-    !('permutationCount' in metadata),
-    'permutationCount was removed from planned inference metadata. Use requestedPermutationCount'
-  );
-}
-
 function getMinimumRecordedPermutationCount(metadata: GPUPermutationInferenceMetadata): number {
   return metadata.stoppingRule.method === 'fixed-count'
     ? metadata.requestedPermutationCount
@@ -65,7 +72,7 @@ export function decodeGPUGlobalPermutationTestInferenceMetadata(
   summary: Float32Array | Uint8Array | ArrayBuffer
 ) {
   const id = 'decodeGPUGlobalPermutationTestInferenceMetadata';
-  validatePermutationInferenceCountName(id, metadata);
+  const planned = snapshotPermutationInferenceMetadata(metadata);
   const words = getReadbackWords<Float32Array>(id, summary, 'float32');
   validateCapacity(id, 'summary length', words.length, GPU_GLOBAL_PERMUTATION_SUMMARY.length);
   const count = words[GPU_GLOBAL_PERMUTATION_SUMMARY.permutationCount];
@@ -74,18 +81,18 @@ export function decodeGPUGlobalPermutationTestInferenceMetadata(
       id,
       'recorded permutationCount',
       count,
-      getMinimumRecordedPermutationCount(metadata),
-      metadata.requestedPermutationCount
+      getMinimumRecordedPermutationCount(planned),
+      planned.requestedPermutationCount
     );
   const actualPermutationCount = Number.isNaN(count) ? 0 : count;
   return {
-    ...metadata,
+    ...planned,
     actualPermutationCount,
     available:
       actualPermutationCount > 0 &&
       Number.isFinite(words[GPU_GLOBAL_PERMUTATION_SUMMARY.pseudoPValue]),
     stoppedEarly:
-      actualPermutationCount > 0 && actualPermutationCount < metadata.requestedPermutationCount
+      actualPermutationCount > 0 && actualPermutationCount < planned.requestedPermutationCount
   };
 }
 
@@ -96,7 +103,7 @@ export function decodeGPULocalPermutationTestInferenceMetadata(
   rowCount: number
 ) {
   const id = 'decodeGPULocalPermutationTestInferenceMetadata';
-  validatePermutationInferenceCountName(id, metadata);
+  const planned = snapshotPermutationInferenceMetadata(metadata);
   validateCapacity(id, 'rowCount', rowCount, 1);
   const words = getReadbackWords<Uint32Array>(id, counts, 'uint32');
   validateCapacity(id, 'permutationCounts length', words.length, rowCount);
@@ -107,8 +114,8 @@ export function decodeGPULocalPermutationTestInferenceMetadata(
         id,
         'recorded permutationCount',
         count,
-        getMinimumRecordedPermutationCount(metadata),
-        metadata.requestedPermutationCount
+        getMinimumRecordedPermutationCount(planned),
+        planned.requestedPermutationCount
       );
-  return {...metadata, actualPermutationCounts};
+  return {...planned, actualPermutationCounts};
 }

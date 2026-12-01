@@ -138,7 +138,7 @@ function addSection(
             byteOffset: 4
           }),
       tileOffsets: fixture.view('uint32', new Uint32Array(tileCount + 1)).view,
-      pairRows: pairCapacity
+      sceneRows: pairCapacity
         ? pairWords
         : fixture.graph.createDataView(pairWords.buffer, {
             format: 'uint32',

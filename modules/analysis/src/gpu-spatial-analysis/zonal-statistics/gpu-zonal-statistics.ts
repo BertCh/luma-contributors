@@ -23,7 +23,7 @@ import {
 import type {GPUFloat32Positions} from '@luma.gl/graph/geospatial';
 import type {GPUUint32Rows} from '../../analysis-core/kernels/gpu-contributor-types';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getGraphViewChunks,
   isGraphVectorView,
@@ -456,7 +456,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUZonalStatisticsProps;
+  readonly props: Readonly<GPUZonalStatisticsProps>;
   /** Number of features, the row count of every per-feature output. */
   readonly featureCount: number;
   /** Resolved coordinate context: native planar unless a longitude/latitude one was declared. */
@@ -468,11 +468,12 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
   /** Which statistics are computed, including transient ones. */
   readonly plan: ZonalStatisticsPlan;
 
-  constructor(props: GPUZonalStatisticsProps) {
-    if (props.features.kind === 'feature-rows') {
-      props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUZonalStatisticsProps) {
+    let features = inputProps.features;
+    let props = inputProps;
+    if (features.kind === 'feature-rows') {
+      const captured = captureConstructionFields(inputProps, [
         'id',
-        'features',
         'output',
         'positions',
         'values',
@@ -484,23 +485,21 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
       ]);
       // Capture declared fields rather than spreading caller maps: views may be inherited
       // or exposed through non-enumerable getters.
-      const outputFields = snapshotConstructionFields(props.output, [
+      const outputFields = captureConstructionFields(captured.output, [
         ...OUTPUT_NAMES,
         'candidateTruncated',
         'extentStatistic',
         'status'
       ]);
-      // Snapshotting the parent map retains the already checked discriminator.
-      const featureRows = props.features as GPUZonalStatisticsFeatureRows;
-      const features = snapshotConstructionFields(featureRows, [
+      const capturedFeatures = captureConstructionFields(features, [
         'kind',
         'pointFeatureRows',
         'featureCount',
         'status'
       ]);
       const status =
-        features.status &&
-        snapshotConstructionFields(features.status, [
+        capturedFeatures.status &&
+        captureConstructionFields(capturedFeatures.status, [
           'overflow',
           'candidateOverflow',
           'uncertainCount',
@@ -511,7 +510,7 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
         ...outputFields,
         status:
           outputFields.status &&
-          snapshotConstructionFields(outputFields.status, [
+          captureConstructionFields(outputFields.status, [
             'overflow',
             'candidateOverflow',
             'uncertainCount',
@@ -519,17 +518,20 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
             'poleUncertainCount'
           ])
       };
+      const {id, ...fields} = captured;
+      features = Object.freeze({...capturedFeatures, status});
       props = {
-        ...props,
-        features: Object.freeze({...features, status}),
+        ...('id' in captured ? {id} : {}),
+        features,
+        ...fields,
         // Every declared leaf was captured above; spreading the status snapshot widens its union.
         output: Object.freeze(output) as GPUZonalStatisticsOutput
       };
     }
     this.id = props.id ?? 'zonal-statistics';
     this.props = props;
-    const {features, output, values, weights, areas} = props;
-    this.sumOrder = props.sumOrder ?? getDefaultZonalSumOrder(props);
+    const {output, values, weights, areas} = props;
+    this.sumOrder = props.sumOrder ?? getDefaultZonalSumOrder(props, features);
     const {id} = this;
     if (this.sumOrder !== 'atomic' && this.sumOrder !== 'sorted') {
       throw new Error(`${id} sumOrder must be atomic or sorted`);
@@ -1247,8 +1249,11 @@ export class GPUZonalStatistics implements GPUCommandNodeProducer {
 }
 
 /** Sorted sums need packed point-rate views; chunked inputs use the grouped reducer. */
-function getDefaultZonalSumOrder(props: GPUZonalStatisticsProps): GPUZonalStatisticsSumOrder {
-  const {features, output, values, weights} = props;
+function getDefaultZonalSumOrder(
+  props: GPUZonalStatisticsProps,
+  features: GPUZonalStatisticsProps['features']
+): GPUZonalStatisticsSumOrder {
+  const {output, values, weights} = props;
   const rows = features.kind === 'polygons' ? output.pointFeatureRows : features.pointFeatureRows;
   const views = [features.kind === 'polygons' ? props.positions : undefined, values, weights, rows];
   return views.some(view => isGraphVectorView(view)) ? 'atomic' : 'sorted';

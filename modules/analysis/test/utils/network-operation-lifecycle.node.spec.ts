@@ -17,7 +17,7 @@ it('keeps the operation fixture device alive through deferred command constructi
     inputs: {values: 'values'},
     outputs: {},
     createContributor(getView) {
-      const graph = getView('values').buffer.graph;
+      const graph = getView('values', 'float32').buffer.graph;
       if (!(graph instanceof GPUCommandGraph)) throw new Error('Expected fixture graph');
       contributorGraph = graph;
       device = graph.device;
@@ -44,7 +44,7 @@ it('releases the fixture device immediately when contributor construction fails'
     inputs: {values: 'values'},
     outputs: {},
     createContributor(getView) {
-      const graph = getView('values').buffer.graph;
+      const graph = getView('values', 'float32').buffer.graph;
       if (!(graph instanceof GPUCommandGraph)) throw new Error('Expected fixture graph');
       device = graph.device;
       throw new Error('expected construction failure');

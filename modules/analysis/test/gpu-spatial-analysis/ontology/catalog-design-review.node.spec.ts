@@ -62,7 +62,8 @@ it('publishes the separate fusion and mesh status fields', () => {
     'complete',
     'count',
     'invalidParameters',
-    'nonfiniteDepthCount'
+    'nonfiniteDepthCount',
+    'precisionCullCount'
   ]);
   expect(fusion.limitation).toContain(
     'Invalid live fusion settings set invalidParameters and preserve the voxel fields.'
@@ -76,12 +77,25 @@ it('publishes the separate fusion and mesh status fields', () => {
     'complete',
     'count',
     'overflow',
+    'precisionCullCount',
     'requiredCount',
     'unresolvedCount'
   ]);
   expect(mesh.summary).toContain(
-    'Reports field capacity loss, approximation, unresolved work, and extraction completeness separately.'
+    'Reports field capacity loss, projection precision culls, approximation, unresolved work, and extraction completeness separately.'
   );
+});
+
+it('finds all five splat producers by their projection precision status', () => {
+  const packageName = '@luma-contributors/analysis/splat-analysis';
+  const matches = queryGPUAnalysisOperators({package: packageName, status: 'precisionCullCount'});
+  expect(matches.map(({exportName}) => exportName).sort()).toEqual([
+    'GPUSplatCoverage',
+    'GPUSplatDepth',
+    'GPUSplatFrame',
+    'GPUSplatTSDFFusion',
+    'GPUSplatToMesh'
+  ]);
 });
 
 it('links the integer64 aggregate to the GPU oracle', () => {
@@ -146,11 +160,12 @@ it('discovers permutation status at the scopes that publish each field', () => {
   const cases = [
     ['overflow', allOperators],
     ['candidateOverflow', allOperators],
-    ['complete', directOperators],
+    ['complete', allOperators],
     ['invalidCount', [...directOperators, hotSpotRecipe]],
     ['weightsOverflow', allOperators],
     ['invalidInput', allOperators],
-    ['neighborOverflow', localOperators]
+    ['neighborOverflow', localOperators],
+    ['ineligibleCount', [...localOperators, hotSpotRecipe, 'addRateClusterMapRecipe']]
   ] as const satisfies readonly (readonly [GPUSpatialAnalysisStatusKind, readonly string[]])[];
 
   for (const [status, expected] of cases) {

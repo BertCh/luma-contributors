@@ -34,7 +34,7 @@ it('sizes a frame for every possible pair, including partial edge tiles', () => 
   );
   expect(reference.requiredCount).toBe(5);
   expect([...reference.tileOffsets]).toEqual([0, 2, 3, 3, 4, 5, 5, 5, 5, 5]);
-  expect([...reference.pairRows]).toEqual([0, 1, 1, 1, 1]);
+  expect([...reference.sceneRows]).toEqual([0, 1, 1, 1, 1]);
 
   const plan = getGPUSplatFrameCapacityPlan({...shape, invalidCount: true});
   expect(plan).toMatchObject({
@@ -45,12 +45,19 @@ it('sizes a frame for every possible pair, including partial edge tiles', () => 
     limited: false,
     recordsByteLength: 64,
     tileOffsetsByteLength: 40,
-    pairRowsByteLength: 72,
+    sceneRowsByteLength: 72,
     statusByteLength: 16,
     estimatedOutputBytes: 192,
     pairScratchColumnByteLength: 72,
     rowRectangleScratchByteLength: 24
   });
+  const suppliedPrecision = getGPUSplatFrameCapacityPlan({
+    ...shape,
+    invalidCount: true,
+    precisionCullCount: true
+  });
+  expect(suppliedPrecision.statusByteLength).toBe(plan.statusByteLength + 4);
+  expect(suppliedPrecision.estimatedPeakTransientBytes).toBe(plan.estimatedPeakTransientBytes - 4);
   if (plan.worstCasePairCapacity === null) throw new Error('Expected a usable worst-case capacity');
   expect(reference.requiredCount).toBeLessThanOrEqual(plan.worstCasePairCapacity);
   const context = createKernelAuditContext('frame-capacity');
@@ -60,7 +67,7 @@ it('sizes a frame for every possible pair, including partial edge tiles', () => 
       pairCapacity: plan.worstCasePairCapacity
     });
     const frame = new GPUSplatFrame({...props, cameraKind: reference.cameraKind});
-    expect(frame.port.pairRows.length).toBe(plan.worstCasePairCapacity);
+    expect(frame.port.sceneRows.length).toBe(plan.worstCasePairCapacity);
   } finally {
     context.device.destroy();
   }
@@ -71,7 +78,7 @@ it.each([
   {rowCount: 2, pairCapacity: 18, invalidCount: false, callerParameters: true, expectedBytes: 340},
   {rowCount: 2, pairCapacity: 18, invalidCount: true, expectedBytes: 356},
   {rowCount: 2, pairCapacity: 0, invalidCount: true, callerParameters: true, expectedBytes: 60},
-  {rowCount: 0, pairCapacity: 18, invalidCount: true, expectedBytes: 0}
+  {rowCount: 0, pairCapacity: 18, invalidCount: true, expectedBytes: 4}
 ])('matches the declared frame buffers for %j', ({expectedBytes, ...options}) => {
   const shape = {width: 17, height: 19, tileSize: 8, ...options};
   const plan = getGPUSplatFrameCapacityPlan(shape);
@@ -89,7 +96,7 @@ it.each([
         }
       }
     });
-    const primitivePrefixes = ['scan', 'pair-sort', 'any-projection-loss', 'invalid-count'].map(
+    const primitivePrefixes = ['scan', 'pair-sort', 'precision-culls', 'invalid-count'].map(
       name => `${frame.id}-${name}-`
     );
     const frameBuffers = new Set<GraphBufferHandle>();
@@ -126,13 +133,13 @@ it('bounds the starting budget and reports the exact worst case above the alloca
   expect(getGPUSplatFrameCapacityPlan({...shape, pairCapacity: 7})).toMatchObject({
     capacity: 7,
     workingPairCount: 7,
-    pairRowsByteLength: 28,
+    sceneRowsByteLength: 28,
     limited: true
   });
   expect(getGPUSplatFrameCapacityPlan({...shape, pairCapacity: 0})).toMatchObject({
     capacity: 0,
     workingPairCount: 0,
-    pairRowsByteLength: 0,
+    sceneRowsByteLength: 0,
     limited: true
   });
   expect(
@@ -152,7 +159,7 @@ it('distinguishes allocated pair rows from working slots when the supplied budge
     worstCasePairCapacity: 2,
     workingPairCount: 2,
     limited: false,
-    pairRowsByteLength: 40,
+    sceneRowsByteLength: 40,
     pairScratchColumnByteLength: 8
   });
   expect(getGPUSplatFrameCapacityPlan({...shape, rowCount: 0})).toMatchObject({
@@ -161,7 +168,7 @@ it('distinguishes allocated pair rows from working slots when the supplied budge
     limited: false,
     recordsByteLength: 0,
     tileOffsetsByteLength: 8,
-    pairRowsByteLength: 0,
+    sceneRowsByteLength: 0,
     statusByteLength: 12,
     estimatedOutputBytes: 20,
     pairScratchColumnByteLength: 0,
@@ -177,7 +184,7 @@ it.each([
   [{tileSize: 1.5}, 'frame.tileSize', 'GPU_SPLAT_MAXIMUM_TILE_SIZE'],
   [{tileSize: 65}, 'frame.tileSize', 'GPU_SPLAT_MAXIMUM_TILE_SIZE'],
   [{width: 8192, height: 4096, tileSize: 1}, 'tile count', 'GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT'],
-  [{pairCapacity: 33_554_433}, 'output.pairRows.length', 'GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT']
+  [{pairCapacity: 33_554_433}, 'output.sceneRows.length', 'GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT']
 ] as const)('rejects %j with its named limit', (overrides, path, source) => {
   expect(() =>
     getGPUSplatFrameCapacityPlan({rowCount: 2, width: 17, height: 19, ...overrides})

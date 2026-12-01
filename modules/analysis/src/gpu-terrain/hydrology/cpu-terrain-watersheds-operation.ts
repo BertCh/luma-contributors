@@ -5,7 +5,7 @@
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {getCPUOperationUint32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import type {GPUTerrainFlowDirectionEncoding} from './terrain-flow-tracing';
@@ -55,7 +55,7 @@ export function computeTerrainWatershedsOnCPU(
     grid: originalGrid,
     directionEncoding,
     maximumIterations
-  } = snapshotConstructionFields(options, ['grid', 'directionEncoding', 'maximumIterations']);
+  } = captureConstructionFields(options, ['grid', 'directionEncoding', 'maximumIterations']);
   const grid = snapshotRasterGrid(originalGrid);
   const count = validateTerrainDrainageOptions(
     'computeTerrainWatershedsOnCPU',
@@ -170,8 +170,8 @@ export function computeTerrainWatershedsOnCPU(
 
 /** CPU watershed twin. Explicit budgets bound pointer rounds; cycles remain unresolved. */
 export class CPUTerrainWatershedsOperation extends GPUCPUOperation {
-  constructor(props: TerrainWatershedsOperationProps) {
-    props = snapshotTerrainWatershedsOperationProps(props);
+  constructor(inputProps: TerrainWatershedsOperationProps) {
+    const props = snapshotTerrainWatershedsOperationProps(inputProps);
     const operation = new GPUTerrainWatershedsOperation(props);
     const {id} = operation;
     validateTerrainDrainageOptions(id, props.grid, props.directionEncoding);

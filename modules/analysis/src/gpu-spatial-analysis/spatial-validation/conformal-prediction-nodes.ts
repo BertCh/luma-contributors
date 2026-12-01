@@ -15,7 +15,12 @@ import {
   validateViewLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import type {GPUConformalPredictionIntervalsProps} from './gpu-conformal-prediction-intervals';
+import type {
+  GPUGeoConformalNeighbors,
+  GPUGeoConformalPredictionIntervalsProps
+} from './gpu-geo-conformal-prediction-intervals';
 
 /**
  * Most folds of a conformal calibration set: the interval kernel visits every fold in a fixed
@@ -103,54 +108,67 @@ export type GPUConformalQuery = {
   scales?: GraphDataView<'float32'>;
 };
 
+const CONFORMAL_FIELDS = [
+  'id',
+  'foldCount',
+  'calibration',
+  'query',
+  'neighbors',
+  'parameters',
+  'output'
+] as const;
+
+type ConformalInput =
+  | GPUConformalPredictionIntervalsProps
+  | GPUGeoConformalPredictionIntervalsProps;
+type ConformalSnapshot<Input> = Readonly<
+  Pick<Input, Extract<keyof Input, (typeof CONFORMAL_FIELDS)[number]>>
+>;
+type ConformalNeighbors = GPUGeoConformalNeighbors & {
+  status?: {
+    converged?: unknown;
+    iterationLimitReached?: unknown;
+    unresolvedCount?: unknown;
+  };
+};
+
 /** @internal Capture conformal configuration maps, keeping GPU views live. */
-export function snapshotConformalPredictionProps<
-  Props extends {
-    calibration: GPUConformalCalibration;
-    query: GPUConformalQuery;
-    output: object;
-    neighbors?: {status?: object};
+export function snapshotConformalPredictionProps(
+  input: GPUGeoConformalPredictionIntervalsProps
+): ConformalSnapshot<GPUGeoConformalPredictionIntervalsProps>;
+export function snapshotConformalPredictionProps(
+  input: GPUConformalPredictionIntervalsProps
+): ConformalSnapshot<GPUConformalPredictionIntervalsProps>;
+export function snapshotConformalPredictionProps(
+  input: ConformalInput & {
+    foldCount?: number;
+    neighbors?: ConformalNeighbors;
+    output: GPUGeoConformalPredictionIntervalsProps['output'] &
+      Partial<Pick<GPUConformalPredictionIntervalsProps['output'], 'calibrationCount'>>;
   }
->(input: Props): Props {
-  const props = snapshotConstructionFields(input, [
-    'id',
-    'foldCount',
-    'calibration',
-    'query',
-    'neighbors',
-    'parameters',
-    'output'
-  ] as readonly (keyof Props)[]);
+) {
+  const props = captureConstructionFields(input, CONFORMAL_FIELDS);
   const neighbors =
     props.neighbors &&
-    snapshotConstructionFields(props.neighbors, [
-      'offsets',
-      'indices',
-      'weights',
-      'status'
-    ] as never[]);
+    captureConstructionFields(props.neighbors, ['offsets', 'indices', 'weights', 'status']);
   return Object.freeze({
     ...props,
-    calibration: snapshotConstructionFields(props.calibration, [
+    calibration: captureConstructionFields(props.calibration, [
       'observations',
       'predictions',
       'folds',
       'scales',
       'mask'
     ]),
-    query: snapshotConstructionFields(props.query, ['predictions', 'scales']),
-    output: snapshotConstructionFields(props.output, [
-      'intervals',
-      'status',
-      'calibrationCount'
-    ] as never[]),
+    query: captureConstructionFields(props.query, ['predictions', 'scales']),
+    output: captureConstructionFields(props.output, ['intervals', 'status', 'calibrationCount']),
     ...(neighbors
       ? {
           neighbors: Object.freeze({
             ...neighbors,
             ...(neighbors.status
               ? {
-                  status: snapshotConstructionFields(neighbors.status, [
+                  status: captureConstructionFields(neighbors.status, [
                     'overflow',
                     'candidateOverflow',
                     'complete',
@@ -158,7 +176,7 @@ export function snapshotConformalPredictionProps<
                     'converged',
                     'iterationLimitReached',
                     'unresolvedCount'
-                  ] as never[])
+                  ])
                 }
               : {})
           })

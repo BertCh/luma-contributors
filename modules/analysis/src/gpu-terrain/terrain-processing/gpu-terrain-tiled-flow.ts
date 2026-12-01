@@ -5,7 +5,7 @@
 import {clamp} from '@math.gl/core/matrix';
 import type {Device} from '@luma.gl/core';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   type GPUCommandGraph,
   type GPUCommandNode,
@@ -126,6 +126,55 @@ export type GPUTerrainTiledFlowProps = {
   };
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'grid',
+  'routing',
+  'execution',
+  'directionEncoding',
+  'tiles',
+  'maximumIterations',
+  'output'
+] as const satisfies readonly (keyof GPUTerrainTiledFlowProps)[];
+
+const TILE_FIELDS = [
+  'column',
+  'row',
+  'width',
+  'height',
+  'owned',
+  'flowDirections',
+  'fractions',
+  'runoff',
+  'streams',
+  'output'
+] as const satisfies readonly (keyof GPUTerrainFlowTile)[];
+const TILE_OUTPUT_FIELDS = [
+  'accumulation',
+  'status',
+  'reachIds'
+] as const satisfies readonly (keyof GPUTerrainFlowTile['output'])[];
+const STATUS_FIELDS = [
+  'converged',
+  'iterationLimitReached',
+  'invalidCount'
+] as const satisfies readonly (keyof TerrainResolutionStatusPort)[];
+type TerrainFlowTileSnapshot = Readonly<
+  Pick<GPUTerrainFlowTile, Exclude<(typeof TILE_FIELDS)[number], 'output'>> & {
+    output: Readonly<Pick<GPUTerrainFlowTile['output'], (typeof TILE_OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
+type GPUTerrainTiledFlowSnapshot = Readonly<
+  Pick<
+    GPUTerrainTiledFlowProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'tiles' | 'output'>
+  > & {
+    tiles: readonly TerrainFlowTileSnapshot[];
+    output?: {status: Readonly<Pick<TerrainResolutionStatusPort, (typeof STATUS_FIELDS)[number]>>};
+  }
+>;
+
 /**
  * Owned-cell GPU exchange into a resident global DAG, with atomic transport and pointer-jumped
  * reach identity. Accumulation is in runoff units: it is a transport sum, so no length or area
@@ -147,49 +196,25 @@ export class GPUTerrainTiledFlow implements GPUCommandNodeProducer {
   readonly selectedExecution: 'resident' | 'tiled';
   /** Conservative cross-device command bound, separate from selected-route admission. */
   readonly worstCaseCommandNodeCount: number;
-  readonly props: GPUTerrainTiledFlowProps;
+  readonly props: GPUTerrainTiledFlowSnapshot;
   private readonly tiledPlan?: TerrainD8TilePlan;
   constructor(inputProps: GPUTerrainTiledFlowProps) {
-    const captured = snapshotConstructionFields(inputProps, [
-      'id',
-      'grid',
-      'routing',
-      'execution',
-      'directionEncoding',
-      'tiles',
-      'maximumIterations',
-      'output'
-    ]);
-    const props: GPUTerrainTiledFlowProps = {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const props = {
       ...captured,
       grid: snapshotRasterGrid(captured.grid),
       tiles: captured.tiles.map(inputTile => {
-        const tile = snapshotConstructionFields(inputTile, [
-          'column',
-          'row',
-          'width',
-          'height',
-          'owned',
-          'flowDirections',
-          'fractions',
-          'runoff',
-          'streams',
-          'output'
-        ]);
+        const tile = captureConstructionFields(inputTile, TILE_FIELDS);
         return {
           ...tile,
           owned: [...tile.owned] as [number, number, number, number],
-          output: snapshotConstructionFields(tile.output, ['accumulation', 'status', 'reachIds'])
+          output: captureConstructionFields(tile.output, TILE_OUTPUT_FIELDS)
         };
       }),
       ...(captured.output
         ? {
             output: {
-              status: snapshotConstructionFields(captured.output.status, [
-                'converged',
-                'iterationLimitReached',
-                'invalidCount'
-              ])
+              status: captureConstructionFields(captured.output.status, STATUS_FIELDS)
             }
           }
         : {})

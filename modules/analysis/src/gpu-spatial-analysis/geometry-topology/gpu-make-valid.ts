@@ -30,7 +30,7 @@ import {
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {EXACT_GEOMETRY_WGSL} from '../../analysis-core/kernels/exact-geometry-wgsl';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {getMakeValidSegmentIndexNodes} from './make-valid-segment-index';
@@ -130,12 +130,12 @@ export type GPUMakeValidProps = {
  */
 export class GPUMakeValid implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUMakeValidProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUMakeValidProps) {
-    const snapshot = snapshotConstructionFields(props, [
+  constructor(input: GPUMakeValidProps) {
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'polygons',
@@ -150,7 +150,7 @@ export class GPUMakeValid implements GPUCommandNodeProducer {
     this.spatialContext = snapshotConstructionSpatialContext(
       resolveGPUSpatialContext(this.id, snapshot.spatialContext)
     );
-    const output = snapshotConstructionFields(snapshot.output, [
+    const output = captureConstructionFields(snapshot.output, [
       'nodedSegments',
       'directedEdges',
       'polygons',
@@ -160,10 +160,10 @@ export class GPUMakeValid implements GPUCommandNodeProducer {
     // Capture rejected fields as well as supported ones, so validation sees the caller's
     // complete declared status vocabulary before any unsupported field could be discarded.
     const snapshotStatus = snapshotTopologyStatus;
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       spatialContext: this.spatialContext,
-      polygons: snapshotConstructionFields(snapshot.polygons, [
+      polygons: captureConstructionFields(snapshot.polygons, [
         'kind',
         'positions',
         'featureOffsets',
@@ -171,17 +171,17 @@ export class GPUMakeValid implements GPUCommandNodeProducer {
         'ringOffsets',
         'sourceIds'
       ]),
-      precision: snapshotConstructionFields(snapshot.precision, [
+      precision: captureConstructionFields(snapshot.precision, [
         'vertexTolerance',
         'predicates',
         'storage'
       ]),
       snapRounding:
         snapshot.snapRounding &&
-        snapshotConstructionFields(snapshot.snapRounding, ['gridSize', 'lattice']),
+        captureConstructionFields(snapshot.snapRounding, ['gridSize', 'lattice']),
       output: Object.freeze({
         nodedSegments: Object.freeze({
-          ...snapshotConstructionFields(output.nodedSegments, [
+          ...captureConstructionFields(output.nodedSegments, [
             'endpoints',
             'sourceFeatureIds',
             'sourceRingIds',
@@ -192,7 +192,7 @@ export class GPUMakeValid implements GPUCommandNodeProducer {
           status: snapshotStatus(output.nodedSegments.status)
         }),
         directedEdges: Object.freeze({
-          ...snapshotConstructionFields(output.directedEdges, [
+          ...captureConstructionFields(output.directedEdges, [
             'endpoints',
             'sourceSegmentIds',
             'sourceFeatureIds',
@@ -202,7 +202,7 @@ export class GPUMakeValid implements GPUCommandNodeProducer {
           ]),
           status: snapshotStatus(output.directedEdges.status)
         }),
-        polygons: snapshotConstructionFields(output.polygons, [
+        polygons: captureConstructionFields(output.polygons, [
           'kind',
           'positions',
           'featureOffsets',
@@ -210,7 +210,7 @@ export class GPUMakeValid implements GPUCommandNodeProducer {
           'ringOffsets',
           'sourceIds'
         ]),
-        diagnostics: snapshotConstructionFields(output.diagnostics, [
+        diagnostics: captureConstructionFields(output.diagnostics, [
           'edgeClasses',
           'closedRingCount',
           'openChainCount',

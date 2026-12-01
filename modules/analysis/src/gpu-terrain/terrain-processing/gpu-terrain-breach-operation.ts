@@ -54,10 +54,10 @@ export class GPUTerrainBreachOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUTerrainBreach({
           ...props,
-          elevation: getView<'float32'>('elevation'),
-          pitCells: getView<'uint32'>('pitCells'),
-          validity: props.validity !== undefined ? getView<'uint32'>('validity') : undefined,
-          burnDepth: props.burnDepth !== undefined ? getView<'float32'>('burnDepth') : undefined,
+          elevation: getView('elevation', 'float32'),
+          pitCells: getView('pitCells', 'uint32'),
+          validity: props.validity !== undefined ? getView('validity', 'uint32') : undefined,
+          burnDepth: props.burnDepth !== undefined ? getView('burnDepth', 'float32') : undefined,
           output: {
             elevation: getView<'float32'>('elevationOutput'),
             cutDepth: getView<'float32'>('cutDepth'),

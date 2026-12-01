@@ -4,6 +4,7 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
+  captureTrajectoryLocationsStatus,
   GPUTrajectoryLocations,
   GPU_TRAJECTORY_LOCATIONS_MAXIMUM_ITERATIONS,
   type GPUTrajectoryLocationsProps
@@ -13,7 +14,7 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -43,9 +44,17 @@ export type TrajectoryLocationsOperationProps = Pick<
 
 /** @internal Snapshot graph value names without retaining caller-owned port maps. */
 export function snapshotTrajectoryLocationsOperationProps(
-  props: TrajectoryLocationsOperationProps
-): TrajectoryLocationsOperationProps {
-  props = snapshotConstructionFields(props, [
+  input: TrajectoryLocationsOperationProps
+): TrajectoryLocationsOperationProps;
+export function snapshotTrajectoryLocationsOperationProps(
+  input: TrajectoryLocationsOperationProps
+): TrajectoryLocationsOperationProps | ReturnType<typeof captureTrajectoryLocationsOperationProps> {
+  return captureTrajectoryLocationsOperationProps(input);
+}
+
+// Carry the empty status through to the GPU constructor's existing diagnostic.
+function captureTrajectoryLocationsOperationProps(input: TrajectoryLocationsOperationProps) {
+  const props = captureConstructionFields(input, [
     'id',
     'spatialContext',
     'maximumIterations',
@@ -57,24 +66,18 @@ export function snapshotTrajectoryLocationsOperationProps(
     'capacity',
     'output'
   ]);
-  const output = snapshotConstructionFields(props.output, ['locationIds', 'centers', 'status']);
+  const output = captureConstructionFields(props.output, ['locationIds', 'centers', 'status']);
   return Object.freeze({
     ...props,
     staypointStatus: props.staypointStatus
-      ? snapshotConstructionFields(props.staypointStatus, ['overflow', 'candidateOverflow'])
+      ? captureConstructionFields(props.staypointStatus, ['overflow', 'candidateOverflow'])
       : undefined,
     spatialContext: props.spatialContext
       ? snapshotConstructionSpatialContext(props.spatialContext)
       : undefined,
     output: Object.freeze({
       ...output,
-      status: snapshotConstructionFields(output.status ?? ({} as typeof output.status), [
-        'count',
-        'iterationCount',
-        'converged',
-        'complete',
-        'iterationLimitReached'
-      ])
+      status: captureTrajectoryLocationsStatus(output.status)
     })
   });
 }
@@ -84,14 +87,14 @@ export function snapshotTrajectoryLocationsOperationProps(
  * value for solver exhaustion.
  */
 export class GPUTrajectoryLocationsOperation extends GPUContributorOperation {
-  constructor(props: TrajectoryLocationsOperationProps) {
-    props = snapshotTrajectoryLocationsOperationProps(props);
+  constructor(input: TrajectoryLocationsOperationProps) {
+    const props = captureTrajectoryLocationsOperationProps(input);
     const id = props.id ?? 'trajectory-locations';
+    const {status} = props.output;
     validateRequirement(
       id,
-      typeof props.output.status?.iterationLimitReached === 'string' &&
-        props.output.status.iterationLimitReached.length > 0,
-      `output.status.iterationLimitReached is required; pass the name of a one-row uint32 graph value, received ${props.output.status?.iterationLimitReached}`
+      typeof status?.iterationLimitReached === 'string' && status.iterationLimitReached.length > 0,
+      `output.status.iterationLimitReached is required; pass the name of a one-row uint32 graph value, received ${status?.iterationLimitReached}`
     );
     if (props.maximumIterations !== undefined)
       validateCapacity(
@@ -121,7 +124,7 @@ export class GPUTrajectoryLocationsOperation extends GPUContributorOperation {
           ? {complete: {value: output.status.complete, format: 'uint32' as const, length: 1}}
           : {}),
         locationIds: {value: output.locationIds, format: 'uint32', length: capacity},
-        locationCount: {value: output.status.count, format: 'uint32', length: 1},
+        locationCount: {value: status.count, format: 'uint32', length: 1},
         ...(output.status.iterationCount !== undefined
           ? {iterationCount: {value: output.status.iterationCount, format: 'uint32', length: 1}}
           : {}),
@@ -132,7 +135,7 @@ export class GPUTrajectoryLocationsOperation extends GPUContributorOperation {
           ? {converged: {value: output.status.converged, format: 'uint32', length: 1}}
           : {}),
         iterationLimitReached: {
-          value: output.status.iterationLimitReached,
+          value: status.iterationLimitReached,
           format: 'uint32',
           length: 1
         }
@@ -142,20 +145,20 @@ export class GPUTrajectoryLocationsOperation extends GPUContributorOperation {
           id,
           spatialContext: props.spatialContext,
           maximumIterations: props.maximumIterations,
-          centroids: getView<'float32x2'>('centroids'),
-          tracks: getView<'uint32'>('tracks'),
-          count: getView<'uint32'>('count'),
+          centroids: getView('centroids', 'float32x2'),
+          tracks: getView('tracks', 'uint32'),
+          count: getView('count', 'uint32'),
           staypointStatus: {
             overflow:
               props.staypointStatus?.overflow !== undefined
-                ? getView<'uint32'>('stayOverflow')
+                ? getView('stayOverflow', 'uint32')
                 : undefined,
             candidateOverflow:
               props.staypointStatus?.candidateOverflow !== undefined
-                ? getView<'uint32'>('stayCandidateOverflow')
+                ? getView('stayCandidateOverflow', 'uint32')
                 : undefined
           },
-          parameters: getView<'float32'>('parameters'),
+          parameters: getView('parameters', 'float32'),
           output: {
             locationIds: getView<'uint32'>('locationIds'),
             centers: output.centers !== undefined ? getView<'float32x2'>('centers') : undefined,

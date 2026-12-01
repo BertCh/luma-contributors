@@ -87,14 +87,12 @@ export function getGPUStreamlinesParameterValues(
   const fieldPlacementWords = resolveFlowRasterPlacement(
     'GPUStreamlines',
     settings,
-    'fieldPlacement',
-    'fieldExtent'
+    'fieldPlacement'
   );
   const gridPlacementWords = resolveFlowRasterPlacement(
     'GPUStreamlines',
     settings,
-    'gridPlacement',
-    'gridExtent'
+    'gridPlacement'
   );
   const [localOriginX, localOriginY] = resolveFlowLocalOrigin(
     'GPUStreamlines',

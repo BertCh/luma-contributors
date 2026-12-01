@@ -4,6 +4,7 @@
 
 import {expect} from 'vitest';
 import {
+  GPU_SPLAT_FRAME_RECORD_RADIUS,
   GPU_SPLAT_FRAME_RECORD_STRIDE,
   getGPUSplatCameraParameterValues,
   getSplatTileLayout,
@@ -70,7 +71,7 @@ export function uploadCoverageFrame(
     | 'tileSize'
     | 'records'
     | 'tileOffsets'
-    | 'pairRows'
+    | 'sceneRows'
     | 'count'
     | 'requiredCount'
     | 'overflow'
@@ -79,16 +80,25 @@ export function uploadCoverageFrame(
 ) {
   const records = fixture.view('float32', frame.records, 16);
   const tileOffsets = fixture.view('uint32', frame.tileOffsets, 8);
-  const pairRows = fixture.view('uint32', frame.pairRows, 4);
+  const sceneRows = fixture.view('uint32', frame.sceneRows, 4);
   const count = fixture.view('uint32', new Uint32Array([frame.count]));
   const requiredCount = fixture.view('uint32', new Uint32Array([frame.requiredCount]));
   const overflow = fixture.view('uint32', new Uint32Array([frame.overflow]));
+  let precisionCulls = 0;
+  for (
+    let word = GPU_SPLAT_FRAME_RECORD_RADIUS;
+    word < frame.records.length;
+    word += GPU_SPLAT_FRAME_RECORD_STRIDE
+  ) {
+    precisionCulls += Number(Object.is(frame.records[word], -0));
+  }
+  const precisionCullCount = fixture.view('uint32', new Uint32Array([precisionCulls]));
   const cameraParameters = fixture.view('float32', getGPUSplatCameraParameterValues(camera));
   return {
     cameraParameters,
     records,
     tileOffsets,
-    pairRows,
+    sceneRows,
     count,
     requiredCount,
     overflow,
@@ -100,9 +110,14 @@ export function uploadCoverageFrame(
       tileSize: frame.tileSize,
       records: records.view,
       tileOffsets: tileOffsets.view,
-      pairRows: pairRows.view,
+      sceneRows: sceneRows.view,
       cameraParameters: cameraParameters.view,
-      status: {count: count.view, requiredCount: requiredCount.view, overflow: overflow.view}
+      status: {
+        count: count.view,
+        requiredCount: requiredCount.view,
+        overflow: overflow.view,
+        precisionCullCount: precisionCullCount.view
+      }
     }
   };
 }
@@ -121,7 +136,7 @@ export function allocateCoverageFrame(
     records: fixture.view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE))
       .view,
     tileOffsets: fixture.view('uint32', new Uint32Array(tileCount + 1)).view,
-    pairRows: fixture.view('uint32', new Uint32Array(pairCapacity)).view,
+    sceneRows: fixture.view('uint32', new Uint32Array(pairCapacity)).view,
     status: {
       count: fixture.view('uint32', new Uint32Array(1)).view,
       requiredCount: fixture.view('uint32', new Uint32Array(1)).view,

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {Buffer} from '@luma.gl/core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotJoinGeometry} from './spatial-join-construction-snapshot';
 import {
   createSpatialPreparationRetryViews,
@@ -39,7 +39,8 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateGPUPartitionDescriptor,
-  type GPUPartitionDescriptor
+  type GPUPartitionDescriptor,
+  type GPUSeamOwnership
 } from '../../analysis-core/contracts/partitioning';
 import {
   createBoundsNode,
@@ -82,6 +83,19 @@ export type GPUSpatialJoinPreparedStorage = SpatialJoinBVHStorage & {
   /** `(ringStart, ringEnd)` per feature. Present for polygon geometry only. */
   featureRings?: GraphDataView<'uint32x2'>;
 };
+
+const SEAM_OWNERSHIP_FIELDS = ['kind', 'sourceSide'] as const;
+type SeamOwnershipSnapshot<Ownership> = Ownership extends GPUSeamOwnership
+  ? Readonly<Pick<Ownership, Extract<keyof Ownership, (typeof SEAM_OWNERSHIP_FIELDS)[number]>>>
+  : never;
+
+// Both seam kinds use the same capture order, including an optional sourceSide getter.
+function snapshotSeamOwnership(
+  ownership: GPUSeamOwnership
+): SeamOwnershipSnapshot<GPUSeamOwnership>;
+function snapshotSeamOwnership(ownership: GPUSeamOwnership & {sourceSide?: 'left' | 'right'}) {
+  return captureConstructionFields(ownership, SEAM_OWNERSHIP_FIELDS);
+}
 
 /** Properties for {@link GPUSpatialJoinPrepared}. */
 export type GPUSpatialJoinPreparedProps<Parameters = unknown> = {
@@ -169,7 +183,7 @@ export class GPUSpatialJoinPrepared<Parameters = unknown>
   /** Prefix for every node, buffer and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialJoinPreparedProps<Parameters>;
+  readonly props: Readonly<GPUSpatialJoinPreparedProps<Parameters>>;
   /** Indexed geometry. */
   readonly geometry: GPUSpatialJoinGeometry;
   /** Number of indexed features. */
@@ -204,7 +218,7 @@ export class GPUSpatialJoinPrepared<Parameters = unknown>
   private slabStorage: {slabs: PolygonEdgeSlabs; layout: GraphDataView<'uint32'>} | undefined;
 
   constructor(props: GPUSpatialJoinPreparedProps<Parameters>) {
-    props = snapshotConstructionFields(props, [
+    props = captureConstructionFields(props, [
       'id',
       'geometry',
       'partitioning',
@@ -216,7 +230,7 @@ export class GPUSpatialJoinPrepared<Parameters = unknown>
     ]);
     const partitioning =
       props.partitioning &&
-      snapshotConstructionFields(props.partitioning, [
+      captureConstructionFields(props.partitioning, [
         'length',
         'partitions',
         'seamOwnership',
@@ -227,7 +241,7 @@ export class GPUSpatialJoinPrepared<Parameters = unknown>
       geometry: snapshotJoinGeometry(props.geometry),
       ...(props.storage
         ? {
-            storage: snapshotConstructionFields(props.storage, [
+            storage: captureConstructionFields(props.storage, [
               'nodeMinima',
               'nodeMaxima',
               'nodeChildren',
@@ -244,7 +258,7 @@ export class GPUSpatialJoinPrepared<Parameters = unknown>
               ...partitioning,
               partitions: Object.freeze(
                 partitioning.partitions.map(partition =>
-                  snapshotConstructionFields(partition, [
+                  captureConstructionFields(partition, [
                     'id',
                     'coreStart',
                     'coreEnd',
@@ -253,10 +267,7 @@ export class GPUSpatialJoinPrepared<Parameters = unknown>
                   ])
                 )
               ),
-              seamOwnership: snapshotConstructionFields(partitioning.seamOwnership, [
-                'kind',
-                'sourceSide'
-              ] as readonly (keyof typeof partitioning.seamOwnership)[])
+              seamOwnership: snapshotSeamOwnership(partitioning.seamOwnership)
             })
           }
         : {})

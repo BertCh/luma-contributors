@@ -14,7 +14,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getGPUSpatialWeightsChunks} from '../spatial-weights/gpu-chunked-spatial-weights';
 import {
   validateCapacity,
@@ -69,13 +69,13 @@ export class GPULocalPermutationReplay implements GPUCommandNodeProducer {
   /** Prefix for setup and draw nodes. */
   readonly id: string;
   /** Validated replay inputs and sinks. */
-  readonly props: LocalPermutationReplayProps;
+  readonly props;
 
-  constructor(props: LocalPermutationReplayProps) {
-    const snapshot = snapshotConstructionFields(props, ['id', 'test', 'row', 'output']);
-    props = Object.freeze({
+  constructor(inputProps: LocalPermutationReplayProps) {
+    const snapshot = captureConstructionFields(inputProps, ['id', 'test', 'row', 'output']);
+    const props = Object.freeze({
       ...snapshot,
-      output: snapshotConstructionFields(snapshot.output, ['nullDistribution', 'replayInfo'])
+      output: captureConstructionFields(snapshot.output, ['nullDistribution', 'replayInfo'])
     });
     this.id = props.id ?? `${props.test.id}-replay`;
     this.props = props;

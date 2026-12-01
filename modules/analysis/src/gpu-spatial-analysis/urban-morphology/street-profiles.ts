@@ -166,7 +166,6 @@ export function addStreetProfilesRecipe<Parameters>(
   props: GPUStreetProfilesProps
 ) {
   const id = props.id ?? 'street-profiles';
-  validateRequirement(id, !('outputs' in props), 'outputs was removed; use output');
   validateSinglePackedView(props.positions, ['float32x2'], id + ' positions');
   validateSinglePackedView(props.normals, ['float32x2'], id + ' normals');
   validateSinglePackedView(props.segments, ['float32x4'], id + ' segments');

@@ -255,27 +255,6 @@ it('review N1 uses bound distances on static and runtime halo routes', () => {
   }
 });
 
-it('review N2 rejects the retired SMRF mask spelling', () => {
-  const {features, view} = declaration();
-  const mask = view('uint32', 3);
-  const props = {
-    id: 'lidar',
-    positions: features.positions,
-    classifications: view('uint32', 3),
-    grid: {origin: [0, 0] as const, cellSize: 1, width: 2, height: 2},
-    window: 1,
-    output: {
-      groundSurface: view('float32', 4),
-      groundMask: view('uint32', 3),
-      outputClassifications: view('uint32', 3),
-      status: view('uint32', 3)
-    }
-  };
-  const retiredMask = {...props, mask, selection: mask};
-  expect(() => new GPUPointCloudSMRF(retiredMask)).toThrow(/lidar selection.*removed.*use mask/);
-  expect(() => new GPUPointCloudSMRF({...props, mask})).not.toThrow();
-});
-
 it('VAL-01 rejects wrong declared distance and feature index formats', () => {
   const {view, filter, features} = declaration();
   expect(

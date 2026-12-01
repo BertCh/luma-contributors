@@ -31,7 +31,7 @@ import {SEGMENT_PREDICATES_WGSL} from '../segment-intersection/segment-intersect
 import type {GPUSpatialJoinGeometry} from '../spatial-join/index';
 import {validateGPUMultipartGeometryPort} from '../../analysis-core/contracts/ports';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateOutlineOutputPasses} from '../outline-geometry/validate-outline-output-passes';
@@ -206,6 +206,99 @@ export type GPUGeometryPredicatesProps = {
   output: GPUGeometryPredicatesOutput;
 };
 
+function snapshotGeometryPredicatesProps(inputProps: GPUGeometryPredicatesProps) {
+  const contextFields = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'otherSpatialContext'
+  ]);
+  for (const field of ['spatialContext', 'otherSpatialContext'] as const) {
+    const context = contextFields[field];
+    validateRequirement(
+      contextFields.id ?? 'geometry-predicates',
+      context === undefined ||
+        (context !== null && typeof context === 'object' && !Array.isArray(context)),
+      `${field} must be an object descriptor; received ${typeof context === 'string' ? context : typeof context}`
+    );
+  }
+  const resolvedPrimaryContext = resolveGPUSpatialContext(
+    contextFields.id ?? 'geometry-predicates',
+    contextFields.spatialContext
+  );
+  const snapshot = Object.freeze({
+    ...captureConstructionFields(inputProps, [
+      'geometry',
+      'other',
+      'intersectionCapacity',
+      'leafCapacity',
+      'parameters',
+      'output'
+    ]),
+    ...contextFields,
+    spatialContext: resolvedPrimaryContext,
+    otherSpatialContext:
+      contextFields.otherSpatialContext !== undefined &&
+      contextFields.otherSpatialContext === contextFields.spatialContext
+        ? resolvedPrimaryContext
+        : contextFields.otherSpatialContext
+  });
+  const output = captureConstructionFields(snapshot.output, [
+    'isSimple',
+    'isRing',
+    'isClosed',
+    'isCcw',
+    'numPoints',
+    'numCoordinates',
+    'numInteriorRings',
+    'numGeometries',
+    'equalsExact',
+    'equalsIdentical',
+    'relate',
+    'topological',
+    'uniquePositions',
+    'uniqueOffsets',
+    'status'
+  ]);
+  const spatialContext =
+    snapshot.spatialContext && snapshotConstructionSpatialContext(snapshot.spatialContext);
+  const otherSpatialContext =
+    snapshot.otherSpatialContext === snapshot.spatialContext
+      ? spatialContext
+      : snapshot.otherSpatialContext &&
+        snapshotConstructionSpatialContext(snapshot.otherSpatialContext);
+  const geometrySnapshot = snapshotJoinGeometry(snapshot.geometry);
+  const props = Object.freeze({
+    ...snapshot,
+    spatialContext,
+    otherSpatialContext,
+    geometry: geometrySnapshot,
+    other:
+      snapshot.other === snapshot.geometry
+        ? geometrySnapshot
+        : snapshot.other && snapshotJoinGeometry(snapshot.other),
+    output: Object.freeze({
+      ...output,
+      topological:
+        output.topological &&
+        captureConstructionFields(output.topological, [
+          'equals',
+          'intersects',
+          'contains',
+          'within',
+          'covers',
+          'coveredBy',
+          'touches',
+          'crosses',
+          'overlaps',
+          'containsProperly'
+        ]),
+      status:
+        output.status && captureConstructionFields(output.status, ['overflow', 'intersectionCount'])
+    })
+  });
+  return {props, resolvedPrimaryContext};
+}
+
 /**
  * Per-feature geometry predicates and counts: the GPU analogs of the Shapely 2 / GeoPandas
  * attribute columns `is_simple`, `is_ring`, `is_closed`, `is_ccw`, `get_num_points`,
@@ -229,7 +322,7 @@ export class GPUGeometryPredicates implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUGeometryPredicatesProps;
+  readonly props: ReturnType<typeof snapshotGeometryPredicatesProps>['props'];
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of features. */
@@ -237,112 +330,23 @@ export class GPUGeometryPredicates implements GPUCommandNodeProducer {
   /** Number of vertices of `geometry`. */
   readonly vertexCount: number;
 
-  constructor(props: GPUGeometryPredicatesProps) {
-    const contextFields = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'otherSpatialContext'
-    ]);
-    for (const field of ['spatialContext', 'otherSpatialContext'] as const) {
-      const context = contextFields[field];
-      validateRequirement(
-        contextFields.id ?? 'geometry-predicates',
-        context === undefined ||
-          (context !== null && typeof context === 'object' && !Array.isArray(context)),
-        `${field} must be an object descriptor; received ${typeof context === 'string' ? context : typeof context}`
-      );
-    }
-    const resolvedPrimaryContext = resolveGPUSpatialContext(
-      contextFields.id ?? 'geometry-predicates',
-      contextFields.spatialContext
-    );
-    const snapshot = Object.freeze({
-      ...snapshotConstructionFields(props, [
-        'geometry',
-        'other',
-        'intersectionCapacity',
-        'leafCapacity',
-        'parameters',
-        'output'
-      ]),
-      ...contextFields,
-      spatialContext: resolvedPrimaryContext,
-      otherSpatialContext:
-        contextFields.otherSpatialContext !== undefined &&
-        contextFields.otherSpatialContext === contextFields.spatialContext
-          ? resolvedPrimaryContext
-          : contextFields.otherSpatialContext
-    });
-    const output = snapshotConstructionFields(snapshot.output, [
-      'isSimple',
-      'isRing',
-      'isClosed',
-      'isCcw',
-      'numPoints',
-      'numCoordinates',
-      'numInteriorRings',
-      'numGeometries',
-      'equalsExact',
-      'equalsIdentical',
-      'relate',
-      'topological',
-      'uniquePositions',
-      'uniqueOffsets',
-      'status'
-    ]);
-    const spatialContext =
-      snapshot.spatialContext && snapshotConstructionSpatialContext(snapshot.spatialContext);
-    const otherSpatialContext =
-      snapshot.otherSpatialContext === snapshot.spatialContext
-        ? spatialContext
-        : snapshot.otherSpatialContext &&
-          snapshotConstructionSpatialContext(snapshot.otherSpatialContext);
-    const geometrySnapshot = snapshotJoinGeometry(snapshot.geometry);
-    props = Object.freeze({
-      ...snapshot,
-      spatialContext,
-      otherSpatialContext,
-      geometry: geometrySnapshot,
-      other:
-        snapshot.other === snapshot.geometry
-          ? geometrySnapshot
-          : snapshot.other && snapshotJoinGeometry(snapshot.other),
-      output: Object.freeze({
-        ...output,
-        topological:
-          output.topological &&
-          snapshotConstructionFields(output.topological, [
-            'equals',
-            'intersects',
-            'contains',
-            'within',
-            'covers',
-            'coveredBy',
-            'touches',
-            'crosses',
-            'overlaps',
-            'containsProperly'
-          ]),
-        status:
-          output.status &&
-          snapshotConstructionFields(output.status, ['overflow', 'intersectionCount'])
-      })
-    });
-    this.id = props.id ?? 'geometry-predicates';
+  constructor(inputProps: GPUGeometryPredicatesProps) {
+    const {props: captured, resolvedPrimaryContext} = snapshotGeometryPredicatesProps(inputProps);
+    this.id = captured.id ?? 'geometry-predicates';
     this.spatialContext = resolvedPrimaryContext;
-    if (props.otherSpatialContext !== undefined && !props.other) {
+    if (captured.otherSpatialContext !== undefined && !captured.other) {
       throw new Error(`${this.id} otherSpatialContext needs other`);
     }
     const resolvedOtherContext = resolveGPUSecondarySpatialContext(
       this.id,
       'other',
-      props.otherSpatialContext,
+      captured.otherSpatialContext,
       this.spatialContext
     );
-    props = Object.freeze({
-      ...props,
+    const props = Object.freeze({
+      ...captured,
       spatialContext: this.spatialContext,
-      ...(props.otherSpatialContext !== undefined
+      ...(captured.otherSpatialContext !== undefined
         ? {otherSpatialContext: resolvedOtherContext}
         : {})
     });

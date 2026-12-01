@@ -4,6 +4,7 @@
 
 import {
   captureDataframeConstructorProps,
+  type DataframeConstructorSnapshot,
   type DataframePropKeys
 } from '../calendar-buckets/dataframe-constructor-contracts';
 
@@ -119,6 +120,27 @@ export type GPUForestInferenceProps<Rows extends GraphDataView | GraphVectorView
       }
   );
 
+const FOREST_INFERENCE_FIELDS = [
+  'id',
+  'model',
+  'nodes',
+  'trees',
+  'leafValues',
+  'parameters',
+  'rowCount',
+  'mask',
+  'output',
+  'features',
+  'featureLayout',
+  'rasterStack'
+] as const satisfies readonly (keyof GPUForestInferenceProps<GraphDataView | GraphVectorView>)[];
+
+type GPUForestInferenceSnapshot<
+  Props extends GPUForestInferenceProps<GraphDataView | GraphVectorView>
+> = DataframeConstructorSnapshot<
+  Pick<Props, Extract<keyof Props, (typeof FOREST_INFERENCE_FIELDS)[number]>>
+>;
+
 /**
  * Data-parallel inference of an imported sparse numerical forest. One invocation per row traverses
  * at most 1024 trees of depth at most 64, accumulating at most 32 scores in fixed tree order.
@@ -142,7 +164,7 @@ export class GPUForestInference<
 > implements GPUCommandNodeProducer
 {
   readonly id: string;
-  readonly props: Props & GPUForestInferenceProps<Props['output']['predictions']>;
+  readonly props: GPUForestInferenceSnapshot<Props>;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan: GraphChunkDispatchPlan;
   private readonly rasterChunks: readonly (readonly {
@@ -160,22 +182,14 @@ export class GPUForestInference<
         never
       >
   ) {
-    const props = captureDataframeConstructorProps(input.id ?? OPERATION, input, [
-      'id',
-      'model',
-      'nodes',
-      'trees',
-      'leafValues',
-      'parameters',
-      'rowCount',
-      'mask',
-      'output',
-      'features',
-      'featureLayout',
-      'rasterStack'
-    ]);
+    const declaredInput: Props = input;
+    const props = captureDataframeConstructorProps<Props, typeof FOREST_INFERENCE_FIELDS>(
+      input.id ?? OPERATION,
+      declaredInput,
+      FOREST_INFERENCE_FIELDS
+    );
     this.id = props.id ?? OPERATION;
-    this.props = props as Props & GPUForestInferenceProps<Props['output']['predictions']>;
+    this.props = props;
     const {id} = this;
     const {model, output, rowCount, rasterStack} = props;
     validateForestInferenceModelShape(id, model);

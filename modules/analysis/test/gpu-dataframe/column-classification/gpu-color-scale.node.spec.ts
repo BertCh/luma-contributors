@@ -348,10 +348,6 @@ it('GPUColorScale rejects an untyped resident domainCount view', () => {
   try {
     const graph = new GPUCommandGraph(device);
     const props = createProps(graph, {id: 'scale'});
-    const legacy = {...props, domainCount: view(graph, 'uint32', 1)};
-    expect(() => new GPUColorScale(legacy)).toThrow(
-      /^scale domainCount was removed; use classCount/
-    );
     const numeric = {...props, domainCount: 3};
     expect(() => new GPUColorScale(numeric)).not.toThrow();
   } finally {

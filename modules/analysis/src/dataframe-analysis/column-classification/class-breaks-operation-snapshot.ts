@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUContributorOperationOutput} from '../../analysis-core/operations/gpu-contributor-operation';
 import type {GPUClassBreaksProps} from './gpu-class-breaks';
 import type {ClassBreaksOperationProps} from './gpu-class-breaks-operation';
 
 /** Capture declared operation fields and port names without requiring own enumerable props. @internal */
-export function snapshotClassBreaksOperationProps(
-  inputProps: ClassBreaksOperationProps
-): ClassBreaksOperationProps {
-  const props = snapshotConstructionFields(inputProps, [
+export function snapshotClassBreaksOperationProps(inputProps: ClassBreaksOperationProps) {
+  const props = captureConstructionFields(inputProps, [
     'id',
     'values',
     'rowCount',
@@ -27,13 +25,13 @@ export function snapshotClassBreaksOperationProps(
   return Object.freeze({
     ...props,
     methods: props.methods ? Object.freeze([...props.methods]) : undefined,
-    output: snapshotConstructionFields(props.output, ['breaks', 'classCount', 'classCounts'])
+    output: captureConstructionFields(props.output, ['breaks', 'classCount', 'classCounts'])
   });
 }
 
 /** Capture direct contributor options and nested ports while preserving GPU resource identities. @internal */
-export function snapshotClassBreaksProps(inputProps: GPUClassBreaksProps): GPUClassBreaksProps {
-  const props = snapshotConstructionFields(inputProps, [
+export function snapshotClassBreaksProps(inputProps: GPUClassBreaksProps) {
+  const props = captureConstructionFields(inputProps, [
     'id',
     'values',
     'mask',
@@ -48,7 +46,7 @@ export function snapshotClassBreaksProps(inputProps: GPUClassBreaksProps): GPUCl
   return Object.freeze({
     ...props,
     methods: props.methods ? Object.freeze([...props.methods]) : undefined,
-    output: snapshotConstructionFields(props.output, ['breaks', 'classCount', 'classCounts'])
+    output: captureConstructionFields(props.output, ['breaks', 'classCount', 'classCounts'])
   });
 }
 

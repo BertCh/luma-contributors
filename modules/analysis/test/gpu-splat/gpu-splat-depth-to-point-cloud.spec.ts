@@ -505,7 +505,7 @@ function addFrame(
     output: {
       records: records.view,
       tileOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-      pairRows: fixture.view('uint32', new Uint32Array(rowCount)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(rowCount)).view,
       status: {
         count: scalar(fixture).view,
         requiredCount: scalar(fixture).view,

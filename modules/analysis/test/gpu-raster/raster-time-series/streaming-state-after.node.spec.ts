@@ -280,13 +280,9 @@ it('rejects invalid physical chunk widths, including for rolling-mean packets', 
   }
 });
 
-it('resolves zeroAtom and rejects the retired prop', () => {
+it('resolves zeroAtom', () => {
   expect(resolveGPURasterStandardizedIndexZeroAtom('atom', {})).toBe(false);
   expect(resolveGPURasterStandardizedIndexZeroAtom('atom', {zeroAtom: true})).toBe(true);
-  const retiredAtom = {zeroAtom: true, zeroInflated: true};
-  expect(() => resolveGPURasterStandardizedIndexZeroAtom('atom', retiredAtom)).toThrow(
-    /atom.*zeroInflated.*removed.*use zeroAtom/
-  );
 });
 
 it('decodes bounded sticky overflow status and rejects missing certificates', () => {

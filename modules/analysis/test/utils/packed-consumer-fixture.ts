@@ -6,8 +6,8 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
   const publicEntryKeys = [
     '.',
     './computation-record',
+    './catalog',
     './gpu-spatial-analysis',
-    './gpu-spatial-analysis/ontology',
     './gpu-network',
     './gpu-terrain',
     './dataframe-analysis',
@@ -24,14 +24,12 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
     'validateGraphViewsBelongToGraph',
     'createWGSLKernelNode',
     'getWGSLKernelNodeRecord',
-    'GPUContributorOperation',
-    'GPU_CONTRIBUTOR_OPERATION_LOWERING'
+    'GPUContributorOperation'
   ];
   // Upstream graphs, GPUVector/GPUData objects, buffers and dispatch validation are real.
-  // The versioned fixture symbols emulate only analysis's cross-format protocols.
+  // The fixture symbol emulates analysis's cross-format kernel recording protocol.
   const source = `
     const kernelRecordsKey = Symbol.for('packed-fixture/kernel-records');
-    const operationBrand = Symbol.for('packed-fixture/operation');
     class GPUZonalStatistics {
       constructor(props) {this.props = props; this.sumOrder = 'atomic';}
       getCommandNodes(graph) {
@@ -72,26 +70,43 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
       return {id: props.id};
     }
     function getWGSLKernelNodeRecord(graph, id) {return graph[kernelRecordsKey]?.get(id);}
-    class GPUContributorOperation {
-      constructor(props) {Object.assign(this, props); this[operationBrand] = true; this.type = 'analysis-contributor';}
-      destroy() {}
-    }
-    const GPU_CONTRIBUTOR_OPERATION_LOWERING = {lower(operation, context) {
-      if (${mode === 'foreign-operation' ? 'true' : mode === 'reverse-foreign-operation' ? "moduleFormat === 'import' || !operation[operationBrand]" : mode === 'type-string-impostor' ? 'false' : '!operation[operationBrand]'}) throw new Error(operation.id + ' is not a GPUContributorOperation');
-      const resolved = new Map();
-      if (${mode === 'output-first' ? 'true' : 'false'} && operation[operationBrand]) {
-        for (const output of Object.values(operation.outputs)) resolved.set(output.value, context.resolveVector(output.value));
+    class GPUContributorOperation extends GPUCommandOperation {
+      constructor(props) {
+        const ports = Object.fromEntries(Object.entries(props.outputs).map(([port, output]) => [port, output.value]));
+        const outputs = Object.fromEntries(Object.values(props.outputs).map(output => [
+          output.value, gpuGraph.vector(output.format, {length: output.length})
+        ]));
+        super({
+          id: props.id,
+          ports: {...props.inputs, ...ports},
+          contract: {
+            values: [
+              ...Object.values(props.inputs).map(value => ({value, access: 'read'})),
+              ...Object.values(props.outputs).map(({value, length}) => ({value, access: 'write', shape: {length}}))
+            ],
+            outputs
+          },
+          createNodes({resolveVector}) {
+            if (${mode === 'foreign-operation' ? 'true' : mode === 'reverse-foreign-operation' ? "moduleFormat === 'require'" : 'false'}) throw new Error(props.id + ' failed graph lowering');
+            const resolved = new Map();
+            if (${mode === 'output-first' ? 'true' : 'false'}) {
+              for (const port of Object.keys(props.outputs)) resolved.set(port, resolveVector(port));
+            }
+            const contributor = props.createContributor((port, format) => {
+              const vector = resolved.get(port) ?? resolveVector(port);
+              if (${mode === 'vector-metadata' ? 'true' : 'false'} && (vector.format !== format || vector.length !== 1 || vector.data.length !== 1)) throw new Error('conforming lowering requires full graph vector metadata');
+              const view = vector.data[0];
+              if (view.format !== format) throw new Error('wrong port format');
+              if (${mode === 'reverse-operation-ports' ? "moduleFormat === 'require'" : 'false'} && port === 'selectedInput') return {...view, format: 'uint32'};
+              if (${mode === 'operation-input-offset' ? "moduleFormat === 'import' && port === 'selectedInput'" : mode === 'reverse-operation-output-offset' ? "moduleFormat === 'require' && port === 'selectedOutput'" : 'false'}) return {...view, byteOffset: 0};
+              return view;
+            });
+            return ${mode === 'operation-skips-copy' ? '{getCommandNodes: () => []}' : 'contributor'};
+          }
+        });
       }
-      context.lower(operation.createContributor((port, format) => {
-        const value = operation.inputs[port] ?? operation.outputs[port]?.value;
-        const vector = resolved.get(value) ?? context.resolveVector(value);
-        if (${mode === 'vector-metadata' ? 'true' : 'false'} && (vector.format !== format || vector.length !== 1 || vector.data.length !== 1)) throw new Error('conforming lowering requires full graph vector metadata');
-        const view = vector.data[0];
-        if (${mode === 'reverse-operation-ports' ? "moduleFormat === 'import'" : 'false'} && port === 'selectedInput') return {...view};
-        if (view.format !== format) throw new Error('wrong port format');
-        return view;
-      }));
-    }};`;
+      destroy() {}
+    }`;
   const declarationSource = `${[
     'CPUTerrainCatchmentSummaryOperationProps',
     'GPUNetworkIsochronesOutput',
@@ -108,14 +123,22 @@ export function createPackedConsumerContractFixture(mode = 'unchanged') {
     .filter(name => mode !== 'missing-public-type' || name !== 'GPUNetworkIsochronesOutput')
     .map(name => `export interface ${name} {fixture: string}`)
     .join('\n')}
-    export interface WGSLDispatchGate<Parameters> {parameters: Parameters}`;
+    export interface WGSLDispatchGate<Parameters> {parameters: Parameters}
+    ${[
+      'getGPUAnalysisOperator',
+      'getGPUAnalysisOperatorForms',
+      'queryGPUAnalysisOperators',
+      'searchGPUAnalysisTasks'
+    ]
+      .map(name => `export declare function ${name}(...args: unknown[]): unknown;`)
+      .join('\n')}`;
   return {
     publicEntryKeys,
     exportNames,
     declarationSource,
-    esmSource: `import {getBoundedDispatchLayout} from '@luma.gl/graph/gpu-core';
+    esmSource: `import {getBoundedDispatchLayout, GPUCommandOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
       const moduleFormat = 'import';\n${source}`,
-    commonjsSource: `const {getBoundedDispatchLayout} = require('@luma.gl/graph/gpu-core');
+    commonjsSource: `const {getBoundedDispatchLayout, GPUCommandOperation, gpuGraph} = require('@luma.gl/graph/gpu-core');
       const moduleFormat = 'require';\n${source}`
   };
 }

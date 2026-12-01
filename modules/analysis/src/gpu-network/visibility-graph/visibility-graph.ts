@@ -59,7 +59,7 @@ import {validateUrbanStorageByteLength} from '../../gpu-spatial-analysis/urban-m
 import {validateVisibilityGraphCSRBindings} from '../../gpu-spatial-analysis/urban-morphology/visibility-graph-bindings';
 import {getRecipeView} from '../../gpu-spatial-analysis/recipes/expansion-recipe-utils';
 import {createVisibilityGraphKernelNode} from '../../gpu-spatial-analysis/urban-morphology/visibility-graph-kernel';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** More simultaneous sources amortize all-source commands; the binding limit further lowers this. */
 const VISIBILITY_GRAPH_NETWORK_DEFAULT_LANE_COUNT = 32;
@@ -214,10 +214,9 @@ export type GPUNetworkVisibilityGraphExecutionPlan = Readonly<{
 
 function prepareNetworkVisibilityGraphRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: GPUNetworkVisibilityGraphCSRProps
+  originalProps: GPUNetworkVisibilityGraphCSRProps
 ) {
-  const hasRemovedOutputs = 'outputs' in props;
-  props = snapshotConstructionFields(props, [
+  const props = captureConstructionFields(originalProps, [
     'id',
     'mode',
     'positions',
@@ -239,7 +238,6 @@ function prepareNetworkVisibilityGraphRecipe<Parameters>(
     'localIterations'
   ]);
   const id = props.id ?? 'visibility-graph';
-  validateRequirement(id, !hasRemovedOutputs, 'outputs was removed; use output');
   const destinationFields = [
     'offsets',
     'neighbors',
@@ -267,10 +265,10 @@ function prepareNetworkVisibilityGraphRecipe<Parameters>(
     'iterationLimitReached',
     'zeroWeightCycle'
   ] as const;
-  const captured = props.output && snapshotConstructionFields(props.output, destinationFields);
+  const captured = props.output && captureConstructionFields(props.output, destinationFields);
   const output = captured && {
     ...captured,
-    status: captured.status && snapshotConstructionFields(captured.status, statusFields)
+    status: captured.status && captureConstructionFields(captured.status, statusFields)
   };
   // This plan validates spatial props, caller ranges and all adjacency scratch without mutation.
   const adjacencyPlan = prepareVisibilityGraphCSRRecipe(graph, {...props, output});

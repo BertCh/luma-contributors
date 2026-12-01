@@ -2292,7 +2292,7 @@ function buildTransform(
                 rowCount: rows,
                 transform: 'raw',
                 symmetric: 'unknown',
-                provenance: {source: 'test', criterion: 'knn', k: SLOTS}
+                provenance: {source: 'test', criterion: 'knn', neighborCount: SLOTS}
               }
             },
             output: view('float32', slots),

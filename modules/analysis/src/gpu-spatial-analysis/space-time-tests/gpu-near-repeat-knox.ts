@@ -9,7 +9,7 @@ import {
 import {PHILOX_PURPOSES} from '../../analysis-core/kernels/philox-random';
 import {createSpatialWeightsSuppressionNodes} from '../spatial-weights/spatial-weights-suppression';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotSpaceTimeTemporalContext} from './space-time-construction';
@@ -155,6 +155,41 @@ export type GPUNearRepeatKnoxProps = {
   output: GPUNearRepeatKnoxOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'pairs',
+  'times',
+  'temporalContext',
+  'parameters',
+  'distanceEdges',
+  'timeEdges',
+  'maximumPermutations',
+  'output'
+] as const satisfies readonly (keyof GPUNearRepeatKnoxProps)[];
+
+const PAIR_STATUS_FIELDS = [
+  'count',
+  'requiredCount',
+  'overflow',
+  'candidateOverflow',
+  'invalidCount',
+  'uncertainCount',
+  'iterationCount',
+  'converged',
+  'iterationLimitReached',
+  'approximation',
+  'complete',
+  'unresolvedCount'
+] as const satisfies readonly (keyof NonNullable<GPUSpatialWeights['status']>)[];
+
+type NearRepeatPairsSnapshot = Readonly<
+  Omit<GPUSpatialWeights, 'status'> & {
+    status?: Readonly<
+      Pick<NonNullable<GPUSpatialWeights['status']>, (typeof PAIR_STATUS_FIELDS)[number]>
+    >;
+  }
+>;
+
 /**
  * Near-repeat Knox table: for every cell of distance band by time band, the number of event pairs
  * in the cell and a Monte Carlo p-value per cell. The pair counts are exact integers.
@@ -185,7 +220,11 @@ export class GPUNearRepeatKnox implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNearRepeatKnoxProps;
+  readonly props: Readonly<
+    Pick<GPUNearRepeatKnoxProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'pairs'>> & {
+      pairs: NearRepeatPairsSnapshot;
+    }
+  >;
   /** Number of events. */
   readonly rows: number;
   /** Distance bands. */
@@ -197,18 +236,8 @@ export class GPUNearRepeatKnox implements GPUCommandNodeProducer {
   /** The validated context of `times`, when one was given. */
   readonly temporalContext?: GPUTemporalContext;
 
-  constructor(props: GPUNearRepeatKnoxProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'pairs',
-      'times',
-      'temporalContext',
-      'parameters',
-      'distanceEdges',
-      'timeEdges',
-      'maximumPermutations',
-      'output'
-    ]);
+  constructor(inputProps: GPUNearRepeatKnoxProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     const capturedId = captured.id ?? 'near-repeat-knox';
     validateRequirement(
       capturedId,
@@ -232,7 +261,7 @@ export class GPUNearRepeatKnox implements GPUCommandNodeProducer {
     );
     // This contributor accepts a packed CSR, not the chunked weights union. Capture only its
     // declared fields so unrelated caller properties cannot select different loss semantics.
-    const pairs = snapshotConstructionFields(captured.pairs, [
+    const pairs = captureConstructionFields(captured.pairs, [
       'offsets',
       'neighbors',
       'weights',
@@ -243,7 +272,7 @@ export class GPUNearRepeatKnox implements GPUCommandNodeProducer {
     ]);
     const information =
       pairs.information &&
-      snapshotConstructionFields(pairs.information, [
+      captureConstructionFields(pairs.information, [
         'rowCount',
         'transform',
         'symmetric',
@@ -251,7 +280,7 @@ export class GPUNearRepeatKnox implements GPUCommandNodeProducer {
         'provenance'
       ]);
     const provenance = information?.provenance;
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       pairs: Object.freeze({
         ...pairs,
@@ -263,28 +292,17 @@ export class GPUNearRepeatKnox implements GPUCommandNodeProducer {
             ...information,
             provenance:
               provenance &&
-              snapshotConstructionFields(provenance, [
+              captureConstructionFields(provenance, [
                 'source',
                 'criterion',
-                'k',
+                'neighborCount',
                 'radius',
                 'order'
               ])
           }),
         ...(pairs.status
           ? {
-              status: snapshotConstructionFields(pairs.status, [
-                'count',
-                'requiredCount',
-                'overflow',
-                'candidateOverflow',
-                'invalidCount',
-                'uncertainCount',
-                'iterationCount',
-                'converged',
-                'iterationLimitReached',
-                'approximation'
-              ])
+              status: captureConstructionFields(pairs.status, PAIR_STATUS_FIELDS)
             }
           : {})
       }),
@@ -292,7 +310,7 @@ export class GPUNearRepeatKnox implements GPUCommandNodeProducer {
         captured.temporalContext && snapshotSpaceTimeTemporalContext(captured.temporalContext),
       distanceEdges: Object.freeze([...captured.distanceEdges]),
       timeEdges: Object.freeze([...captured.timeEdges]),
-      output: snapshotConstructionFields(captured.output, ['counts', 'summary'])
+      output: captureConstructionFields(captured.output, ['counts', 'summary'])
     });
     const id = props.id ?? 'near-repeat-knox';
     this.id = id;

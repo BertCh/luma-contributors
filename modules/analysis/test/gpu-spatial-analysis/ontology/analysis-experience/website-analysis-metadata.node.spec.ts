@@ -288,7 +288,10 @@ describe('shared website analysis metadata', () => {
               {name: 'grid'},
               {name: 'weights', producerPortName: 'output.weights'},
               {name: 'fieldStatus', producerPortName: 'output.status'}
-            ]
+            ],
+            unresolvedConditions: expect.arrayContaining([
+              expect.stringContaining('output.status.precisionCullCount')
+            ])
           },
           {
             producerPort: {name: 'output.weights'},
@@ -314,7 +317,7 @@ describe('shared website analysis metadata', () => {
               {name: 'grid'},
               {name: 'truncation'},
               {name: 'maximumWeight'},
-              {name: 'weightStatus', producerPortName: 'output.status'}
+              {name: 'weightStatus', producerPortName: 'status'}
             ]
           }
         ]

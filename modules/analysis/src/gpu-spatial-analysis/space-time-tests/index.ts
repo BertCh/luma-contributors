@@ -16,7 +16,7 @@ export {
   GPULocalKnox
 } from './gpu-local-knox';
 export type {GPULocalKnoxOutput, GPULocalKnoxProps} from './gpu-local-knox';
-export {GPU_JACQUEZ_MAXIMUM_K, GPUJacquezTest} from './gpu-jacquez-test';
+export {GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT, GPUJacquezTest} from './gpu-jacquez-test';
 export type {GPUJacquezTestOutput, GPUJacquezTestProps} from './gpu-jacquez-test';
 export {
   getGPUSpaceTimeGuardedRelativeTimes,

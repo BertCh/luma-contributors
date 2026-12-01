@@ -53,7 +53,7 @@ it('S2 measured edge slots join consecutive GPUCellGeometry boundary vertices', 
             createContributor: getView =>
               new GPUCellGeometry({
                 family: 's2',
-                cells: getView<'uint32x2'>('cells'),
+                cells: getView('cells', 'uint32x2'),
                 wordOrder,
                 output: {boundaries: getView<'float32x2'>('boundaries')}
               })
@@ -192,7 +192,7 @@ it('the compatibility S2 class and the unified measures API share the same spher
         },
         createContributor: getView =>
           new GPUS2CellMeasures({
-            cells: getView<'uint32x2'>('cells'),
+            cells: getView('cells', 'uint32x2'),
             output: {
               measures: getView<'float32x2'>('measures'),
               status: getView<'uint32'>('status')

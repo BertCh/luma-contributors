@@ -100,7 +100,7 @@ function addRealGrid(
     parameters: fixture.view('float32', getGPUSplatRayGridParameterValues(settings)).view,
     output: {
       cellOffsets: fixture.view('uint32', new Uint32Array(cellCount + 1)).view,
-      pairRows: fixture.view('uint32', new Uint32Array(cellCount * scene.positions.length)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(cellCount * scene.positions.length)).view,
       status: {
         count: scalar(),
         requiredCount: scalar(),

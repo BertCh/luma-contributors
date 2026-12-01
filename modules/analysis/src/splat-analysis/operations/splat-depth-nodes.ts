@@ -16,15 +16,7 @@ const OPERATION = 'GPUSplatDepth';
 // A private scratch word that cannot be the bit representation of any finite depth.
 const MISSING_DEPTH_WORD = '0x7fc00000u';
 
-/** Fixed order of the selectable products, also used to assign the private scratch lanes. */
-export const SPLAT_DEPTH_PRODUCTS = [
-  'expected',
-  'median',
-  'firstSurface',
-  'maximumWeight'
-] as const;
-
-type DepthProduct = (typeof SPLAT_DEPTH_PRODUCTS)[number];
+type DepthProduct = Exclude<keyof GPUSplatDepthOutput, 'status'>;
 
 /** A selected product and its caller-owned raster pair. */
 export type SplatDepthDestination = {

@@ -23,7 +23,7 @@ import {
   validateGPUPeriodIndexStepsPerPeriod,
   validateGPUPeriodIndexOriginStep
 } from '../../dataframe-analysis/period-index/period-index-calendar';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPU_COLOR_SCALE_PARAMETER_LENGTH} from '../../dataframe-analysis/column-classification/index';
 import {
   getGPUEmergingHotSpotsParameterValues,
@@ -33,20 +33,53 @@ import {
   GPU_EMERGING_HOT_SPOTS_PARAMETER_LENGTH,
   type GPUEmergingHotSpotsSettings
 } from '../emerging-hot-spots/index';
+import type {GPUNeighborSearchOutput} from '../neighbor-search/gpu-neighbor-search';
 import {validateGPUSpatialWeightsOrChunks} from '../spatial-weights/index';
 import {resolveRecipeDestinations} from './recipe-utils';
-import type {GPUSpaceTimeHotSpotsRecipeProps} from './space-time-hot-spots-recipe';
+import type {
+  GPUSpaceTimeCellIds,
+  GPUSpaceTimeHotSpotsRecipeProps,
+  GPUSpaceTimeLattice
+} from './space-time-hot-spots-recipe';
 
 // The emerging-hot-spot contributor uses exact float32 cell indices and signed bin indices.
 const MAXIMUM_CELL_COUNT = 2 ** 24 - 1;
 const MAXIMUM_BIN_COUNT = 2 ** 31 - 1;
 
+type SpaceTimeCells = GPUSpaceTimeHotSpotsRecipeProps['cells'];
+type SpaceTimeCellFields = SpaceTimeCells &
+  Partial<Omit<GPUSpaceTimeCellIds, 'kind'>> &
+  Partial<Omit<GPUSpaceTimeLattice, 'kind'>>;
+
+const SPACE_TIME_CELL_FIELDS = [
+  'kind',
+  'positions',
+  'spatialContext',
+  'width',
+  'height',
+  'bounds',
+  'maximumRadius',
+  'cellIds',
+  'cellCount',
+  'weights',
+  'selfWeight'
+] as const satisfies readonly (keyof SpaceTimeCellFields)[];
+type SpaceTimeCellSnapshot<Cells> = Cells extends SpaceTimeCells
+  ? Readonly<Pick<Cells, Extract<keyof Cells, (typeof SPACE_TIME_CELL_FIELDS)[number]>>>
+  : never;
+
+// Use one key order for both cell layouts while retaining their discriminated requirements.
+function captureSpaceTimeCells(cells: SpaceTimeCells): SpaceTimeCellSnapshot<SpaceTimeCells>;
+function captureSpaceTimeCells(cells: SpaceTimeCellFields) {
+  return captureConstructionFields(cells, SPACE_TIME_CELL_FIELDS);
+}
+
 /** Capture every declared recipe port, including inherited status getters, before validation. @internal */
-export function snapshotSpaceTimeHotSpotsRecipe(
-  props: GPUSpaceTimeHotSpotsRecipeProps
-): GPUSpaceTimeHotSpotsRecipeProps {
+export function snapshotSpaceTimeHotSpotsRecipe(props: GPUSpaceTimeHotSpotsRecipeProps) {
   const destinations = resolveRecipeDestinations(props.id ?? 'space-time-hot-spots', props);
-  const captured = snapshotConstructionFields(props, [
+  const suppliedProps: GPUSpaceTimeHotSpotsRecipeProps & {settings: GPUEmergingHotSpotsSettings} =
+    props;
+  const captured = captureConstructionFields(suppliedProps, [
     'id',
     'timestamps',
     'mask',
@@ -66,7 +99,7 @@ export function snapshotSpaceTimeHotSpotsRecipe(
     'color',
     'scratch'
   ]);
-  const output = snapshotConstructionFields(destinations ?? {}, [
+  const output = captureConstructionFields(destinations ?? {}, [
     'cube',
     'giZScores',
     'trendZ',
@@ -81,37 +114,25 @@ export function snapshotSpaceTimeHotSpotsRecipe(
     'colors',
     'status'
   ]);
-  const slices = snapshotConstructionFields(
-    captured.slices as GPUSpaceTimeHotSpotsRecipeProps['slices'] & {field?: unknown},
-    ['step', 'interval', 'origin', 'count', 'field']
-  );
-  validateRequirement(
-    'addSpaceTimeHotSpotsRecipe',
-    !('field' in slices),
-    'slices.field is no longer accepted: cyclic calendar fields cannot carry a trend, use slices.step with an origin'
-  );
-  let cells = snapshotConstructionFields(captured.cells, [
-    'kind',
-    'positions',
-    'spatialContext',
-    'width',
-    'height',
-    'bounds',
-    'maximumRadius',
-    'cellIds',
-    'cellCount',
-    'weights',
-    'selfWeight'
-  ] as (keyof typeof captured.cells)[]);
+  const slices = captureConstructionFields(captured.slices, [
+    'step',
+    'interval',
+    'origin',
+    'count'
+  ]);
+  let cells = captureSpaceTimeCells(captured.cells);
   if (cells.kind === 'ids') {
-    const weights = snapshotConstructionFields(cells.weights, [
+    const suppliedWeights: typeof cells.weights & Pick<GPUNeighborSearchOutput, 'neighborCounts'> =
+      cells.weights;
+    const weights = captureConstructionFields(suppliedWeights, [
       'offsets',
       'neighbors',
       'weights',
       'distances',
       'spatialContext',
       'information',
-      'status'
+      'status',
+      'neighborCounts'
     ]);
     cells = {
       ...cells,
@@ -119,7 +140,7 @@ export function snapshotSpaceTimeHotSpotsRecipe(
         ...weights,
         ...(weights.status
           ? {
-              status: snapshotConstructionFields(weights.status, [
+              status: captureConstructionFields(weights.status, [
                 'count',
                 'requiredCount',
                 'overflow',
@@ -130,21 +151,22 @@ export function snapshotSpaceTimeHotSpotsRecipe(
                 'iterationCount',
                 'converged',
                 'iterationLimitReached',
-                'approximation'
+                'approximation',
+                'unresolvedCount'
               ])
             }
           : {})
       }
     };
-  } else cells = {...cells, bounds: Object.freeze([...cells.bounds]) as typeof cells.bounds};
+  } else cells = {...cells, bounds: Object.freeze([...cells.bounds] as const)};
   return Object.freeze({
     ...captured,
     cells,
     slices: {
       ...slices,
-      origin: snapshotConstructionFields(slices.origin, ['year', 'month', 'day', 'hour'])
+      origin: captureConstructionFields(slices.origin, ['year', 'month', 'day', 'hour'])
     },
-    settings: snapshotConstructionFields(captured.settings, [
+    settings: captureConstructionFields(captured.settings, [
       'radius',
       'temporalWindow',
       'confidenceLevel',
@@ -154,12 +176,12 @@ export function snapshotSpaceTimeHotSpotsRecipe(
       'minimumTrendSliceCount',
       'sporadicRequiresFinalSlice',
       'multipleTesting'
-    ] as (keyof typeof captured.settings)[]),
+    ]),
     output: {
       ...output,
       ...(output.status
         ? {
-            status: snapshotConstructionFields(output.status, [
+            status: captureConstructionFields(output.status, [
               'skippedEventCount',
               'groupOverflow',
               'groupRequiredCount'
@@ -167,7 +189,7 @@ export function snapshotSpaceTimeHotSpotsRecipe(
           }
         : {})
     },
-    scratch: snapshotConstructionFields(captured.scratch ?? {}, [
+    scratch: captureConstructionFields(captured.scratch ?? {}, [
       'calendarYear',
       'calendarMonth',
       'calendarDayOfMonth',
@@ -181,11 +203,11 @@ export function snapshotSpaceTimeHotSpotsRecipe(
       'colorDomain'
     ]),
     ...(captured.timeZone
-      ? {timeZone: snapshotConstructionFields(captured.timeZone, ['transitions', 'offsets'])}
+      ? {timeZone: captureConstructionFields(captured.timeZone, ['transitions', 'offsets'])}
       : {}),
     ...(captured.color
       ? {
-          color: snapshotConstructionFields(captured.color, [
+          color: captureConstructionFields(captured.color, [
             'palette',
             'parameters',
             'maximumPaletteCount'
@@ -210,7 +232,7 @@ export function validateSpaceTimeHotSpotsRecipe<Parameters>(
     id,
     props.multipleTesting ?? 'benjamini-hochberg'
   );
-  const settings = props.settings as GPUEmergingHotSpotsSettings;
+  const settings: GPUEmergingHotSpotsSettings = props.settings;
   validateRequirement(
     id,
     settings.multipleTesting === undefined || settings.multipleTesting === multipleTesting,

@@ -27,7 +27,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {getFocalPairsDeclarations, getFocalPairsBody} from './raster-focal-pairs-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Window radius: a (2 * radius + 1) squared window (17 by 17) bounds each invocation's work and needs no private sample array. */
 export const MAXIMUM_FOCAL_PAIRS_RADIUS = 8;
@@ -129,7 +129,7 @@ export class GPURasterFocalPairs implements GPUCommandNodeProducer, GPURasterHal
   constructor(props: GPURasterFocalPairsProps) {
     if (props.noDataPolicy === 'strict') {
       props = {
-        ...snapshotConstructionFields(props, [
+        ...captureConstructionFields(props, [
           'id',
           'grid',
           'predictor',

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {
   GPUCommandGraph,
   GPUCommandNode,
@@ -52,6 +52,25 @@ export type GPUVariogramModelFitProps = {
   };
 };
 
+function captureVariogramModelFitProps(props: GPUVariogramModelFitProps) {
+  const snapshot = captureConstructionFields(props, [
+    'id',
+    'distances',
+    'semivariances',
+    'pairCounts',
+    'models',
+    'weighting',
+    'rangeSteps',
+    'maximumIterations',
+    'output'
+  ]);
+  return Object.freeze({
+    ...snapshot,
+    models: Object.freeze([...(snapshot.models ?? ['spherical', 'exponential', 'gaussian'])]),
+    output: captureConstructionFields(snapshot.output, ['parameters', 'diagnostics', 'status'])
+  });
+}
+
 /**
  * Constrained nugget/sill fitting over a log-range ladder and golden-section refinement, entirely
  * on GPU. Cressie repeats the search three times after the initial pair-weighted fit; its weights
@@ -76,7 +95,7 @@ export type GPUVariogramModelFitProps = {
  */
 export class GPUVariogramModelFit implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUVariogramModelFitProps;
+  readonly props: ReturnType<typeof captureVariogramModelFitProps>;
   readonly models: readonly VariogramModelType[];
   readonly rangeSteps: number;
   readonly maximumIterations: number;
@@ -86,23 +105,8 @@ export class GPUVariogramModelFit implements GPUCommandNodeProducer {
    */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUVariogramModelFitProps) {
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'distances',
-      'semivariances',
-      'pairCounts',
-      'models',
-      'weighting',
-      'rangeSteps',
-      'maximumIterations',
-      'output'
-    ]);
-    props = Object.freeze({
-      ...snapshot,
-      models: Object.freeze([...(snapshot.models ?? ['spherical', 'exponential', 'gaussian'])]),
-      output: snapshotConstructionFields(snapshot.output, ['parameters', 'diagnostics', 'status'])
-    });
+  constructor(inputProps: GPUVariogramModelFitProps) {
+    const props = captureVariogramModelFitProps(inputProps);
     this.props = props;
     this.id = props.id ?? 'variogram-model-fit';
     this.models = props.models ?? ['spherical', 'exponential', 'gaussian'];

@@ -12,7 +12,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateCompactOutput,
@@ -154,15 +154,15 @@ export class GPUPairGather implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUPairGatherProps;
+  readonly props;
   /** Resolved join type. */
   readonly how: GPUPairGatherHow;
   /** The captured output.status.count view. */
   readonly outputCount: GraphDataView<'uint32'>;
 
-  constructor(props: GPUPairGatherProps) {
+  constructor(inputProps: GPUPairGatherProps) {
     // Capture compile-time maps and scalar options; retain view identities for per-frame writes.
-    props = snapshotConstructionFields(props, [
+    const capturedProps = captureConstructionFields(inputProps, [
       'id',
       'how',
       'pairs',
@@ -175,55 +175,43 @@ export class GPUPairGather implements GPUCommandNodeProducer {
       'candidateOverflowSources',
       'output'
     ]);
-    const id = props.id ?? 'pair-gather';
-    validateRequirement(
-      id,
-      !props.pairs || (!('leftIds' in props.pairs) && !('rightIds' in props.pairs)),
-      'pairs.leftRows and pairs.rightRows are required; leftIds and rightIds are unsupported application-ID names'
-    );
-    validateRequirement(
-      id,
-      !props.neighbors || !('ids' in props.neighbors),
-      'neighbors.rows is required and neighbors.ids is unsupported; supply feature rows, not application IDs'
-    );
+    const id = capturedProps.id ?? 'pair-gather';
     const pairs =
-      props.pairs && snapshotConstructionFields(props.pairs, ['leftRows', 'rightRows', 'status']);
+      capturedProps.pairs &&
+      captureConstructionFields(capturedProps.pairs, ['leftRows', 'rightRows', 'status']);
     const unmatchedLeft =
-      props.unmatchedLeft && snapshotConstructionFields(props.unmatchedLeft, ['ids', 'status']);
+      capturedProps.unmatchedLeft &&
+      captureConstructionFields(capturedProps.unmatchedLeft, ['ids', 'status']);
     const outputMap =
-      props.output && snapshotConstructionFields(props.output, ['leftRows', 'rightRows', 'status']);
+      capturedProps.output &&
+      captureConstructionFields(capturedProps.output, ['leftRows', 'rightRows', 'status']);
     const outputStatus =
       outputMap?.status &&
-      snapshotConstructionFields(outputMap.status, [
+      captureConstructionFields(outputMap.status, [
         'count',
         'overflow',
         'candidateOverflow',
         'matchedCount'
       ]);
     validateRequirement(id, Boolean(outputStatus?.count), 'output.status.count is required');
-    validateRequirement(
-      id,
-      !('rowCount' in props.output),
-      'output.rowCount was removed; use output.status.count'
-    );
     const neighborsMap =
-      props.neighbors &&
-      snapshotConstructionFields(props.neighbors, [
+      capturedProps.neighbors &&
+      captureConstructionFields(capturedProps.neighbors, [
         'rows',
         'counts',
         'capacity',
         'status',
         'candidateTruncated'
       ]);
-    props = Object.freeze({
-      ...props,
+    const props = Object.freeze({
+      ...capturedProps,
       ...(neighborsMap
         ? {
             neighbors: Object.freeze({
               ...neighborsMap,
               ...(neighborsMap.status
                 ? {
-                    status: snapshotConstructionFields(neighborsMap.status, [
+                    status: captureConstructionFields(neighborsMap.status, [
                       'overflow',
                       'candidateOverflow'
                     ])
@@ -236,7 +224,7 @@ export class GPUPairGather implements GPUCommandNodeProducer {
         ? {
             pairs: Object.freeze({
               ...pairs,
-              status: snapshotConstructionFields(pairs.status, [
+              status: captureConstructionFields(pairs.status, [
                 'count',
                 'overflow',
                 'requiredCount',
@@ -249,7 +237,7 @@ export class GPUPairGather implements GPUCommandNodeProducer {
         ? {
             unmatchedLeft: Object.freeze({
               ...unmatchedLeft,
-              status: snapshotConstructionFields(unmatchedLeft.status, [
+              status: captureConstructionFields(unmatchedLeft.status, [
                 'count',
                 'overflow',
                 'requiredCount',
@@ -258,38 +246,38 @@ export class GPUPairGather implements GPUCommandNodeProducer {
             })
           }
         : {}),
-      ...(props.leftColumns
+      ...(capturedProps.leftColumns
         ? {
             leftColumns: Object.freeze(
-              props.leftColumns.map(column =>
-                snapshotConstructionFields(column, ['source', 'output'])
+              capturedProps.leftColumns.map(column =>
+                captureConstructionFields(column, ['source', 'output'])
               )
             )
           }
         : {}),
-      ...(props.rightColumns
+      ...(capturedProps.rightColumns
         ? {
             rightColumns: Object.freeze(
-              props.rightColumns.map(column =>
-                snapshotConstructionFields(column, ['source', 'output'])
+              capturedProps.rightColumns.map(column =>
+                captureConstructionFields(column, ['source', 'output'])
               )
             )
           }
         : {}),
-      ...(props.slotColumns
+      ...(capturedProps.slotColumns
         ? {
             slotColumns: Object.freeze(
-              props.slotColumns.map(column =>
-                snapshotConstructionFields(column, ['source', 'output'])
+              capturedProps.slotColumns.map(column =>
+                captureConstructionFields(column, ['source', 'output'])
               )
             )
           }
         : {}),
-      ...(props.overflowSources
-        ? {overflowSources: Object.freeze([...props.overflowSources])}
+      ...(capturedProps.overflowSources
+        ? {overflowSources: Object.freeze([...capturedProps.overflowSources])}
         : {}),
-      ...(props.candidateOverflowSources
-        ? {candidateOverflowSources: Object.freeze([...props.candidateOverflowSources])}
+      ...(capturedProps.candidateOverflowSources
+        ? {candidateOverflowSources: Object.freeze([...capturedProps.candidateOverflowSources])}
         : {}),
       output: Object.freeze({
         ...outputMap,
@@ -359,11 +347,7 @@ export class GPUPairGather implements GPUCommandNodeProducer {
       slotCount = pairs.leftRows.length;
     } else {
       const {neighbors} = props;
-      validateRequirement(
-        id,
-        Boolean(neighbors?.rows) && !('ids' in neighbors!),
-        'neighbors.rows is required and neighbors.ids is unsupported; supply feature rows, not application IDs'
-      );
+      validateRequirement(id, Boolean(neighbors?.rows), 'neighbors.rows is required');
       validateSinglePackedView(neighbors!.rows, ['uint32'], `${id} neighbors.rows`);
       validateSinglePackedView(neighbors!.counts, ['uint32'], `${id} neighbors.counts`);
       validateCapacity(id, 'neighbors.capacity', neighbors!.capacity);

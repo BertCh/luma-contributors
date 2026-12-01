@@ -41,10 +41,11 @@ function makeContribution(rowCount = 2) {
       `${name}-offsets`,
       getSplatTileLayout(width, height, tileSize).tileCount + 1
     ),
-    pairRows: integerView(`${name}-pairs`, rowCount),
+    sceneRows: integerView(`${name}-pairs`, rowCount),
     status: {
       count: integerView(`${name}-pair-count`, 1),
       requiredCount: integerView(`${name}-required-count`, 1),
+      precisionCullCount: integerView(`${name}-precision-culls`, 1),
       overflow: integerView(`${name}-overflow`, 1)
     }
   });
@@ -184,10 +185,10 @@ it('checks output, frame and parameter shapes, formats and aliases', () => {
     () =>
       new GPUSplatContribution({
         ...props,
-        output: {...props.output, pixelCounts: props.additionalFrames[0].pairRows}
+        output: {...props.output, pixelCounts: props.additionalFrames[0].sceneRows}
       })
   ).toThrow(
-    /^gpu-splat-contribution outputs must not share buffers with inputs: output.pixelCounts conflicts with frames\[1\].pairRows/
+    /^gpu-splat-contribution outputs must not share buffers with inputs: output.pixelCounts conflicts with frames\[1\].sceneRows/
   );
   expect(
     () =>
@@ -251,7 +252,7 @@ it.each([
     })(),
     frame.status
   );
-  const expected = `gpu-splat-contribution frame.status.${name} is unsupported; frame loss must be conveyed by frame.status.overflow`;
+  const expected = `gpu-splat-contribution frame.status.${name} is unsupported; use frame.status.overflow for capacity and frame.status.precisionCullCount for projection precision`;
   for (const status of [{...frame.status, [name]: evidence}, inheritedStatus]) {
     const supplied = {...frame, status};
     expect(() => new GPUSplatContribution({...props, frame: supplied})).toThrow(expected);
@@ -419,7 +420,7 @@ it('only publishes status for an empty 8192 by 8192 single frame', () => {
 it('accepts the Frame producer’s zero-capacity pair view at the end of its buffer', () => {
   const {graph, props, integerView, makeFrame} = makeContribution(1);
   const frame = makeFrame('no-pair-capacity', 1, 1, 1);
-  const pairRows = graph.createDataView(integerView('pair-storage', 1).buffer, {
+  const sceneRows = graph.createDataView(integerView('pair-storage', 1).buffer, {
     format: 'uint32',
     length: 0,
     byteOffset: 4
@@ -432,10 +433,10 @@ it('accepts the Frame producer’s zero-capacity pair view at the end of its buf
     cameraKind: frame.cameraKind,
     cameraParameters: frame.cameraParameters,
     scene: props.scene,
-    output: {...frame, pairRows}
+    output: {...frame, sceneRows}
   });
   graph.add(producer);
-  expect(producer.port.pairRows).toBe(pairRows);
+  expect(producer.port.sceneRows).toBe(sceneRows);
   const contributor = new GPUSplatContribution({
     ...props,
     frame: producer.port,
@@ -452,7 +453,7 @@ it('accepts the Frame producer’s zero-capacity pair view at the end of its buf
   expect(sources.has('gpu-splat-contribution-composite')).toBe(false);
   expect(sources.get('gpu-splat-contribution-reset-overflow')).toContain('frameOverflowOffset');
   expect(sources.get('gpu-splat-contribution-publish-rows')).toContain('mask[maskOffset');
-  expect(getResourceBuffers(nodes)).not.toContain(pairRows.buffer);
+  expect(getResourceBuffers(nodes)).not.toContain(sceneRows.buffer);
 
   const foreignPairs = createTransientView(
     new GPUCommandGraph(graph.device),
@@ -462,7 +463,7 @@ it('accepts the Frame producer’s zero-capacity pair view at the end of its buf
   );
   const foreign = new GPUSplatContribution({
     ...props,
-    frame: {...producer.port, pairRows: foreignPairs},
+    frame: {...producer.port, sceneRows: foreignPairs},
     accumulate: false,
     additionalFrames: []
   });

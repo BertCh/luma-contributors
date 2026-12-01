@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
@@ -24,14 +24,15 @@ const DELAUNAY_STATUS_FIELDS = [
   'complete',
   'unresolvedCount'
 ] as const;
-type DelaunayConstructionStatus = Partial<Record<(typeof DELAUNAY_STATUS_FIELDS)[number], unknown>>;
+type DelaunayStatusKey = (typeof DELAUNAY_STATUS_FIELDS)[number];
+type DelaunayConstructionStatus = Partial<Record<DelaunayStatusKey, unknown>>;
 
 /** @internal Capture supported diagnostics and reject unwritten destinations before narrowing. */
 export function snapshotDelaunayStatus<Status extends DelaunayConstructionStatus>(
   id: string,
   status: Status
-): Status {
-  const captured = snapshotConstructionFields(status, DELAUNAY_STATUS_FIELDS);
+): Readonly<Pick<Status, Extract<keyof Status, DelaunayStatusKey>>> {
+  const captured = captureConstructionFields(status, DELAUNAY_STATUS_FIELDS);
   for (const field of ['complete', 'unresolvedCount'] as const) {
     validateRequirement(
       id,
@@ -45,8 +46,8 @@ export function snapshotDelaunayStatus<Status extends DelaunayConstructionStatus
 /** @internal Shared CPU/GPU named-operation construction snapshot and status admission. */
 export function snapshotDelaunayTessellationOperationProps(
   props: DelaunayTessellationOperationProps
-): DelaunayTessellationOperationProps {
-  const captured = snapshotConstructionFields(props, [
+) {
+  const captured = captureConstructionFields(props, [
     'id',
     'spatialContext',
     'positions',
@@ -55,18 +56,18 @@ export function snapshotDelaunayTessellationOperationProps(
     'output'
   ]);
   const id = captured.id ?? 'delaunay-tessellation';
-  const output = snapshotConstructionFields(captured.output, ['triangles', 'status', 'groups']);
+  const output = captureConstructionFields(captured.output, ['triangles', 'status', 'groups']);
   const status = snapshotDelaunayStatus(id, output.status);
   const outputGroups =
     output.groups &&
-    snapshotConstructionFields(output.groups, ['triangleCounts', 'triangleOffsets', 'status']);
+    captureConstructionFields(output.groups, ['triangleCounts', 'triangleOffsets', 'status']);
   const spatialContext =
     captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext);
   resolveGPUSpatialContext(id, spatialContext);
   return Object.freeze({
     ...captured,
     spatialContext,
-    groups: captured.groups && snapshotConstructionFields(captured.groups, ['ids', 'count']),
+    groups: captured.groups && captureConstructionFields(captured.groups, ['ids', 'count']),
     output: Object.freeze({
       ...output,
       status,
@@ -74,7 +75,7 @@ export function snapshotDelaunayTessellationOperationProps(
         outputGroups &&
         Object.freeze({
           ...outputGroups,
-          status: snapshotConstructionFields(outputGroups.status, ['converged'])
+          status: captureConstructionFields(outputGroups.status, ['converged'])
         })
     })
   });

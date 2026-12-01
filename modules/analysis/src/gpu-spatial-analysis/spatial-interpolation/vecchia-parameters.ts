@@ -29,6 +29,7 @@ export type GPUVecchiaCovarianceModel = 'exponential' | 'matern-3/2';
 
 /** Covariance of a Vecchia likelihood. `range` is the effective range of `GPUPredictionCovariance`. */
 export type GPUVecchiaCovariance = {
+  /** Correlation family applied to the spatial lag scaled by the range. */
   model: GPUVecchiaCovarianceModel;
   /** Effective range, positive. */
   range: number;

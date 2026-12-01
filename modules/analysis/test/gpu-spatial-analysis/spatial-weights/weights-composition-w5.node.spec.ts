@@ -51,29 +51,35 @@ for (const route of [
             chunks: [{rowStart: 0, rowCount: 2, weights: {...base, ...(child ? {status} : {})}}]
           };
           const output = setup.output();
+          const producerIncomplete = setup.view('uint32', 1);
+          const producerStatus = {inputIncomplete: producerIncomplete};
           const producer =
             route === 'whole-transform'
               ? new GPUSpatialWeightsTransform({
                   operation: 'binary',
                   weights: whole,
-                  output: setup.view('float32', 2)
+                  output: {weights: setup.view('float32', 2), status: producerStatus}
                 })
               : route === 'chunk-transform'
                 ? new GPUChunkedSpatialWeightsTransform({
                     operation: 'binary',
                     weights: chunks,
-                    output: [setup.view('float32', 2)]
+                    output: {weights: [setup.view('float32', 2)], status: producerStatus}
                   })
                 : route === 'whole-transpose'
-                  ? new GPUSpatialWeightsTranspose({weights: whole, output: setup.weights()})
+                  ? new GPUSpatialWeightsTranspose({
+                      weights: whole,
+                      output: {...setup.weights(), status: producerStatus}
+                    })
                   : route === 'packed-transpose'
                     ? new GPUChunkedSpatialWeightsTranspose({
                         weights: chunks,
-                        output: setup.weights()
+                        output: {...setup.weights(), status: producerStatus}
                       })
                     : new GPUChunkedSpatialWeightsTranspose({
                         weights: chunks,
                         output: {
+                          status: producerStatus,
                           chunks: [
                             {
                               rowStart: 0,
@@ -87,31 +93,60 @@ for (const route of [
                         }
                       });
           const weights = producer.outputWeights;
+          const inputIncomplete = setup.view('uint32', 1);
+          const destination = setup.output(2, 4);
           const consumer =
             'chunks' in weights
               ? new GPUChunkedSpatialWeightsAlgebra({
                   operation: 'selfWeight',
                   selfWeight: 1,
                   weights,
-                  output: {chunks: [{rowStart: 0, rowCount: 2, weights: setup.output(2, 4)}]}
+                  output: {
+                    status: {inputIncomplete},
+                    chunks: [{rowStart: 0, rowCount: 2, weights: setup.output(2, 4)}]
+                  }
                 })
               : new GPUSpatialWeightsAlgebra({
                   operation: 'selfWeight',
                   selfWeight: 1,
                   weights,
-                  output: setup.output(2, 4)
+                  output: {...destination, status: {...destination.status, inputIncomplete}}
                 });
           const nodes = [
             ...producer.getCommandNodes(setup.graph),
             ...consumer.getCommandNodes(setup.graph)
           ];
-          // A positive certificate alone proves loss at zero; both negative flags stay zero.
-          for (const value of [1, 0, 1]) {
-            setup.memory.write(complete, Uint32Array.of(value));
+          // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+          for (const [certificate, capacityLoss] of flags
+            ? [
+                [1, 0],
+                [0, 0],
+                [1, 1],
+                [1, 0]
+              ]
+            : [
+                [1, 0],
+                [0, 0],
+                [1, 0]
+              ]) {
+            setup.memory.write(complete, Uint32Array.of(certificate));
+            if (status.candidateOverflow)
+              setup.memory.write(status.candidateOverflow, Uint32Array.of(capacityLoss));
             executeCommandNodesOnCPU(nodes, setup.memory);
             expect(
-              Array.from(setup.memory.readUint32(consumer.outputWeights.status!.candidateOverflow!))
-            ).toEqual([1 - value]);
+              setup.memory.readUint32(consumer.outputWeights.status!.candidateOverflow!)[0]
+            ).toBe(capacityLoss);
+            expect(setup.memory.readUint32(consumer.outputWeights.status!.complete!)[0]).toBe(
+              capacityLoss ? 0 : certificate
+            );
+            expect(setup.memory.readUint32(weights.status!.complete!)[0]).toBe(
+              capacityLoss ? 0 : certificate
+            );
+            // The consumer receives the producer's certificate, which already accounts for capacity.
+            expect(setup.memory.readUint32(inputIncomplete)[0]).toBe(
+              Number(capacityLoss || !certificate)
+            );
+            expect(setup.memory.readUint32(producerIncomplete)[0]).toBe(1 - certificate);
           }
         } finally {
           setup.device.destroy();

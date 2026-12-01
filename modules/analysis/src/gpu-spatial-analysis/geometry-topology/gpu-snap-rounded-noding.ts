@@ -6,7 +6,7 @@ import {
   createLineFeatureProvenanceNode,
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {clamp} from '@math.gl/core/matrix';
 import {
@@ -185,16 +185,16 @@ export function getGPUSnapRoundedNodingMaximumVertexCount(
  */
 export class GPUSnapRoundedNoding implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUSnapRoundedNodingProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Lower bound of the lattice step: `gridSize` rounded up to a power of two. */
   readonly gridCell: number;
 
-  constructor(props: GPUSnapRoundedNodingProps) {
-    this.id = props.id ?? 'snap-rounded-noding';
-    this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
-    const snapshot = snapshotConstructionFields(props, [
+  constructor(input: GPUSnapRoundedNodingProps) {
+    this.id = input.id ?? 'snap-rounded-noding';
+    this.spatialContext = resolveGPUSpatialContext(this.id, input.spatialContext);
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'lines',
@@ -204,7 +204,7 @@ export class GPUSnapRoundedNoding implements GPUCommandNodeProducer {
       'spatialSort',
       'leafCapacity'
     ]);
-    const outputSnapshot = snapshotConstructionFields(snapshot.output, [
+    const outputSnapshot = captureConstructionFields(snapshot.output, [
       'endpoints',
       'latticeEndpoints',
       'lattice',
@@ -216,12 +216,12 @@ export class GPUSnapRoundedNoding implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSupportedTopologyStatus(this.id, outputSnapshot.status, 'output.status');
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       lines: snapshotLineFeatureGeometry(this.id, snapshot.lines),
       output: Object.freeze({
         ...outputSnapshot,
-        status: snapshotConstructionFields(outputSnapshot.status, [
+        status: captureConstructionFields(outputSnapshot.status, [
           'count',
           'requiredCount',
           'overflow',

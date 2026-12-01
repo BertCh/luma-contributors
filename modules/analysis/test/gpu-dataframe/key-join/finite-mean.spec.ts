@@ -4,7 +4,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {FINITE_MEAN_WGSL} from '../../../src/dataframe-analysis/key-join/finite-mean-wgsl';
 import {FIXED_POINT_WGSL} from '../../../src/analysis-core/kernels/fixed-point-accumulator';
 import {GET_NAN_WGSL} from '../../../src/analysis-core/kernels/wgsl-common';

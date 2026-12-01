@@ -8,7 +8,7 @@ import {
   getPointPatternDyadicInteger,
   roundPointPatternDyadicStatistic
 } from './point-pattern-exact-statistic-cpu';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   snapshotEnvelopeConstruction,
   resolveEnvelopeSimulationCount,
@@ -111,7 +111,7 @@ export function computePointPatternEnvelopeOnCPU(
 ): CPUPointPatternEnvelopeResult {
   const count = input.observed.length;
   const id = 'point-pattern-envelope';
-  const capturedOptions = snapshotConstructionFields(options, [
+  const capturedOptions = captureConstructionFields(options, [
     'simulationCount',
     'rank',
     'statistic',

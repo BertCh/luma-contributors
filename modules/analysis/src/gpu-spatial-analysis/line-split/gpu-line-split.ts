@@ -7,7 +7,7 @@ import {
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
 import {createCapacityPrefixNodes} from './capacity-prefix-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -189,7 +189,7 @@ export class GPULineSplit implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPULineSplitProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of vertices of the input lines. */
@@ -201,8 +201,8 @@ export class GPULineSplit implements GPUCommandNodeProducer {
   /** Output vertex capacity. */
   readonly vertexCapacity: number;
 
-  constructor(props: GPULineSplitProps) {
-    const snapshot = snapshotConstructionFields(props, [
+  constructor(inputProps: GPULineSplitProps) {
+    const snapshot = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'lines',
@@ -212,8 +212,8 @@ export class GPULineSplit implements GPUCommandNodeProducer {
       'leafCapacity'
     ]);
     this.id = snapshot.id ?? 'line-split';
-    const outputSnapshot = snapshotConstructionFields(snapshot.output, ['pieces', 'status']);
-    const piecesSnapshot = snapshotConstructionFields(outputSnapshot.pieces, [
+    const outputSnapshot = captureConstructionFields(snapshot.output, ['pieces', 'status']);
+    const piecesSnapshot = captureConstructionFields(outputSnapshot.pieces, [
       'geometry',
       'sourceFeatureIds',
       'sourcePartRows',
@@ -221,20 +221,20 @@ export class GPULineSplit implements GPUCommandNodeProducer {
       'vertexSourceEdges',
       'status'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       lines: snapshotLineFeatureGeometry(this.id, snapshot.lines),
       output: Object.freeze({
         pieces: Object.freeze({
           ...piecesSnapshot,
-          geometry: snapshotConstructionFields(piecesSnapshot.geometry, [
+          geometry: captureConstructionFields(piecesSnapshot.geometry, [
             'kind',
             'positions',
             'lineOffsets',
             'featureOffsets',
             'sourceIds'
           ]),
-          status: snapshotConstructionFields(piecesSnapshot.status, [
+          status: captureConstructionFields(piecesSnapshot.status, [
             'count',
             'requiredCount',
             'overflow',
@@ -255,7 +255,7 @@ export class GPULineSplit implements GPUCommandNodeProducer {
         }),
         status:
           outputSnapshot.status &&
-          snapshotConstructionFields(outputSnapshot.status, ['uncertainCount'])
+          captureConstructionFields(outputSnapshot.status, ['uncertainCount'])
       })
     });
     this.props = props;

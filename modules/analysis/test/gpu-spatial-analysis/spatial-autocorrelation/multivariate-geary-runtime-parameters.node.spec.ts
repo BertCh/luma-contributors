@@ -224,12 +224,6 @@ it('DEF-02 packs canonical settings and preserves numeric seed high words', () =
   expect(new Float32Array(sharedWords.buffer)[2]).toBe(Math.fround(0.01));
   expect([...words.slice(0, 2)]).toEqual([7, 1]);
   expect(new Float32Array(words.buffer)[2]).toBe(Math.fround(0.01));
-  expect(() =>
-    getGPUMultivariateLocalGearyPermutationTestParameterValues({
-      ...{significance: 0.05},
-      significanceLevel: 0.01
-    })
-  ).toThrow(/significance was removed.*significanceLevel/);
   const context = setup();
   try {
     const contributor = new GPUMultivariateLocalGearyPermutationTest({
@@ -238,21 +232,6 @@ it('DEF-02 packs canonical settings and preserves numeric seed high words', () =
     });
     expect(contributor.getInferenceMetadata().permutationCount).toBe(19);
     expect(contributor.getInferenceMetadata().significanceLevel).toBe(Math.fround(0.01));
-    expect(
-      () =>
-        new GPUMultivariateLocalGearyPermutationTest({
-          ...context.props,
-          ...{maximumPermutations: 20}
-        })
-    ).toThrow(/maximumPermutations was removed.*permutationCount/);
-    const legacyProbability = {pValues: context.props.output.pseudoPValues};
-    expect(
-      () =>
-        new GPUMultivariateLocalGearyPermutationTest({
-          ...context.props,
-          output: {...context.props.output, ...legacyProbability}
-        })
-    ).toThrow(/output.pValues was removed.*pseudoPValues.*adjustedPValues/);
   } finally {
     context.device.destroy();
   }

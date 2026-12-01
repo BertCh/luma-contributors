@@ -46,7 +46,7 @@ function makeSolar(targetCount = 3, directionCount = 2, sceneRows = 2) {
       rowCount: sceneRows,
       parameters: view('grid-settings', 'float32', GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH),
       cellOffsets: view('offsets', 'uint32', 9),
-      pairRows: view('pairs', 'uint32', 8),
+      sceneRows: view('pairs', 'uint32', 8),
       status: {
         count: view('count', 'uint32', 1),
         requiredCount: view('required-count', 'uint32', 1),
@@ -156,7 +156,7 @@ it('matches the public query preflight on a real one-cell, one-pair ray grid', (
         parameters: props.rayGrid.parameters,
         output: {
           cellOffsets: view('one-cell-offsets', 'uint32', 2),
-          pairRows: view('one-pair', 'uint32', 1),
+          sceneRows: view('one-pair', 'uint32', 1),
           status: {
             ...props.rayGrid.status,
             candidateOverflow: view('grid-candidate-loss', 'uint32', 1)

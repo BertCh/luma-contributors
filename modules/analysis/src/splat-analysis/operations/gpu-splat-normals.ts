@@ -17,7 +17,7 @@ import type {
   GPUBoundedResultStatusPort,
   GPUCandidateStatusPort
 } from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -32,7 +32,8 @@ import {validateSplatImageSize, type GPUSplatCameraKind} from './splat-camera';
 import {
   snapshotSplatFrameStatus,
   snapshotSplatInputStatus,
-  validateSplatFramePort,
+  validateSplatDepthStatus,
+  validateSplatFramePortSnapshot,
   type GPUSplatFramePort
 } from './splat-frame-port';
 import {
@@ -56,6 +57,7 @@ import {
 const IDENTIFIER = 'gpu-splat-normals';
 const STATUS_FIELDS = ['candidateOverflow'] as const;
 const DEPTH_LOSS_FIELDS = ['overflow', 'candidateOverflow', 'complete'] as const;
+const DEPTH_INPUT_LOSS_FIELDS = [...DEPTH_LOSS_FIELDS, 'precisionCullCount'] as const;
 const DEPTH_RASTER_FIELDS = [
   'width',
   'height',
@@ -68,7 +70,7 @@ const DEPTH_RASTER_FIELDS = [
 type CandidateStatus = Required<Pick<GPUCandidateStatusPort, (typeof STATUS_FIELDS)[number]>>;
 type DepthInputStatus = Partial<
   Pick<GPUBoundedResultStatusPort, (typeof DEPTH_LOSS_FIELDS)[number]>
->;
+> & {precisionCullCount?: GraphDataView<'uint32'>};
 
 /** Float32 words in the shared normal settings layout. */
 export const GPU_SPLAT_NORMALS_PARAMETER_LENGTH = 4;
@@ -171,7 +173,7 @@ type RawDepthInputs = {
   depthKind: GPUSplatDepthRasterPort['depthKind'];
   /** Packed row-major input mask. Nonzero marks a usable depth sample. */
   validity: GraphDataView<'uint32'>;
-  /** Optional upstream loss views. Nonzero overflow or zero complete requires reporting loss. */
+  /** Optional upstream capacity flags, precision cull count and completeness certificate. */
   depthStatus?: DepthInputStatus;
 };
 
@@ -239,9 +241,9 @@ function validateOutput(
   }
 }
 
-function snapshotFrame(id: string, frame: GPUSplatFramePort): GPUSplatFramePort {
+function snapshotFrame(id: string, frame: GPUSplatFramePort) {
   validateRequirement(id, frame != null, 'frame must be given');
-  const fields = snapshotConstructionFields(frame, [
+  const fields = captureConstructionFields(frame, [
     'cameraKind',
     'width',
     'height',
@@ -250,25 +252,25 @@ function snapshotFrame(id: string, frame: GPUSplatFramePort): GPUSplatFramePort 
     'cameraParameters',
     'records',
     'tileOffsets',
-    'pairRows',
+    'sceneRows',
     'status'
   ]);
   const snapshot = {...fields, status: snapshotSplatFrameStatus(id, fields.status)};
-  validateSplatFramePort(id, snapshot);
+  const {frame: validatedFrame} = validateSplatFramePortSnapshot(id, snapshot);
   validateRequirement(
     id,
     snapshot.cameraKind !== 'slice',
     'frame.cameraKind must be perspective or orthographic'
   );
-  return snapshot;
+  return validatedFrame;
 }
 
-function snapshotOutput(id: string, output: GPUSplatNormalsOutput): GPUSplatNormalsOutput {
+function snapshotOutput(id: string, output: GPUSplatNormalsOutput) {
   validateRequirement(id, output != null, 'output must be given');
-  const fields = snapshotConstructionFields(output, ['normals', 'validity', 'status']);
+  const fields = captureConstructionFields(output, ['normals', 'validity', 'status']);
   if (fields.status === undefined) return fields;
   validateSplatWritableStatus(id, fields.status, STATUS_FIELDS);
-  return {...fields, status: snapshotConstructionFields(fields.status, STATUS_FIELDS)};
+  return {...fields, status: captureConstructionFields(fields.status, STATUS_FIELDS)};
 }
 
 /**
@@ -309,8 +311,9 @@ function snapshotOutput(id: string, output: GPUSplatNormalsOutput): GPUSplatNorm
  * nonfinite or unusable unprojections, or nonpositive perspective z exclude samples. A missing
  * centre, an axis with no usable neighbours, a degenerate cross product or a cancelling
  * blend yields zero normal and zero validity. Optional sphericity rejection has no count.
- * candidateOverflow is rewritten each run and reports frame overflow or tile-cap loss for covariance,
- * or reports depth loss when a supplied overflow or candidateOverflow is nonzero or complete is
+ * candidateOverflow is rewritten each run and reports frame pair capacity, projection precision or
+ * tile-cap loss for covariance, or reports depth loss when a supplied overflow, candidateOverflow
+ * or precisionCullCount is nonzero or complete is
  * zero. The depth raster port supplies its status automatically. Supply the destination whenever
  * depth loss views are present. Diagnostic tallies do not affect the result. Truncated inputs can
  * still produce locally valid normals. Scope is single-layer orientation on a raster from one
@@ -329,8 +332,7 @@ export class GPUSplatNormals implements GPUCommandNodeProducer {
 
   /** Validates compile-time shapes and snapshots the supplied view maps. */
   constructor(props: GPUSplatNormalsProps) {
-    const hasRetiredDepthLoss = 'depthCandidateOverflow' in props;
-    const common = snapshotConstructionFields(props, [
+    const common = captureConstructionFields(props, [
       'id',
       'method',
       'space',
@@ -340,11 +342,6 @@ export class GPUSplatNormals implements GPUCommandNodeProducer {
     ]);
     const id = common.id ?? IDENTIFIER;
     this.id = id;
-    validateRequirement(
-      id,
-      !hasRetiredDepthLoss,
-      'depthCandidateOverflow is retired. Use depthStatus.candidateOverflow.'
-    );
     validateRequirement(
       id,
       common.method === 'covariance' || common.method === 'depth',
@@ -377,7 +374,7 @@ export class GPUSplatNormals implements GPUCommandNodeProducer {
     };
     const output = snapshotOutput(id, common.output);
     if (common.method === 'covariance') {
-      const fields = snapshotConstructionFields(props as CovarianceProps, [
+      const fields = captureConstructionFields(props as CovarianceProps, [
         'frame',
         'scene',
         'maximumTileSplats',
@@ -414,19 +411,19 @@ export class GPUSplatNormals implements GPUCommandNodeProducer {
         'scene.semanticIds': scene.semanticIds,
         'frame.records': frame.records,
         'frame.tileOffsets': frame.tileOffsets,
-        'frame.pairRows': frame.pairRows,
+        'frame.sceneRows': frame.sceneRows,
         'frame.cameraParameters': frame.cameraParameters,
         ...Object.fromEntries(
           Object.entries(frame.status).map(([field, view]) => [`frame.status.${field}`, view])
         ),
         parameters: base.parameters
       });
-      const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+      const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
       this.estimatedCommandNodeCount =
         2 +
         Number(base.parameters === undefined) +
         Number(hasCandidates) +
-        Number(hasCandidates && frame.pairRows.length > maximumTileSplats);
+        Number(hasCandidates && frame.sceneRows.length > maximumTileSplats);
       this.props = {
         ...fields,
         ...base,
@@ -438,7 +435,7 @@ export class GPUSplatNormals implements GPUCommandNodeProducer {
       };
       this.literals = getGPUSplatNormalsParameterValues(base.parameters ? {} : fields, id);
     } else {
-      const fields = snapshotConstructionFields(props as DepthProps, [
+      const fields = captureConstructionFields(props as DepthProps, [
         'depthRaster',
         ...DEPTH_RASTER_FIELDS,
         'depthStatus',
@@ -459,7 +456,7 @@ export class GPUSplatNormals implements GPUCommandNodeProducer {
         );
       }
       const port =
-        depthRaster && snapshotConstructionFields(depthRaster, [...DEPTH_RASTER_FIELDS, 'status']);
+        depthRaster && captureConstructionFields(depthRaster, [...DEPTH_RASTER_FIELDS, 'status']);
       const raster = port ?? (fields as RawDepthInputs);
       const {width, height, depth, depthKind, validity, cameraKind, cameraParameters} = raster;
       validateSplatImageSize(id, width, height);
@@ -483,14 +480,10 @@ export class GPUSplatNormals implements GPUCommandNodeProducer {
         id,
         statusPath,
         port ? port.status : fields.depthStatus,
-        DEPTH_LOSS_FIELDS
+        DEPTH_INPUT_LOSS_FIELDS
       );
-      validateRequirement(
-        id,
-        !port || depthStatus.candidateOverflow !== undefined,
-        'depthRaster.status.candidateOverflow must be given'
-      );
-      const depthLoss = DEPTH_LOSS_FIELDS.flatMap(field => {
+      if (port) validateSplatDepthStatus(id, statusPath, depthStatus);
+      const depthLoss = DEPTH_INPUT_LOSS_FIELDS.flatMap(field => {
         const view = depthStatus[field];
         return view === undefined
           ? []

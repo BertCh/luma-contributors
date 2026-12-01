@@ -88,13 +88,13 @@ export class GPUTrajectoryKalmanOperation extends GPUContributorOperation {
           temporalContext: props.temporalContext,
           timeUnitsPerSecond: props.timeUnitsPerSecond,
           covarianceMode: props.covarianceMode,
-          positions: getView<'float32x2'>('positions'),
+          positions: getView('positions', 'float32x2'),
           timestamps:
             props.timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
-          parameters: getView<'float32'>('parameters'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           output: {
             filteredState: getView<'float32x4'>('filteredState'),
             filteredCovariance: getView<'float32x4'>('filteredCovariance'),

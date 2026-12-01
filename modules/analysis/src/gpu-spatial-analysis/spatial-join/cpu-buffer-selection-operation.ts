@@ -25,7 +25,7 @@ import {
   readPointJoinGeometry,
   snapshotPointJoinGeometry
 } from './point-join-operation-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** CPU operation descriptors accept the same radius as the pure CPU and GPU contributors. */
 export type CPUBufferSelectionOperationProps = BufferSelectionOperationProps;
@@ -55,7 +55,6 @@ export function computeBufferSelectionOnCPU(
   options: CPUBufferSelectionOptions
 ): Record<keyof BufferSelectionOperationProps['output'], Uint32Array | Float32Array> {
   const id = 'CPUBufferSelection';
-  validateRequirement(id, !('distance' in input), 'distance was removed; use radius');
   validateRequirement(id, input.radius !== undefined, 'radius is required');
   const offsets = getCPUPointJoinOffsets(id, input.points);
   const starts =
@@ -180,8 +179,8 @@ export function createCPUBufferSelectionOperation(input: CPUBufferSelectionOpera
     sourceFeatures.kind === 'segments'
       ? Object.freeze({
           kind: 'segments' as const,
-          starts: snapshotConstructionFields(sourceFeatures.starts, ['value', 'length']),
-          ends: snapshotConstructionFields(sourceFeatures.ends, ['value', 'length'])
+          starts: captureConstructionFields(sourceFeatures.starts, ['value', 'length']),
+          ends: captureConstructionFields(sourceFeatures.ends, ['value', 'length'])
         })
       : snapshotPointJoinGeometry(id, sourceFeatures);
   const options = Object.freeze({

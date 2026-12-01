@@ -132,7 +132,7 @@ export function getSplatDepthVarianceNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {id, frame, scene, depthKind, output, pixelCount, maximumTileSplats, initialValues} = props;
   const {status, variance, standardDeviation, interval, layerCount, ambiguity, validity} = output;
-  const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+  const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
   const rayMaximum = hasCandidates && scene !== undefined;
   const range = hasCandidates && depthKind === 'range';
   const usesCamera = rayMaximum || range;
@@ -145,8 +145,9 @@ export function getSplatDepthVarianceNodes<Parameters>(
   validateGraphChunkBindingRanges(graph, id, {
     'frame.records': hasCandidates ? frame.records : undefined,
     'frame.tileOffsets': hasCandidates ? frame.tileOffsets : undefined,
-    'frame.pairRows': hasCandidates ? frame.pairRows : undefined,
+    'frame.sceneRows': hasCandidates ? frame.sceneRows : undefined,
     'frame.status.overflow': frame.status.overflow,
+    'frame.status.precisionCullCount': frame.status.precisionCullCount,
     'frame.cameraParameters': usesCamera ? frame.cameraParameters : undefined,
     'scene.positions': rayMaximum ? scene.positions : undefined,
     'scene.scales': rayMaximum ? scene.scales : undefined,

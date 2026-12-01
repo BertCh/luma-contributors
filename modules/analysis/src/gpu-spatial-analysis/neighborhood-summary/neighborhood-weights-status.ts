@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/index';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 const UNSUPPORTED_LOSS_FIELDS = ['unresolvedCount', 'invalidCount', 'approximation'] as const;
@@ -20,9 +20,9 @@ export type NeighborhoodWeightsChunkMetadata<Value> = {
 /** Capture known status ports without dropping inherited getters or cloning their bindings. */
 export function snapshotNeighborhoodWeightsStatus<Value>(
   status: NeighborhoodWeightsStatus<Value> | undefined
-): NeighborhoodWeightsStatus<Value> | undefined {
+) {
   if (!status) return undefined;
-  return snapshotConstructionFields(status, [
+  return captureConstructionFields(status, [
     ...NEIGHBORHOOD_CAPACITY_LOSS_FIELDS,
     ...NEIGHBORHOOD_STOPPING_FIELDS,
     'complete',

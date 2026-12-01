@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {clamp} from '@math.gl/core/matrix';
 import {
   createTransientView,
@@ -143,6 +143,19 @@ export type GPURasterStretchProps = {
   output: GPURasterStretchOutput;
 };
 
+type RasterStretchSnapshot<
+  Output extends Partial<GPURasterStretchOutput> = GPURasterStretchOutput
+> = Readonly<Omit<GPURasterStretchProps, 'output'> & {output: Readonly<Output>}>;
+
+function validateRasterStretchOutputSelection(
+  id: string,
+  props: RasterStretchSnapshot<Partial<GPURasterStretchOutput>>
+): asserts props is RasterStretchSnapshot {
+  if (!props.output || Object.values(props.output).every(view => !view)) {
+    throw new Error(`${id} needs at least one output`);
+  }
+}
+
 /**
  * Raster contrast stretch and colormap helper: linear, percentile and histogram-equalization
  * stretches of a float32 raster, computed on the GPU with integer atomics only (deterministic).
@@ -182,14 +195,14 @@ export class GPURasterStretch implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPURasterStretchProps;
+  readonly props: RasterStretchSnapshot;
   /** Histogram bin count. */
   readonly binCount: number;
   /** Lookup table size. */
   readonly lutSize: number;
 
-  constructor(props: GPURasterStretchProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterStretchProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'values',
       'grid',
@@ -202,9 +215,9 @@ export class GPURasterStretch implements GPUCommandNodeProducer {
       'lutSize',
       'output'
     ]);
-    props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output ?? {}, [
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output ?? {}, [
         'stretched',
         'colors',
         'lut',
@@ -215,7 +228,6 @@ export class GPURasterStretch implements GPUCommandNodeProducer {
       ])
     });
     this.id = props.id ?? 'raster-stretch';
-    this.props = props;
     const {id} = this;
     const {output} = props;
     const cellCount = validateRasterGrid(id, props.grid);
@@ -253,9 +265,8 @@ export class GPURasterStretch implements GPUCommandNodeProducer {
     if (props.palette && props.palette.length > MAXIMUM_PALETTE_SIZE) {
       throw new Error(`${id} palette must hold at most ${MAXIMUM_PALETTE_SIZE} colors`);
     }
-    if (!output || Object.values(output).every(view => !view)) {
-      throw new Error(`${id} needs at least one output`);
-    }
+    validateRasterStretchOutputSelection(id, props);
+    this.props = props;
     if ((output.colors || output.lutColors) && !props.palette) {
       throw new Error(`${id} output.colors and output.lutColors require palette`);
     }

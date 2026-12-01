@@ -18,7 +18,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPULineGeometryFields} from '../../analysis-core/contracts/index';
 import {validateGPUMultipartGeometryPort} from '../../analysis-core/contracts/index';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPULineNoding} from '../geometry-topology/gpu-line-noding';
 import {
   createWGSLKernelNode,
@@ -99,9 +99,9 @@ export function decodeGPUOffsetCurveComponentsStatus(
  */
 export class GPUOffsetCurveComponents implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUOffsetCurveComponentsProps;
-  constructor(props: GPUOffsetCurveComponentsProps) {
-    const snapshot = snapshotConstructionFields(props, [
+  readonly props;
+  constructor(input: GPUOffsetCurveComponentsProps) {
+    const snapshot = captureConstructionFields(input, [
       'id',
       'original',
       'raw',
@@ -112,15 +112,15 @@ export class GPUOffsetCurveComponents implements GPUCommandNodeProducer {
       'segmentCapacity',
       'output'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
-      original: snapshotConstructionFields(snapshot.original, [
+      original: captureConstructionFields(snapshot.original, [
         'positions',
         'lineOffsets',
         'featureOffsets'
       ]),
-      raw: snapshotConstructionFields(snapshot.raw, ['positions', 'lineOffsets', 'featureOffsets']),
-      output: snapshotConstructionFields(snapshot.output, [
+      raw: captureConstructionFields(snapshot.raw, ['positions', 'lineOffsets', 'featureOffsets']),
+      output: captureConstructionFields(snapshot.output, [
         'positions',
         'components',
         'sourceEdges',

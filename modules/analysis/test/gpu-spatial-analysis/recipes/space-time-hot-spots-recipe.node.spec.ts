@@ -165,9 +165,17 @@ it('addSpaceTimeHotSpotsRecipe rejects cyclic fields and invalid slices, and for
     'addSpaceTimeHotSpotsRecipe pass utcOffsets or timeZone, not both'
   );
   for (const options of [{timeZone}, {utcOffsets}]) {
-    const calendarRecipe = addSpaceTimeHotSpotsRecipe(graph, props(options));
+    const slices = {
+      step: 'month',
+      origin: {year: 2023, month: 1},
+      count: 6,
+      get field(): never {
+        throw new Error('undeclared slice field was read');
+      }
+    };
+    const calendarRecipe = addSpaceTimeHotSpotsRecipe(graph, props({...options, slices}));
     const calendar = calendarRecipe.contributors.find(
-      contributor => contributor instanceof GPUCalendarBuckets
+      (contributor): contributor is GPUCalendarBuckets => contributor instanceof GPUCalendarBuckets
     );
     expect(calendar).toBeInstanceOf(GPUCalendarBuckets);
     if (calendar instanceof GPUCalendarBuckets) {
@@ -178,10 +186,6 @@ it('addSpaceTimeHotSpotsRecipe rejects cyclic fields and invalid slices, and for
       expect(calendar.props.utcOffsets).toBe(options.utcOffsets);
     }
   }
-  // Cyclic calendar fields are no longer accepted.
-  expect(() =>
-    addSpaceTimeHotSpotsRecipe(graph, props({slices: {field: 'month', firstValue: 1, count: 6}}))
-  ).toThrow(/cyclic calendar fields/);
   expect(() =>
     addSpaceTimeHotSpotsRecipe(
       graph,

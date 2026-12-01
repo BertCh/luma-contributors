@@ -25,7 +25,7 @@ import {
   type MantelTestOperationProps
 } from './gpu-mantel-test-operation';
 import {resolveGPUSpaceTimeTemporalContext} from './space-time-bands';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** CSR slots past the final offset are unused capacity; weights do not affect inference. */
 export type CPUMantelTestInput = {
@@ -36,8 +36,8 @@ export type CPUMantelTestInput = {
   times: Float32Array;
   /** Packed by getGPUSpaceTimeParameterValues. */
   parameters: Uint32Array;
-  /** Per-frame loss words from the pair producer. Either nonzero word suppresses inference. */
-  status?: {overflow?: Uint32Array; candidateOverflow?: Uint32Array};
+  /** Per-frame pair-producer status. A nonzero capacity flag or a supplied zero certificate suppresses inference. */
+  status?: {overflow?: Uint32Array; candidateOverflow?: Uint32Array; complete?: Uint32Array};
 };
 /** Compile-time inference settings. */
 export type CPUMantelTestOptions = Pick<
@@ -122,8 +122,9 @@ export function computeMantelTestOnCPU(
   validateOptions('mantel-test', rows, options);
   const inputStatus = input.status;
   const status =
-    inputStatus && snapshotConstructionFields(inputStatus, ['overflow', 'candidateOverflow']);
-  for (const name of ['overflow', 'candidateOverflow'] as const) {
+    inputStatus &&
+    captureConstructionFields(inputStatus, ['overflow', 'candidateOverflow', 'complete']);
+  for (const name of ['overflow', 'candidateOverflow', 'complete'] as const) {
     const flag = status?.[name];
     if (flag) validateCapacity('mantel-test', `status.${name}.length`, flag.length, 1);
   }
@@ -148,7 +149,11 @@ export function computeMantelTestOnCPU(
     parameters.length,
     GPU_SPACE_TIME_PARAMETER_LENGTH
   );
-  if ((status?.overflow?.[0] ?? 0) !== 0 || (status?.candidateOverflow?.[0] ?? 0) !== 0)
+  if (
+    (status?.overflow?.[0] ?? 0) !== 0 ||
+    (status?.candidateOverflow?.[0] ?? 0) !== 0 ||
+    status?.complete?.[0] === 0
+  )
     return {
       statistics: new Float32Array(options.maximumPermutations + 1).fill(NaN),
       summary: new Float32Array(GPU_SPACE_TIME_SUMMARY_LENGTH).fill(NaN),

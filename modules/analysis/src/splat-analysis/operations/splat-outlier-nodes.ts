@@ -64,7 +64,7 @@ const UNUSABLE_FIELD_BITS =
   GPU_SPLAT_DENSITY_FLAGS.NEIGHBORHOOD_INCOMPLETE;
 const PARAMETER_WORDS = {
   minimumNeighbors: 0,
-  k: 1,
+  neighborCount: 1,
   multiplier: 2,
   minimumFieldDensity: 3,
   maximumScale: 4,
@@ -349,7 +349,7 @@ export function getSplatOutlierNodes<Parameters>(
         ${
           distanceParts
             ? `
-          let nearestCount = max(1u, u32(${parameter('k')}));
+          let nearestCount = max(1u, u32(${parameter('neighborCount')}));
           var usableCount = 0u;
           var reference = 0u;
           var offsetSum = 0.0;

@@ -4,7 +4,7 @@
 
 import {POINT_CLOUD_NORM_COMPARISON_WGSL} from './pointcloud-norm-comparison-wgsl';
 import {getPointCloudReadbackLaneReader} from './pointcloud-readback';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -146,6 +146,31 @@ export type GPUPointCloudNormalScaleProps = {
   output: GPUPointCloudNormalScaleOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'gridParameters',
+  'id',
+  'positions',
+  'queryRows',
+  'spatialContext',
+  'radii',
+  'capacity',
+  'parameters',
+  'grid',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudNormalScaleProps)[];
+const OUTPUT_FIELDS = [
+  'normals',
+  'normalScales',
+  'normalVariances',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudNormalScaleProps['output'])[];
+
+type GPUPointCloudNormalScaleSnapshot = Readonly<
+  Pick<GPUPointCloudNormalScaleProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<Pick<GPUPointCloudNormalScaleProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * Select the minimum-roughness normal over a bounded set of spherical scales.
  *
@@ -160,25 +185,16 @@ export type GPUPointCloudNormalScaleProps = {
  * The grid must contain every intended neighbor; no missing halo can be inferred from absent rows.
  */
 export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
+  readonly props: GPUPointCloudNormalScaleSnapshot;
   readonly id: string;
   readonly spatialContext: GPUSpatialContext;
   readonly estimatedCommandNodeCount: number;
 
-  constructor(readonly props: GPUPointCloudNormalScaleProps) {
-    props = snapshotConstructionFields(props, [
-      'gridParameters',
-      'id',
-      'positions',
-      'queryRows',
-      'spatialContext',
-      'radii',
-      'capacity',
-      'parameters',
-      'grid',
-      'output'
-    ]);
-    this.id = props.id ?? 'gpu-pointcloud-normal-scale';
-    validateGraphPorts(this.id, props, {
+  constructor(inputProps: GPUPointCloudNormalScaleProps) {
+    this.props = inputProps;
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'gpu-pointcloud-normal-scale';
+    validateGraphPorts(this.id, captured, {
       positions: {required: true, viewType: 'data', formats: ['float32x3']},
       queryRows: {required: false, viewType: 'data', formats: ['uint32']},
       gridParameters: {required: false, viewType: 'data', formats: ['float32']},
@@ -190,18 +206,14 @@ export class GPUPointCloudNormalScale implements GPUCommandNodeProducer {
     });
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      captured.output !== undefined && captured.output !== null,
       'output must be given'
     );
-    this.props = props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, [
-        'normals',
-        'normalScales',
-        'normalVariances',
-        'status'
-      ])
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
     });
+    this.props = props;
     validatePointCloudGridParameters(this.id, props.gridParameters);
     validateRequirement(
       this.id,

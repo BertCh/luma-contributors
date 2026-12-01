@@ -9,16 +9,13 @@ import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {createIsochroneOracleHarness, expectOracleValues} from './isochrones-output-oracle-utils';
 import {createRecipeCellReviewProps} from './recipe-cell-review-fixture';
 
-// The retired `outputs` spelling is rejected at construction (decision: one name, no aliases).
-it.each([
-  'output'
-] as const)('recovers cell stages, polygon destinations and demand matches after table loss (%s, STA-08)', async spelling => {
+it('recovers cell stages, polygon destinations and demand matches after table loss (STA-08)', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const harness = createIsochroneOracleHarness(device);
   const props = createRecipeCellReviewProps(harness);
   props.isochrones!.joinDemand = {candidateCapacity: 8};
-  props[spelling] = {
+  props.output = {
     isochroneDemand: {
       pointFeatureIds: harness.output('demandMatches', 'uint32', 1),
       status: {

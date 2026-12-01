@@ -16,7 +16,7 @@ import type {
   GPUCandidateStatusPort,
   GPUInvalidStatusPort
 } from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
@@ -181,7 +181,7 @@ export class GPUSplatOverlap implements GPUCommandNodeProducer {
 
   /** Snapshots and validates the layouts and settings. */
   constructor(props: GPUSplatOverlapProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'scene',
       'neighbors',
@@ -229,8 +229,8 @@ export class GPUSplatOverlap implements GPUCommandNodeProducer {
     validateRequirement(id, fields.output != null, 'output must be given');
     const statusFields = fields.output.status;
     validateSplatWritableStatus(id, statusFields, OVERLAP_STATUS_FIELDS);
-    const outputFields = snapshotConstructionFields(fields.output, OUTPUT_FIELDS);
-    const status = snapshotConstructionFields(statusFields, OVERLAP_STATUS_FIELDS);
+    const outputFields = captureConstructionFields(fields.output, OUTPUT_FIELDS);
+    const status = captureConstructionFields(statusFields, OVERLAP_STATUS_FIELDS);
     const output = Object.freeze({...outputFields, status});
     const layouts = [
       ['output.overlaps', output.overlaps, 'float32', rowCount * neighbors.capacity],

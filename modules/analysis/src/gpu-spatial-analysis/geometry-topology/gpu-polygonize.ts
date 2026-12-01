@@ -6,7 +6,7 @@ import {
   getLineFeatureLookupWGSL,
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -107,14 +107,14 @@ export type GPUPolygonizeProps = {
  */
 export class GPUPolygonize implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUPolygonizeProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUPolygonizeProps) {
-    this.id = props.id ?? 'polygonize';
-    this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
-    const snapshot = snapshotConstructionFields(props, [
+  constructor(input: GPUPolygonizeProps) {
+    this.id = input.id ?? 'polygonize';
+    this.spatialContext = resolveGPUSpatialContext(this.id, input.spatialContext);
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'lines',
@@ -126,14 +126,14 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
       'spatialSort',
       'leafCapacity'
     ]);
-    const outputSnapshot = snapshotConstructionFields(snapshot.output, [
+    const outputSnapshot = captureConstructionFields(snapshot.output, [
       'nodedSegments',
       'directedEdges',
       'polygons',
       'diagnostics',
       'status'
     ]);
-    const nodedSnapshot = snapshotConstructionFields(outputSnapshot.nodedSegments, [
+    const nodedSnapshot = captureConstructionFields(outputSnapshot.nodedSegments, [
       'endpoints',
       'sourceFeatureIds',
       'sourceRingIds',
@@ -142,7 +142,7 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
       'sourceEndParameters',
       'status'
     ]);
-    const directedSnapshot = snapshotConstructionFields(outputSnapshot.directedEdges, [
+    const directedSnapshot = captureConstructionFields(outputSnapshot.directedEdges, [
       'endpoints',
       'sourceSegmentIds',
       'sourceFeatureIds',
@@ -160,17 +160,17 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
     validateSupportedTopologyStatus(this.id, statusSnapshot, 'output.status');
     validateSupportedTopologyStatus(this.id, nodedStatus, 'output.nodedSegments.status');
     validateSupportedTopologyStatus(this.id, directedStatus, 'output.directedEdges.status');
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       lines: snapshotLineFeatureGeometry(this.id, snapshot.lines),
-      precision: snapshotConstructionFields(snapshot.precision, [
+      precision: captureConstructionFields(snapshot.precision, [
         'vertexTolerance',
         'predicates',
         'storage'
       ]),
       snapRounding:
         snapshot.snapRounding &&
-        snapshotConstructionFields(snapshot.snapRounding, ['gridSize', 'lattice']),
+        captureConstructionFields(snapshot.snapRounding, ['gridSize', 'lattice']),
       output: Object.freeze({
         nodedSegments: Object.freeze({
           ...nodedSnapshot,
@@ -180,7 +180,7 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
           ...directedSnapshot,
           status: directedStatus
         }),
-        polygons: snapshotConstructionFields(outputSnapshot.polygons, [
+        polygons: captureConstructionFields(outputSnapshot.polygons, [
           'kind',
           'positions',
           'featureOffsets',
@@ -188,7 +188,7 @@ export class GPUPolygonize implements GPUCommandNodeProducer {
           'ringOffsets',
           'sourceIds'
         ]),
-        diagnostics: snapshotConstructionFields(outputSnapshot.diagnostics, [
+        diagnostics: captureConstructionFields(outputSnapshot.diagnostics, [
           'edgeClasses',
           'closedRingCount',
           'openChainCount',

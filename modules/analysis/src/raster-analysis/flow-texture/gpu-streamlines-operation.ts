@@ -4,7 +4,7 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUStreamlines, type GPUStreamlinesProps} from './gpu-streamlines';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Streamline graph values, including optional pre-publication candidate diagnostics. */
 export type StreamlinesOperationProps = Pick<
@@ -41,7 +41,7 @@ export type StreamlinesOperationProps = Pick<
 export function snapshotStreamlinesOperationProps(
   props: StreamlinesOperationProps
 ): StreamlinesOperationProps {
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(props, [
     'id',
     'fieldWidth',
     'fieldHeight',
@@ -58,7 +58,7 @@ export function snapshotStreamlinesOperationProps(
     'pointCapacity',
     'output'
   ]);
-  const output = snapshotConstructionFields(captured.output, [
+  const output = captureConstructionFields(captured.output, [
     'lines',
     'lineOffsets',
     'positions',
@@ -66,14 +66,14 @@ export function snapshotStreamlinesOperationProps(
     'status',
     'candidates'
   ]);
-  const lines = snapshotConstructionFields(output.lines, ['ids', 'status']);
+  const lines = captureConstructionFields(output.lines, ['ids', 'status']);
   return Object.freeze({
     ...captured,
     output: Object.freeze({
       ...output,
       lines: Object.freeze({
         ...lines,
-        status: snapshotConstructionFields(lines.status, [
+        status: captureConstructionFields(lines.status, [
           'count',
           'requiredCount',
           'overflow',
@@ -81,10 +81,10 @@ export function snapshotStreamlinesOperationProps(
         ])
       }),
       status: output.status
-        ? snapshotConstructionFields(output.status, ['iterationLimitReached'])
+        ? captureConstructionFields(output.status, ['iterationLimitReached'])
         : undefined,
       candidates: output.candidates
-        ? snapshotConstructionFields(output.candidates, ['positions', 'spans'])
+        ? captureConstructionFields(output.candidates, ['positions', 'spans'])
         : undefined
     })
   });
@@ -134,9 +134,9 @@ export class GPUStreamlinesOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUStreamlines({
           ...props,
-          velocities: getView<'float32x2'>('velocities'),
-          parameters: getView<'float32'>('parameters'),
-          uint32Parameters: getView<'uint32'>('uint32Parameters'),
+          velocities: getView('velocities', 'float32x2'),
+          parameters: getView('parameters', 'float32'),
+          uint32Parameters: getView('uint32Parameters', 'uint32'),
           output: {
             candidates: output.candidates
               ? {

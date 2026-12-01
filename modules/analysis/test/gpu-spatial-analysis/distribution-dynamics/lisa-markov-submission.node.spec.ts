@@ -153,3 +153,47 @@ for (const diagnostics of [false, true]) {
     }
   });
 }
+
+it('refuses an inherited complete certificate with clear capacity flags', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const complete = createTransientView(graph, 'complete', 'uint32', 1);
+    let reads = 0;
+    const status = {
+      __proto__: {
+        get complete() {
+          reads++;
+          return complete;
+        }
+      },
+      candidateOverflow: createTransientView(graph, 'candidate-overflow', 'uint32', 1)
+    };
+    expect(
+      () =>
+        new GPULISAMarkov({
+          values: createTransientView(graph, 'values', 'float32', 4),
+          periodCount: 2,
+          weights: {
+            offsets: createTransientView(graph, 'offsets', 'uint32', 3),
+            neighbors: createTransientView(graph, 'neighbors', 'uint32', 2),
+            weights: createTransientView(graph, 'weights', 'float32', 2),
+            status
+          },
+          parameters: createTransientView(
+            graph,
+            'parameters',
+            'float32',
+            GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH
+          ),
+          output: {
+            counts: createTransientView(graph, 'counts', 'uint32', 25),
+            ignored: createTransientView(graph, 'ignored', 'uint32', 1)
+          }
+        })
+    ).toThrow(/weights.status.complete requires a completeness-aware consumer/);
+    expect(reads).toBe(1);
+  } finally {
+    device.destroy();
+  }
+});

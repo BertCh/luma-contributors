@@ -13,7 +13,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -200,7 +200,7 @@ export class GPUSplatToPointCloud implements GPUCommandNodeProducer {
 
   /** Snapshots the caller's port maps and validates all fixed shapes and settings. */
   constructor(props: GPUSplatToPointCloudProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'scene',
       'spatialContext',
@@ -255,7 +255,7 @@ export class GPUSplatToPointCloud implements GPUCommandNodeProducer {
       this.literalParameters = packParameters(id, fields);
     }
     validateRequirement(id, fields.output != null, 'output must be given');
-    const output = snapshotConstructionFields(fields.output, [
+    const output = captureConstructionFields(fields.output, [
       'positions',
       'sourceRows',
       'validity',
@@ -264,7 +264,7 @@ export class GPUSplatToPointCloud implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    const status = Object.freeze(snapshotConstructionFields(output.status, STATUS_FIELDS));
+    const status = Object.freeze(captureConstructionFields(output.status, STATUS_FIELDS));
     this.output = Object.freeze({...output, status});
     validateSinglePackedView(output.positions, ['float32x3'], `${id} output.positions`);
     const capacity = output.positions.length;

@@ -53,7 +53,7 @@ function makeShape(targetCount = 3, sceneRows = 2, sectorCount = 4) {
       rowCount: sceneRows,
       parameters: view('grid-parameters', 'float32', GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH),
       cellOffsets: view('offsets', 'uint32', 9),
-      pairRows: view('pairs', 'uint32', 12),
+      sceneRows: view('pairs', 'uint32', 12),
       status: {
         count: view('count', 'uint32', 1),
         requiredCount: view('required-count', 'uint32', 1),
@@ -136,7 +136,7 @@ it('rejects an oversized scene from a real one-pair ray grid and accepts the pub
         parameters: props.rayGrid.parameters,
         output: {
           cellOffsets: view('single-cell-offsets', 'uint32', 2),
-          pairRows: view('one-pair', 'uint32', 1),
+          sceneRows: view('one-pair', 'uint32', 1),
           status: {
             ...props.rayGrid.status,
             candidateOverflow: view('grid-candidate-loss', 'uint32', 1)

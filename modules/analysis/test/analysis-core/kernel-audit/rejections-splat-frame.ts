@@ -35,7 +35,7 @@ export const SPLAT_FRAME_REJECTIONS: readonly KernelAuditRejection[] = [
     name: 'pairCapacity-above-maximum',
     limit: 33554432,
     rejects:
-      /^Error: gpu-splat-frame output\.pairRows\.length must be an integer in \[0, 33554432\]$/
+      /^Error: gpu-splat-frame output\.sceneRows\.length must be an integer in \[0, 33554432\]$/
   }
 ].map(rejection => ({
   exportName: 'GPUSplatFrame',

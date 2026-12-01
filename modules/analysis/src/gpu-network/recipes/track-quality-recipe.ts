@@ -22,7 +22,7 @@ import {
 } from '../../gpu-spatial-analysis/track-similarity/gpu-track-similarity';
 import {GPUMapMatching, type GPUMapMatchingProps} from '../map-matching/gpu-map-matching';
 import {snapshotMapMatchingConstructionProps} from '../map-matching/map-matching-construction';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {resolveGPUTrajectoryTemporalContext} from '../../gpu-spatial-analysis/trajectory-analysis/trajectory-common';
 import type {
   GPURecipeStageStatusPort,
@@ -97,9 +97,9 @@ export function addTrackQualityRecipe<Parameters>(
 
 function declareTrackQualityRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: GPUTrackQualityRecipeProps
+  originalProps: GPUTrackQualityRecipeProps
 ) {
-  const snapshot = snapshotConstructionFields(props, [
+  const snapshot = captureConstructionFields(originalProps, [
     'id',
     'trajectory',
     'thresholds',
@@ -107,9 +107,9 @@ function declareTrackQualityRecipe<Parameters>(
     'similarity',
     'mapMatching'
   ]);
-  props = Object.freeze({
+  const props = Object.freeze({
     ...snapshot,
-    trajectory: snapshotConstructionFields(snapshot.trajectory, [
+    trajectory: captureConstructionFields(snapshot.trajectory, [
       'positions',
       'trackOffsets',
       'timestamps',

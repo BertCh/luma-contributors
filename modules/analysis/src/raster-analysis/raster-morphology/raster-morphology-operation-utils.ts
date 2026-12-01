@@ -8,38 +8,46 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {
   snapshotRasterOperationBand,
   type RasterOperationBand
 } from '../raster-grid/raster-operation-band';
+import type {RasterFillHolesOperationProps} from './gpu-raster-fill-holes-operation';
+import type {RasterReconstructionOperationProps} from './gpu-raster-reconstruction-operation';
+
+type RasterMorphologyOperationProps =
+  | RasterReconstructionOperationProps
+  | RasterFillHolesOperationProps;
+type RasterMorphologyOperation = 'reconstruction' | 'fill-holes';
+
+const STATUS_FIELDS = ['converged', 'iterationLimitReached', 'iterationCount'] as const;
 
 /** Captures documented operation fields, including inherited getters. @internal */
-export function captureRasterMorphologyOperationProps<
-  Props extends {
-    id?: string;
-    grid: GPURasterMetadata;
-    marker?: string | RasterOperationBand;
-    mask?: string | RasterOperationBand;
-    input?: string;
-    method?: 'dilation' | 'erosion';
-    connectivity?: 4 | 8;
-    maximumIterations?: number;
-    output: {
-      values: string;
-      validity?: string;
-      status: {converged: string; iterationLimitReached?: string; iterationCount?: string};
-    };
-  }
->(props: Props, operation: 'reconstruction' | 'fill-holes' = 'fill-holes'): Props {
-  const captured = snapshotConstructionFields(
-    props,
-    operation === 'reconstruction'
-      ? ['id', 'grid', 'marker', 'mask', 'method', 'connectivity', 'maximumIterations', 'output']
-      : ['id', 'grid', 'input', 'connectivity', 'maximumIterations', 'output']
-  );
-  if (operation === 'reconstruction') {
+export function captureRasterMorphologyOperationProps(
+  props: RasterReconstructionOperationProps,
+  operation: 'reconstruction'
+): Readonly<RasterReconstructionOperationProps>;
+export function captureRasterMorphologyOperationProps(
+  props: RasterFillHolesOperationProps,
+  operation?: 'fill-holes'
+): Readonly<RasterFillHolesOperationProps>;
+export function captureRasterMorphologyOperationProps(
+  props: RasterMorphologyOperationProps,
+  operation: RasterMorphologyOperation = 'fill-holes'
+) {
+  if (isReconstructionOperation(props, operation)) {
+    const captured = captureConstructionFields(props, [
+      'id',
+      'grid',
+      'marker',
+      'mask',
+      'method',
+      'connectivity',
+      'maximumIterations',
+      'output'
+    ]);
     validateRequirement(
       captured.id ?? 'raster-reconstruction',
       captured.method === undefined ||
@@ -47,29 +55,43 @@ export function captureRasterMorphologyOperationProps<
         captured.method === 'erosion',
       'method must be dilation or erosion'
     );
+    const output = captureConstructionFields(captured.output, ['values', 'validity', 'status']);
+    return Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      ...(captured.marker !== undefined ? {marker: captureOperationBand(captured.marker)} : {}),
+      ...(captured.mask !== undefined ? {mask: captureOperationBand(captured.mask)} : {}),
+      output: Object.freeze({
+        ...output,
+        status: captureConstructionFields(output.status, STATUS_FIELDS)
+      })
+    });
   }
-  const output = snapshotConstructionFields(
-    captured.output,
-    operation === 'reconstruction' ? ['values', 'validity', 'status'] : ['values', 'status']
-  );
+  const captured = captureConstructionFields(props, [
+    'id',
+    'grid',
+    'input',
+    'connectivity',
+    'maximumIterations',
+    'output'
+  ]);
+  const output = captureConstructionFields(captured.output, ['values', 'status']);
   return Object.freeze({
     ...captured,
     grid: snapshotRasterGrid(captured.grid),
-    ...(operation === 'reconstruction' && captured.marker !== undefined
-      ? {marker: captureOperationBand(captured.marker)}
-      : {}),
-    ...(operation === 'reconstruction' && captured.mask !== undefined
-      ? {mask: captureOperationBand(captured.mask)}
-      : {}),
     output: Object.freeze({
       ...output,
-      status: snapshotConstructionFields(output.status, [
-        'converged',
-        'iterationLimitReached',
-        'iterationCount'
-      ])
+      status: captureConstructionFields(output.status, STATUS_FIELDS)
     })
-  }) as Props;
+  });
+}
+
+/** The overloads pair the operation name with its props without reading either branch's fields. */
+function isReconstructionOperation(
+  props: RasterMorphologyOperationProps,
+  operation: RasterMorphologyOperation
+): props is RasterReconstructionOperationProps {
+  return operation === 'reconstruction';
 }
 
 function captureOperationBand(input: string | RasterOperationBand): string | RasterOperationBand {

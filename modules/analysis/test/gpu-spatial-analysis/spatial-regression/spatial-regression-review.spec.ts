@@ -18,7 +18,6 @@ import {
 } from '../../utils/mixed-execution-test-utils';
 import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {CPUVector} from '@luma.gl/graph/gpu-data';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {createRegressionResidualDisplayNode} from '../../../../../examples/deck/spatial-analysis-shared/regression-residual-display';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {expectRegressionRowsClose} from './regression-operation-test-utils';
@@ -178,9 +177,9 @@ it('review 2 R5 GPU one-ULP nonconstant IV column has rank and zero HC0 covarian
         },
         createContributor: getView =>
           new GPUInstrumentalVariablesCovariance({
-            design: getView<'float32'>('column'),
-            instruments: getView<'float32'>('column'),
-            residuals: getView<'float32'>('residuals'),
+            design: getView('column', 'float32'),
+            instruments: getView('column', 'float32'),
+            residuals: getView('residuals', 'float32'),
             coefficientCount: 1,
             instrumentCount: 1,
             method: 'HC0',
@@ -209,8 +208,8 @@ it('review 2 R11 GPU example display hides failed finite residuals and restores 
       getCommandNodes: graph => [
         createRegressionResidualDisplayNode(graph, {
           id: 'display-guard',
-          residuals: getView<'float32'>('residuals'),
-          code: getView<'uint32'>('code'),
+          residuals: getView('residuals', 'float32'),
+          code: getView('code', 'uint32'),
           output: getView<'float32'>('display')
         })
       ]
@@ -224,8 +223,7 @@ it('review 2 R11 GPU example display hides failed finite residuals and restores 
   graph.add(operation);
   const compiled = graph.compile(device, {
     outputs: ['display'],
-    outputLocations: {display: 'cpu'},
-    lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+    outputLocations: {display: 'cpu'}
   });
   try {
     const failed = (await compiled.run({inputs: {residuals, code}})) as Record<string, unknown>;
@@ -266,12 +264,12 @@ it('R1 robust 2SLS spare residual capacity preserves the independent HC0 covaria
         createContributor: getView =>
           new GPUSpatialTwoStageLeastSquares({
             predictorCount: 2,
-            predictors: getView<'float32'>('predictors'),
-            response: getView<'float32'>('response'),
+            predictors: getView('predictors', 'float32'),
+            response: getView('response', 'float32'),
             weights: {
-              offsets: getView<'uint32'>('offsets'),
-              neighbors: getView<'uint32'>('neighbors'),
-              weights: getView<'float32'>('weights')
+              offsets: getView('offsets', 'uint32'),
+              neighbors: getView('neighbors', 'uint32'),
+              weights: getView('weights', 'float32')
             },
             robust: {
               method: 'HC0',
@@ -413,9 +411,9 @@ it('R5 constant float32 0.1 instrument is singular even with a zero sandwich', a
           new GPUInstrumentalVariablesCovariance({
             coefficientCount: 1,
             instrumentCount: 1,
-            design: getView<'float32'>('design'),
-            instruments: getView<'float32'>('design'),
-            residuals: getView<'float32'>('residuals'),
+            design: getView('design', 'float32'),
+            instruments: getView('design', 'float32'),
+            residuals: getView('residuals', 'float32'),
             output: {
               covariance: getView<'float32'>('covariance'),
               status: {code: getView<'uint32'>('code')}
@@ -729,9 +727,9 @@ for (const [outlierRow, constant] of [
           },
           createContributor: getView =>
             new GPUInstrumentalVariablesCovariance({
-              design: getView<'float32'>('column'),
-              instruments: getView<'float32'>('column'),
-              residuals: getView<'float32'>('residuals'),
+              design: getView('column', 'float32'),
+              instruments: getView('column', 'float32'),
+              residuals: getView('residuals', 'float32'),
               coefficientCount: 1,
               instrumentCount: 1,
               method: 'HC0',

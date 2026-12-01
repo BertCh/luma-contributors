@@ -6,7 +6,7 @@ import {
   createLineFeatureProvenanceNode,
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -114,14 +114,14 @@ export function validateLineNodingBounds(
  */
 export class GPULineNoding implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPULineNodingProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPULineNodingProps) {
-    this.id = props.id ?? 'line-noding';
-    this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
-    const snapshot = snapshotConstructionFields(props, [
+  constructor(input: GPULineNodingProps) {
+    this.id = input.id ?? 'line-noding';
+    this.spatialContext = resolveGPUSpatialContext(this.id, input.spatialContext);
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'lines',
@@ -130,7 +130,7 @@ export class GPULineNoding implements GPUCommandNodeProducer {
       'spatialSort',
       'leafCapacity'
     ]);
-    const outputSnapshot = snapshotConstructionFields(snapshot.output, [
+    const outputSnapshot = captureConstructionFields(snapshot.output, [
       'endpoints',
       'sourceFeatureIds',
       'sourceRingIds',
@@ -140,12 +140,12 @@ export class GPULineNoding implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSupportedTopologyStatus(this.id, outputSnapshot.status, 'output.status');
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       lines: snapshotLineFeatureGeometry(this.id, snapshot.lines),
       output: Object.freeze({
         ...outputSnapshot,
-        status: snapshotConstructionFields(outputSnapshot.status, [
+        status: captureConstructionFields(outputSnapshot.status, [
           'count',
           'requiredCount',
           'overflow',

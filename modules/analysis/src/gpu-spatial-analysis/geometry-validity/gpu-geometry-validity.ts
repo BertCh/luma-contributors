@@ -54,7 +54,7 @@ import {
   type GPULineFeatureGeometry,
   type GPUPointFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 const OPERATION = 'GPUGeometryValidity';
 
@@ -152,6 +152,100 @@ export type GPUGeometryValidityProps = Omit<
     | {polygons?: never; lines?: never; points: GPUPointFeatureGeometry}
   );
 
+const GEOMETRY_VALIDITY_PROPS_FIELDS = [
+  'id',
+  'spatialContext',
+  'polygons',
+  'points',
+  'lines',
+  'output',
+  'intersectionCapacity',
+  'leafCapacity',
+  'ringClosure',
+  'orientation'
+] as const satisfies readonly (keyof GPUGeometryValidityProps)[];
+
+const GEOMETRY_VALIDITY_OUTPUT_FIELDS = [
+  'issueCode',
+  'validity',
+  'status'
+] as const satisfies readonly (keyof GPUGeometryValidityOutput)[];
+const GEOMETRY_VALIDITY_STATUS_FIELDS = ['overflow', 'intersectionCount'] as const;
+const GEOMETRY_VALIDITY_POLYGON_FIELDS = [
+  'kind',
+  'positions',
+  'featureOffsets',
+  'polygonOffsets',
+  'ringOffsets',
+  'sourceIds'
+] as const satisfies readonly (keyof GPUPackedGeometryPort<GPUPolygonGeometryPort>)[];
+
+type GeometryValidityOutputSnapshot = Readonly<
+  Pick<
+    GPUGeometryValidityOutput,
+    Exclude<(typeof GEOMETRY_VALIDITY_OUTPUT_FIELDS)[number], 'status'>
+  > & {
+    status:
+      | Readonly<
+          Pick<
+            NonNullable<GPUGeometryValidityOutput['status']>,
+            (typeof GEOMETRY_VALIDITY_STATUS_FIELDS)[number]
+          >
+        >
+      | undefined;
+  }
+>;
+
+type GeometryValidityPolygonSnapshot<Polygon> = Polygon extends object
+  ? Readonly<
+      Pick<Polygon, Extract<keyof Polygon, (typeof GEOMETRY_VALIDITY_POLYGON_FIELDS)[number]>>
+    >
+  : Polygon;
+
+type GeometryValiditySnapshot<Props> = Props extends GPUGeometryValidityProps
+  ? {
+      readonly [Field in keyof Props as Extract<
+        Field,
+        (typeof GEOMETRY_VALIDITY_PROPS_FIELDS)[number]
+      >]: Field extends 'output'
+        ? GeometryValidityOutputSnapshot
+        : Field extends 'polygons'
+          ? GeometryValidityPolygonSnapshot<Props[Field]>
+          : Field extends 'lines' | 'points'
+            ? Readonly<Props[Field]>
+            : Props[Field];
+    }
+  : never;
+
+function snapshotGeometryValidityProps(
+  inputProps: GPUGeometryValidityProps,
+  id: string
+): GeometryValiditySnapshot<GPUGeometryValidityProps>;
+function snapshotGeometryValidityProps(inputProps: GPUGeometryValidityProps, id: string) {
+  const snapshot = captureConstructionFields(inputProps, GEOMETRY_VALIDITY_PROPS_FIELDS);
+  const output = captureConstructionFields(snapshot.output, GEOMETRY_VALIDITY_OUTPUT_FIELDS);
+  return Object.freeze({
+    ...snapshot,
+    ...(snapshot.points
+      ? {points: snapshotPointFeatureGeometry(id, snapshot.points)}
+      : snapshot.lines
+        ? {lines: snapshotLineFeatureGeometry(id, snapshot.lines)}
+        : snapshot.polygons
+          ? {
+              polygons: captureConstructionFields(
+                snapshot.polygons,
+                GEOMETRY_VALIDITY_POLYGON_FIELDS
+              )
+            }
+          : {}),
+    output: Object.freeze({
+      ...output,
+      status:
+        output.status && captureConstructionFields(output.status, GEOMETRY_VALIDITY_STATUS_FIELDS)
+    })
+  });
+}
+
 /**
  * Computes a per-feature validity bitmask for polygons, multipolygons, linestrings and points: the GPU analog of the
  * checks behind PostGIS `ST_IsValidDetail`, Shapely `explain_validity` and turf `kinks`.
@@ -179,7 +273,7 @@ export class GPUGeometryValidity implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUGeometryValidityProps;
+  readonly props: ReturnType<typeof snapshotGeometryValidityProps>;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of features, `featureOffsets.length - 1`. */
@@ -188,47 +282,10 @@ export class GPUGeometryValidity implements GPUCommandNodeProducer {
   readonly ringCount: number;
   private readonly polygons?: GPUPackedGeometryPort<GPUPolygonGeometryPort>;
 
-  constructor(props: GPUGeometryValidityProps) {
-    this.id = props.id ?? 'geometry-validity';
-    this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'polygons',
-      'points',
-      'lines',
-      'output',
-      'intersectionCapacity',
-      'leafCapacity',
-      'ringClosure',
-      'orientation'
-    ]);
-    const output = snapshotConstructionFields(snapshot.output, ['issueCode', 'validity', 'status']);
-    props = Object.freeze({
-      ...snapshot,
-      ...(snapshot.points
-        ? {points: snapshotPointFeatureGeometry(this.id, snapshot.points)}
-        : snapshot.lines
-          ? {lines: snapshotLineFeatureGeometry(this.id, snapshot.lines)}
-          : snapshot.polygons
-            ? {
-                polygons: snapshotConstructionFields(snapshot.polygons, [
-                  'kind',
-                  'positions',
-                  'featureOffsets',
-                  'polygonOffsets',
-                  'ringOffsets',
-                  'sourceIds'
-                ])
-              }
-            : {}),
-      output: Object.freeze({
-        ...output,
-        status:
-          output.status &&
-          snapshotConstructionFields(output.status, ['overflow', 'intersectionCount'])
-      })
-    }) as GPUGeometryValidityProps;
+  constructor(inputProps: GPUGeometryValidityProps) {
+    this.id = inputProps.id ?? 'geometry-validity';
+    this.spatialContext = resolveGPUSpatialContext(this.id, inputProps.spatialContext);
+    const props = snapshotGeometryValidityProps(inputProps, this.id);
     this.props = props;
     const {id} = this;
     const {polygons, lines, points} = props;

@@ -679,6 +679,7 @@ it('SSR-114 publishes selected permutation rules, actual counts, seed and pair-b
     invalidCount?: GraphDataView<'uint32'>;
     weightsOverflow?: GraphDataView<'uint32'>;
     invalidInput?: GraphDataView<'uint32'>;
+    ineligibleCount?: GraphDataView<'uint32'>;
   }>();
 });
 

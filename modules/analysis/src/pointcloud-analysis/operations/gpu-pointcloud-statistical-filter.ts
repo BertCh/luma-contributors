@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {fp64arithmetic} from '@luma.gl/shaders';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {
   GPUCommandGraph,
@@ -83,6 +83,34 @@ export type GPUPointCloudStatisticalFilterProps = {
   output: GPUPointCloudStatisticalFilterOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'parameters',
+  'id',
+  'squaredDistances',
+  'counts',
+  'neighborhoodStatus',
+  'capacity',
+  'standardDeviations',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudStatisticalFilterProps)[];
+const OUTPUT_FIELDS = [
+  'meanDistances',
+  'validity',
+  'thresholdComplete'
+] as const satisfies readonly (keyof GPUPointCloudStatisticalFilterProps['output'])[];
+
+type GPUPointCloudStatisticalFilterSnapshot = Readonly<
+  Pick<
+    GPUPointCloudStatisticalFilterProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'capacity'>
+  > & {
+    output: Readonly<
+      Pick<GPUPointCloudStatisticalFilterProps['output'], (typeof OUTPUT_FIELDS)[number]>
+    >;
+    capacity: number;
+  }
+>;
+
 /**
  * Per-frame: input contents and parameters (standardDeviations). Compile-time: capacity and
  * view shapes. Without parameters, standardDeviations retains its constructor-time behavior.
@@ -98,10 +126,10 @@ export type GPUPointCloudStatisticalFilterProps = {
  */
 export class GPUPointCloudStatisticalFilter implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUPointCloudStatisticalFilterProps & {capacity: number};
-  constructor(props: GPUPointCloudStatisticalFilterProps) {
-    this.id = props.id ?? 'gpu-pointcloud-statistical-filter';
-    validateGraphPorts(this.id, props, {
+  readonly props: GPUPointCloudStatisticalFilterSnapshot;
+  constructor(inputProps: GPUPointCloudStatisticalFilterProps) {
+    this.id = inputProps.id ?? 'gpu-pointcloud-statistical-filter';
+    validateGraphPorts(this.id, inputProps, {
       squaredDistances: {required: true, viewType: 'data', formats: ['float32']},
       counts: {required: true, viewType: 'data', formats: ['uint32']},
       neighborhoodStatus: {required: false, viewType: 'data', formats: ['uint32']},
@@ -110,34 +138,25 @@ export class GPUPointCloudStatisticalFilter implements GPUCommandNodeProducer {
       'output.validity': {required: true, viewType: 'data', formats: ['uint32']},
       'output.thresholdComplete': {required: false, viewType: 'data', formats: ['uint32']}
     });
-    props = snapshotConstructionFields(props, [
-      'parameters',
-      'id',
-      'squaredDistances',
-      'counts',
-      'neighborhoodStatus',
-      'capacity',
-      'standardDeviations',
-      'output'
-    ]);
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      captured.output !== undefined && captured.output !== null,
       'output must be given'
     );
     const capacity =
-      props.capacity ??
-      inferPointCloudNeighborCapacity(this.id, props.counts.length, props.squaredDistances.length);
+      captured.capacity ??
+      inferPointCloudNeighborCapacity(
+        this.id,
+        captured.counts.length,
+        captured.squaredDistances.length
+      );
     this.props = Object.freeze({
-      ...props,
+      ...captured,
       capacity,
-      output: snapshotConstructionFields(props.output, [
-        'meanDistances',
-        'validity',
-        'thresholdComplete'
-      ])
+      output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
     });
-    props = this.props;
+    const props = this.props;
     validatePointCloudPackedViews(
       this.id,
       {

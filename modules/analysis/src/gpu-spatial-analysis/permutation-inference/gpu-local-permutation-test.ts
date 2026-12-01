@@ -88,6 +88,13 @@ import {
 
 const OPERATION = 'GPULocalPermutationTest';
 
+// Compare the source bits so subnormals remain distinct and signed zeros are equal.
+const OBSERVATION_BITS_WGSL = /* wgsl */ `
+fn getObservationBits(value: f32) -> u32 {
+  let bits = bitcast<u32>(value);
+  return select(bits, 0u, (bits & 0x7fffffffu) == 0u);
+}`;
+
 // Splitting sqrt(first)*sqrt(second) alone is insufficient: Metal can reassociate
 // it into sqrt(first*second). Keep the floating product bounded using frexp and
 // combine the integer exponents separately, including negative odd exponents.
@@ -301,7 +308,11 @@ export type GPULocalPermutationTestOutput = {
     neighborOverflow?: GraphDataView<'uint32'>;
     /** One if an analyzed row exceeds `maximumNeighbors`. */
     overflow: NonNullable<GPUPermutationCauseStatus['overflow']>;
-    /** One if the nonempty analysis population was tested in full with no supplied weights loss. */
+    /**
+     * One if the analysis population is nonempty, every eligible row was tested, and there was
+     * no weights loss, invalid setting, neighbor-capacity loss or rejected value. A nonempty
+     * population entirely untested by design is complete when no failure occurred.
+     */
     complete?: GPUPermutationCauseStatus['complete'];
     /**
      * Optional caller-owned one-row uint32 output: the number of analysis rows with a negative
@@ -669,7 +680,10 @@ export function validateLocalPermutationSettings(
  * Construction rejects an estimated graph above 32,768 command nodes. The bound is
  * 256 + 3*C + T + 2*L + F + N + K: C chunks, T row tiles, L polarity-aware loss checks,
  * F requested scalar cause-fold passes (seven same-cause inputs per pass, at least one clear),
- * N=C+1 when neighborOverflow is requested, and K=2 when complete is requested.
+ * N=C+1 when neighborOverflow is requested, otherwise zero. K is zero without complete and
+ * ineligibleCount. Otherwise K=C+2 for clear, chunk classification and publication, plus one
+ * for a completeness check when complete is supplied. Add two for centered statistics' exact
+ * constant-population check, or one for Getis–Ord's exact nonzero count.
  * Compile-time maximumPermutations is at most MAXIMUM_PERMUTATION_COUNT = 1,048,576 draws per submission.
  */
 export class GPULocalPermutationTest implements GPUCommandNodeProducer {
@@ -731,7 +745,7 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
     } else if (props.joinCase !== undefined) {
       throw new Error(`${id} joinCase applies to localBivariateJoinCount only`);
     }
-    const bivariate = getLocalStatisticSpec(props.statistic, props.joinCase).bivariate;
+    const {bivariate, centerX, joinCount} = getLocalStatisticSpec(props.statistic, props.joinCase);
     if (bivariate && !props.secondValues) {
       throw new Error(`${id} ${props.statistic} requires secondValues`);
     }
@@ -780,6 +794,11 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
         ? Math.max(1, Math.ceil(causeSources.candidateOverflow.length / 7))
         : 0) +
       (props.output.status.invalidInput ? 1 : 0);
+    const {complete, ineligibleCount} = props.output.status;
+    const eligibilityNodeCount =
+      complete || ineligibleCount
+        ? chunks.length + 2 + Number(Boolean(complete)) + (centerX ? 2 : joinCount ? 0 : 1)
+        : 0;
     this.estimatedCommandNodeCount =
       LOCAL_PERMUTATION_FIXED_COMMAND_NODE_ALLOWANCE +
       3 * chunks.length +
@@ -787,7 +806,7 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
       2 * lossViewCount +
       causeNodeCount +
       (props.output.status.neighborOverflow ? chunks.length + 1 : 0) +
-      (props.output.status.complete ? 2 : 0);
+      eligibilityNodeCount;
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateLocalPermutationSettings(id, props);
@@ -885,9 +904,12 @@ export class GPULocalPermutationTest implements GPUCommandNodeProducer {
       multipleTesting: resolveGPUMultipleTestingMethod(this.id, this.props.multipleTesting),
       significanceLevel: new Float32Array(packed.buffer, packed.byteOffset + 12, 1)[0],
       testedRowsDefinition:
-        `rows with a nonzero mask and a finite value that have 1 to ${maximumNeighbors} ` +
-        `positive-weight neighbors among the analysis rows and a finite positive normalization denominator (islands, rows without such a neighbor, ` +
-        (keep ? 'are kept in n but not tested)' : 'are excluded from the analysis)')
+        `included rows with finite observed statistics and 1 to ${maximumNeighbors} ` +
+        'positive-weight neighbors among the analysis rows, with enough distinct other rows to draw for every neighbor slot' +
+        (getLocalStatisticSpec(this.props.statistic, this.props.joinCase).joinCount
+          ? ', and a positive observed join count'
+          : ', and a finite positive normalization denominator') +
+        (keep ? ' (islands are kept in n but untested)' : ' (initial islands are excluded)')
     };
   }
 
@@ -1374,6 +1396,7 @@ ${statistic === 'localBivariateMoran' || statistic === 'localLeeL' ? GEOMETRIC_M
 
     // G is defined for non-negative data: with a negative value the dropped denominator is not a
     // positive constant and the ranking would be of the wrong tail, so no row is tested.
+    let negativeCount: GraphDataView<'uint32'> | undefined;
     if (statistic === 'localG' || statistic === 'localGStar') {
       const negative = getNegativeValueCountNodes<Parameters>(graph, {
         id,
@@ -1382,6 +1405,7 @@ ${statistic === 'localBivariateMoran' || statistic === 'localLeeL' ? GEOMETRIC_M
         compactX,
         rowPositions
       });
+      negativeCount = negative.negativeCount;
       const replayInputs = localPermutationReplayInputs.get(this);
       if (replayInputs) {
         replayInputs.negativeCount = negative.negativeCount;
@@ -1578,42 +1602,228 @@ const NOT_TESTED: u32 = ${GPU_LOCAL_PERMUTATION_NOT_TESTED}u;${sequential ? `\nc
         usesSignificanceLevel: true
       })
     );
-    const complete = props.output.status.complete;
-    if (complete) {
+    const {complete, ineligibleCount, overflow} = props.output.status;
+    if (complete || ineligibleCount) {
+      // Word 0 counts design exclusions. Word 1 flags eligible rows with a missing test,
+      // then holds the completeness decision. Words 2 and 3 record population evidence.
+      const eligibility = createTransientView(graph, `${id}-eligibility-status`, 'uint32', 4);
+      nodes.push(
+        createFillNode(graph, {
+          id: `${id}-eligibility-clear`,
+          operation: OPERATION,
+          view: eligibility,
+          type: 'u32',
+          value: '0u'
+        })
+      );
+      const bindOriginal = (name: string, view: GPUFloat32OrUint32Values): WGSLKernelBinding => ({
+        name,
+        view,
+        type: view.format === 'uint32' ? 'u32' : 'f32',
+        access: 'read'
+      });
+      const getInputBits = ({name, type}: WGSLKernelBinding) => {
+        const value = `${name}[${name}Offset + index]`;
+        return type === 'u32' ? value : `getObservationBits(${value})`;
+      };
+      const originalX = bindOriginal('originalX', props.values);
+      const originalY = props.secondValues && bindOriginal('originalY', props.secondValues);
+      const xBits = getInputBits(originalX);
+      const yBits = originalY && getInputBits(originalY);
+      const rowPositionsBinding: WGSLKernelBinding = {
+        name: 'rowPositions',
+        view: rowPositions,
+        type: 'u32',
+        access: 'read'
+      };
+      const eligibilityAtomic: WGSLKernelBinding = {
+        name: 'eligibility',
+        view: eligibility,
+        type: 'atomic<u32>',
+        access: 'read_write'
+      };
+      if (spec.centerX) {
+        const witness = createTransientView(graph, `${id}-eligibility-witness`, 'uint32', 2);
+        const originalValues = originalY ? [originalX, originalY] : [originalX];
+        nodes.push(
+          createWGSLKernelNode(graph, {
+            id: `${id}-eligibility-anchor`,
+            operation: OPERATION,
+            invocationCount: rows,
+            bindings: [
+              rowPositionsBinding,
+              ...originalValues,
+              {name: 'witness', view: witness, type: 'u32', access: 'read_write'}
+            ],
+            declarations: OBSERVATION_BITS_WGSL,
+            body: `if (rowPositions[rowPositionsOffset + index] == 0u) {
+    witness[witnessOffset] = ${xBits};
+    ${yBits ? `witness[witnessOffset + 1u] = ${yBits};` : ''}
+  }`
+          }),
+          createWGSLKernelNode(graph, {
+            id: `${id}-eligibility-constant`,
+            operation: OPERATION,
+            invocationCount: rows,
+            bindings: [
+              rowPositionsBinding,
+              ...originalValues,
+              {name: 'witness', view: witness, type: 'u32', access: 'read'},
+              eligibilityAtomic
+            ],
+            declarations: OBSERVATION_BITS_WGSL,
+            body: `if (rowPositions[rowPositionsOffset + index] != ${PERMUTATION_INVALID_POSITION}u) {
+    if (${xBits} != witness[witnessOffset]) {
+      atomicStore(&eligibility[eligibilityOffset + 2u], 1u);
+    }
+    ${
+      yBits
+        ? `if (${yBits} != witness[witnessOffset + 1u]) {
+      atomicStore(&eligibility[eligibilityOffset + 3u], 1u);
+    }`
+        : ''
+    }
+  }`
+          })
+        );
+      } else if (!spec.joinCount) {
+        // For G and G*, the denominator is structurally zero only when its population is all
+        // zero. G excludes the focus, so retain an exact nonzero count instead of a rounded sum.
+        nodes.push(
+          createWGSLKernelNode(graph, {
+            id: `${id}-eligibility-nonzero`,
+            operation: OPERATION,
+            invocationCount: rows,
+            bindings: [rowPositionsBinding, originalX, eligibilityAtomic],
+            declarations: OBSERVATION_BITS_WGSL,
+            body: `if (rowPositions[rowPositionsOffset + index] != ${PERMUTATION_INVALID_POSITION}u &&
+    ${xBits} != 0u) {
+    atomicAdd(&eligibility[eligibilityOffset + 2u], 1u);
+  }`
+          })
+        );
+      }
+      const undefinedStatistic = spec.joinCount
+        ? 'observedRaw[observedRawOffset + index] == 0.0'
+        : spec.centerX
+          ? `atomicLoad(&eligibility[eligibilityOffset + 2u]) == 0u${bivariate ? ' || atomicLoad(&eligibility[eligibilityOffset + 3u]) == 0u' : ''}`
+          : `negativeCount[negativeCountOffset] == 0u && atomicLoad(&eligibility[eligibilityOffset + 2u]) == ${
+              statistic === 'localG' ? `u32(${xBits} != 0u)` : '0u'
+            }`;
+      for (const [chunkIndex, chunk] of chunkWeights.entries()) {
+        nodes.push(
+          createSpatialStatisticsRowNode(graph, {
+            id: `${id}-eligibility-rows-${chunkIndex}`,
+            operation: OPERATION,
+            rowBase: chunk.rowStart,
+            invocationCount: chunk.rowCount,
+            bindings: [
+              {name: 'offsets', view: chunk.weights.offsets, type: 'u32', access: 'read'},
+              {name: 'neighbors', view: chunk.weights.neighbors, type: 'u32', access: 'read'},
+              {name: 'weights', view: chunk.effective, type: 'f32', access: 'read'},
+              rowPositionsBinding,
+              {name: 'exceedances', view: props.output.exceedances, type: 'u32', access: 'read'},
+              ...(spec.joinCount
+                ? [{name: 'observedRaw', view: observedRaw, type: 'f32', access: 'read'} as const]
+                : []),
+              ...(statistic === 'localG' ? [originalX] : []),
+              ...(negativeCount
+                ? [
+                    {
+                      name: 'negativeCount',
+                      view: negativeCount,
+                      type: 'u32',
+                      access: 'read'
+                    } as const
+                  ]
+                : []),
+              eligibilityAtomic
+            ],
+            declarations: `const ROWS: u32 = ${rows}u;
+const INVALID_POSITION: u32 = ${PERMUTATION_INVALID_POSITION}u;
+${statistic === 'localG' ? OBSERVATION_BITS_WGSL : ''}`,
+            body: `if (rowPositions[rowPositionsOffset + index] == INVALID_POSITION ||
+    exceedances[exceedancesOffset + index] != ${GPU_LOCAL_PERMUTATION_NOT_TESTED}u) {
+    return;
+  }
+  var neighborCount = 0u;
+  ${getNeighborLoopWGSL('WEIGHTS_ROW_START')('neighborCount++;')}
+  if (neighborCount > ${maximumNeighbors}u) {
+    return; // The observed pass already set overflow.
+  }
+  let others = rowPositions[rowPositionsOffset + ROWS] - 1u;
+  if (neighborCount == 0u || neighborCount > others || (${undefinedStatistic})) {
+    ${ineligibleCount ? 'atomicAdd(&eligibility[eligibilityOffset], 1u);' : ''}
+    return;
+  }
+  ${complete ? 'atomicStore(&eligibility[eligibilityOffset + 1u], 1u);' : ''}`
+          })
+        );
+      }
+      if (complete) {
+        // Read the caller's overflow word separately from the writes to caller status views.
+        nodes.push(
+          createWGSLKernelNode(graph, {
+            id: `${id}-eligibility-completeness`,
+            operation: OPERATION,
+            bindings: [
+              {name: 'eligibility', view: eligibility, type: 'u32', access: 'read_write'},
+              rowPositionsBinding,
+              {name: 'parameters', view: parameters, type: 'u32', access: 'read'},
+              {name: 'overflow', view: overflow, type: 'u32', access: 'read'},
+              ...(weightsIncomplete
+                ? [
+                    {
+                      name: 'weightsIncomplete',
+                      view: weightsIncomplete,
+                      type: 'u32',
+                      access: 'read'
+                    } as const
+                  ]
+                : []),
+              ...(negativeCount
+                ? [
+                    {
+                      name: 'negativeCount',
+                      view: negativeCount,
+                      type: 'u32',
+                      access: 'read'
+                    } as const
+                  ]
+                : [])
+            ],
+            invocationCount: 1,
+            declarations: getPermutationParameterWGSL(maximumPermutations),
+            body: `eligibility[eligibilityOffset + 1u] = u32(rowPositions[rowPositionsOffset + ${rows}u] > 0u &&
+    overflow[overflowOffset] == 0u &&
+    isPermutationCountValid() && isPermutationSignificanceValid() &&
+    eligibility[eligibilityOffset + 1u] == 0u${weightsIncomplete ? ' && weightsIncomplete[weightsIncompleteOffset] == 0u' : ''}${negativeCount ? ' && negativeCount[negativeCountOffset] == 0u' : ''});`
+          })
+        );
+      }
       nodes.push(
         createWGSLKernelNode(graph, {
-          id: `${id}-complete-initialize`,
+          id: `${id}-eligibility-publish`,
           operation: OPERATION,
           bindings: [
-            {name: 'rowPositions', view: rowPositions, type: 'u32', access: 'read'},
-            {name: 'complete', view: complete, type: 'u32', access: 'read_write'},
-            ...(weightsIncomplete
+            {name: 'eligibility', view: eligibility, type: 'u32', access: 'read'},
+            ...(ineligibleCount
               ? [
                   {
-                    name: 'weightsIncomplete',
-                    view: weightsIncomplete,
-                    type: 'u32' as const,
-                    access: 'read' as const
-                  }
+                    name: 'ineligibleCount',
+                    view: ineligibleCount,
+                    type: 'u32',
+                    access: 'read_write'
+                  } as const
                 ]
+              : []),
+            ...(complete
+              ? [{name: 'complete', view: complete, type: 'u32', access: 'read_write'} as const]
               : [])
           ],
           invocationCount: 1,
-          body: `complete[completeOffset] = u32(rowPositions[rowPositionsOffset + ${rows}u] > 0u${weightsIncomplete ? ' && weightsIncomplete[weightsIncompleteOffset] == 0u' : ''});`
-        }),
-        createWGSLKernelNode(graph, {
-          id: `${id}-complete-tested-rows`,
-          operation: OPERATION,
-          bindings: [
-            {name: 'rowPositions', view: rowPositions, type: 'u32', access: 'read'},
-            {name: 'exceedances', view: props.output.exceedances, type: 'u32', access: 'read'},
-            {name: 'complete', view: complete, type: 'atomic<u32>', access: 'read_write'}
-          ],
-          invocationCount: rows,
-          body: `if (rowPositions[rowPositionsOffset + index] != ${PERMUTATION_INVALID_POSITION}u &&
-    exceedances[exceedancesOffset + index] == ${GPU_LOCAL_PERMUTATION_NOT_TESTED}u) {
-    atomicStore(&complete[completeOffset], 0u);
-  }`
+          body: `${ineligibleCount ? 'ineligibleCount[ineligibleCountOffset] = eligibility[eligibilityOffset];' : ''}
+  ${complete ? 'complete[completeOffset] = eligibility[eligibilityOffset + 1u];' : ''}`
         })
       );
     }

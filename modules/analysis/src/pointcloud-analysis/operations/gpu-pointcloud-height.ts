@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {GPUCommandGraph, GraphDataView, GraphVectorView} from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNode, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
@@ -41,7 +41,9 @@ import {
 export const GPU_POINT_CLOUD_HEIGHT_PARAMETER_LENGTH = 5;
 
 export type GPUPointCloudHeightSettings = {
+  /** Mask of accepted terrain coverage bits, defaulting to all 32 bits. */
   coverageBit?: number;
+  /** Supplies numeric settings for inverse-distance weighting, with radius in grid coordinate units and the method fixed at construction. */
   interpolation?: GPUPointCloudHeightProps['interpolation'];
 };
 
@@ -126,6 +128,12 @@ export type GPUPointCloudHeightProps = {
   output: GPUPointCloudHeightOutput;
 };
 
+type HeightInterpolation = NonNullable<GPUPointCloudHeightProps['interpolation']>;
+type HeightInterpolationFields = HeightInterpolation &
+  Partial<
+    Pick<Extract<HeightInterpolation, {method: 'idw'}>, 'radius' | 'power' | 'minimumSupport'>
+  >;
+
 /** `GPUPointCloudHeight` status code: valid sample. */
 export const GPU_POINT_CLOUD_HEIGHT_STATUS_VALID = 0;
 
@@ -138,6 +146,54 @@ export const GPU_POINT_CLOUD_HEIGHT_STATUS_UNSUPPORTED_TERRAIN = 2;
 /** `GPUPointCloudHeight` status code: the elevation or height is not finite in float32. */
 export const GPU_POINT_CLOUD_HEIGHT_STATUS_NONFINITE = 3;
 
+const CONSTRUCTION_FIELDS = [
+  'gridParameters',
+  'parameters',
+  'id',
+  'positions',
+  'grid',
+  'terrain',
+  'coverage',
+  'coverageBit',
+  'interpolation',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudHeightProps)[];
+const OUTPUT_FIELDS = [
+  'heights',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudHeightProps['output'])[];
+
+const GRID_FIELDS = [
+  'origin',
+  'cellSize',
+  'width',
+  'height',
+  'rowDirection'
+] as const satisfies readonly (keyof PointCloudRasterGrid)[];
+const INTERPOLATION_FIELDS = [
+  'method',
+  'radius',
+  'power',
+  'minimumSupport'
+] as const satisfies readonly (keyof HeightInterpolationFields)[];
+type HeightInterpolationSnapshot<Interpolation extends HeightInterpolation = HeightInterpolation> =
+  Interpolation extends unknown
+    ? Readonly<
+        Pick<Interpolation, Extract<(typeof INTERPOLATION_FIELDS)[number], keyof Interpolation>>
+      >
+    : never;
+
+type GPUPointCloudHeightSnapshot = Readonly<
+  Pick<
+    GPUPointCloudHeightProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'grid' | 'interpolation'>
+  > & {
+    grid: Readonly<Pick<PointCloudRasterGrid, (typeof GRID_FIELDS)[number]>>;
+    interpolation?: HeightInterpolationSnapshot;
+    output: Readonly<Pick<GPUPointCloudHeightProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * Height above ground, preserving negative heights. Positions, heights and status accept identical
  * ordered chunk lengths; terrain/coverage stay resident. Per-frame: parameters, gridParameters
@@ -146,54 +202,38 @@ export const GPU_POINT_CLOUD_HEIGHT_STATUS_NONFINITE = 3;
  * GPU_POINT_CLOUD_MAXIMUM_IDW_REACH_CELLS when packing parameters.
  */
 export class GPUPointCloudHeight implements GPUCommandNodeProducer {
+  readonly props: GPUPointCloudHeightSnapshot;
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan: GraphChunkDispatchPlan;
-  constructor(readonly props: GPUPointCloudHeightProps) {
-    props = snapshotConstructionFields(props, [
-      'gridParameters',
-      'parameters',
-      'id',
-      'positions',
-      'grid',
-      'terrain',
-      'coverage',
-      'coverageBit',
-      'interpolation',
-      'output'
-    ]);
-    this.id = props.id ?? 'gpu-pointcloud-height';
+  constructor(inputProps: GPUPointCloudHeightProps) {
+    this.props = inputProps;
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'gpu-pointcloud-height';
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      captured.output !== undefined && captured.output !== null,
       'output must be given'
     );
-    const grid = snapshotConstructionFields(props.grid, [
-      'origin',
-      'cellSize',
-      'width',
-      'height',
-      'rowDirection'
-    ]);
+    const grid = captureConstructionFields(captured.grid, GRID_FIELDS);
+    const suppliedInterpolation: HeightInterpolationFields | undefined = captured.interpolation;
+    // Capture all fields in order without reading method in advance to select a branch.
     const interpolation =
-      props.interpolation &&
-      snapshotConstructionFields(
-        props.interpolation as NonNullable<GPUPointCloudHeightProps['interpolation']> & {
-          radius?: number;
-          power?: number;
-          minimumSupport?: number;
-        },
-        ['method', 'radius', 'power', 'minimumSupport']
-      );
-    this.props = props = Object.freeze({
-      ...props,
+      suppliedInterpolation &&
+      (captureConstructionFields(
+        suppliedInterpolation,
+        INTERPOLATION_FIELDS
+      ) as HeightInterpolationSnapshot);
+    const props = Object.freeze({
+      ...captured,
       grid: Object.freeze({
         ...grid,
         origin: Object.freeze([grid.origin[0], grid.origin[1]] as const)
       }),
       interpolation,
-      output: snapshotConstructionFields(props.output, ['heights', 'status'])
+      output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
     });
+    this.props = props;
     validatePointCloudGrid(props.grid, this.id);
     validatePointCloudGridParameters(this.id, props.gridParameters);
     if (props.interpolation?.method === 'idw')

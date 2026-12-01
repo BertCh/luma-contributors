@@ -10,7 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCandidateStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {invertCPUScaledMatrix} from '../../analysis-core/kernels/cpu-scaled-inverse';
 import {
   validateCapacity,
@@ -33,7 +33,11 @@ import {
   prepareSplatComposite,
   validateSplatCompositeThreshold
 } from './splat-composite-nodes';
-import {snapshotSplatFrameStatus, type GPUSplatFramePort} from './splat-frame-port';
+import {
+  snapshotSplatFrameStatus,
+  type GPUSplatFramePort,
+  type SplatFramePortSnapshot
+} from './splat-frame-port';
 import {GPU_SPLAT_DEFAULT_MINIMUM_ALPHA, GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS} from './splat-limits';
 import {
   snapshotSplatScene,
@@ -47,14 +51,23 @@ const OPERATION = 'GPUSplatCrossSection';
 const MISSING_ROW = '0xffffffffu';
 const STATUS_FIELDS = ['candidateOverflow'] as const;
 const RASTER_FIELDS = [
-  ['fieldDensity', 'float32'],
-  ['occupancy', 'float32'],
-  ['validity', 'uint32'],
-  ['colors', 'float32x4'],
-  ['dominantFieldRows', 'uint32'],
-  ['dominantFieldSemanticIds', 'uint32'],
-  ['contributingCount', 'uint32']
+  'fieldDensity',
+  'occupancy',
+  'validity',
+  'colors',
+  'dominantFieldRows',
+  'dominantFieldSemanticIds',
+  'contributingCount'
 ] as const;
+const RASTER_FORMATS = {
+  fieldDensity: 'float32',
+  occupancy: 'float32',
+  validity: 'uint32',
+  colors: 'float32x4',
+  dominantFieldRows: 'uint32',
+  dominantFieldSemanticIds: 'uint32',
+  contributingCount: 'uint32'
+} as const satisfies Record<(typeof RASTER_FIELDS)[number], string>;
 
 /** Number of float32 words in the cross-section parameters view. */
 export const GPU_SPLAT_CROSS_SECTION_PARAMETER_LENGTH = 2;
@@ -205,7 +218,7 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
 
   private readonly settings: Readonly<{
-    frame: GPUSplatFramePort;
+    frame: SplatFramePortSnapshot;
     output: GPUSplatCrossSectionOutput;
     parameters?: GraphDataView<'float32'>;
     maximumTileSplats?: number;
@@ -217,8 +230,8 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
   }>;
 
   /** Validates and snapshots the frame, input column and output bindings. */
-  constructor(props: GPUSplatCrossSectionProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatCrossSectionProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'frame',
       'scene',
@@ -231,7 +244,7 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
     const id = props.id ?? IDENTIFIER;
     this.id = id;
     validateRequirement(id, props.frame != null, 'frame must be given');
-    const frameFields = snapshotConstructionFields(props.frame, [
+    const frameFields = captureConstructionFields(props.frame, [
       'cameraKind',
       'width',
       'height',
@@ -240,7 +253,7 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
       'cameraParameters',
       'records',
       'tileOffsets',
-      'pairRows',
+      'sceneRows',
       'status'
     ]);
     validateRequirement(
@@ -254,14 +267,11 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
     };
 
     validateRequirement(id, props.output != null, 'output must be given');
-    const outputFields = snapshotConstructionFields(props.output, [
-      ...RASTER_FIELDS.map(([name]) => name),
-      'status'
-    ] as const);
+    const outputFields = captureConstructionFields(props.output, [...RASTER_FIELDS, 'status']);
     validateSplatWritableStatus(id, outputFields.status, STATUS_FIELDS);
     const output = {
       ...outputFields,
-      status: snapshotConstructionFields(outputFields.status, STATUS_FIELDS)
+      status: captureConstructionFields(outputFields.status, STATUS_FIELDS)
     };
     for (const name of ['fieldDensity', 'occupancy', 'validity'] as const) {
       validateRequirement(id, output[name] != null, `output.${name} must be given`);
@@ -272,10 +282,10 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
       'output.status.candidateOverflow must be given'
     );
     const outputs = Object.fromEntries(
-      RASTER_FIELDS.flatMap(([name, format]) => {
+      RASTER_FIELDS.flatMap(name => {
         const view = output[name];
         if (view === undefined) return [];
-        validateSinglePackedView(view, [format], `${id} output.${name}`);
+        validateSinglePackedView(view, [RASTER_FORMATS[name]], `${id} output.${name}`);
         return [[name, view] as const];
       })
     );
@@ -371,7 +381,7 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
     const contributingCountWord = 1;
     const dominantWord = contributingCount ? 2 : 1;
     const wordsPerPixel = 1 + Number(Boolean(contributingCount)) + Number(needsDominance);
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
     const semanticInput = hasCandidates ? semanticValues : undefined;
 
     validateGraphViewsBelongToGraph(id, graph, [
@@ -380,13 +390,14 @@ export class GPUSplatCrossSection implements GPUCommandNodeProducer {
       frame.status.count,
       frame.status.requiredCount,
       frame.status.invalidCount,
-      ...(hasCandidates ? [] : [frame.records, frame.tileOffsets, frame.pairRows])
+      ...(hasCandidates ? [] : [frame.records, frame.tileOffsets, frame.sceneRows])
     ]);
     validateGraphChunkBindingRanges(graph, id, {
       'frame.records': hasCandidates ? frame.records : undefined,
       'frame.tileOffsets': hasCandidates ? frame.tileOffsets : undefined,
-      'frame.pairRows': hasCandidates ? frame.pairRows : undefined,
+      'frame.sceneRows': hasCandidates ? frame.sceneRows : undefined,
       'frame.status.overflow': frame.status.overflow,
+      'frame.status.precisionCullCount': frame.status.precisionCullCount,
       'output.status.candidateOverflow': output.status.candidateOverflow,
       'output.fieldDensity': fieldDensity,
       'output.occupancy': occupancy,

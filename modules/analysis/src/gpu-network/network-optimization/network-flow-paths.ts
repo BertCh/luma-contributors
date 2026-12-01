@@ -11,7 +11,7 @@ import type {
   GPUIterationStatusPort,
   GPUOverflowStatusPort
 } from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement,
@@ -98,10 +98,10 @@ export function snapshotNetworkFlowPaths<
       iterationLimitReached: unknown;
     };
   }
->(paths?: Paths, id = 'network-flow'): Paths | undefined {
+>(paths?: Paths, id = 'network-flow') {
   if (!paths) return undefined;
   validateRequirement(id, typeof paths === 'object', 'output.paths must be an object');
-  const snapshot = snapshotConstructionFields(paths, ['edgeRows', 'lengths', 'volumes', 'status']);
+  const snapshot = captureConstructionFields(paths, ['edgeRows', 'lengths', 'volumes', 'status']);
   validateRequirement(
     id,
     typeof snapshot.status === 'object' && snapshot.status !== null,
@@ -109,7 +109,7 @@ export function snapshotNetworkFlowPaths<
   );
   const output = Object.freeze({
     ...snapshot,
-    status: snapshotConstructionFields(snapshot.status, [
+    status: captureConstructionFields(snapshot.status, [
       'count',
       'requiredCount',
       'overflow',

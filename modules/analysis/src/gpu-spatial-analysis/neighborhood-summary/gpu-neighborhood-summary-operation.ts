@@ -142,31 +142,31 @@ export class GPUNeighborhoodSummaryOperation extends GPUContributorOperation {
         new GPUNeighborhoodSummary({
           id: props.id,
           weights: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             information: props.weights.information,
             status:
               props.weights.status !== undefined
                 ? {
                     ...(props.weights.status.overflow !== undefined
-                      ? {overflow: getView<'uint32'>('weightsOverflow')}
+                      ? {overflow: getView('weightsOverflow', 'uint32')}
                       : {}),
                     ...(props.weights.status.candidateOverflow !== undefined
-                      ? {candidateOverflow: getView<'uint32'>('weightsCandidateOverflow')}
+                      ? {candidateOverflow: getView('weightsCandidateOverflow', 'uint32')}
                       : {}),
                     ...(props.weights.status.iterationLimitReached !== undefined
-                      ? {iterationLimitReached: getView<'uint32'>('weightsIterationLimitReached')}
+                      ? {iterationLimitReached: getView('weightsIterationLimitReached', 'uint32')}
                       : {}),
                     ...(props.weights.status.converged !== undefined
-                      ? {converged: getView<'uint32'>('weightsConverged')}
+                      ? {converged: getView('weightsConverged', 'uint32')}
                       : {})
                   }
                 : undefined
           },
           values: props.values !== undefined ? getView('values', valuesFormats) : undefined,
-          categories: props.categories !== undefined ? getView<'uint32'>('categories') : undefined,
-          mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
+          categories: props.categories !== undefined ? getView('categories', 'uint32') : undefined,
+          mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
           includeFocal: props.includeFocal,
           focalWeight: props.focalWeight,
           statistics: props.statistics,

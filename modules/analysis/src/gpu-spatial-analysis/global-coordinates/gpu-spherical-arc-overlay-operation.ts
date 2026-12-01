@@ -4,7 +4,7 @@
 
 import {validateSphericalOverlayOperation} from './spherical-overlay-options';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
@@ -36,10 +36,8 @@ export type SphericalArcOverlayOperationProps = Pick<
 };
 
 /** Captures compile-time configuration while preserving per-frame graph input names. @internal */
-export function captureSphericalArcOverlayOperationProps(
-  props: SphericalArcOverlayOperationProps
-): SphericalArcOverlayOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function captureSphericalArcOverlayOperationProps(props: SphericalArcOverlayOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'spatialContext',
     'referencePoint',
@@ -53,17 +51,13 @@ export function captureSphericalArcOverlayOperationProps(
   ]);
   return Object.freeze({
     ...captured,
-    left: snapshotConstructionFields(captured.left, [
+    left: captureConstructionFields(captured.left, ['positions', 'ringOffsets', 'referenceInside']),
+    right: captureConstructionFields(captured.right, [
       'positions',
       'ringOffsets',
       'referenceInside'
     ]),
-    right: snapshotConstructionFields(captured.right, [
-      'positions',
-      'ringOffsets',
-      'referenceInside'
-    ]),
-    output: snapshotConstructionFields(captured.output, [
+    output: captureConstructionFields(captured.output, [
       'positions',
       'ringOffsets',
       'counts',
@@ -105,13 +99,13 @@ export class GPUSphericalArcOverlayOperation extends GPUContributorOperation {
           ...props,
           id,
           left: {
-            positions: getView<'float32x3'>('leftPositions'),
-            ringOffsets: getView<'uint32'>('leftRingOffsets'),
+            positions: getView('leftPositions', 'float32x3'),
+            ringOffsets: getView('leftRingOffsets', 'uint32'),
             referenceInside: props.left.referenceInside
           },
           right: {
-            positions: getView<'float32x3'>('rightPositions'),
-            ringOffsets: getView<'uint32'>('rightRingOffsets'),
+            positions: getView('rightPositions', 'float32x3'),
+            ringOffsets: getView('rightRingOffsets', 'uint32'),
             referenceInside: props.right.referenceInside
           },
           output: {

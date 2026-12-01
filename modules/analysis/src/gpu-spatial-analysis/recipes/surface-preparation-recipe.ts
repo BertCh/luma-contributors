@@ -23,7 +23,7 @@ import {
   validateRasterTextureBand,
   validateRasterBandBelongsToGraph
 } from '../../raster-analysis/raster-band-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPURasterBufferBand} from '@luma.gl/graph/gpu-raster';
 import {createRecipeKernelNode as createWGSLKernelNode} from './recipe-utils';
 import {addRecipeCountNodes, RecipeBuilder, type GPURecipeResult} from './recipe-utils';
@@ -54,7 +54,7 @@ function declareSurfacePreparationRecipe<Parameters>(
   props: GPUSurfacePreparationRecipeProps
 ): GPURecipeResult<GPUSurfacePreparationOutput> & {band: GPURasterBufferBand<'float32'>} {
   const destinations = resolveRecipeDestinations(props.id ?? 'surface-preparation-recipe', props);
-  props = snapshotConstructionFields(props, [
+  props = captureConstructionFields(props, [
     'id',
     'grid',
     'input',
@@ -63,7 +63,7 @@ function declareSurfacePreparationRecipe<Parameters>(
     'filter',
     'output'
   ]);
-  const provided = snapshotConstructionFields(destinations ?? {}, [
+  const provided = captureConstructionFields(destinations ?? {}, [
     'values',
     'validity',
     'originalValidity',
@@ -77,7 +77,7 @@ function declareSurfacePreparationRecipe<Parameters>(
     output: provided,
     filter:
       props.filter &&
-      snapshotConstructionFields(props.filter, ['radius', 'quantile', 'borderMode', 'noDataPolicy'])
+      captureConstructionFields(props.filter, ['radius', 'quantile', 'borderMode', 'noDataPolicy'])
   };
   const id = props.id ?? 'surface-preparation-recipe';
   validateRasterTextureBand(id, props.input, props.grid);

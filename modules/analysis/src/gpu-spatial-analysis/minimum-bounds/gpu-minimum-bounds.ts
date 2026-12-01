@@ -7,7 +7,7 @@ import {getEmptyGeometryNodes} from '../group-geometry/empty-geometry-nodes';
 import {validateGeometryAuxiliaryOutput} from '../group-geometry/geometry-output-destinations';
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -145,10 +145,80 @@ export type GPUMinimumBoundsProps = GPUMinimumBoundsSharedProps &
       }
   );
 
+const MINIMUM_BOUNDS_FIELDS = [
+  'id',
+  'spatialContext',
+  'positions',
+  'labels',
+  'labelsComplete',
+  'groupCount',
+  'ringOffsets',
+  'polygonOffsets',
+  'featureOffsets',
+  'maximumHullVertices',
+  'output'
+] as const satisfies readonly (keyof (GPUMinimumBoundsProps & Partial<GPUPolygonGeometryFields>))[];
+
+const MINIMUM_BOUNDS_OUTPUT_FIELDS = [
+  'rectangleCorners',
+  'rectangleSizes',
+  'circles',
+  'longestLines',
+  'diameters',
+  'sourceBounds',
+  'labelsComplete',
+  'precisionLimited',
+  'hullSizes',
+  'status'
+] as const satisfies readonly (keyof GPUMinimumBoundsOutput)[];
+const MINIMUM_BOUNDS_STATUS_FIELDS = ['overflow', 'groupOverflow'] as const;
+
+type MinimumBoundsOutputSnapshot = Readonly<
+  Pick<GPUMinimumBoundsOutput, Exclude<(typeof MINIMUM_BOUNDS_OUTPUT_FIELDS)[number], 'status'>>
+> & {
+  readonly status: Readonly<
+    Pick<GPUMinimumBoundsOutput['status'], (typeof MINIMUM_BOUNDS_STATUS_FIELDS)[number]>
+  >;
+};
+
+type MinimumBoundsSnapshot<Props extends GPUMinimumBoundsProps> =
+  Props extends GPUMinimumBoundsProps
+    ? Readonly<
+        Pick<Props, Extract<keyof Props, Exclude<(typeof MINIMUM_BOUNDS_FIELDS)[number], 'output'>>>
+      > & {
+        readonly output: MinimumBoundsOutputSnapshot;
+      }
+    : never;
+
+// Every input route uses the same field list, so capture preserves the correlation between
+// labels and offsets even though a non-distributive Pick flattens it.
+function captureMinimumBounds(
+  inputProps: GPUMinimumBoundsProps
+): MinimumBoundsSnapshot<GPUMinimumBoundsProps>;
+function captureMinimumBounds(inputProps: GPUMinimumBoundsProps) {
+  const source: GPUMinimumBoundsProps & Partial<GPUPolygonGeometryFields> = inputProps;
+  const captured = captureConstructionFields(source, MINIMUM_BOUNDS_FIELDS);
+  const capturedOutput = captureConstructionFields(captured.output, MINIMUM_BOUNDS_OUTPUT_FIELDS);
+  return Object.freeze({
+    ...captured,
+    ...(captured.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
+      : {}),
+    output: Object.freeze({
+      ...capturedOutput,
+      ...(capturedOutput.status
+        ? {
+            status: captureConstructionFields(capturedOutput.status, MINIMUM_BOUNDS_STATUS_FIELDS)
+          }
+        : {})
+    })
+  });
+}
+
 /** Narrows polygon inputs even when the caller compiles without strict null checks. */
 function isPolygonMinimumBoundsInput(
-  props: GPUMinimumBoundsProps
-): props is Extract<GPUMinimumBoundsProps, GPUPolygonGeometryFields> {
+  props: MinimumBoundsSnapshot<GPUMinimumBoundsProps>
+): props is Extract<MinimumBoundsSnapshot<GPUMinimumBoundsProps>, GPUPolygonGeometryFields> {
   return !props.labels;
 }
 
@@ -197,7 +267,7 @@ export class GPUMinimumBounds implements GPUCommandNodeProducer {
   /** Solver provenance independent of hull/medoid limits; absent means categorical labels. */
   readonly partitionProvenance: Readonly<{labelsComplete?: GraphDataView<'uint32'>}>;
   /** Validated properties. */
-  readonly props: GPUMinimumBoundsProps;
+  readonly props;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of groups (features, or `groupCount`). */
@@ -205,57 +275,8 @@ export class GPUMinimumBounds implements GPUCommandNodeProducer {
   /** Resolved hull vertex cap. */
   readonly maximumHullVertices: number;
 
-  constructor(props: GPUMinimumBoundsProps) {
-    const captured = snapshotConstructionFields(
-      props as GPUMinimumBoundsProps & Partial<GPUPolygonGeometryFields>,
-      [
-        'id',
-        'spatialContext',
-        'positions',
-        'labels',
-        'labelsComplete',
-        'groupCount',
-        'ringOffsets',
-        'polygonOffsets',
-        'featureOffsets',
-        'maximumHullVertices',
-        'output'
-      ]
-    );
-    validateRequirement(
-      captured.id ?? 'minimum-bounds',
-      !('bounds' in captured.output),
-      'output.bounds was removed; use output.sourceBounds'
-    );
-    const capturedOutput = snapshotConstructionFields(captured.output, [
-      'rectangleCorners',
-      'rectangleSizes',
-      'circles',
-      'longestLines',
-      'diameters',
-      'sourceBounds',
-      'labelsComplete',
-      'precisionLimited',
-      'hullSizes',
-      'status'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      ...(captured.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
-        : {}),
-      output: Object.freeze({
-        ...capturedOutput,
-        ...(capturedOutput.status
-          ? {
-              status: snapshotConstructionFields(capturedOutput.status, [
-                'overflow',
-                'groupOverflow'
-              ])
-            }
-          : {})
-      })
-    });
+  constructor(inputProps: GPUMinimumBoundsProps) {
+    const props = captureMinimumBounds(inputProps);
     this.id = props.id ?? 'minimum-bounds';
     this.props = props;
     this.partitionProvenance = captureGeometryPartitionProvenance(

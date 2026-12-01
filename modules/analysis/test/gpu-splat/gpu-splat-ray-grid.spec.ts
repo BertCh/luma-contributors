@@ -91,7 +91,7 @@ function makeRayGridFixture(
       maximumRowCells,
       output: {
         cellOffsets: offsets.view,
-        pairRows: pairs.view,
+        sceneRows: pairs.view,
         status: {
           count: status.count.view,
           requiredCount: status.requiredCount.view,
@@ -135,7 +135,7 @@ function makeRayGridFixture(
     async readGrid() {
       const [
         cellOffsets,
-        pairRows,
+        sceneRows,
         counts,
         requiredCounts,
         overflows,
@@ -157,7 +157,7 @@ function makeRayGridFixture(
       const count = counts[0];
       return {
         cellOffsets,
-        pairRows: pairRows.slice(0, count),
+        sceneRows: sceneRows.slice(0, count),
         count,
         requiredCount: requiredCounts[0],
         overflow: overflows[0],
@@ -179,7 +179,7 @@ function expectExactGrid(
   {candidateOverflow = 0, unresolvedCount = 0} = {}
 ): void {
   // All outputs are uint32. Every comparison is exact, with zero tolerance.
-  const {cellOffsets, pairRows, ...status} = actual;
+  const {cellOffsets, sceneRows, ...status} = actual;
   expect(status, `${label}: ${JSON.stringify(status)}`).toEqual({
     count: reference.count,
     requiredCount: reference.requiredCount,
@@ -190,15 +190,15 @@ function expectExactGrid(
     complete: Number(reference.overflow === 0 && candidateOverflow === 0)
   });
   expect(cellOffsets, `${label} CSR offsets`).toEqual([...reference.cellOffsets]);
-  expect(pairRows, `${label} live CSR rows`).toEqual([
-    ...reference.pairRows.subarray(0, reference.count)
+  expect(sceneRows, `${label} live CSR rows`).toEqual([
+    ...reference.sceneRows.subarray(0, reference.count)
   ]);
 }
 
-function cellsForRow({cellOffsets, pairRows}: GridReadback, row: number): number[] {
+function cellsForRow({cellOffsets, sceneRows}: GridReadback, row: number): number[] {
   const cells: number[] = [];
   for (let cell = 0; cell < cellOffsets.length - 1; cell++) {
-    if (pairRows.slice(cellOffsets[cell], cellOffsets[cell + 1]).includes(row)) cells.push(cell);
+    if (sceneRows.slice(cellOffsets[cell], cellOffsets[cell + 1]).includes(row)) cells.push(cell);
   }
   return cells;
 }
@@ -252,7 +252,7 @@ it('counts one and 27 isotropic cells and rotates a broad flat disc into the xz 
     expect(grid.invalidCount, 'only the unmasked invalid row is counted').toBe(1);
     const shared = cellIndex(dimensions, 3, 3, 4);
     expect(
-      grid.pairRows.slice(grid.cellOffsets[shared], grid.cellOffsets[shared + 1]),
+      grid.sceneRows.slice(grid.cellOffsets[shared], grid.cellOffsets[shared + 1]),
       'shared cell row order'
     ).toEqual([0, 1, 2, 3]);
   } finally {
@@ -286,8 +286,8 @@ it('matches independent NumPy and SciPy cell intersections for oblique clipped b
     expect(grid.cellOffsets, 'oblique CSR offsets from independent cell intersections').toEqual(
       obliqueOracle.cellOffsets
     );
-    expect(grid.pairRows, 'oblique CSR rows include the valid zero-opacity support').toEqual(
-      obliqueOracle.pairRows
+    expect(grid.sceneRows, 'oblique CSR rows include the valid zero-opacity support').toEqual(
+      obliqueOracle.sceneRows
     );
   } finally {
     fixture.destroy();
@@ -462,7 +462,7 @@ it('keeps support strictly inside the last cell when rounded intermediates reach
         ...new Array<number>(dimensions[0]).fill(0),
         1
       ]);
-      expect(result.pairRows, label).toEqual([0]);
+      expect(result.sceneRows, label).toEqual([0]);
     } finally {
       fixture.destroy();
     }
@@ -509,7 +509,7 @@ it('preserves packed scale–sigma products on both sides of the exact cell plan
       const result = await fixture.readGrid();
       expectExactGrid(result, computeSplatRayGridOnCPU(scene, encoded, dimensions), label);
       expect(result.cellOffsets, label).toEqual(offsets);
-      expect(result.pairRows, label).toEqual([0]);
+      expect(result.sceneRows, label).toEqual([0]);
     } finally {
       fixture.destroy();
     }
@@ -535,7 +535,7 @@ it('keeps the rotation-axis extent exact at both half-open edges', async () => {
       'exact x invariant axis'
     );
     expect(result.cellOffsets, 'lower-edge touch is the only cell entry').toEqual([0, 1]);
-    expect(result.pairRows, 'only row 0 touches an included edge').toEqual([0]);
+    expect(result.sceneRows, 'only row 0 touches an included edge').toEqual([0]);
   } finally {
     fixture.destroy();
   }
@@ -566,7 +566,7 @@ it('bins thin rotated support using exact zero diagonals from unequal squared te
       'thin rotated support'
     );
     expect(grid.cellOffsets).toEqual([0, 2]);
-    expect(grid.pairRows, 'only the two support boxes that reach the included edge').toEqual([
+    expect(grid.sceneRows, 'only the two support boxes that reach the included edge').toEqual([
       1, 3
     ]);
   } finally {
@@ -592,7 +592,7 @@ it('publishes more than one workgroup of live pairs and skips 256 zero counts on
       '257 live pairs'
     );
     expect(result.cellOffsets, 'all 257 pairs are live').toEqual([0, 257]);
-    expect(result.pairRows, 'stable row order across the workgroup boundary').toEqual(
+    expect(result.sceneRows, 'stable row order across the workgroup boundary').toEqual(
       Array.from({length: rowCount}, (_, row) => row)
     );
     const lastRowMask = new Uint32Array(rowCount);
@@ -606,7 +606,7 @@ it('publishes more than one workgroup of live pairs and skips 256 zero counts on
       '257-row replay'
     );
     expect(replay.cellOffsets, 'only the last pair is live after masking').toEqual([0, 1]);
-    expect(replay.pairRows, 'row lookup skips 256 zero-count rows').toEqual([256]);
+    expect(replay.sceneRows, 'row lookup skips 256 zero-count rows').toEqual([256]);
   } finally {
     fixture.destroy();
   }
@@ -627,7 +627,7 @@ it('keeps row loss and invalid input separate from a provably zero pair demand o
       await fixture.run();
       expect(await fixture.readGrid()).toEqual({
         cellOffsets: [0, 0],
-        pairRows: [],
+        sceneRows: [],
         count: 0,
         requiredCount: 0,
         overflow: 0,
@@ -650,7 +650,7 @@ it('reports per-row candidate loss alone and clears it on replay without an unre
   const fixture = makeRayGridFixture(device, scene, UNIT_GRID, dimensions, 2, 1, false);
   const emptyGrid = {
     cellOffsets: [0, 0, 0],
-    pairRows: [],
+    sceneRows: [],
     count: 0,
     requiredCount: 0,
     overflow: 0,

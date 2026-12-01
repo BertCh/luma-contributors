@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  type GPUCommandGraph,
+  type GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFieldSubset} from '../../analysis-core/kernels/construction-snapshot';
 import type {
   GPUCardinalityPort,
   GPUOverflowStatusPort,
@@ -47,8 +51,10 @@ export const GPU_SPLAT_FRAME_RECORD_RADIUS = 7;
 /** Status scalars a frame writes on every run. */
 export type GPUSplatFrameStatus = GPUCardinalityPort &
   GPUOverflowStatusPort & {
-    /** Splat-tile pairs needed, before clamping to `pairRows.length`. */
+    /** Splat-tile pairs needed, before clamping to `sceneRows.length`. */
     requiredCount: GPUStatusScalar;
+    /** Unmasked rows culled because their projection could not be represented accurately. */
+    precisionCullCount?: GPUStatusScalar;
     /** Unmasked rows that are invalid (see `GPUSplatScene`). */
     invalidCount?: GPUStatusScalar;
   };
@@ -57,12 +63,14 @@ const REQUIRED_FRAME_STATUS_FIELDS = ['count', 'requiredCount', 'overflow'] as c
 const INPUT_LOSS_FIELDS = [
   'overflow',
   'candidateOverflow',
+  'precisionCullCount',
   'approximation',
   'unresolvedCount',
   'iterationLimitReached',
   'complete',
   'converged'
-] as const satisfies readonly (keyof GPUBoundedResultStatusPort)[];
+] as const satisfies readonly (keyof (GPUBoundedResultStatusPort &
+  Pick<GPUSplatFrameStatus, 'precisionCullCount'>))[];
 // Probe shared scalars and the named producer tallies used by the reviewed handoffs.
 // All other diagnostic views are discovered by enumeration and retain their shape.
 const INPUT_SCALAR_FIELDS = [
@@ -144,7 +152,7 @@ export function createSplatInputStatusReader(id: string) {
     }
     // Check the original map before any getter can remove a loss field.
     validateInputLossFields(id, path, supplied, acceptedLossFields, unsupportedDetails);
-    const captured = snapshotConstructionFields(status as Record<string, unknown>, [
+    const captured = captureConstructionFieldSubset(status as Record<string, unknown>, [
       ...new Set([...INPUT_SCALAR_FIELDS, ...supplied])
     ]);
     for (const field of supplied) {
@@ -199,28 +207,36 @@ export function snapshotSplatInputStatus<Field extends InputLossField>(
   return createSplatInputStatusReader(id)(path, status, acceptedLossFields, unsupportedDetails);
 }
 
+/** Validates the required loss views on an already captured typed depth status. @internal */
+export function validateSplatDepthStatus(
+  id: string,
+  path: string,
+  status: SplatInputStatus<'candidateOverflow' | 'precisionCullCount'>
+): void {
+  for (const field of ['candidateOverflow', 'precisionCullCount'] as const) {
+    validateRequirement(id, status[field] !== undefined, `${path}.${field} must be given`);
+  }
+}
+
 /**
  * Refuses unsupported status on the original frame map and snapshots the supported views.
  *
  * @internal
  */
-export function snapshotSplatFrameStatus(
-  id: string,
-  status: GPUSplatFrameStatus
-): GPUSplatFrameStatus {
+export function snapshotSplatFrameStatus(id: string, status: SplatFramePortSnapshot['status']) {
   validateRequirement(id, status != null, 'frame.status must be given');
   const captured = snapshotSplatInputStatus(
     id,
     'frame.status',
     status,
-    ['overflow'],
-    '; frame loss must be conveyed by frame.status.overflow'
+    ['overflow', 'precisionCullCount'],
+    '; use frame.status.overflow for capacity and frame.status.precisionCullCount for projection precision'
   );
   const invalidCount = captured['invalidCount'];
   if (invalidCount !== undefined) {
     validateSinglePackedView(invalidCount, ['uint32'], `${id} frame.status.invalidCount`);
   }
-  return captured as GPUSplatFrameStatus;
+  return captured;
 }
 
 /** Caller-owned views a frame writes. */
@@ -231,19 +247,19 @@ export type GPUSplatFrameOutput = {
    */
   records: GraphDataView<'float32'>;
   /**
-   * `tileCount + 1` offsets into `pairRows`: tile `t` lists rows
-   * `pairRows[tileOffsets[t] .. tileOffsets[t + 1])`. Tiles are row-major, tile 0 at the top left.
+   * `tileCount + 1` offsets into `sceneRows`: tile `t` lists rows
+   * `sceneRows[tileOffsets[t] .. tileOffsets[t + 1])`. Tiles are row-major, tile 0 at the top left.
    */
   tileOffsets: GraphDataView<'uint32'>;
   /**
-   * Scene rows listed per tile in ascending depth, ties by ascending row. Its length is the pair
-   * capacity. Readable only on `[0, status.count)`.
+   * One value per candidate slot, indexing scene rows. Within a tile, depth sorts ascending
+   * and ties sort by scene row. Its length is the pair capacity. Readable only on `[0, status.count)`.
    */
-  pairRows: GraphDataView<'uint32'>;
+  sceneRows: GraphDataView<'uint32'>;
   /**
    * `count` pairs written, `requiredCount` pairs needed for representable projections, and
-   * `overflow` one when pair capacity or projection precision may omit contributions.
-   * This port has no `complete` or `candidateOverflow` input status.
+   * `overflow` one when pair capacity drops pairs. The optional `precisionCullCount` destination
+   * tallies projection precision culls.
    */
   status: GPUSplatFrameStatus;
 };
@@ -252,7 +268,9 @@ export type GPUSplatFrameOutput = {
  * Everything a consumer needs to read a frame: the written views and the compile-time shape they
  * were written with. `GPUSplatFrame` exposes one as `port`.
  */
-export type GPUSplatFramePort = GPUSplatFrameOutput & {
+export type GPUSplatFramePort = Omit<GPUSplatFrameOutput, 'status'> & {
+  /** Readable frame status. The producer supplies a precision count on every submission. */
+  status: GPUSplatFrameStatus & Required<Pick<GPUSplatFrameStatus, 'precisionCullCount'>>;
   /** Projection the records were computed with. */
   cameraKind: GPUSplatCameraKind;
   /** Pixel columns. */
@@ -265,6 +283,25 @@ export type GPUSplatFramePort = GPUSplatFrameOutput & {
   rowCount: number;
   /** The packed camera the frame read (`getGPUSplatCameraParameterValues`). */
   cameraParameters: GraphDataView<'float32'>;
+};
+
+/** Allocates a one-word precision status on the graph of a validated output view. @internal */
+export function createSplatPrecisionCullCountView(
+  id: string,
+  destination: GPUStatusScalar
+): GPUStatusScalar {
+  const graph = destination.buffer.graph as GPUCommandGraph;
+  return createTransientView(
+    graph,
+    graph.getUniqueResourceId(`${id}-precision-cull-count`),
+    'uint32',
+    1
+  );
+}
+
+/** A frame with captured status views that still require presence and format validation. @internal */
+export type SplatFramePortSnapshot = Omit<GPUSplatFramePort, 'status'> & {
+  readonly status: Readonly<Partial<Record<keyof GPUSplatFrameStatus, GraphDataView>>>;
 };
 
 /** Tile grid of an image. */
@@ -319,19 +356,32 @@ export function validateSplatFrameTileLayout(
  * @param frame Frame port to check.
  */
 export function validateSplatFramePort(id: string, frame: GPUSplatFramePort): SplatTileLayout {
+  return validateSplatFramePortSnapshot(id, frame).layout;
+}
+
+/** Checks a snapshot and returns the same frame, with its validated status type. @internal */
+export function validateSplatFramePortSnapshot<Frame extends SplatFramePortSnapshot>(
+  id: string,
+  frame: Frame
+): {frame: Frame & GPUSplatFramePort; layout: SplatTileLayout} {
   validateRequirement(id, frame !== undefined && frame !== null, 'frame must be given');
   const layout = validateSplatFrameTileLayout(id, frame.width, frame.height, frame.tileSize);
   validateCapacity(id, 'frame.rowCount', frame.rowCount, 0);
-  validateSplatFramePortViews(id, frame, layout);
-  return layout;
+  const status = validateSplatFrameOutputViews(id, frame, layout);
+  validateRequirement(
+    id,
+    status.precisionCullCount !== undefined,
+    'frame.status.precisionCullCount must be given'
+  );
+  return {frame: frame as Frame & GPUSplatFramePort, layout};
 }
 
-/** Checks camera kind and packed views given an already validated frame shape. @internal */
-export function validateSplatFramePortViews(
+/** Checks frame views while allowing the producer to allocate its own precision count. @internal */
+export function validateSplatFrameOutputViews(
   id: string,
-  frame: GPUSplatFramePort,
+  frame: SplatFramePortSnapshot,
   layout: SplatTileLayout
-): void {
+) {
   validateRequirement(
     id,
     frame.cameraKind === 'perspective' ||
@@ -348,7 +398,7 @@ export function validateSplatFramePortViews(
   );
   validateSinglePackedView(frame.tileOffsets, ['uint32'], `${id} frame.tileOffsets`);
   validateViewLength(id, 'frame.tileOffsets', frame.tileOffsets, layout.tileCount + 1);
-  validateSinglePackedView(frame.pairRows, ['uint32'], `${id} frame.pairRows`);
+  validateSinglePackedView(frame.sceneRows, ['uint32'], `${id} frame.sceneRows`);
   validateSinglePackedView(frame.cameraParameters, ['float32'], `${id} frame.cameraParameters`);
   validateViewLength(
     id,
@@ -362,4 +412,5 @@ export function validateSplatFramePortViews(
     validateRequirement(id, view !== undefined, `frame.status.${name} must be given`);
     validateSinglePackedView(view, ['uint32'], `${id} frame.status.${name}`);
   }
+  return status;
 }

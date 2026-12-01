@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateFiniteNumber
@@ -448,7 +448,7 @@ export function computeOffsetCurveComponentsOnCPU(
 /** CPU twin: honours noding budgets; pair exhaustion suppresses geometry with incompleteNoding=1. */
 export class CPUOffsetCurveComponentsOperation extends GPUCPUOperation {
   constructor(props: OffsetCurveComponentsOperationProps) {
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(props, [
       'id',
       'original',
       'raw',
@@ -464,13 +464,13 @@ export class CPUOffsetCurveComponentsOperation extends GPUCPUOperation {
     ]);
     props = Object.freeze({
       ...snapshot,
-      original: snapshotConstructionFields(snapshot.original, [
+      original: captureConstructionFields(snapshot.original, [
         'positions',
         'lineOffsets',
         'featureOffsets'
       ]),
-      raw: snapshotConstructionFields(snapshot.raw, ['positions', 'lineOffsets', 'featureOffsets']),
-      output: snapshotConstructionFields(snapshot.output, [
+      raw: captureConstructionFields(snapshot.raw, ['positions', 'lineOffsets', 'featureOffsets']),
+      output: captureConstructionFields(snapshot.output, [
         'positions',
         'components',
         'sourceEdges',

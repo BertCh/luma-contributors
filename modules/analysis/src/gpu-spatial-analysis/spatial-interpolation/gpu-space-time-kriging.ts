@@ -138,6 +138,39 @@ export type GPUSpaceTimeKrigingProps<
   sampleIndex?: 'auto' | 'brute-force' | 'grid';
 } & Rows;
 
+const SPACE_TIME_KRIGING_FIELDS = [
+  'id',
+  'mode',
+  'neighborCount',
+  'neighborSearch',
+  'neighborsPerOctant',
+  'observations',
+  'output',
+  'parameters',
+  'positions',
+  'queries',
+  'queryTemporalContext',
+  'queryTimes',
+  'sampleIndex',
+  'spatialContext',
+  'stagedCandidateCount',
+  'temporalContext',
+  'times'
+] as const satisfies readonly (keyof GPUSpaceTimeKrigingProps)[];
+const SPACE_TIME_KRIGING_OUTPUT_FIELDS = [
+  'values',
+  'status'
+] as const satisfies readonly (keyof GPUSpaceTimeKrigingProps['output'])[];
+
+/** Captured construction metadata and query/output views. @internal */
+export type SpaceTimeKrigingSnapshot<Rows extends SpaceTimeKrigingRowViews> = ReturnType<
+  typeof snapshotInterpolationConstructionProps<
+    GPUSpaceTimeKrigingProps<Rows>,
+    typeof SPACE_TIME_KRIGING_FIELDS,
+    typeof SPACE_TIME_KRIGING_OUTPUT_FIELDS
+  >
+>;
+
 /**
  * Local space-time kriging with one neighbor search per query, over a per-frame covariance from
  * `SpaceTimeVariogramModel` (the gstat definitions, plus Gneiting). Uses the same equilibrated
@@ -180,7 +213,7 @@ export class GPUSpaceTimeKriging<
 > implements GPUCommandNodeProducer
 {
   readonly id: string;
-  readonly props: GPUSpaceTimeKrigingProps<Rows>;
+  readonly props: SpaceTimeKrigingSnapshot<Rows>;
   readonly neighborCount: number;
   readonly neighborSearch: GPUSpaceTimeKrigingNeighborSearch;
   readonly neighborsPerOctant: number;
@@ -197,30 +230,13 @@ export class GPUSpaceTimeKriging<
     status: GraphDataView<'uint32'>;
   }[];
 
-  constructor(props: GPUSpaceTimeKrigingProps<Rows>) {
-    this.props = props = snapshotInterpolationConstructionProps(
-      props,
-      [
-        'id',
-        'mode',
-        'neighborCount',
-        'neighborSearch',
-        'neighborsPerOctant',
-        'observations',
-        'output',
-        'parameters',
-        'positions',
-        'queries',
-        'queryTemporalContext',
-        'queryTimes',
-        'sampleIndex',
-        'spatialContext',
-        'stagedCandidateCount',
-        'temporalContext',
-        'times'
-      ],
-      ['values', 'status']
+  constructor(input: GPUSpaceTimeKrigingProps<Rows>) {
+    const props: SpaceTimeKrigingSnapshot<Rows> = snapshotInterpolationConstructionProps(
+      input,
+      SPACE_TIME_KRIGING_FIELDS,
+      SPACE_TIME_KRIGING_OUTPUT_FIELDS
     );
+    this.props = props;
     this.id = props.id ?? 'space-time-kriging';
     const {id} = this;
     resolveGPUSpatialContext(id, props.spatialContext, {

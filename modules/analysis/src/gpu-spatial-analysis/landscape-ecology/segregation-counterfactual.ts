@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {captureUrbanLandscapeDestinations} from './urban-landscape-destinations';
 import {type GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {createRecipeKernelNode, getRecipeView} from '../recipes/expansion-recipe-utils';
@@ -72,7 +72,6 @@ export function addSegregationCounterfactualRecipe<Parameters>(
   props: GPUSegregationCounterfactualProps
 ) {
   const id = props.id ?? 'segregation-counterfactual';
-  validateRequirement(id, !('outputs' in props), 'outputs was removed; use output');
   const count = props.baseline.length;
   validateCapacity(id, 'baseline rows', count, 1, SEGREGATION_COUNTERFACTUAL_MAXIMUM_UNIT_COUNT);
   validateViewLength(id, 'final', props.final, count);
@@ -233,31 +232,21 @@ export type {
  */
 export function addPopulationSupportAlignmentRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: GPUPopulationSupportAlignmentRecipeProps
+  inputProps: GPUPopulationSupportAlignmentRecipeProps
 ) {
-  validateRequirement(
-    props.id ?? 'population-support-alignment',
-    !('outputs' in props),
-    'outputs was removed; use output'
-  );
-  props = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(inputProps, [
     'id',
     'populations',
     'sourceIds',
     'targetIds',
     'output'
   ]);
-  const id = props.id ?? 'population-support-alignment';
-  validateRequirement(
-    id,
-    !props.output || !('validity' in props.output),
-    'output.validity is no longer supported; use output.alignmentCode for diagnostics and output.matchedMask for row selection'
-  );
-  props = {
-    ...props,
+  const id = captured.id ?? 'population-support-alignment';
+  const props = {
+    ...captured,
     output:
-      props.output &&
-      snapshotConstructionFields(props.output, [
+      captured.output &&
+      captureConstructionFields(captured.output, [
         'populations',
         'alignmentCode',
         'matchedMask',

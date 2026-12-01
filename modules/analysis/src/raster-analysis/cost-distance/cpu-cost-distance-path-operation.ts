@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {
@@ -104,8 +104,8 @@ function validatePathOptions(id: string, grid: GPURasterMetadata, capacity: numb
 
 /** CPU twin with the same graph ports and no additional GPU size restrictions. */
 export class CPUCostDistancePathOperation extends GPUCPUOperation {
-  constructor(props: CostDistancePathOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: CostDistancePathOperationProps) {
+    const props = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'backLinks',
@@ -115,10 +115,10 @@ export class CPUCostDistancePathOperation extends GPUCPUOperation {
     ]);
     const id = props.id ?? 'cost-distance-path';
     validatePathOptions(id, props.grid, props.capacity);
-    const capturedPath = snapshotConstructionFields(props.output.path, ['ids', 'status']);
+    const capturedPath = captureConstructionFields(props.output.path, ['ids', 'status']);
     const path = Object.freeze({
       ...capturedPath,
-      status: snapshotConstructionFields(capturedPath.status, [
+      status: captureConstructionFields(capturedPath.status, [
         'count',
         'overflow',
         'requiredCount',

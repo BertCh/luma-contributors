@@ -14,7 +14,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -40,13 +40,19 @@ import {validateSplatVoxelGrid, type GPUSplatVoxelGrid} from './splat-voxel-grid
 const IDENTIFIER = 'gpu-splat-to-mesh';
 const VERTICES_PER_TRIANGLE = 3;
 const TRIANGLE_STATUS_FIELDS = ['count', 'requiredCount', 'overflow'] as const;
-const FIELD_CAUSE_OUTPUTS = ['candidateOverflow', 'approximation', 'unresolvedCount'] as const;
+const FIELD_CAUSE_OUTPUTS = [
+  'candidateOverflow',
+  'approximation',
+  'unresolvedCount',
+  'precisionCullCount'
+] as const;
 const STATUS_FIELDS = [...TRIANGLE_STATUS_FIELDS, ...FIELD_CAUSE_OUTPUTS, 'complete'] as const;
 const FIELD_STATUS_FIELDS = [
   'overflow',
   'candidateOverflow',
   'approximation',
   'unresolvedCount',
+  'precisionCullCount',
   'complete'
 ] as const;
 // A packed GPUScan of at most 2^25 entries takes up to four 256-way levels and three add passes.
@@ -69,22 +75,27 @@ export type GPUSplatToMeshSettings = {
   minimumWeight?: number;
 };
 
+type SplatMeshStatusWords = GPUBoundedResultStatusPort & {
+  precisionCullCount?: GraphDataView<'uint32'>;
+};
+
 /**
  * One-row uint32 diagnostics, all rewritten on every submission. `count` is whole triangles
  * written, `requiredCount` is the unclamped triangle count on the supplied field, and `overflow`
  * reports triangle capacity loss. The optional field diagnostics forward capacity loss
  * as `candidateOverflow`, intentional approximation as `approximation` and the original
- * unresolved work tally as `unresolvedCount`. Optional `complete` certifies this extraction
+ * unresolved work tally as `unresolvedCount`. `precisionCullCount` forwards the field's precision
+ * cull count. Optional `complete` certifies this extraction
  * against the supplied field evidence, live mesh settings and triangle capacity.
  */
 export type GPUSplatToMeshStatus = Required<
   Pick<GPUBoundedResultStatusPort, (typeof TRIANGLE_STATUS_FIELDS)[number]>
 > &
-  Pick<GPUBoundedResultStatusPort, (typeof FIELD_CAUSE_OUTPUTS)[number] | 'complete'>;
+  Pick<SplatMeshStatusWords, (typeof FIELD_CAUSE_OUTPUTS)[number] | 'complete'>;
 
 /** Optional one-row uint32 evidence of field loss. A supplied zero complete means loss. */
 export type GPUSplatToMeshFieldStatus = Partial<
-  Pick<GPUBoundedResultStatusPort, (typeof FIELD_STATUS_FIELDS)[number]>
+  Pick<SplatMeshStatusWords, (typeof FIELD_STATUS_FIELDS)[number]>
 >;
 
 /** Caller-owned triangle soup and status views. Only the prefix identified by count is readable. */
@@ -93,8 +104,9 @@ export type GPUSplatToMeshOutput = {
   positions: GraphDataView<'float32x3'>;
   /** Optional packed float32x3 unit normals, one per position row. */
   normals?: GraphDataView<'float32x3'>;
-  /** Optional uint32 per triangle, indexing the lattice of extraction cells in x-fastest order. */
-  sourceCells?: GraphDataView<'uint32'>;
+  /** Optional uint32, one value per triangle, indexing extraction cells (cubes between voxel
+   * samples) in x-fastest order. */
+  extractionCellIndices?: GraphDataView<'uint32'>;
   /** Triangle counts, capacity overflow and optional upstream field loss. */
   status: GPUSplatToMeshStatus;
 };
@@ -189,8 +201,8 @@ function packMeshParameters(
  * Each run writes status.count (written triangles), status.requiredCount (before clamping) and
  * status.overflow (1 when triangles were dropped). A supplied fieldStatus overflow or
  * candidateOverflow is forwarded as candidateOverflow because the field is an intermediate
- * result. Approximation and unresolvedCount are forwarded separately. If requested, complete
- * is zero for a reported field capacity loss, unresolved work, a zero field certificate,
+ * result. Approximation, unresolvedCount and precisionCullCount are forwarded separately.
+ * If requested, complete is zero for field capacity loss, unresolved work, precision culls, a zero field certificate,
  * invalid live mesh settings on a grid with extraction cells, or triangle capacity loss.
  * Approximation alone permits a complete extraction. Meshing still uses the supplied field.
  * Field loss can create or remove crossings, so requiredCount describes only that field.
@@ -234,7 +246,7 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
       weights,
       parameters,
       output
-    } = snapshotConstructionFields(props, [
+    } = captureConstructionFields(props, [
       'id',
       'grid',
       'spatialContext',
@@ -262,7 +274,7 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
     this.orientation = orientation;
 
     validateRequirement(id, grid != null, 'grid must be given');
-    const gridFields = snapshotConstructionFields(grid, ['origin', 'cellSize', 'dimensions']);
+    const gridFields = captureConstructionFields(grid, ['origin', 'cellSize', 'dimensions']);
     const gridSnapshot: GPUSplatVoxelGrid = {
       ...gridFields,
       origin: gridFields.origin && [...gridFields.origin],
@@ -300,9 +312,14 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
     const {
       positions,
       normals,
-      sourceCells,
+      extractionCellIndices,
       status: suppliedStatus
-    } = snapshotConstructionFields(output, ['positions', 'normals', 'sourceCells', 'status']);
+    } = captureConstructionFields(output, [
+      'positions',
+      'normals',
+      'extractionCellIndices',
+      'status'
+    ]);
     validateRequirement(id, positions != null, 'output.positions must be given');
     validateSinglePackedView(positions, ['float32x3'], `${id} output.positions`);
     this.capacity = positions.length / VERTICES_PER_TRIANGLE;
@@ -318,12 +335,16 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
       validateSinglePackedView(normals, ['float32x3'], `${id} output.normals`);
       validateViewLength(id, 'output.normals', normals, positions.length);
     }
-    if (sourceCells !== undefined) {
-      validateSinglePackedView(sourceCells, ['uint32'], `${id} output.sourceCells`);
-      validateViewLength(id, 'output.sourceCells', sourceCells, this.capacity);
+    if (extractionCellIndices !== undefined) {
+      validateSinglePackedView(
+        extractionCellIndices,
+        ['uint32'],
+        `${id} output.extractionCellIndices`
+      );
+      validateViewLength(id, 'output.extractionCellIndices', extractionCellIndices, this.capacity);
     }
     validateSplatWritableStatus(id, suppliedStatus, STATUS_FIELDS);
-    const status = snapshotConstructionFields(suppliedStatus, STATUS_FIELDS);
+    const status = captureConstructionFields(suppliedStatus, STATUS_FIELDS);
     const requiredStatus = {
       count: true,
       requiredCount: true,
@@ -331,6 +352,7 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
       candidateOverflow: fieldStatusSnapshot.overflow || fieldStatusSnapshot.candidateOverflow,
       approximation: fieldStatusSnapshot.approximation,
       unresolvedCount: fieldStatusSnapshot.unresolvedCount,
+      precisionCullCount: fieldStatusSnapshot.precisionCullCount,
       complete: fieldStatusSnapshot.complete
     };
     for (const name of STATUS_FIELDS) {
@@ -340,11 +362,11 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
       validateSinglePackedView(view, ['uint32'], `${id} output.status.${name}`);
       validateViewLength(id, `output.status.${name}`, view, 1);
     }
-    this.output = {positions, normals, sourceCells, status};
+    this.output = {positions, normals, extractionCellIndices, status};
     const geometryViews = {
       'output.positions': positions,
       'output.normals': normals,
-      'output.sourceCells': sourceCells
+      'output.extractionCellIndices': extractionCellIndices
     };
     const statusViews = Object.fromEntries(
       STATUS_FIELDS.map(name => [`output.status.${name}`, status[name]])
@@ -372,7 +394,8 @@ export class GPUSplatToMesh implements GPUCommandNodeProducer {
 
     this.estimatedCommandNodeCount =
       1 +
-      Number(FIELD_CAUSE_OUTPUTS.some(name => status[name] !== undefined)) +
+      Number(Boolean(status.candidateOverflow || status.approximation || status.unresolvedCount)) +
+      Number(status.precisionCullCount !== undefined) +
       Number(status.complete !== undefined) +
       (hasCells
         ? MAXIMUM_SCAN_COMMAND_NODES + 1 + Number(!parameters) + Number(this.capacity > 0)

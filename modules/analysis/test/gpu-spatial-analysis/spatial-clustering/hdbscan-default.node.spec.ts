@@ -3,7 +3,7 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import {GPUHDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-hierarchical-density-clustering';
+import {GPUHDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 it('caps omitted minimumSamples at 32 when minimumClusterSize is 40', () => {

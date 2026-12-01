@@ -67,7 +67,7 @@ function buildLidar(context: KernelAuditContext, overrides: Partial<Shape> = {},
         dimensions,
         parameters: view('float32', GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH),
         cellOffsets: view('uint32', dimensions[0] * dimensions[1] * dimensions[2] + 1),
-        pairRows: view('uint32', pairCapacity ?? (maximal ? maximumRows(4) : 16)),
+        sceneRows: view('uint32', pairCapacity ?? (maximal ? maximumRows(4) : 16)),
         status: gridStatus
       },
       parameters: view('float32', GPU_SPLAT_SIMULATE_LIDAR_PARAMETER_LENGTH),

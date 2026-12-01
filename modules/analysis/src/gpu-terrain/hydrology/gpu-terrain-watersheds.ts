@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {
   validateTerrainBindings,
@@ -124,6 +124,43 @@ export type GPUTerrainWatershedsProps = {
   maximumIterations?: number;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'grid',
+  'directionEncoding',
+  'maximumIterations',
+  'flowDirections',
+  'pourPoints',
+  'output'
+] as const satisfies readonly (keyof GPUTerrainWatershedsProps)[];
+const OUTPUT_FIELDS = [
+  'labels',
+  'status'
+] as const satisfies readonly (keyof GPUTerrainWatershedsProps['output'])[];
+const STATUS_FIELDS = [
+  'converged',
+  'iterationLimitReached',
+  'iterationCount'
+] as const satisfies readonly (keyof NonNullable<GPUTerrainWatershedsProps['output']['status']>)[];
+
+type GPUTerrainWatershedsSnapshot = Readonly<
+  Pick<GPUTerrainWatershedsProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<
+      Pick<
+        GPUTerrainWatershedsProps['output'],
+        Exclude<(typeof OUTPUT_FIELDS)[number], 'status'>
+      > & {
+        status?: Readonly<
+          Pick<
+            NonNullable<GPUTerrainWatershedsProps['output']['status']>,
+            (typeof STATUS_FIELDS)[number]
+          >
+        >;
+      }
+    >;
+  }
+>;
+
 /**
  * Watershed delineation on one raster tile from D8 flow directions.
  *
@@ -155,31 +192,18 @@ export class GPUTerrainWatersheds implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTerrainWatershedsProps;
+  readonly props: GPUTerrainWatershedsSnapshot;
 
-  constructor(props: GPUTerrainWatershedsProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'grid',
-      'directionEncoding',
-      'maximumIterations',
-      'flowDirections',
-      'pourPoints',
-      'output'
-    ]);
-    const capturedOutput = snapshotConstructionFields(props.output, ['labels', 'status']);
-    props = {
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
+  constructor(inputProps: GPUTerrainWatershedsProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const capturedOutput = captureConstructionFields(captured.output, OUTPUT_FIELDS);
+    const props = {
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
       output: Object.freeze({
         ...capturedOutput,
         status:
-          capturedOutput.status &&
-          snapshotConstructionFields(capturedOutput.status, [
-            'converged',
-            'iterationLimitReached',
-            'iterationCount'
-          ])
+          capturedOutput.status && captureConstructionFields(capturedOutput.status, STATUS_FIELDS)
       })
     };
     this.id = props.id ?? 'terrain-watersheds';

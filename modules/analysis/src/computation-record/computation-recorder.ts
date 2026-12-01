@@ -9,7 +9,7 @@ import type {
   GraphExternalTextureHandle,
   GraphTextureHandle
 } from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../analysis-core/kernels/gpu-contributor-utils';
 import {recordWGSLKernelNodes} from '../analysis-core/kernels/wgsl-kernel-nodes';
 import type {
@@ -63,7 +63,7 @@ export class GPUComputationRecorder {
     nodes: new Map<string, GPUComputationRecordedNode>(),
     resources: new Map<string, GPUComputationRecordedResource>()
   };
-  private readonly scopes: GPUComputationRecordScope[] = [];
+  private readonly scopes: ReturnType<GPUComputationRecorder['snapshotScope']>[] = [];
 
   constructor(props: GPUComputationRecorderProps = {}) {
     this.sourceText = props.sourceText ?? false;
@@ -235,8 +235,8 @@ export class GPUComputationRecorder {
     }
   }
 
-  private snapshotScope(scope: GPUComputationRecordScope): GPUComputationRecordScope {
-    const snapshot = snapshotConstructionFields(scope, [
+  private snapshotScope(scope: GPUComputationRecordScope) {
+    const snapshot = captureConstructionFields(scope, [
       'namespace',
       'derivedFrom',
       'loop',
@@ -247,7 +247,7 @@ export class GPUComputationRecorder {
       ...snapshot,
       ...(snapshot.derivedFrom && {derivedFrom: Object.freeze([...snapshot.derivedFrom])}),
       ...(snapshot.loop && {
-        loop: snapshotConstructionFields(snapshot.loop, [
+        loop: captureConstructionFields(snapshot.loop, [
           'id',
           'iteration',
           'phase',
@@ -255,7 +255,7 @@ export class GPUComputationRecorder {
         ])
       }),
       ...(snapshot.datum && {
-        datum: snapshotConstructionFields(snapshot.datum, ['keySpace', 'relation'])
+        datum: captureConstructionFields(snapshot.datum, ['keySpace', 'relation'])
       })
     });
   }

@@ -49,8 +49,8 @@ export class GPUS2PolygonCoveringOperation extends GPUContributorOperation {
             })
       },
       createContributor: getView => {
-        const positions = getView<'float32x3'>('positions');
-        const ringOffsets = getView<'uint32'>('ringOffsets');
+        const positions = getView('positions', 'float32x3');
+        const ringOffsets = getView('ringOffsets', 'uint32');
         validateRequirement(
           id,
           positions.length === props.positionCount,

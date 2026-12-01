@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateOption,
   validateRequirement
@@ -45,11 +45,23 @@ export type TerrainFlowOperationProps = Omit<
   >;
 };
 
+const OUTPUT_FIELDS = [
+  'filledElevation',
+  'flowDirections',
+  'cellClasses',
+  'accumulation',
+  'streams',
+  'status'
+] as const satisfies readonly (keyof TerrainFlowOperationProps['output'])[];
+
+type TerrainFlowOperationOutputSnapshot<Output extends TerrainFlowOperationProps['output']> =
+  Output extends TerrainFlowOperationProps['output']
+    ? Readonly<Pick<Output, (typeof OUTPUT_FIELDS)[number]>>
+    : never;
+
 /** @internal Capture declared fields before either operation validates or declares ports. */
-export function snapshotTerrainFlowOperationProps(
-  props: TerrainFlowOperationProps
-): TerrainFlowOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotTerrainFlowOperationProps(props: TerrainFlowOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'grid',
     'cellSizeMode',
@@ -66,14 +78,11 @@ export function snapshotTerrainFlowOperationProps(
     'output'
   ]);
   const capturedGrid = snapshotRasterGrid(captured.grid);
-  const output = snapshotConstructionFields(captured.output, [
-    'filledElevation',
-    'flowDirections',
-    'cellClasses',
-    'accumulation',
-    'streams',
-    'status'
-  ]);
+  // Picking the entire output key set preserves the caller's per-cell selection union.
+  const output = captureConstructionFields(
+    captured.output,
+    OUTPUT_FIELDS
+  ) as TerrainFlowOperationOutputSnapshot<TerrainFlowOperationProps['output']>;
   return Object.freeze({
     ...captured,
     grid: capturedGrid,
@@ -82,7 +91,7 @@ export function snapshotTerrainFlowOperationProps(
       ...output,
       status:
         output.status &&
-        snapshotConstructionFields(output.status, [
+        captureConstructionFields(output.status, [
           'fillConverged',
           'flatsConverged',
           'accumulationConverged',
@@ -143,8 +152,8 @@ export function validateTerrainFlowOperationOutput(props: TerrainFlowOperationPr
  * omitted: the mixed executor cannot represent textures or values read and written in one stage.
  */
 export class GPUTerrainFlowOperation extends GPUContributorOperation {
-  constructor(props: TerrainFlowOperationProps) {
-    props = snapshotTerrainFlowOperationProps(props);
+  constructor(inputProps: TerrainFlowOperationProps) {
+    const props = snapshotTerrainFlowOperationProps(inputProps);
     const id = props.id ?? 'terrain-flow';
     if (props.flowRouting !== undefined)
       validateOption(id, 'flowRouting', props.flowRouting, [
@@ -224,8 +233,8 @@ export class GPUTerrainFlowOperation extends GPUContributorOperation {
           ...props,
           id,
           elevation: resolveRasterOperationBand(props.elevation, getView),
-          parameters: getView<'float32'>('parameters'),
-          runoff: props.runoff !== undefined ? getView<'float32'>('runoff') : undefined,
+          parameters: getView('parameters', 'float32'),
+          runoff: props.runoff !== undefined ? getView('runoff', 'float32') : undefined,
           output: contributorOutput
         });
       }

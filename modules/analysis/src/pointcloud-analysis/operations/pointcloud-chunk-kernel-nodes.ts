@@ -8,6 +8,7 @@ import {POINT_CLOUD_NORM_FP64_MODULE} from './pointcloud-norm-comparison-wgsl';
 import {
   registerWGSLKernelNodeRecord,
   registerCompiledWGSLKernelNodeRecord,
+  type WGSLKernelBinding,
   type WGSLKernelNodeRecord
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -29,6 +30,7 @@ import {
   type GraphChunkDispatchPlan
 } from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getGraphViewChunks,
   validateRequirement,
@@ -70,15 +72,25 @@ export function getPointCloudChunkKernelNodes<Parameters>(
 ): GPUCommandNode<Parameters>[] {
   const {id, plan} = props;
   validateGraphChunkDispatchBindings(graph, id, plan);
-  validateGraphChunkBindingRanges(graph, id, props.inputs);
+  const inputEntries = Object.entries(props.inputs);
+  const inputs = Object.fromEntries(inputEntries);
+  validateGraphChunkBindingRanges(graph, id, inputs);
   if (!plan.nonemptyChunkCount) return [];
-  const inputs = Object.entries(props.inputs);
-  const entries = [...inputs, ...Object.entries(props.outputs)];
+  const outputEntries = Object.entries(props.outputs);
   validateMaximumCount(
     id,
     'storage binding count including chunk parameters',
-    entries.length + 1,
+    inputEntries.length + outputEntries.length + 1,
     graph.device.limits.maxStorageBuffersPerShaderStage
+  );
+  const entries: readonly WGSLKernelBinding[] = [...inputEntries, ...outputEntries].map(
+    ([name, view], bindingIndex) =>
+      Object.freeze({
+        name,
+        view,
+        type: view.format === 'uint32' ? 'u32' : 'f32',
+        access: bindingIndex < inputEntries.length ? 'read' : 'read_write'
+      })
   );
   const runtimeWords = props.runtimeWords ?? [];
   const wordCount =
@@ -97,7 +109,7 @@ export function getPointCloudChunkKernelNodes<Parameters>(
   validatePointCloudDispatchParameterBindings(graph, id, wordCount, plan.chunks.length);
   const rowFields = new Set(Object.keys(plan.chunks[0].views));
   const offsets = Object.fromEntries(
-    entries.map(([name, view], bindingIndex) => [
+    entries.map(({name, view}, bindingIndex) => [
       name,
       props.runtimeOffsets
         ? `chunkParameters[${GRAPH_CHUNK_PARAMETER_WORD_COUNT + runtimeWords.length + bindingIndex}u]`
@@ -106,25 +118,27 @@ export function getPointCloudChunkKernelNodes<Parameters>(
           : `${getViewElementOffset(view)}u`
     ])
   );
-  const declarations = entries.map(
-    ([name, view], bindingIndex) =>
-      `@group(0) @binding(${bindingIndex + 1}) var<storage, ${bindingIndex < inputs.length ? 'read' : 'read_write'}> ${name}: array<${view.format === 'uint32' ? 'u32' : 'f32'}>;`
+  const bindingDeclarations = entries.map(
+    ({name, type, access}, bindingIndex) =>
+      `@group(0) @binding(${bindingIndex + 1}) var<storage, ${access}> ${name}: array<${type}>;`
   );
+  const outputs = Object.fromEntries(outputEntries);
+  const {declarations, body} = captureConstructionFields(props, ['declarations', 'body']);
   let source = `@group(0) @binding(0) var<storage, read> chunkParameters: array<u32>;
-${declarations.join('\n')}
-${getPointCloudKernelDeclarations(props, offsets)}
+${bindingDeclarations.join('\n')}
+${getPointCloudKernelDeclarations({inputs, outputs}, offsets)}
 fn readDispatchParameter(row: u32) -> u32 { return chunkParameters[3u + row]; }
-${props.declarations ?? ''}
+${declarations ?? ''}
 @compute @workgroup_size(${POINT_CLOUD_CHUNK_WORKGROUP_SIZE})
 fn main(@builtin(workgroup_id) workgroupId: vec3u,
         @builtin(num_workgroups) workgroupCount: vec3u,
         @builtin(local_invocation_index) localInvocationIndex: u32) {
-  ${entries.map(([name]) => `_ = &${name};`).join('\n  ')}
+  ${entries.map(({name}) => `_ = &${name};`).join('\n  ')}
   let workgroupIndex = (workgroupId.z * workgroupCount.y + workgroupId.y) * workgroupCount.x + workgroupId.x;
   if (workgroupIndex >= ${POINT_CLOUD_CHUNK_MAXIMUM_WORKGROUP_COUNT}u) { return; }
   let index = workgroupIndex * ${POINT_CLOUD_CHUNK_WORKGROUP_SIZE}u + localInvocationIndex;
   if (index >= chunkParameters[1]) { return; }
-  ${props.body}
+  ${body}
 }`;
   if (props.preciseNorms) {
     source = new WGSLShaderAssembler().assembleWGSLShader({
@@ -152,88 +166,83 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
           `${id}-chunks`,
           plan,
           runtimeWords,
-          props.runtimeOffsets ? entries.map(([name, view]) => ({name, view})) : []
+          props.runtimeOffsets ? entries : []
         );
+  const kernelDescription = Object.freeze({
+    entryPoint: 'main',
+    workgroupSize: Object.freeze([POINT_CLOUD_CHUNK_WORKGROUP_SIZE, 1, 1] as const),
+    bindings: Object.freeze([
+      Object.freeze({name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'}),
+      ...entries.map((binding, bindingIndex) =>
+        Object.freeze({
+          name: binding.name,
+          group: 0,
+          location: bindingIndex + 1,
+          type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+        })
+      )
+    ]),
+    source
+  });
   return [
     ...nodes,
     ...plan.chunks
       .filter(chunk => chunk.length > 0)
       .map(chunk => {
-        const parameters = slots[chunk.chunkIndex];
-        const bindings = entries.map(([name, view], bindingIndex) => ({
-          name,
-          view: chunk.views[name] ?? view,
-          writable: bindingIndex >= inputs.length
-        }));
+        const bindings: readonly WGSLKernelBinding[] = Object.freeze([
+          Object.freeze({
+            name: 'chunkParameters',
+            view: slots[chunk.chunkIndex],
+            type: 'u32',
+            access: 'read'
+          }),
+          ...entries.map(binding =>
+            Object.freeze({...binding, view: chunk.views[binding.name] ?? binding.view})
+          )
+        ]);
         const layout = layouts[chunk.chunkIndex];
         const kernelRecord: WGSLKernelNodeRecord = {
           id: `${id}-chunk-${chunk.chunkIndex}`,
           operation: 'GPUPointCloud',
-          source,
-          body: props.body,
-          declarations: props.declarations,
-          entryPoint: 'main',
-          workgroupSize: [POINT_CLOUD_CHUNK_WORKGROUP_SIZE, 1, 1],
+          source: kernelDescription.source,
+          body,
+          declarations,
+          entryPoint: kernelDescription.entryPoint,
+          workgroupSize: kernelDescription.workgroupSize,
           workgroups: [layout.x, layout.y, layout.z],
           invocationCount: chunk.length,
           constants: {},
           textures: [],
           indirect: false,
-          bindings: [
-            {name: 'chunkParameters', view: parameters, type: 'u32', access: 'read'},
-            ...bindings.map(binding => ({
-              name: binding.name,
-              view: binding.view,
-              type: binding.view.format === 'uint32' ? ('u32' as const) : ('f32' as const),
-              access: binding.writable ? ('read_write' as const) : ('read' as const)
-            }))
-          ]
+          bindings
         };
         registerWGSLKernelNodeRecord(graph, kernelRecord);
         return createGPUComputeCommandNode<Parameters>({
           id: `${id}-chunk-${chunk.chunkIndex}`,
+          kernel: kernelDescription,
           workload: {
             operation: 'GPUPointCloud',
             commandCount: 1,
             maximumInvocationCount: chunk.length,
             maximumWorkgroupCount: layout.x * layout.y * layout.z
           },
-          resources: [
-            {buffer: parameters, usage: 'storage-read'},
-            ...bindings.map(binding => ({
-              buffer: binding.view,
-              usage: binding.writable ? ('storage-read-write' as const) : ('storage-read' as const)
-            }))
-          ],
+          resources: bindings.map(binding => ({
+            buffer: binding.view,
+            usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
+          })),
           compile: function compileRecordedKernel({device}) {
             const kernel = new Kernel(device, {
               id: 'pointcloud-chunk',
-              source,
-              shaderLayout: {
-                bindings: [
-                  {name: 'chunkParameters', group: 0, location: 0, type: 'read-only-storage'},
-                  ...bindings.map((binding, bindingIndex) => ({
-                    name: binding.name,
-                    group: 0,
-                    location: bindingIndex + 1,
-                    type: binding.writable ? ('storage' as const) : ('read-only-storage' as const)
-                  }))
-                ]
-              }
+              source: kernelDescription.source,
+              shaderLayout: {bindings: [...kernelDescription.bindings]}
             });
             registerCompiledWGSLKernelNodeRecord(graph, kernelRecord, compileRecordedKernel);
             return {
               encode: ({computePass, getBuffer}) =>
                 kernel.dispatch(computePass, {
-                  bindings: {
-                    chunkParameters: getViewBinding(parameters, getBuffer),
-                    ...Object.fromEntries(
-                      bindings.map(binding => [
-                        binding.name,
-                        getViewBinding(binding.view, getBuffer)
-                      ])
-                    )
-                  },
+                  bindings: Object.fromEntries(
+                    bindings.map(binding => [binding.name, getViewBinding(binding.view, getBuffer)])
+                  ),
                   ...layout
                 }),
               destroy: () => kernel.destroy()
@@ -302,15 +311,33 @@ export function getPointCloudRuntimeKernelNodes<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: PointCloudKernelProps & {runtimeWords?: readonly number[]; preciseNorms?: boolean}
 ): GPUCommandNode<Parameters>[] {
+  const {
+    inputs: inputViews,
+    outputs: outputViews,
+    ...kernelProps
+  } = captureConstructionFields(props, [
+    'inputs',
+    'outputs',
+    'id',
+    'length',
+    'body',
+    'declarations',
+    'runtimeWords',
+    'preciseNorms'
+  ]);
+  const inputs = {...inputViews};
+  const outputs = {...outputViews};
   // These inputs need not be row-aligned; every offset is encoded separately in the slot.
-  validateGraphChunkBindingRanges(graph, props.id, {...props.inputs, ...props.outputs});
+  validateGraphChunkBindingRanges(graph, kernelProps.id, {...inputs, ...outputs});
   return getPointCloudChunkKernelNodes(graph, {
-    ...props,
+    ...kernelProps,
+    inputs,
+    outputs,
     runtimeOffsets: true,
     plan: {
-      totalLength: props.length,
-      nonemptyChunkCount: props.length ? 1 : 0,
-      chunks: [{chunkIndex: 0, rowBase: 0, length: props.length, views: {}}]
+      totalLength: kernelProps.length,
+      nonemptyChunkCount: kernelProps.length ? 1 : 0,
+      chunks: [{chunkIndex: 0, rowBase: 0, length: kernelProps.length, views: {}}]
     }
   });
 }

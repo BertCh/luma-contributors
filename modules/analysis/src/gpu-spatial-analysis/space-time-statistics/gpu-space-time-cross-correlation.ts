@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateTrajectoryBindings,
   validateTrajectoryWritableDispatches,
@@ -109,12 +109,12 @@ export class GPUSpaceTimeCrossCorrelation implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpaceTimeCrossCorrelationProps;
+  readonly props;
   /** Number of (cell, lag) rows. */
   readonly rowCount: number;
 
-  constructor(props: GPUSpaceTimeCrossCorrelationProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUSpaceTimeCrossCorrelationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'first',
       'second',
@@ -125,10 +125,10 @@ export class GPUSpaceTimeCrossCorrelation implements GPUCommandNodeProducer {
       'multipleTesting',
       'output'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       lags: Object.freeze([...captured.lags]),
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'correlations',
         'pValues',
         'adjustedPValues',

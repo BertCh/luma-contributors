@@ -9,7 +9,7 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCandidateStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -236,7 +236,7 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
       maximumTileSplats,
       parameters,
       output
-    } = snapshotConstructionFields(props, [
+    } = captureConstructionFields(props, [
       'id',
       'frame',
       'scene',
@@ -251,7 +251,7 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
     ]);
     this.id = id;
     validateRequirement(id, frameInput != null, 'frame must be given');
-    const frameFields = snapshotConstructionFields(frameInput, [
+    const frameFields = captureConstructionFields(frameInput, [
       'cameraKind',
       'width',
       'height',
@@ -260,7 +260,7 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
       'cameraParameters',
       'records',
       'tileOffsets',
-      'pairRows',
+      'sceneRows',
       'status'
     ]);
     const frame = {
@@ -276,7 +276,7 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
       semanticWeight,
       validity,
       status
-    } = snapshotConstructionFields(output, [
+    } = captureConstructionFields(output, [
       'values',
       'valueValidity',
       'dominantRows',
@@ -286,7 +286,7 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSplatWritableStatus(id, status, STATUS_FIELDS);
-    const {candidateOverflow} = snapshotConstructionFields(status, STATUS_FIELDS);
+    const {candidateOverflow} = captureConstructionFields(status, STATUS_FIELDS);
 
     validateCapacity(
       id,
@@ -380,7 +380,7 @@ export class GPUSplatAttributeRaster implements GPUCommandNodeProducer {
       {attribute, 'scene.semanticIds': semanticIds}
     );
 
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows?.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows?.length > 0;
     const blend = attribute && Boolean(values);
     const nameOfRowRaster = dominantRows ? 'DominantRows' : 'DominantSemanticIds';
     const pick = Boolean(dominantRows || dominantSemanticIds);

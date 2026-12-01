@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {GPUEmergingHotSpots} from '../../../src/gpu-spatial-analysis/emerging-hot-spots/index';
 import type {AnalysisRig} from '../catchment-accessibility/rig';
 

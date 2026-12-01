@@ -28,7 +28,7 @@ import {
   validateGraphViewsBelongToGraph
 } from '../analysis-core/kernels/gpu-contributor-utils';
 import {IS_FINITE_VALUE_WGSL} from '../analysis-core/kernels/wgsl-common';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import type {GPURasterCellSizeMode} from '../analysis-core/contracts/raster-grid';
 import type {GPUVerticalDatumMetadata} from '../analysis-core/contracts/vertical-datum';
 import {validateRasterWritableDispatches} from './raster-grid/raster-view-validation';
@@ -364,11 +364,16 @@ export function validateRasterTextureBand(
   }
 }
 
+type RasterBandWithCapturedStorage<Band extends GPURasterBand> = Band extends GPURasterBand
+  ? Omit<Band, 'storage'> & {storage: Readonly<Band['storage']>} & GPUVerticalDatumMetadata
+  : never;
+
 /** Captures band metadata and bindings while retaining GPU view identities and per-frame contents. @internal */
 export function snapshotRasterBand(
   band: GPURasterBand & GPUVerticalDatumMetadata
-): GPURasterBand & GPUVerticalDatumMetadata {
-  const captured = snapshotConstructionFields(band, [
+): RasterBandWithCapturedStorage<GPURasterBand>;
+export function snapshotRasterBand(band: GPURasterBand & GPUVerticalDatumMetadata) {
+  const captured = captureConstructionFields(band, [
     'id',
     'format',
     'storage',
@@ -379,14 +384,14 @@ export function snapshotRasterBand(
     'verticalDatum'
   ]);
   const storage = captured.storage;
-  // Read declared fields even when supplied by a prototype or non-enumerable getter.
-  return {
-    ...captured,
-    storage:
-      storage.kind === 'buffer'
-        ? snapshotConstructionFields(storage, ['kind', 'values'])
-        : snapshotConstructionFields(storage, ['kind', 'view', 'channel'])
-  } as GPURasterBand & GPUVerticalDatumMetadata;
+  // Keep the first discriminator with its selected view. Copying the view preserves its
+  // format relationship to the source band and retains inherited and non-enumerable fields.
+  const kind = storage.kind;
+  const capturedStorage =
+    kind === 'buffer'
+      ? Object.freeze({kind, ...captureConstructionFields(storage, ['values'])})
+      : Object.freeze({kind, ...captureConstructionFields(storage, ['view', 'channel'])});
+  return {...captured, storage: capturedStorage};
 }
 
 /** Throws when band storage or any texture belongs to a different graph. @internal */

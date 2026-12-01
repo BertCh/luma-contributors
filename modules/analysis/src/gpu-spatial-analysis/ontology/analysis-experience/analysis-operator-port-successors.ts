@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUSplatCoverageProps} from '../../../splat-analysis/operations/gpu-splat-coverage';
+import type {
+  GPUSplatCoverage,
+  GPUSplatCoverageProps
+} from '../../../splat-analysis/operations/gpu-splat-coverage';
 import type {
   GPUSplatDepthProps,
   GPUSplatDepthRasterPort
@@ -66,7 +69,7 @@ type OperatorPorts<Input extends string = string, Output extends string = string
   outputs: readonly OutputPort<Output>[];
 }>;
 
-type DepthStatistic = GPUSplatDepthRasterPort['statistic'];
+type DepthProduct = Exclude<keyof GPUSplatDepthProps['output'], 'status'>;
 type OutputPath<Props extends {output: object}> = `output.${keyof Props['output'] & string}`;
 
 const SPLAT_ANALYSIS_PACKAGE = '@luma-contributors/analysis/splat-analysis';
@@ -79,25 +82,27 @@ const GRID = 'voxel grid';
 
 const FUSION_FIELD_STATUS = {
   name: 'fieldStatus',
-  quantity: 'fusion capacity loss and completeness for the current submission',
+  quantity:
+    'fusion capacity loss, projection precision and completeness for the current submission',
   producerPortName: 'output.status' satisfies OutputPath<GPUSplatTSDFFusionProps>
 } satisfies CompanionPort<keyof GPUSplatToMeshProps>;
 
 const FUSION_MESH_CONDITIONS = [
-  'Forward fusion output.status.candidateOverflow and output.status.complete to mesh ' +
-    'fieldStatus.candidateOverflow and fieldStatus.complete, respectively.',
-  'Allocate mesh output.status.candidateOverflow and output.status.complete.',
+  'Allocate fusion output.status.precisionCullCount.',
+  'Forward fusion output.status.candidateOverflow, output.status.precisionCullCount and ' +
+    'output.status.complete to the matching mesh fieldStatus fields.',
+  'Allocate mesh output.status.candidateOverflow, output.status.precisionCullCount and output.status.complete.',
   "Set mesh orientation to 'increasing' for TSDF winding and normals.",
   'Check each fusion submission separately when accumulating a volume.'
 ];
 
-function describeDepthOutput<Statistic extends DepthStatistic>(
-  statistic: Statistic
-): OutputPort<`port.${Statistic}`> {
+function describeDepthOutput<Product extends DepthProduct>(
+  product: Product
+): OutputPort<`port.${Product}`> {
   return {
-    name: `port.${statistic}`,
+    name: `port.${product}`,
     quantity: DEPTH_RASTER,
-    selection: `Request output.${statistic} to produce port.${statistic}.`
+    selection: `Request output.${product} to produce port.${product}.`
   };
 }
 
@@ -165,7 +170,7 @@ const PORT_CONTRACTS = {
             {
               name: 'weightStatus',
               quantity: 'upstream opacity loss evidence',
-              producerPortName: 'output.status' satisfies OutputPath<GPUSplatCoverageProps>
+              producerPortName: 'status' satisfies keyof GPUSplatCoverage
             }
           ],
           getUnresolvedConditions: () => [
@@ -222,7 +227,7 @@ const PORT_CONTRACTS = {
     }
   } satisfies {
     GPUSplatFrame: OperatorPorts<keyof GPUSplatFrameProps, keyof Pick<GPUSplatFrame, 'port'>>;
-    GPUSplatDepth: OperatorPorts<keyof GPUSplatDepthProps, `port.${DepthStatistic}`>;
+    GPUSplatDepth: OperatorPorts<keyof GPUSplatDepthProps, `port.${DepthProduct}`>;
     GPUSplatCoverage: OperatorPorts<keyof GPUSplatCoverageProps, OutputPath<GPUSplatCoverageProps>>;
     GPUSplatTSDFFusion: OperatorPorts<
       keyof GPUSplatTSDFFusionProps,

@@ -98,13 +98,13 @@ export class GPUTrajectoryThinningOperation extends GPUContributorOperation {
           spatialContext: props.spatialContext,
           temporalContext: props.temporalContext,
           maximumSearchRows: props.maximumSearchRows,
-          positions: getView<'float32x2'>('positions'),
+          positions: getView('positions', 'float32x2'),
           timestamps:
             timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
-          parameters: getView<'float32'>('parameters'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           output: {
             sourceRows: getView<'uint32'>('sourceRows'),
             trackOffsets: getView<'uint32'>('outputTrackOffsets'),

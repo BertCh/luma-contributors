@@ -39,7 +39,7 @@ export function createSplatMeshAuditProps({view}: KernelAuditContext): GPUSplatT
     output: {
       positions: view('float32x3', capacity * 3),
       normals: view('float32x3', capacity * 3),
-      sourceCells: view('uint32', capacity),
+      extractionCellIndices: view('uint32', capacity),
       status: {
         count: view('uint32', 1),
         requiredCount: view('uint32', 1),

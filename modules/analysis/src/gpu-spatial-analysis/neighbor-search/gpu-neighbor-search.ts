@@ -96,6 +96,43 @@ export type GPUNeighborSearchOutput = GPUSpatialWeightsOutput & {
   neighborCounts?: GraphDataView<'uint32'>;
 };
 
+const NEIGHBOR_SEARCH_OUTPUT_FIELDS = [
+  'offsets',
+  'neighbors',
+  'weights',
+  'distances',
+  'status',
+  'neighborCounts',
+  'information',
+  'spatialContext'
+] as const satisfies readonly (keyof GPUNeighborSearchOutput)[];
+
+const NEIGHBOR_SEARCH_STATUS_FIELDS = [
+  'overflow',
+  'candidateOverflow',
+  'requiredCount',
+  'invalidCount',
+  'count',
+  'uncertainCount',
+  'iterationCount',
+  'converged',
+  'iterationLimitReached',
+  'approximation',
+  'complete',
+  'unresolvedCount'
+] as const satisfies readonly (keyof GPUNeighborSearchOutput['status'])[];
+
+type NeighborSearchOutputSnapshot = Readonly<
+  Pick<
+    GPUNeighborSearchOutput,
+    Exclude<(typeof NEIGHBOR_SEARCH_OUTPUT_FIELDS)[number], 'status'>
+  > & {
+    status: Readonly<
+      Pick<GPUNeighborSearchOutput['status'], (typeof NEIGHBOR_SEARCH_STATUS_FIELDS)[number]>
+    >;
+  }
+>;
+
 /**
  * Properties for {@link GPUNeighborSearch}.
  *
@@ -305,7 +342,7 @@ export type GPUNeighborSearchProps = {
  * - `outputWeights` is `output` with `information` (`rowCount`, `transform` from `weightTransform` or
  *   `'unknown'`; `'row'` when `rowStandardize: true`, `symmetric` true only for an unmasked-query
  *   planar radius self join with a declared unstandardized transform, else `'unknown'`, `provenance` criterion `'knn'` or `'distance-band'`
- *   with `k`) and `status` (`overflow`, `requiredCount`, `invalidCount`) attached.
+ *   with `neighborCount`) and `status` (`overflow`, `requiredCount`, `invalidCount`) attached.
  *   `'adaptive'` kernel transforms accept it because kNN output has criterion `'knn'`. For PySAL's
  *   `min_threshold_distance` (the smallest band keeping every unit connected), run kNN with `neighborCount: 1`
  *   and take the maximum of the returned `distances`.
@@ -338,7 +375,11 @@ export class GPUNeighborSearch implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNeighborSearchProps;
+  readonly props: Readonly<
+    Omit<GPUNeighborSearchProps, 'output'> & {
+      output: NeighborSearchOutputSnapshot;
+    }
+  >;
   /** Resolved coordinate space and metric (native planar when `spatialContext` was omitted). */
   readonly spatialContext: GPUSpatialContext;
   /** The output CSR with `info` and `status` attached, for consumers. */
@@ -351,8 +392,8 @@ export class GPUNeighborSearch implements GPUCommandNodeProducer {
   /** Resolved context of `times`, else undefined. */
   readonly temporalContext?: GPUTemporalContext;
 
-  constructor(props: GPUNeighborSearchProps) {
-    const captured = snapshotWeightsFields(props, [
+  constructor(input: GPUNeighborSearchProps) {
+    const captured = snapshotWeightsFields(input, [
       'id',
       'mode',
       'searchStructure',
@@ -374,19 +415,7 @@ export class GPUNeighborSearch implements GPUCommandNodeProducer {
       'output'
     ]);
     const id = captured.id ?? 'neighbor-search';
-    validateRequirement(
-      {id, contributor: 'GPUNeighborSearch', messagePrefix: `${id}:`},
-      !('k' in props),
-      'k was renamed; use neighborCount'
-    );
-    const capturedOutput = snapshotWeightsFields(captured.output, [
-      'offsets',
-      'neighbors',
-      'weights',
-      'distances',
-      'status',
-      'neighborCounts'
-    ]);
+    const capturedOutput = snapshotWeightsFields(captured.output, NEIGHBOR_SEARCH_OUTPUT_FIELDS);
     const temporal = captured.temporalContext
       ? snapshotWeightsFields(captured.temporalContext, [
           'unit',
@@ -396,27 +425,17 @@ export class GPUNeighborSearch implements GPUCommandNodeProducer {
           'axis'
         ])
       : undefined;
+    // The tuple covers both axis variants, including the regular variant's step.
     const axis = temporal?.axis
-      ? snapshotWeightsFields(temporal.axis, ['kind', 'step'])
+      ? (snapshotWeightsFields(temporal.axis, ['kind', 'step']) as Readonly<
+          GPUTemporalContext['axis']
+        >)
       : undefined;
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       output: Object.freeze({
         ...capturedOutput,
-        status: snapshotWeightsFields(capturedOutput.status, [
-          'overflow',
-          'candidateOverflow',
-          'requiredCount',
-          'invalidCount',
-          'count',
-          'uncertainCount',
-          'iterationCount',
-          'converged',
-          'iterationLimitReached',
-          'approximation',
-          'complete',
-          'unresolvedCount'
-        ])
+        status: snapshotWeightsFields(capturedOutput.status, NEIGHBOR_SEARCH_STATUS_FIELDS)
       }),
       ...(captured.gridSize
         ? {gridSize: Object.freeze([...captured.gridSize]) as GPUNeighborSearchProps['gridSize']}
@@ -636,7 +655,7 @@ export class GPUNeighborSearch implements GPUCommandNodeProducer {
         provenance: {
           source: OPERATION,
           criterion: props.mode === 'knn' ? 'knn' : 'distance-band',
-          k: props.mode === 'knn' ? props.neighborCount : undefined
+          neighborCount: props.mode === 'knn' ? props.neighborCount : undefined
         }
       }
     });

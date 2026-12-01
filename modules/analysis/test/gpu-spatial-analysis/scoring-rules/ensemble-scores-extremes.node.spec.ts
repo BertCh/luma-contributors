@@ -25,9 +25,6 @@ it('NUM-12 shares estimator defaults and rejects ambiguous or unknown estimators
   const options = {memberCount: 2, dimension: 1};
   expect(computeEnsembleScoresOnCPU(input, {...options, estimator: 'fair'}).crps![0]).toBe(1);
   expect(() =>
-    computeEnsembleScoresOnCPU(input, {...options, estimator: 'fair', ...{fair: false}})
-  ).toThrow(/fair was removed.*estimator/);
-  expect(() =>
     computeEnsembleScoresOnCPU(input, {...options, estimator: 'other' as 'fair'})
   ).toThrow(/estimator must be fair or empirical/);
 });

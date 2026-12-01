@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRefinementOperationProps} from './refinement-construction-snapshot';
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
@@ -247,7 +247,7 @@ export class CPUMaximumInscribedCircleOperation extends GPUCPUOperation {
   constructor(props: CPUMaximumInscribedCircleOperationProps) {
     props = snapshotRefinementOperationProps(props, 'cpu-circle');
     const storage = props.storage;
-    const extraOutput = snapshotConstructionFields(props.output, [
+    const extraOutput = captureConstructionFields(props.output, [
       'publishedCenterClearance',
       'precisionLimited',
       'witnessOffsets'

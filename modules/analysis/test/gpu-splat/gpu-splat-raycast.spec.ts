@@ -1176,7 +1176,7 @@ it('flags and skips a duplicate row in a caller-supplied CSR list', async () => 
     const doubledCount = fixture.view('uint32', Uint32Array.of(2));
     const malformed = {
       ...port,
-      pairRows: fixture.view('uint32', Uint32Array.of(0, 0)).view,
+      sceneRows: fixture.view('uint32', Uint32Array.of(0, 0)).view,
       cellOffsets: fixture.view('uint32', Uint32Array.of(0, 2)).view,
       status: {...port.status, count: doubledCount.view, requiredCount: doubledCount.view}
     };

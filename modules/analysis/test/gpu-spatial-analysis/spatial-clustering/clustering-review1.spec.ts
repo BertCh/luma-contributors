@@ -3,7 +3,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {GPUDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-spatial-clustering';
+import {GPUDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-dbscan';
 import {GPUOPTICS} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics';
 import {requireTestDevice} from '../../../src/testing/require-test-device';
 import {readFloat32, readUint32, submitGraph} from '../../utils/gpu-contributor-test-utils';

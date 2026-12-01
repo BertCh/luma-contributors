@@ -133,7 +133,6 @@ export function addSparseResistanceConnectivityRecipe<Parameters>(
   props: GPUSparseResistanceConnectivityProps
 ) {
   const id = props.id ?? 'sparse-resistance-connectivity';
-  validateRequirement(id, !('outputs' in props), 'outputs was removed; use output');
   validateSinglePackedView(props.edges, ['uint32x2'], id + ' edges');
   validateSinglePackedView(props.conductances, ['float32'], id + ' conductances');
   const {edges, conductances, vertexCount, source, sink} = props;

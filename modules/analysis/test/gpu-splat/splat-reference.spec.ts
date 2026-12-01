@@ -64,6 +64,7 @@ function addFrame(
   const count = fixture.view('uint32', new Uint32Array([0xffffffff]));
   const requiredCount = fixture.view('uint32', new Uint32Array([0xffffffff]));
   const overflow = fixture.view('uint32', new Uint32Array([0xffffffff]));
+  const precisionCullCount = fixture.view('uint32', new Uint32Array([0xffffffff]));
   const invalidCount = fixture.view('uint32', new Uint32Array([0xffffffff]));
   const records = fixture.view(
     'float32',
@@ -80,11 +81,12 @@ function addFrame(
     output: {
       records: records.view,
       tileOffsets: fixture.view('uint32', new Uint32Array(tileCount + 1)).view,
-      pairRows: fixture.view('uint32', new Uint32Array(pairCapacity ?? rowCount * tileCount)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(pairCapacity ?? rowCount * tileCount)).view,
       status: {
         count: count.view,
         requiredCount: requiredCount.view,
         overflow: overflow.view,
+        precisionCullCount: precisionCullCount.view,
         invalidCount: invalidCount.view
       }
     }
@@ -98,7 +100,8 @@ function addFrame(
     count,
     requiredCount,
     invalidCount,
-    overflow
+    overflow,
+    precisionCullCount
   };
 }
 
@@ -363,10 +366,11 @@ it('retains a perspective splat with finite screen factors at the normal depth l
     await fixture.run();
     const [count] = await readIntegers(outputs.count.buffer);
     const [overflow] = await readIntegers(outputs.overflow.buffer);
+    const [precisionCulls] = await readIntegers(outputs.precisionCullCount.buffer);
     const record = await readFloats(outputs.records.buffer);
     expect(await readIntegers(outputs.invalidCount.buffer)).toEqual([0]);
     if (count === 1) {
-      expect(overflow).toBe(0);
+      expect([overflow, precisionCulls]).toEqual([0, 0]);
       expect(record.slice(0, 3)).toEqual([0.5, 0.5, near]);
       // The projected standard deviation is exactly 8 before the default low pass.
       const conic = 1 / (64 + 0.3);
@@ -374,7 +378,8 @@ it('retains a perspective splat with finite screen factors at the normal depth l
         expect(Math.abs(record[index] - conic)).toBeLessThanOrEqual(conic * 1e-5);
       }
     } else {
-      expect([count, overflow], `record [${record}]`).toEqual([0, 1]);
+      // Maintainer decision of 2026-12-01 (item 7): precision culls have a separate count.
+      expect([count, overflow, precisionCulls], `record [${record}]`).toEqual([0, 0, 1]);
       expect(Object.is(record[7], -0)).toBe(true);
     }
   } finally {
@@ -523,10 +528,17 @@ it('preserves the thin rotated slice contribution or explicitly reports loss', a
     );
     const opacity = fixture.view('float32', new Float32Array(width * height).fill(NaN));
     const candidateOverflow = fixture.view('uint32', new Uint32Array([0xffffffff]));
+    const coveragePrecision = fixture.view('uint32', new Uint32Array([0xffffffff]));
     fixture.graph.add(
       new GPUSplatCoverage({
         frame: outputs.frame.port,
-        output: {opacity: opacity.view, status: {candidateOverflow: candidateOverflow.view}}
+        output: {
+          opacity: opacity.view,
+          status: {
+            candidateOverflow: candidateOverflow.view,
+            precisionCullCount: coveragePrecision.view
+          }
+        }
       })
     );
     await fixture.run();
@@ -535,22 +547,26 @@ it('preserves the thin rotated slice contribution or explicitly reports loss', a
     const [invalidCount] = await readIntegers(outputs.invalidCount.buffer);
     const [overflow] = await readIntegers(outputs.overflow.buffer);
     const [candidateLoss] = await readIntegers(candidateOverflow.buffer);
+    const [precisionCulls] = await readIntegers(outputs.precisionCullCount.buffer);
+    expect(await readIntegers(coveragePrecision.buffer)).toEqual([precisionCulls]);
     const [count] = await readIntegers(outputs.count.buffer);
     const [requiredCount] = await readIntegers(outputs.requiredCount.buffer);
     const record = await readFloats(outputs.records.buffer);
     const negativeZeroRadius = Object.is(record[7], -0);
-    const label = `pixel [40.5,30.5], opacity ${actual}, record [${record}], negative-zero radius ${negativeZeroRadius}, count ${count}, requiredCount ${requiredCount}, invalidCount ${invalidCount}, overflow ${overflow}, candidateOverflow ${candidateLoss}`;
+    const label = `pixel [40.5,30.5], opacity ${actual}, record [${record}], negative-zero radius ${negativeZeroRadius}, count ${count}, requiredCount ${requiredCount}, invalidCount ${invalidCount}, overflow ${overflow}, candidateOverflow ${candidateLoss}, precisionCullCount ${precisionCulls}`;
     expect(Number.isFinite(actual), label).toBe(true);
     expect(invalidCount, label).toBe(0);
-    // A precision cull has a documented radius marker and propagates loss through both stages.
+    // Maintainer decision of 2026-12-01 (item 7): precision culls have a separate count.
     // A retained row sees a displacement of 50 along the 100-pixel axis, so alpha = exp(-1/8).
     if (count === 0) {
       expect(negativeZeroRadius, label).toBe(true);
-      expect([requiredCount, overflow, candidateLoss], label).toEqual([0, 1, 1]);
+      expect([requiredCount, overflow, candidateLoss, precisionCulls], label).toEqual([0, 0, 0, 1]);
       expect(actual, label).toBe(0);
     } else {
       // Radius 300 covers the entire 4-by-4 tile grid, within the allocated capacity.
-      expect([count, requiredCount, overflow, candidateLoss], label).toEqual([16, 16, 0, 0]);
+      expect([count, requiredCount, overflow, candidateLoss, precisionCulls], label).toEqual([
+        16, 16, 0, 0, 0
+      ]);
       expect(Math.abs(actual - Math.exp(-0.125)), label).toBeLessThanOrEqual(2e-5);
     }
   } finally {
@@ -572,6 +588,7 @@ it('rejects or propagates the incomplete certificate supplied with an empty fram
       count: zeroScalar(),
       requiredCount: zeroScalar(),
       overflow: zeroScalar(),
+      precisionCullCount: zeroScalar(),
       complete: zeroScalar()
     };
     const frame = {
@@ -583,7 +600,7 @@ it('rejects or propagates the incomplete certificate supplied with an empty fram
       cameraParameters: fixture.view('float32', getGPUSplatCameraParameterValues(camera)).view,
       records: fixture.view('float32', new Float32Array(0)).view,
       tileOffsets: fixture.view('uint32', new Uint32Array([0, 0])).view,
-      pairRows: fixture.view('uint32', new Uint32Array(0)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(0)).view,
       status
     };
     const output = fixture.view('float32', new Float32Array([NaN]));
@@ -628,11 +645,12 @@ it('rejects an unresolved-row count on the original Depth input frame', async ()
       cameraParameters: fixture.view('float32', getGPUSplatCameraParameterValues(camera)).view,
       records: fixture.view('float32', new Float32Array(GPU_SPLAT_FRAME_RECORD_STRIDE)).view,
       tileOffsets: fixture.view('uint32', new Uint32Array([0, 0])).view,
-      pairRows: fixture.view('uint32', new Uint32Array(0)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(0)).view,
       status: {
         count: scalar(0),
         requiredCount: scalar(0),
         overflow: scalar(0),
+        precisionCullCount: scalar(0),
         unresolvedCount: scalar(1)
       }
     };

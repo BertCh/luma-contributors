@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {snapshotDelaunayStatus} from './delaunay-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_DELAUNAY_STATE_WORD_COUNT,
   MAXIMUM_STEP_COUNT,
@@ -661,6 +661,44 @@ export function getDelaunayMaximumTriangleCount(pointCount: number): number {
   return Math.max(0, 2 * pointCount - 5);
 }
 
+function snapshotDelaunayTessellationFields(props: GPUDelaunayTessellationProps) {
+  return captureConstructionFields(props, [
+    'id',
+    'spatialContext',
+    'positions',
+    'groups',
+    'output'
+  ]);
+}
+
+function snapshotDelaunayTessellationProps(
+  captured: ReturnType<typeof snapshotDelaunayTessellationFields>,
+  id: string
+) {
+  const outputFields = captureConstructionFields(captured.output, [
+    'triangles',
+    'status',
+    'groups'
+  ]);
+  const outputGroups =
+    outputFields.groups &&
+    captureConstructionFields(outputFields.groups, ['triangleCounts', 'triangleOffsets', 'status']);
+  return Object.freeze({
+    ...captured,
+    groups: captured.groups && captureConstructionFields(captured.groups, ['ids', 'count']),
+    output: Object.freeze({
+      ...outputFields,
+      status: snapshotDelaunayStatus(id, outputFields.status),
+      groups:
+        outputGroups &&
+        Object.freeze({
+          ...outputGroups,
+          status: captureConstructionFields(outputGroups.status, ['converged'])
+        })
+    })
+  });
+}
+
 /**
  * Builds a planar Delaunay triangulation on the GPU by parallel insertion and flipping.
  *
@@ -715,7 +753,7 @@ export function getDelaunayMaximumTriangleCount(pointCount: number): number {
  */
 export class GPUDelaunayTessellation implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUDelaunayTessellationProps;
+  readonly props: ReturnType<typeof snapshotDelaunayTessellationProps>;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
   /**
@@ -726,42 +764,11 @@ export class GPUDelaunayTessellation implements GPUCommandNodeProducer {
    */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUDelaunayTessellationProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'positions',
-      'groups',
-      'output'
-    ]);
+  constructor(inputProps: GPUDelaunayTessellationProps) {
+    const captured = snapshotDelaunayTessellationFields(inputProps);
     this.id = captured.id ?? 'delaunay-tessellation';
-    const outputFields = snapshotConstructionFields(captured.output, [
-      'triangles',
-      'status',
-      'groups'
-    ]);
-    const outputGroups =
-      outputFields.groups &&
-      snapshotConstructionFields(outputFields.groups, [
-        'triangleCounts',
-        'triangleOffsets',
-        'status'
-      ]);
-    this.props = Object.freeze({
-      ...captured,
-      groups: captured.groups && snapshotConstructionFields(captured.groups, ['ids', 'count']),
-      output: Object.freeze({
-        ...outputFields,
-        status: snapshotDelaunayStatus(this.id, outputFields.status),
-        groups:
-          outputGroups &&
-          Object.freeze({
-            ...outputGroups,
-            status: snapshotConstructionFields(outputGroups.status, ['converged'])
-          })
-      })
-    });
-    props = this.props;
+    const props = snapshotDelaunayTessellationProps(captured, this.id);
+    this.props = props;
     this.spatialContext = resolveGPUSpatialContext(this.id, props.spatialContext);
     const {id} = this;
     const {output} = props;

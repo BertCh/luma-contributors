@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   validateCapacity,
@@ -52,12 +52,7 @@ export function createLineLengthPerPolygonOperation(
   );
   const lineWeights = input.lineWeights ? Object.freeze({...input.lineWeights}) : undefined;
   const requestedOutput = input.output;
-  validateRequirement(
-    id,
-    !('lengths' in requestedOutput),
-    'output.lengths was removed; use output.clippedLengths'
-  );
-  const output = snapshotConstructionFields(requestedOutput, [
+  const output = captureConstructionFields(requestedOutput, [
     'clippedLengths',
     'weightedLengths',
     'segmentCounts',
@@ -114,7 +109,7 @@ export function createLineLengthPerPolygonOperation(
         ...geometry,
         id,
         polygons: resolvePointJoinGeometry(id, 'polygons', polygons, getView),
-        lineWeights: lineWeights ? getView('lineWeights') : undefined,
+        lineWeights: lineWeights ? getView('lineWeights', 'float32') : undefined,
         pairCapacity,
         maximumCrossingCount,
         output: {

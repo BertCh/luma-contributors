@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -116,8 +116,7 @@ export function getGPULagrangianFlowMapParameterValues(
   const [originX, originY, cellWidth, cellHeight] = resolveFlowRasterPlacement(
     OPERATION,
     settings,
-    'fieldPlacement',
-    'fieldExtent'
+    'fieldPlacement'
   );
   // Signed cell sizes are part of the placement contract; only zero and non-finite sizes (after
   // float32 rounding) are rejected, as in GPUParticleAdvection and GPUStreamlines.
@@ -302,8 +301,8 @@ export class GPULagrangianFlowMap implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: Readonly<GPULagrangianFlowMapProps>;
 
-  constructor(props: GPULagrangianFlowMapProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPULagrangianFlowMapProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'seeds',
@@ -316,11 +315,11 @@ export class GPULagrangianFlowMap implements GPUCommandNodeProducer {
       'regions',
       'output'
     ]);
-    props = Object.freeze({
-      ...props,
+    const props = Object.freeze({
+      ...captured,
       spatialContext:
-        props.spatialContext && snapshotConstructionSpatialContext(props.spatialContext),
-      output: snapshotConstructionFields(props.output, [
+        captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
+      output: captureConstructionFields(captured.output, [
         'positions',
         'validity',
         'regionClasses',

@@ -3,12 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {MODAL_SPEED_COMPARISON_WGSL} from './modal-speed-comparison';
-import {
-  resolveModalSpeedOptions,
-  validateModalSpeedOptionName,
-  type ModalSpeedOptions
-} from './modal-split-options';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {resolveModalSpeedOptions, type ModalSpeedOptions} from './modal-split-options';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateTrajectoryBindings,
   validateTrajectoryScratch,
@@ -119,11 +115,11 @@ export type GPUModalSplitProps = GPUTrajectoryGeometryFields &
  */
 export class GPUModalSplit implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUModalSplitProps;
+  readonly props;
   readonly spatialContext: GPUSpatialContext;
 
   constructor(input: GPUModalSplitProps) {
-    let props = snapshotConstructionFields(input, [
+    const snapshot = captureConstructionFields(input, [
       'id',
       'positions',
       'timestamps',
@@ -138,25 +134,24 @@ export class GPUModalSplit implements GPUCommandNodeProducer {
       'metric',
       'output'
     ]);
-    validateModalSpeedOptionName(props.id ?? 'modal-split', input);
-    const triplegSnapshot = snapshotConstructionFields(props.triplegs, [
+    const triplegSnapshot = captureConstructionFields(snapshot.triplegs, [
       'tracks',
       'startRows',
       'endRows',
       'status'
     ]);
-    const speedBounds = resolveModalSpeedOptions(props.id ?? 'modal-split', props);
-    props = {
-      ...props,
+    const speedBounds = resolveModalSpeedOptions(snapshot.id ?? 'modal-split', snapshot);
+    const props = {
+      ...snapshot,
       triplegs: {
         ...triplegSnapshot,
-        status: snapshotConstructionFields(triplegSnapshot.status, [
+        status: captureConstructionFields(triplegSnapshot.status, [
           'count',
           'overflow',
           'candidateOverflow'
         ])
       },
-      output: snapshotConstructionFields(props.output, ['modalSplit', 'predictedModes']),
+      output: captureConstructionFields(snapshot.output, ['modalSplit', 'predictedModes']),
       modeSpeedUpperBoundsFloat32: speedBounds
     };
     this.id = props.id ?? 'modal-split';

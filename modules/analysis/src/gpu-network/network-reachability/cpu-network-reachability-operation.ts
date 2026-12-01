@@ -4,7 +4,7 @@
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {snapshotNetworkReachabilityConstructionProps} from './network-reachability-construction';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateRequirement
@@ -74,10 +74,10 @@ export type CPUNetworkReachabilityResult = {
  * @throws Error naming an argument whose array length is inconsistent.
  */
 export function computeNetworkReachabilityOnCPU(
-  input: CPUNetworkReachabilityInput,
-  options: CPUNetworkReachabilityOptions = {}
+  originalInput: CPUNetworkReachabilityInput,
+  originalOptions: CPUNetworkReachabilityOptions = {}
 ): CPUNetworkReachabilityResult {
-  input = snapshotConstructionFields(input, [
+  const capturedInput = captureConstructionFields(originalInput, [
     'topology',
     'startNodes',
     'startCosts',
@@ -87,14 +87,14 @@ export function computeNetworkReachabilityOnCPU(
     'activeIterations',
     'costPrecision'
   ]);
-  input = {
-    ...input,
+  const input = {
+    ...capturedInput,
     costPrecision: resolveNetworkRoutingCostPrecision(
       'computeNetworkReachabilityOnCPU',
-      input.costPrecision
+      capturedInput.costPrecision
     )
   };
-  options = snapshotConstructionFields(options, [
+  const options = captureConstructionFields(originalOptions, [
     'laneCount',
     'maximumIterations',
     'localIterations',
@@ -192,8 +192,8 @@ export function computeNetworkReachabilityOnCPU(
 
 /** CPU twin with explicit round limits; GPU storage limits are dropped. */
 export class CPUNetworkReachabilityOperation extends GPUCPUOperation {
-  constructor(props: NetworkReachabilityOperationProps) {
-    props = snapshotNetworkReachabilityConstructionProps(props);
+  constructor(originalProps: NetworkReachabilityOperationProps) {
+    const props = snapshotNetworkReachabilityConstructionProps(originalProps);
     const id = props.id ?? 'network-reachability';
     const costPrecision = resolveNetworkRoutingCostPrecision(id, props.costPrecision);
     validateCapacity(id, 'nodeCount', props.nodeCount);

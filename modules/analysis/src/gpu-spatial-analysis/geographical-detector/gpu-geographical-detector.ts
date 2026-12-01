@@ -10,7 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphViewsBelongToGraph,
   validateSinglePackedView,
@@ -112,6 +112,21 @@ export type GPUGeographicalDetectorOutput = {
   summary: GraphDataView<'float32'>;
 };
 
+function snapshotGeographicalDetectorProps(inputProps: GPUGeographicalDetectorProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'values',
+    'labels',
+    'labelsComplete',
+    'labelCapacity',
+    'output'
+  ]);
+  return Object.freeze({
+    ...captured,
+    output: captureConstructionFields(captured.output, ['summary', 'labelsComplete'])
+  });
+}
+
 /**
  * Factor detector of the geographical detector (Wang, Li, Christakos et al. 2010; Wang, Zhang and
  * Fu 2016): the q statistic of a stratification of one response variable, with its non-central F
@@ -151,21 +166,10 @@ export class GPUGeographicalDetector implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUGeographicalDetectorProps;
+  readonly props: ReturnType<typeof snapshotGeographicalDetectorProps>;
 
-  constructor(props: GPUGeographicalDetectorProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'values',
-      'labels',
-      'labelsComplete',
-      'labelCapacity',
-      'output'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      output: snapshotConstructionFields(captured.output, ['summary', 'labelsComplete'])
-    });
+  constructor(inputProps: GPUGeographicalDetectorProps) {
+    const props = snapshotGeographicalDetectorProps(inputProps);
     const id = props.id ?? 'geographical-detector';
     this.id = id;
     this.props = props;

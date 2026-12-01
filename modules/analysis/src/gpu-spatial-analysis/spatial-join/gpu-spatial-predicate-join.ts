@@ -138,7 +138,7 @@ import {
 } from '../../analysis-core/kernels/graph-chunk-groups';
 import {SCAN_TOTAL_WGSL} from '../../analysis-core/kernels/scan-total';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -683,7 +683,7 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialPredicateJoinProps<FrameParameters>;
+  readonly props: Readonly<GPUSpatialPredicateJoinProps<FrameParameters>>;
   /** Compact pairs with candidate loss attached, including private or prepared BVH loss. */
   readonly outputPairs?: GPUCompactPairPort & {
     status: GPUCompactPairPort['status'] & {candidateOverflow: GraphDataView<'uint32'>};
@@ -734,7 +734,7 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
   private readonly graphOwnedStatusCount: number;
 
   constructor(props: GPUSpatialPredicateJoinProps<FrameParameters>) {
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(props, [
       'id',
       'left',
       'leftFeatureCount',
@@ -755,7 +755,7 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
       'prepared',
       'output'
     ]);
-    const output = snapshotConstructionFields(snapshot.output, [
+    const output = captureConstructionFields(snapshot.output, [
       'candidateTruncated',
       'unmatched',
       'pairs',
@@ -764,14 +764,14 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
       'status'
     ]);
     const unmatched =
-      output.unmatched && snapshotConstructionFields(output.unmatched, ['ids', 'status']);
+      output.unmatched && captureConstructionFields(output.unmatched, ['ids', 'status']);
     const weights = output.weights && snapshotJoinWeights(output.weights);
     props = Object.freeze({
       ...snapshot,
       left: snapshotJoinGeometry(snapshot.left),
       ...(snapshot.leftStatus
         ? {
-            leftStatus: snapshotConstructionFields(snapshot.leftStatus, [
+            leftStatus: captureConstructionFields(snapshot.leftStatus, [
               'overflow',
               'candidateOverflow',
               'complete'
@@ -786,7 +786,7 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
         ? {rightSpatialContext: snapshotConstructionSpatialContext(snapshot.rightSpatialContext)}
         : {}),
       ...(snapshot.onAttribute
-        ? {onAttribute: snapshotConstructionFields(snapshot.onAttribute, ['left', 'right'])}
+        ? {onAttribute: captureConstructionFields(snapshot.onAttribute, ['left', 'right'])}
         : {}),
       ...(Array.isArray(snapshot.pattern) ? {pattern: Object.freeze([...snapshot.pattern])} : {}),
       output: Object.freeze({
@@ -809,7 +809,7 @@ export class GPUSpatialPredicateJoin<FrameParameters = unknown> implements GPUCo
     };
     this.views = views;
     const {id} = this;
-    const weightsStatus = views.weights?.status as GPUSpatialWeights['status'];
+    const weightsStatus = views.weights?.status;
     for (const [name, destination] of Object.entries(weightsStatus ?? {})) {
       validateRequirement(
         id,

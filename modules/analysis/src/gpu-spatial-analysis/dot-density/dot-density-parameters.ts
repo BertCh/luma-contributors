@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
-
 /** Number of uint32 elements in a {@link GPUDotDensity} or {@link GPURandomPointsInPolygon} parameter view. */
 export const GPU_DOT_DENSITY_PARAMETER_LENGTH = 8;
 
@@ -47,11 +45,6 @@ export function getGPUDotDensityParameterValues(
     throw new Error('Dot density seed must be a uint32 integer');
   }
   const floats = new Float32Array(target.buffer, target.byteOffset, target.length);
-  validateRequirement(
-    'GPUDotDensity',
-    !('maskExtent' in settings),
-    'maskExtent was removed; use maskPlacement with origin and cellSize'
-  );
   const {origin, cellSize} = settings.maskPlacement ?? {origin: [0, 0], cellSize: [1, 1]};
   const [originX, originY] = origin;
   const [cellWidth, cellHeight] = cellSize;

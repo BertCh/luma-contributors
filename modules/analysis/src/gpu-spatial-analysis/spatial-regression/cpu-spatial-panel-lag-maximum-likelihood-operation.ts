@@ -3,6 +3,8 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotWeightsStatus} from '../spatial-weights/weights-construction-snapshot';
 import {invertCPUScaledMatrix} from '../../analysis-core/kernels/cpu-scaled-inverse';
 import {
   validateCapacity,
@@ -330,6 +332,23 @@ export function computeSpatialPanelLagMaximumLikelihoodOnCPU(
 ): CPUSpatialPanelLagMaximumLikelihoodResult {
   const id = 'computeSpatialPanelLagMaximumLikelihoodOnCPU';
   validateOptions(id, options);
+  const captured = captureConstructionFields(input, [
+    'weights',
+    'predictors',
+    'response',
+    'eigenvalues'
+  ]);
+  const weightsPort = captureConstructionFields(captured.weights, [
+    'offsets',
+    'neighbors',
+    'weights',
+    'distances',
+    'information',
+    'spatialContext',
+    'status'
+  ]);
+  const status = weightsPort.status && snapshotWeightsStatus(weightsPort.status);
+  input = {...captured, weights: {...weightsPort, status}};
   validateFitMode(id, options, input.eigenvalues !== undefined);
   const {periodCount, predictorCount} = options;
   const entityCount = input.weights.offsets.length - 1;
@@ -347,7 +366,7 @@ export function computeSpatialPanelLagMaximumLikelihoodOnCPU(
     throw new Error(`${id} weights.weights length must equal weights.neighbors length`);
   if (input.weights.distances && input.weights.distances.length !== input.weights.neighbors.length)
     throw new Error(`${id} weights.distances length must equal weights.neighbors length`);
-  for (const [field, values] of Object.entries(input.weights.status ?? {})) {
+  for (const [field, values] of Object.entries(status ?? {})) {
     if (values && values.length < 1)
       throw new Error(`${id} weights.status.${field} must hold at least one value`);
   }
@@ -405,14 +424,13 @@ export function computeSpatialPanelLagMaximumLikelihoodOnCPU(
     return result;
   };
   if (
-    input.weights.status?.overflow?.[0] ||
-    input.weights.status?.candidateOverflow?.[0] ||
-    (input.weights.status?.complete !== undefined && input.weights.status.complete[0] === 0) ||
-    (input.weights.status?.count !== undefined &&
-      input.weights.status.count[0] !==
-        input.weights.offsets[entityCount] - input.weights.offsets[0]) ||
-    (input.weights.status?.count?.[0] ?? 0) > input.weights.neighbors.length ||
-    (input.weights.status?.requiredCount?.[0] ?? 0) >
+    status?.overflow?.[0] ||
+    status?.candidateOverflow?.[0] ||
+    (status?.complete !== undefined && status.complete[0] === 0) ||
+    (status?.count !== undefined &&
+      status.count[0] !== input.weights.offsets[entityCount] - input.weights.offsets[0]) ||
+    (status?.count?.[0] ?? 0) > input.weights.neighbors.length ||
+    (status?.requiredCount?.[0] ?? 0) >
       Math.min(
         input.weights.offsets[entityCount] - input.weights.offsets[0],
         input.weights.neighbors.length

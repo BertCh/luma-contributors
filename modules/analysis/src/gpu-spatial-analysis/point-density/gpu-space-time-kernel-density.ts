@@ -67,7 +67,10 @@ import {
   validateDensityWritableViews
 } from './density-point-passes';
 
-import {snapshotDensityConstructionProps} from './density-construction-snapshot';
+import {
+  snapshotDensityConstructionProps,
+  type DensityConstructionSnapshot
+} from './density-construction-snapshot';
 
 const OPERATION = 'GPUSpaceTimeKernelDensity';
 
@@ -192,6 +195,35 @@ export type GPUSpaceTimeKernelDensityProps = {
   output: GPUSpaceTimeKernelDensityOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'grid',
+  'id',
+  'indexBounds',
+  'indexGridSize',
+  'normalization',
+  'output',
+  'parameters',
+  'positions',
+  'sliceCount',
+  'spatialContext',
+  'spatialEdgeCorrection',
+  'spatialKernel',
+  'temporalContext',
+  'temporalEdgeCorrection',
+  'temporalKernel',
+  'times',
+  'weights'
+] as const;
+const CONSTRUCTION_OUTPUT_FIELDS = ['values', 'weightSum', 'status'] as const;
+const CONSTRUCTION_STATUS_FIELDS = ['invalidCount'] as const;
+
+type SpaceTimeKernelDensityConstructionSnapshot = DensityConstructionSnapshot<
+  GPUSpaceTimeKernelDensityProps,
+  (typeof CONSTRUCTION_FIELDS)[number],
+  (typeof CONSTRUCTION_OUTPUT_FIELDS)[number],
+  (typeof CONSTRUCTION_STATUS_FIELDS)[number]
+>;
+
 /**
  * Space-time kernel density on a voxel cube with a fixed product kernel (sparr 2.3-16
  * `spattemp.density`, Fernando and Hazelton 2014; fixed bandwidths).
@@ -227,7 +259,7 @@ export class GPUSpaceTimeKernelDensity implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpaceTimeKernelDensityProps;
+  readonly props: SpaceTimeKernelDensityConstructionSnapshot;
   /** Resolved coordinate and metric contract (planar/native). */
   readonly spatialContext: GPUSpatialContext;
   /** Resolved declaration of `times`, when the props gave one. */
@@ -245,30 +277,12 @@ export class GPUSpaceTimeKernelDensity implements GPUCommandNodeProducer {
   /** `grid.width * grid.height * sliceCount`. */
   readonly voxelCount: number;
 
-  constructor(props: GPUSpaceTimeKernelDensityProps) {
-    props = snapshotDensityConstructionProps(
-      props,
-      [
-        'grid',
-        'id',
-        'indexBounds',
-        'indexGridSize',
-        'normalization',
-        'output',
-        'parameters',
-        'positions',
-        'sliceCount',
-        'spatialContext',
-        'spatialEdgeCorrection',
-        'spatialKernel',
-        'temporalContext',
-        'temporalEdgeCorrection',
-        'temporalKernel',
-        'times',
-        'weights'
-      ],
-      ['values', 'weightSum', 'status'],
-      ['invalidCount']
+  constructor(inputProps: GPUSpaceTimeKernelDensityProps) {
+    const props = snapshotDensityConstructionProps(
+      inputProps,
+      CONSTRUCTION_FIELDS,
+      CONSTRUCTION_OUTPUT_FIELDS,
+      CONSTRUCTION_STATUS_FIELDS
     );
     this.id = props.id ?? 'space-time-kernel-density';
     this.props = props;

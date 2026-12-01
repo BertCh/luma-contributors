@@ -8,7 +8,6 @@ import {
   GPUContributorOperation,
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
-import {validateSinkhornTransportRadiusOption} from './sinkhorn-transport-radius';
 import {GPUSinkhornDivergence} from './gpu-sinkhorn-divergence';
 
 /** Shared graph-value props. Grid metadata is static; masses and packed parameters are vectors. */
@@ -38,7 +37,6 @@ export type SinkhornDivergenceOperationProps = {
 /** Vector operation form. */
 export class GPUSinkhornDivergenceOperation extends GPUContributorOperation {
   constructor(props: SinkhornDivergenceOperationProps) {
-    validateSinkhornTransportRadiusOption(props.id ?? 'sinkhorn-divergence', props);
     props = {
       ...props,
       grid: {...props.grid},
@@ -60,9 +58,9 @@ export class GPUSinkhornDivergenceOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUSinkhornDivergence({
           ...props,
-          source: getView<'float32'>('source'),
-          target: getView<'float32'>('target'),
-          parameters: getView<'float32'>('parameters'),
+          source: getView('source', 'float32'),
+          target: getView('target', 'float32'),
+          parameters: getView('parameters', 'float32'),
           output: {
             divergence: getView<'float32'>('divergence'),
             components:

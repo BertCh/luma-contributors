@@ -14,7 +14,11 @@ import {
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUSpatialWeights} from './spatial-weights';
-import {snapshotWeightsFields, snapshotWeightsPort} from './weights-construction-snapshot';
+import {
+  snapshotWeightsFields,
+  snapshotWeightsPort,
+  snapshotWeightsDescription
+} from './weights-construction-snapshot';
 import {
   getSpatialWeightsTransposeNodes,
   planSpatialWeightsTranspose,
@@ -27,6 +31,13 @@ import {
 } from './spatial-weights-parameters';
 
 export type {GPUSpatialWeightsTransposeOutput} from './spatial-weights-transpose-pipeline';
+
+import {
+  createForwardedWeightsCompleteNodes,
+  createForwardedWeightsCompleteView,
+  createWeightsInputIncompleteNodes,
+  getWeightsLossSources
+} from './spatial-weights-loss';
 
 const OPERATION = 'GPUSpatialWeightsTranspose';
 
@@ -85,8 +96,9 @@ export type GPUSpatialWeightsTransposeProps = {
  * truncated `W`) is carried over, because a truncated `W` gives a truncated `W'`. Input `count`
  * and `requiredCount` are omitted because columns may be dropped; read the terminal output offset.
  * Downstream weights algebra combines the forwarded views into its own status.
- * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
- * Destination status ports are refused, as are distances without source distances.
+ * `candidateOverflow` reports capacity loss only. A failed input certificate clears
+ * `outputWeights.status.complete` and sets optional `output.status.inputIncomplete`.
+ * The diagnostic is the only writable status port for packed output. Distances require source distances.
  */
 export class GPUSpatialWeightsTranspose implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
@@ -112,7 +124,7 @@ export class GPUSpatialWeightsTranspose implements GPUCommandNodeProducer {
     props = Object.freeze({
       ...props,
       weights: snapshotWeightsPort(props.weights),
-      output: snapshotWeightsPort(props.output)
+      output: snapshotWeightsDescription(props.output)
     });
     this.id = props.id ?? 'spatial-weights-transpose';
     this.props = props;
@@ -135,7 +147,16 @@ export class GPUSpatialWeightsTranspose implements GPUCommandNodeProducer {
     const plan = planSpatialWeightsTranspose(this.id, OPERATION, props);
     this.rowCount = plan.rowCount;
     this.columnCount = plan.columnCount;
-    this.outputWeights = plan.outputWeights;
+    const sources = getWeightsLossSources([props.weights], this.id, true);
+    const complete = createForwardedWeightsCompleteView(
+      this.id,
+      props.output.offsets,
+      sources,
+      plan.outputWeights.status?.complete
+    );
+    this.outputWeights = complete
+      ? {...plan.outputWeights, status: {...plan.outputWeights.status, complete}}
+      : plan.outputWeights;
   }
 
   /** Returns the transpose nodes (and the symmetry check when requested) in dependency order. */
@@ -143,17 +164,32 @@ export class GPUSpatialWeightsTranspose implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, props} = this;
-    return getSpatialWeightsTransposeNodes(
-      graph,
-      id,
-      OPERATION,
-      props,
-      {
-        rowCount: this.rowCount,
-        columnCount: this.columnCount,
-        outputWeights: this.outputWeights
-      },
-      this.toleranceValues
-    );
+    const sources = getWeightsLossSources([props.weights], id, true);
+    return [
+      ...getSpatialWeightsTransposeNodes(
+        graph,
+        id,
+        OPERATION,
+        props,
+        {
+          rowCount: this.rowCount,
+          columnCount: this.columnCount,
+          outputWeights: this.outputWeights
+        },
+        this.toleranceValues
+      ),
+      ...createForwardedWeightsCompleteNodes(
+        graph,
+        id,
+        sources,
+        this.outputWeights.status?.complete
+      ),
+      ...createWeightsInputIncompleteNodes(
+        graph,
+        id,
+        sources.complete,
+        props.output.status?.inputIncomplete
+      )
+    ];
   }
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {queryGPUAnalysisOperators} from '@luma-contributors/analysis';
 import {expect, it} from 'vitest';
 import * as analysisCore from '../../../src/analysis-core/index';
 import * as spatialAnalysis from '../../../src/gpu-spatial-analysis/index';
@@ -222,4 +223,23 @@ it('isGPUSpatialAnalysisDataKind accepts catalogue kinds and rejects other strin
   }
   expect(isGPUSpatialAnalysisDataKind('not-a-data-kind')).toBe(false);
   expect(isGPUSpatialAnalysisDataKind('')).toBe(false);
+});
+
+it('publishes derived weights certificates and inherited failures through the package root', () => {
+  const producers = [
+    'GPUChunkedSpatialWeightsAlgebra',
+    'GPUChunkedSpatialWeightsTransform',
+    'GPUChunkedSpatialWeightsTranspose',
+    'GPUSpatialWeightsAlgebra',
+    'GPUSpatialWeightsTransform',
+    'GPUSpatialWeightsTranspose'
+  ];
+  expect(
+    queryGPUAnalysisOperators({status: 'inputIncomplete'})
+      .map(entry => entry.exportName)
+      .sort()
+  ).toEqual(producers);
+  expect(queryGPUAnalysisOperators({status: 'complete'}).map(entry => entry.exportName)).toEqual(
+    expect.arrayContaining(producers)
+  );
 });

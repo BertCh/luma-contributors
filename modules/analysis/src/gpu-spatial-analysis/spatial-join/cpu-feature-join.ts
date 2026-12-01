@@ -8,7 +8,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {computeTriangulationOrientation} from '../../analysis-core/polygon-triangulation/cpu-triangulation-predicates';
 import {validateCPUHostOffsets} from '../../analysis-core/operations/compact-host-offsets';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {computeFeatureRelate} from './cpu-feature-relate';
 import {createCPUFeatureDistanceRank} from './cpu-nearest-distance-rank';
 import {
@@ -366,7 +366,7 @@ export function computeSpatialPredicateJoinOnCPU(
   right: CPUSpatialJoinGeometry,
   options: CPUFeatureJoinOptions
 ): CPUSpatialPredicateJoinResult {
-  const capturedOptions = snapshotConstructionFields(options, [
+  const capturedOptions = captureConstructionFields(options, [
     'predicate',
     'pattern',
     'distance',
@@ -381,7 +381,7 @@ export function computeSpatialPredicateJoinOnCPU(
     ...capturedOptions,
     leftStatus:
       capturedOptions.leftStatus &&
-      snapshotConstructionFields(capturedOptions.leftStatus, [
+      captureConstructionFields(capturedOptions.leftStatus, [
         'overflow',
         'candidateOverflow',
         'complete'

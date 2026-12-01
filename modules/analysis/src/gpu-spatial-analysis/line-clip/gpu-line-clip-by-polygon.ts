@@ -7,7 +7,7 @@ import {
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
 import {createCapacityPrefixNodes} from '../line-split/capacity-prefix-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -152,6 +152,82 @@ export function getGPULineClipByPolygonMaximumSubPieceBound(device: Device): num
   return getStorageBindingElementLimit(device, 32);
 }
 
+function snapshotLineClipByPolygonFields(props: GPULineClipByPolygonProps) {
+  return captureConstructionFields(props, [
+    'id',
+    'spatialContext',
+    'polygonsSpatialContext',
+    'lines',
+    'polygons',
+    'mode',
+    'intersectionCapacity',
+    'candidateCapacity',
+    'leafCapacity',
+    'spatialSort',
+    'output'
+  ]);
+}
+
+function snapshotLineClipByPolygonProps(
+  snapshot: ReturnType<typeof snapshotLineClipByPolygonFields>,
+  id: string
+) {
+  const outputSnapshot = captureConstructionFields(snapshot.output, ['pieces', 'status']);
+  const piecesSnapshot = captureConstructionFields(outputSnapshot.pieces, [
+    'geometry',
+    'sourceFeatureIds',
+    'sourcePartRows',
+    'sourceFeatureRows',
+    'vertexSourceEdges',
+    'status'
+  ]);
+  return Object.freeze({
+    ...snapshot,
+    lines: snapshotLineFeatureGeometry(id, snapshot.lines),
+    polygons: captureConstructionFields(snapshot.polygons, [
+      'kind',
+      'positions',
+      'featureOffsets',
+      'polygonOffsets',
+      'ringOffsets',
+      'sourceIds'
+    ]),
+    output: Object.freeze({
+      pieces: Object.freeze({
+        ...piecesSnapshot,
+        geometry: captureConstructionFields(piecesSnapshot.geometry, [
+          'kind',
+          'positions',
+          'lineOffsets',
+          'featureOffsets',
+          'sourceIds'
+        ]),
+        status: captureConstructionFields(piecesSnapshot.status, [
+          'count',
+          'vertexCount',
+          'requiredCount',
+          'requiredVertexCount',
+          'overflow',
+          'candidateOverflow',
+          'complete',
+          'unresolvedCount',
+          'uncertainCount',
+          'invalidCount',
+          'iterationCount',
+          'converged',
+          'iterationLimitReached',
+          'approximation',
+          'ringCount',
+          'requiredRingCount'
+        ])
+      }),
+      status:
+        outputSnapshot.status &&
+        captureConstructionFields(outputSnapshot.status, ['uncertainCount'])
+    })
+  });
+}
+
 /**
  * Clips linestrings to polygons: GeoPandas `clip(lines, polygons)` and Shapely
  * `intersection(line, polygon)`, or with `mode: 'outside'` Shapely `difference(line, polygon)`.
@@ -180,7 +256,7 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPULineClipByPolygonProps;
+  readonly props: ReturnType<typeof snapshotLineClipByPolygonProps>;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of vertices (segment slots) of the input lines. */
@@ -194,75 +270,10 @@ export class GPULineClipByPolygon implements GPUCommandNodeProducer {
   /** Whether the parts inside the polygons are kept. */
   readonly keepInside: boolean;
 
-  constructor(props: GPULineClipByPolygonProps) {
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'polygonsSpatialContext',
-      'lines',
-      'polygons',
-      'mode',
-      'intersectionCapacity',
-      'candidateCapacity',
-      'leafCapacity',
-      'spatialSort',
-      'output'
-    ]);
+  constructor(inputProps: GPULineClipByPolygonProps) {
+    const snapshot = snapshotLineClipByPolygonFields(inputProps);
     this.id = snapshot.id ?? 'line-clip-by-polygon';
-    const outputSnapshot = snapshotConstructionFields(snapshot.output, ['pieces', 'status']);
-    const piecesSnapshot = snapshotConstructionFields(outputSnapshot.pieces, [
-      'geometry',
-      'sourceFeatureIds',
-      'sourcePartRows',
-      'sourceFeatureRows',
-      'vertexSourceEdges',
-      'status'
-    ]);
-    props = Object.freeze({
-      ...snapshot,
-      lines: snapshotLineFeatureGeometry(this.id, snapshot.lines),
-      polygons: snapshotConstructionFields(snapshot.polygons, [
-        'kind',
-        'positions',
-        'featureOffsets',
-        'polygonOffsets',
-        'ringOffsets',
-        'sourceIds'
-      ]),
-      output: Object.freeze({
-        pieces: Object.freeze({
-          ...piecesSnapshot,
-          geometry: snapshotConstructionFields(piecesSnapshot.geometry, [
-            'kind',
-            'positions',
-            'lineOffsets',
-            'featureOffsets',
-            'sourceIds'
-          ]),
-          status: snapshotConstructionFields(piecesSnapshot.status, [
-            'count',
-            'vertexCount',
-            'requiredCount',
-            'requiredVertexCount',
-            'overflow',
-            'candidateOverflow',
-            'complete',
-            'unresolvedCount',
-            'uncertainCount',
-            'invalidCount',
-            'iterationCount',
-            'converged',
-            'iterationLimitReached',
-            'approximation',
-            'ringCount',
-            'requiredRingCount'
-          ])
-        }),
-        status:
-          outputSnapshot.status &&
-          snapshotConstructionFields(outputSnapshot.status, ['uncertainCount'])
-      })
-    });
+    const props = snapshotLineClipByPolygonProps(snapshot, this.id);
     this.props = props;
     validateRequirement(
       this.id,

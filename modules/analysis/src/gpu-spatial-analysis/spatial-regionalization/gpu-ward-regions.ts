@@ -45,7 +45,7 @@ import {
 
 import {WardActiveGraph, type WardActiveAdjacency} from './ward-active-graph';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {getWardMutualSelectionNodes} from './ward-mutual-selection';
@@ -208,12 +208,12 @@ export class GPUWardRegions implements GPUCommandNodeProducer {
   /** Upper bound including the transitive active-graph and selection nodes. */
   readonly estimatedCommandNodeCount: number;
   readonly id: string;
-  readonly props: GPUWardRegionsProps;
+  readonly props: Readonly<GPUWardRegionsProps>;
   readonly rowCount: number;
   readonly columnCount: number;
 
   constructor(props: GPUWardRegionsProps) {
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(props, [
       'id',
       'weights',
       'values',
@@ -225,7 +225,7 @@ export class GPUWardRegions implements GPUCommandNodeProducer {
       'parameters',
       'output'
     ]);
-    const weights = snapshotConstructionFields(snapshot.weights, [
+    const weights = captureConstructionFields(snapshot.weights, [
       'offsets',
       'neighbors',
       'weights',
@@ -235,7 +235,7 @@ export class GPUWardRegions implements GPUCommandNodeProducer {
       'spatialContext'
     ]);
     const information = weights.information
-      ? snapshotConstructionFields(weights.information, [
+      ? captureConstructionFields(weights.information, [
           'rowCount',
           'transform',
           'symmetric',
@@ -248,7 +248,7 @@ export class GPUWardRegions implements GPUCommandNodeProducer {
       weights: Object.freeze({
         ...weights,
         status: weights.status
-          ? snapshotConstructionFields(weights.status, [
+          ? captureConstructionFields(weights.status, [
               'count',
               'requiredCount',
               'overflow',
@@ -267,10 +267,10 @@ export class GPUWardRegions implements GPUCommandNodeProducer {
           ? Object.freeze({
               ...information,
               provenance: information.provenance
-                ? snapshotConstructionFields(information.provenance, [
+                ? captureConstructionFields(information.provenance, [
                     'source',
                     'criterion',
-                    'k',
+                    'neighborCount',
                     'radius',
                     'order'
                   ])
@@ -281,7 +281,7 @@ export class GPUWardRegions implements GPUCommandNodeProducer {
           ? snapshotConstructionSpatialContext(weights.spatialContext)
           : undefined
       }),
-      output: snapshotConstructionFields(snapshot.output, ['labels', 'objective', 'status'])
+      output: captureConstructionFields(snapshot.output, ['labels', 'objective', 'status'])
     });
     this.id = props.id ?? 'ward-regions';
     this.props = props;

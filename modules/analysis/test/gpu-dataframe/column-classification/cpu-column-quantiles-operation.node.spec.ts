@@ -476,7 +476,9 @@ it('both quantile forms retain the same selected ports and shapes after mutation
       format?: Format | readonly Format[]
     ) => {
       formats[port] = format;
-      return getView<Format>(port);
+      return format === undefined
+        ? getView<Format>(port)
+        : getView(port, typeof format === 'string' ? [format] : format);
     };
     const contributor = gpu.createContributor(checkedGetter);
     expect(contributor).toHaveProperty('props.output.outputMask', getView('outputMask'));

@@ -596,29 +596,6 @@ it('NAM-01 and ERG-104 resolve canonical ports without duplicate writes', () => 
     expect(capturedOutput.quantiles).toBe(quantiles);
     expect(capturedOutput.status?.sumOverflow).toBe(sumOverflow);
     expect(capturedOutput).not.toHaveProperty('sumOverflow');
-    const legacyColumn = {
-      ...props.columns[0],
-      output: {...props.columns[0].output, status: undefined, sumOverflow}
-    };
-    expect(() => new GPUGroupStatistics({...props, columns: [legacyColumn]})).toThrow(
-      /sumOverflow was removed.*status\.sumOverflow/
-    );
-    const retiredInput = {...props, percentiles: probabilities};
-    expect(() => new GPUGroupStatistics(retiredInput as GPUGroupStatisticsProps)).toThrow(
-      /percentiles was removed.*probabilities/
-    );
-    expect(
-      () =>
-        new GPUGroupStatistics({
-          ...props,
-          columns: [
-            {
-              ...props.columns[0],
-              output: {...props.columns[0].output, percentiles: view('float32', 2)}
-            }
-          ]
-        })
-    ).toThrow(/output\.percentiles was removed.*output\.quantiles/);
     expect(
       () => new GPUGroupStatistics({...props, probabilities: view('uint32', 1) as never})
     ).toThrow(/float32/);

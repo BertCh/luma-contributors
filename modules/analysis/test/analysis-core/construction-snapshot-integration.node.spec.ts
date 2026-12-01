@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {snapshotConstructionFields} from '../../src/analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../src/analysis-core/kernels/construction-snapshot';
 import {computePointsInPolygonsChoroplethOnCPU} from '@luma-contributors/analysis/gpu-spatial-analysis';
 
 it('R2a captures own, inherited and non-enumerable declared fields exactly once', () => {
@@ -16,7 +16,7 @@ it('R2a captures own, inherited and non-enumerable declared fields exactly once'
       placement === 'inherited'
         ? Object.create(Object.defineProperty({}, 'statistic', descriptor))
         : Object.defineProperty({}, 'statistic', descriptor);
-    expect(snapshotConstructionFields(props, ['statistic']).statistic).toBe('sum');
+    expect(captureConstructionFields(props, ['statistic']).statistic).toBe('sum');
     expect(reads).toBe(1);
   }
 });
@@ -32,7 +32,7 @@ it('R2a retains proxy get-only values and distinguishes absent from present unde
       }
     }
   );
-  const snapshot = snapshotConstructionFields(props, ['statistic', 'absent', 'present']);
+  const snapshot = captureConstructionFields(props, ['statistic', 'absent', 'present']);
   expect(snapshot.statistic).toBe('sum');
   expect(Object.hasOwn(snapshot, 'absent')).toBe(false);
   expect(Object.hasOwn(snapshot, 'present')).toBe(true);

@@ -26,41 +26,83 @@ import {
   IS_NAN_BITS_WGSL
 } from '../../analysis-core/kernels/wgsl-common';
 import type {GPUSpatialCrossValidationProps} from './gpu-spatial-cross-validation';
-import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsSpatialContext} from '../spatial-weights/weights-construction-snapshot';
 import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
 import {getValidationBufferMembershipWGSL} from './validation-buffer-membership-wgsl';
+import type {SpatialCrossValidationOperationProps} from './gpu-spatial-cross-validation-operation';
+import type {CPUSpatialCrossValidationOptions} from './cpu-spatial-cross-validation-operation';
+
+const CROSS_VALIDATION_FIELDS = [
+  'id',
+  'rowCount',
+  'spatialContext',
+  'positions',
+  'blocks',
+  'mask',
+  'design',
+  'foldCount',
+  'seed',
+  'bufferDistance',
+  'output'
+] as const;
+
+type CrossValidationPorts = GPUSpatialCrossValidationProps | SpatialCrossValidationOperationProps;
+type CrossValidationInput = (CrossValidationPorts | CPUSpatialCrossValidationOptions) &
+  Partial<Pick<CrossValidationPorts, 'positions' | 'blocks' | 'mask' | 'output'>> & {
+    rowCount?: number;
+  };
+type CrossValidationSnapshot<Input> = Readonly<
+  Pick<Input, Extract<keyof Input, (typeof CROSS_VALIDATION_FIELDS)[number]>>
+>;
+type CrossValidationDesign = NonNullable<CrossValidationInput['design']>;
+type DesignKey<Design> = Design extends object ? keyof Design : never;
+type DesignFields = {mode: CrossValidationDesign['mode']} & Partial<
+  Record<DesignKey<CrossValidationDesign>, unknown>
+>;
+type DesignSnapshot<Design, Key> = Design extends object
+  ? Readonly<Pick<Design, Extract<keyof Design, Key>>>
+  : never;
+
+/** @internal Capture a design without flattening the fields required by each mode. */
+export function captureSpatialValidationDesign<
+  Design extends DesignFields,
+  const Keys extends readonly (keyof DesignFields)[]
+>(
+  design: Design,
+  fields: Keys & (number extends Keys['length'] ? never : unknown)
+): DesignSnapshot<Design, Keys[number]>;
+export function captureSpatialValidationDesign<const Keys extends readonly (keyof DesignFields)[]>(
+  design: DesignFields,
+  fields: Keys & (number extends Keys['length'] ? never : unknown)
+) {
+  return captureConstructionFields<DesignFields, Keys>(design, fields);
+}
 
 /** @internal Capture the same fold configuration in the contributor and both named forms. */
-export function snapshotSpatialCrossValidationProps<
-  Props extends {spatialContext?: GPUSpatialContext; design?: object; output?: object}
->(input: Props): Props {
-  const props = snapshotConstructionFields(input, [
-    'id',
-    'rowCount',
-    'spatialContext',
-    'positions',
-    'blocks',
-    'mask',
-    'design',
-    'foldCount',
-    'seed',
-    'bufferDistance',
-    'output'
-  ] as readonly (keyof Props)[]);
+export function snapshotSpatialCrossValidationProps(
+  input: GPUSpatialCrossValidationProps
+): CrossValidationSnapshot<GPUSpatialCrossValidationProps>;
+export function snapshotSpatialCrossValidationProps(
+  input: SpatialCrossValidationOperationProps
+): CrossValidationSnapshot<SpatialCrossValidationOperationProps>;
+export function snapshotSpatialCrossValidationProps(
+  input: CPUSpatialCrossValidationOptions
+): CrossValidationSnapshot<CPUSpatialCrossValidationOptions>;
+export function snapshotSpatialCrossValidationProps(input: CrossValidationInput) {
+  const props = captureConstructionFields(input, CROSS_VALIDATION_FIELDS);
   return Object.freeze({
     ...props,
     ...(props.output
       ? {
-          output: snapshotConstructionFields(props.output, [
+          output: captureConstructionFields(props.output, [
             'folds',
             'training',
             'testing',
             'counts',
             'status'
-          ] as never[])
+          ])
         }
       : {}),
     ...(props.spatialContext
@@ -68,7 +110,7 @@ export function snapshotSpatialCrossValidationProps<
       : {}),
     ...(props.design
       ? {
-          design: snapshotConstructionFields(props.design, [
+          design: captureSpatialValidationDesign(props.design, [
             'mode',
             'features',
             'featureCount',
@@ -82,7 +124,7 @@ export function snapshotSpatialCrossValidationProps<
             'candidateCount',
             'maximumFoldFraction',
             'diagnostics'
-          ] as never[])
+          ])
         }
       : {})
   });

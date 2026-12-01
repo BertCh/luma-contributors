@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {computeOPTICSOnCPU} from '../../../src/gpu-spatial-analysis/spatial-clustering/cpu-optics-operation';
+import {GPUOPTICS} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics';
 import {GPUOPTICSOperation} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-optics-operation';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
-import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
+import {GPUGraph, GPUGraphCompiler} from '@luma.gl/graph/gpu-core';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 it('isolated unequal pairs have literal OPTICS core distances, reachability and predecessors', () => {
@@ -23,61 +23,44 @@ it('isolated unequal pairs have literal OPTICS core distances, reachability and 
   expect(Array.from(result.candidateOverflow)).toEqual([0]);
 });
 
-it('real OPTICS lowering resolves gridLoss and rejects a missing declaration that a direct getter bypasses', () => {
+it('OPTICS graph compilation resolves gridLoss and rejects a missing port declaration', () => {
   const device = createNullWebGPUDevice();
+  const graph = new GPUGraph();
+  const operation = new GPUOPTICSOperation({
+    positions: 'positions',
+    rowCount: 4,
+    minimumSamples: 2,
+    maximumDistance: 3,
+    extractionDistance: 3,
+    neighborIndex: 'grid',
+    neighborCapacity: 1,
+    output: {
+      ordering: 'ordering',
+      coreDistances: 'coreDistances',
+      reachability: 'reachability',
+      predecessors: 'predecessors',
+      labels: 'labels',
+      ports: {status: {candidateOverflow: 'gridLoss'}}
+    }
+  });
+  graph.vector('positions', 'float32x2', 4);
+  graph.add(operation);
+  const factory = vi.spyOn(operation, 'createContributor');
   try {
-    const graph = new GPUCommandGraph(device);
-    const operation = new GPUOPTICSOperation({
-      positions: 'positions',
-      rowCount: 4,
-      minimumSamples: 2,
-      maximumDistance: 3,
-      extractionDistance: 3,
-      neighborIndex: 'grid',
-      neighborCapacity: 1,
-      output: {
-        ordering: 'ordering',
-        coreDistances: 'coreDistances',
-        reachability: 'reachability',
-        predecessors: 'predecessors',
-        labels: 'labels',
-        ports: {status: {candidateOverflow: 'gridLoss'}}
-      }
-    });
-    const views: Record<string, GraphDataView> = {
-      positions: createTransientView(graph, 'positions', 'float32x2', 4)
-    };
-    for (const output of Object.values(operation.outputs))
-      views[output.value] = createTransientView(graph, output.value, output.format, output.length);
-    const resolved: string[] = [];
-    let lowered = false;
-    const context = {
-      resolveVector(value: string) {
-        resolved.push(value);
-        return {data: [views[value]]};
-      },
-      lower() {
-        lowered = true;
-      }
-    };
-    type LoweringContext = Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
-    GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context as unknown as LoweringContext);
-    expect(lowered).toBe(true);
-    expect(resolved).toContain('gridLoss');
+    const compiler = new GPUGraphCompiler(device);
+    const {vectors} = compiler.compile(graph);
+    const contributor = factory.mock.results[0].value;
+    expect(contributor).toBeInstanceOf(GPUOPTICS);
+    expect((contributor as GPUOPTICS).props.output.ports?.status.candidateOverflow).toBe(
+      vectors.get('gridLoss')?.data[0]
+    );
+
     const outputs = {...operation.outputs};
     delete outputs['candidateOverflow'];
     Reflect.set(operation, 'outputs', outputs);
-    // Reproduce the regression-test gap: an unconstrained getter still wires the
-    // flag without its operation declaration; the production resolver must refuse.
-    expect(() =>
-      operation.createContributor(
-        port => (port === 'candidateOverflow' ? views['gridLoss'] : views[port]) as never
-      )
-    ).not.toThrow();
-    expect(() =>
-      GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context as unknown as LoweringContext)
-    ).toThrow('has no port "candidateOverflow"');
+    expect(() => compiler.compile(graph)).toThrow('has no port "candidateOverflow"');
   } finally {
+    operation.destroy();
     device.destroy();
   }
 });

@@ -5,14 +5,19 @@ import type {GPUTemporalContext} from '../../analysis-core/contracts/temporal-co
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSpatialWeights} from '../spatial-weights/spatial-weights';
+import type {GPUNeighborSearchOutput} from '../neighbor-search/gpu-neighbor-search';
+
+export type JacquezNeighborhood = GPUSpatialWeights &
+  Pick<GPUNeighborSearchOutput, 'neighborCounts'>;
 
 type SpaceTimeConstructionProps = {
+  id?: string;
   pairs?: GPUSpatialWeights;
-  neighbors?: GPUSpatialWeights;
+  neighbors?: JacquezNeighborhood;
   output: {
     statistics?: GraphDataView;
     counts?: GraphDataView;
@@ -25,25 +30,49 @@ type SpaceTimeConstructionProps = {
   timeTransform?: {constant: number; power: number};
 };
 
+type NeighborhoodPort = 'pairs' | 'neighbors';
+type CapturedNeighborhood<Port extends NeighborhoodPort, Weights> = Port extends NeighborhoodPort
+  ? Record<Port, Weights>
+  : never;
+
+const OUTPUT_FIELDS = [
+  'counts',
+  'statistics',
+  'summary',
+  'permutationCount',
+  'usablePermutationCount'
+] as const satisfies readonly (keyof SpaceTimeConstructionProps['output'])[];
+
+const TRANSFORM_FIELDS = ['constant', 'power'] as const;
+type SpaceTimeTransform = NonNullable<SpaceTimeConstructionProps['distanceTransform']>;
+
 /** Capture declared destinations and neighborhood status before validation or deferred lowering. @internal */
-export function snapshotSpaceTimeTestProps<Props extends SpaceTimeConstructionProps>(
+export function snapshotSpaceTimeTestProps<
+  Props extends SpaceTimeConstructionProps,
+  const Keys extends readonly (keyof Props)[],
+  Neighborhood extends NeighborhoodPort
+>(
   props: Props,
-  fields: readonly (keyof Props)[],
-  neighborhood: 'pairs' | 'neighbors'
-): Props {
-  const captured = snapshotConstructionFields(props, fields);
-  const id = (captured as {id?: string}).id ?? 'space-time-test';
+  fields: Keys & (number extends Keys['length'] ? never : unknown),
+  neighborhood: Neighborhood
+) {
+  const captured = captureConstructionFields<Props, Keys>(props, fields);
+  const core = captured as Readonly<Partial<Pick<Props, keyof SpaceTimeConstructionProps>>>;
+  const id = core.id ?? 'space-time-test';
+  const neighborhoodPorts = core[neighborhood];
   validateRequirement(
     id,
-    Boolean(captured[neighborhood] && typeof captured[neighborhood] === 'object'),
-    `${neighborhood} must be a weights port map; received ${String(captured[neighborhood])}`
+    !!neighborhoodPorts && typeof neighborhoodPorts === 'object',
+    `${neighborhood} must be a weights port map; received ${String(neighborhoodPorts)}`
   );
+  const output = core.output;
   validateRequirement(
     id,
-    Boolean(captured.output && typeof captured.output === 'object'),
-    `output must be a port map; received ${String(captured.output)}`
+    !!output && typeof output === 'object',
+    `output must be a port map; received ${String(output)}`
   );
-  const weights = snapshotConstructionFields(captured[neighborhood]!, [
+  const neighborhoodWeights: JacquezNeighborhood = neighborhoodPorts;
+  const weights = captureConstructionFields(neighborhoodWeights, [
     'offsets',
     'neighbors',
     'weights',
@@ -55,7 +84,7 @@ export function snapshotSpaceTimeTestProps<Props extends SpaceTimeConstructionPr
   const status = weights.status;
   const information =
     weights.information &&
-    snapshotConstructionFields(weights.information, [
+    captureConstructionFields(weights.information, [
       'rowCount',
       'transform',
       'symmetric',
@@ -63,56 +92,86 @@ export function snapshotSpaceTimeTestProps<Props extends SpaceTimeConstructionPr
       'provenance'
     ]);
   const provenance = information?.provenance;
-  return Object.freeze({
-    ...captured,
-    [neighborhood]: Object.freeze({
-      ...weights,
-      status:
-        status &&
-        snapshotConstructionFields(status, [
-          'count',
-          'requiredCount',
-          'overflow',
-          'candidateOverflow',
-          'uncertainCount',
-          'invalidCount',
-          'iterationCount',
-          'converged',
-          'iterationLimitReached',
-          'approximation'
-        ]),
-      information:
-        information &&
-        Object.freeze({
-          ...information,
-          provenance:
-            provenance &&
-            snapshotConstructionFields(provenance, ['source', 'criterion', 'k', 'radius', 'order'])
-        }),
-      spatialContext:
-        weights.spatialContext && snapshotConstructionSpatialContext(weights.spatialContext)
-    }),
-    output: snapshotConstructionFields(captured.output, [
-      'counts',
-      'statistics',
-      'summary',
-      'permutationCount',
-      'usablePermutationCount'
-    ]),
-    temporalContext:
-      captured.temporalContext && snapshotSpaceTimeTemporalContext(captured.temporalContext),
-    distanceTransform:
-      captured.distanceTransform &&
-      snapshotConstructionFields(captured.distanceTransform, ['constant', 'power']),
-    timeTransform:
-      captured.timeTransform &&
-      snapshotConstructionFields(captured.timeTransform, ['constant', 'power'])
+  const weightFields: Omit<typeof weights, 'status' | 'information' | 'spatialContext'> = weights;
+  const informationFields: Omit<NonNullable<typeof information>, 'provenance'> | undefined =
+    information;
+  const capturedWeights = Object.freeze({
+    ...weightFields,
+    ...(neighborhood === 'neighbors'
+      ? captureConstructionFields(neighborhoodWeights, ['neighborCounts'])
+      : {}),
+    status:
+      status &&
+      captureConstructionFields(status, [
+        'count',
+        'requiredCount',
+        'overflow',
+        'candidateOverflow',
+        'uncertainCount',
+        'invalidCount',
+        'iterationCount',
+        'converged',
+        'iterationLimitReached',
+        'approximation',
+        'complete',
+        'unresolvedCount'
+      ]),
+    information:
+      informationFields &&
+      Object.freeze({
+        ...informationFields,
+        provenance:
+          provenance &&
+          captureConstructionFields(provenance, [
+            'source',
+            'criterion',
+            'neighborCount',
+            'radius',
+            'order'
+          ])
+      }),
+    spatialContext:
+      weights.spatialContext && snapshotConstructionSpatialContext(weights.spatialContext)
   });
+  validateRequirement(
+    id,
+    capturedWeights.status?.complete === undefined,
+    `${neighborhood}.status.complete requires a completeness-aware consumer`
+  );
+  const base: Omit<
+    typeof captured,
+    NeighborhoodPort | 'output' | 'temporalContext' | 'distanceTransform' | 'timeTransform'
+  > = captured;
+  const result = Object.freeze({
+    ...base,
+    [neighborhood]: capturedWeights,
+    output: captureConstructionFields<Props['output'], typeof OUTPUT_FIELDS>(output, OUTPUT_FIELDS),
+    temporalContext: core.temporalContext && snapshotSpaceTimeTemporalContext(core.temporalContext),
+    distanceTransform:
+      core.distanceTransform &&
+      captureConstructionFields<SpaceTimeTransform, typeof TRANSFORM_FIELDS>(
+        core.distanceTransform,
+        TRANSFORM_FIELDS
+      ),
+    timeTransform:
+      core.timeTransform &&
+      captureConstructionFields<SpaceTimeTransform, typeof TRANSFORM_FIELDS>(
+        core.timeTransform,
+        TRANSFORM_FIELDS
+      )
+  });
+  const capturedProps: Readonly<
+    typeof base &
+      Pick<typeof result, 'output' | 'temporalContext' | 'distanceTransform' | 'timeTransform'>
+  > = result;
+  // The computed property sets exactly the selected neighborhood on the result.
+  return capturedProps as typeof capturedProps &
+    CapturedNeighborhood<Neighborhood, typeof capturedWeights>;
 }
 
 /** Capture temporal metadata, including calendar steps, without copying any live data. @internal */
-export function snapshotSpaceTimeTemporalContext(context: GPUTemporalContext): GPUTemporalContext {
-  const captured = snapshotConstructionFields(context, [
+export function snapshotSpaceTimeTemporalContext(context: GPUTemporalContext) {
+  const captured = captureConstructionFields(context, [
     'unit',
     'epoch',
     'encoding',
@@ -122,11 +181,11 @@ export function snapshotSpaceTimeTemporalContext(context: GPUTemporalContext): G
   const axis = captured.axis;
   // Preserve invalid declarations for the named temporal-context validator to reject.
   if (!axis) return captured;
-  const capturedKind = snapshotConstructionFields(axis, ['kind']);
+  const capturedKind = captureConstructionFields(axis, ['kind']);
   const kind = capturedKind.kind;
   if (kind !== 'regular' && kind !== 'irregular') return captured;
   if (kind === 'irregular') return Object.freeze({...captured, axis: Object.freeze({kind})});
-  const capturedStep = snapshotConstructionFields(
+  const capturedStep = captureConstructionFields(
     axis as Extract<GPUTemporalContext['axis'], {kind: 'regular'}>,
     ['step']
   );
@@ -137,7 +196,7 @@ export function snapshotSpaceTimeTemporalContext(context: GPUTemporalContext): G
       kind,
       step:
         step && typeof step === 'object'
-          ? snapshotConstructionFields(step, ['calendarUnit', 'interval'])
+          ? captureConstructionFields(step, ['calendarUnit', 'interval'])
           : step
     })
   });

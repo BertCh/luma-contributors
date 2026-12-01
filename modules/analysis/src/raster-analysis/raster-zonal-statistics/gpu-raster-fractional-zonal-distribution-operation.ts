@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {
@@ -49,8 +49,8 @@ export type RasterFractionalZonalDistributionOperationProps = {
 
 /** Operation form of the vector-backed fractional zonal distribution contributor. */
 export class GPURasterFractionalZonalDistributionOperation extends GPUContributorOperation {
-  constructor(props: RasterFractionalZonalDistributionOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: RasterFractionalZonalDistributionOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -65,27 +65,27 @@ export class GPURasterFractionalZonalDistributionOperation extends GPUContributo
       'probabilities',
       'output'
     ]);
-    const coverage = snapshotConstructionFields(props.coverage, [
+    const coverage = captureConstructionFields(captured.coverage, [
       'zoneIds',
       'cellIds',
       'fractions',
       'zoneValidity',
       'status'
     ]);
-    props = Object.freeze({
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      input: snapshotRasterOperationBand(props.input),
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      input: snapshotRasterOperationBand(captured.input),
       coverage: Object.freeze({
         ...coverage,
-        status: snapshotConstructionFields(coverage.status, [
+        status: captureConstructionFields(coverage.status, [
           'count',
           'requiredCount',
           'overflow',
           'candidateOverflow'
         ])
       }),
-      output: snapshotRasterFractionalDistributionOutput(props.output)
+      output: snapshotRasterFractionalDistributionOutput(captured.output)
     });
     const id = props.id ?? 'raster-fractional-zonal-distribution';
     validateRasterOperationBand(id, props.input, props.grid);
@@ -132,28 +132,28 @@ export class GPURasterFractionalZonalDistributionOperation extends GPUContributo
           ...props,
           id,
           cellSizeMode: props.cellSizeMode,
-          input: resolveRasterOperationBand(props.input, port =>
-            getView(port === 'validity' ? 'inputValidity' : port)
+          input: resolveRasterOperationBand(props.input, (port, format) =>
+            getView(port === 'validity' ? 'inputValidity' : port, format)
           ),
-          probabilities: getView<'float32'>('probabilities'),
+          probabilities: getView('probabilities', 'float32'),
           observationWeights:
             props.observationWeights !== undefined
-              ? getView<'float32'>('observationWeights')
+              ? getView('observationWeights', 'float32')
               : undefined,
-          cellAreas: props.cellAreas !== undefined ? getView<'float32'>('cellAreas') : undefined,
-          parameters: props.parameters !== undefined ? getView<'float32'>('parameters') : undefined,
+          cellAreas: props.cellAreas !== undefined ? getView('cellAreas', 'float32') : undefined,
+          parameters: props.parameters !== undefined ? getView('parameters', 'float32') : undefined,
           coverage: {
-            zoneIds: getView<'uint32'>('zoneIds'),
-            cellIds: getView<'uint32'>('cellIds'),
-            fractions: getView<'float32'>('fractions'),
-            zoneValidity: getView<'uint32'>('zoneValidity'),
+            zoneIds: getView('zoneIds', 'uint32'),
+            cellIds: getView('cellIds', 'uint32'),
+            fractions: getView('fractions', 'float32'),
+            zoneValidity: getView('zoneValidity', 'uint32'),
             status: {
-              count: getView<'uint32'>('count'),
-              requiredCount: getView<'uint32'>('requiredCount'),
-              overflow: getView<'uint32'>('overflow'),
+              count: getView('count', 'uint32'),
+              requiredCount: getView('requiredCount', 'uint32'),
+              overflow: getView('overflow', 'uint32'),
               candidateOverflow:
                 props.coverage.status.candidateOverflow !== undefined
-                  ? getView<'uint32'>('candidateOverflow')
+                  ? getView('candidateOverflow', 'uint32')
                   : undefined
             }
           },

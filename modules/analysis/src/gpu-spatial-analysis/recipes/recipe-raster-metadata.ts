@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Capture declared raster provenance without retaining lazy recipe configuration facades. @internal */
 export function snapshotRecipeRasterMetadata(grid: GPURasterMetadata): GPURasterMetadata {
-  const snapshot = snapshotConstructionFields(grid, [
+  const snapshot = captureConstructionFields(grid, [
     'width',
     'height',
     'affine',
@@ -19,10 +19,11 @@ export function snapshotRecipeRasterMetadata(grid: GPURasterMetadata): GPURaster
     ...snapshot,
     ...(snapshot.coordinateReferenceSystem
       ? {
-          coordinateReferenceSystem: snapshotConstructionFields(
-            snapshot.coordinateReferenceSystem,
-            ['authority', 'wellKnownText', 'projectionJson']
-          )
+          coordinateReferenceSystem: captureConstructionFields(snapshot.coordinateReferenceSystem, [
+            'authority',
+            'wellKnownText',
+            'projectionJson'
+          ])
         }
       : {})
   });

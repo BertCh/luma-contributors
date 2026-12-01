@@ -79,6 +79,7 @@ function createHarness(
   }));
   const mask = input('mask', 'uint32', new Uint32Array(8).fill(1));
   const quantileParameters = input('quantile-parameters', 'uint32', new Uint32Array([4, 1]));
+  const weightsComplete = input('weights-complete', 'uint32', Uint32Array.of(1));
   const parameters = input(
     'inference-parameters',
     'uint32',
@@ -98,9 +99,12 @@ function createHarness(
     pseudoPValues: output('pseudo-p-values', 'float32', 8),
     observed: output('observed', 'float32', 8),
     significant: output('significant', 'uint32', 8),
+    tested: output('tested', 'uint32', 8),
     overflow: output('overflow', 'uint32', 1),
     invalidInput: output('invalid-input', 'uint32', 1),
     invalidCount: output('invalid-count', 'uint32', 1),
+    complete: output('complete', 'uint32', 1),
+    ineligibleCount: output('ineligible-count', 'uint32', 1),
     islandCount: output('island-count', 'uint32', 1)
   };
   graph.add(
@@ -119,7 +123,8 @@ function createHarness(
       weights: {
         offsets: input('offsets', 'uint32', weights.offsets).view,
         neighbors: input('neighbors', 'uint32', weights.neighbors).view,
-        weights: input('weights', 'float32', weights.weights).view
+        weights: input('weights', 'float32', weights.weights).view,
+        status: {complete: weightsComplete.view}
       },
       output: {
         membership: outputs.membership.view,
@@ -131,17 +136,23 @@ function createHarness(
         pseudoPValues: outputs.pseudoPValues.view,
         observed: outputs.observed.view,
         significant: outputs.significant.view,
+        tested: outputs.tested.view,
         islandCount: outputs.islandCount.view,
         status: {
           overflow: outputs.overflow.view,
           invalidInput: outputs.invalidInput.view,
-          invalidCount: outputs.invalidCount.view
+          invalidCount: outputs.invalidCount.view,
+          complete: outputs.complete.view,
+          ineligibleCount: outputs.ineligibleCount.view
         }
       }
     })
   );
   const compiled = graph.compile();
   return {
+    setWeightsComplete(complete: boolean) {
+      weightsComplete.buffer.write(Uint32Array.of(Number(complete)));
+    },
     async run(
       source: Float32Array,
       quantileCount: number,
@@ -177,9 +188,12 @@ function createHarness(
         pseudoPValues,
         observed,
         significant,
+        tested,
         overflow,
         invalidInput,
         invalidCount,
+        complete,
+        ineligibleCount,
         islandCount
       ] = await Promise.all([
         readUint32(outputs.membership.buffer, 8),
@@ -191,9 +205,12 @@ function createHarness(
         readFloat32(outputs.pseudoPValues.buffer, 8),
         readFloat32(outputs.observed.buffer, 8),
         readUint32(outputs.significant.buffer, 8),
+        readUint32(outputs.tested.buffer, 8),
         readUint32(outputs.overflow.buffer, 1),
         readUint32(outputs.invalidInput.buffer, 1),
         readUint32(outputs.invalidCount.buffer, 1),
+        readUint32(outputs.complete.buffer, 1),
+        readUint32(outputs.ineligibleCount.buffer, 1),
         readUint32(outputs.islandCount.buffer, 1)
       ]);
       return {
@@ -207,9 +224,12 @@ function createHarness(
         pseudoPValues,
         observed,
         significant,
+        tested,
         overflow: overflow[0],
         invalidInput: invalidInput[0],
         invalidCount: invalidCount[0],
+        complete: complete[0],
+        ineligibleCount: ineligibleCount[0],
         islandCount: islandCount[0]
       };
     },
@@ -219,6 +239,32 @@ function createHarness(
     }
   };
 }
+
+it('certifies eligible Quantile LISA rows and clears the certificate on weights loss', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const harness = createHarness(device);
+  try {
+    const values = Float32Array.of(8, 7, 6, 1, 2, 5, 3, 4);
+    const clean = await harness.run(values, 2, 2);
+    expect(clean.membership).toEqual([1, 1, 1, 0, 0, 1, 0, 0]);
+    expect(clean.observed).toEqual([1, 2, 1, 0, 0, 0, 0, 0]);
+    expect(clean.tested).toEqual([1, 1, 1, 0, 0, 0, 0, 0]);
+    // Four nonmembers and one zero-join member under the maintainer decision of 2026-12-01 (item 5).
+    expect(clean).toMatchObject({complete: 1, ineligibleCount: 5, overflow: 0});
+
+    harness.setWeightsComplete(false);
+    const failed = await harness.run(values, 2, 2);
+    expect(failed.tested).toEqual(new Array(8).fill(0));
+    expect(failed.pseudoPValues.every(Number.isNaN)).toBe(true);
+    expect(failed).toMatchObject({complete: 0, ineligibleCount: 0, overflow: 0});
+
+    harness.setWeightsComplete(true);
+    expect(await harness.run(values, 2, 2)).toEqual(clean);
+  } finally {
+    harness.destroy();
+  }
+});
 
 function computeGeodaTailOracle(input: Parameters<typeof computeLocalPermutationOracle>[0]) {
   const result = computeLocalPermutationOracle(input);

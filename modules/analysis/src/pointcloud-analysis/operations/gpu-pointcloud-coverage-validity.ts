@@ -7,7 +7,7 @@ import type {
   GPUCommandNodeProducer,
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphPorts,
   validateViewLength
@@ -61,14 +61,36 @@ export type GPUPointCloudCoverageValidityProps = {
   output: GPUPointCloudCoverageValidityOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'coverage',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudCoverageValidityProps)[];
+const OUTPUT_FIELDS = [
+  'surfaceValidity',
+  'terrainValidity',
+  'canopyValidity'
+] as const satisfies readonly (keyof GPUPointCloudCoverageValidityProps['output'])[];
+
+type GPUPointCloudCoverageValiditySnapshot = Readonly<
+  Pick<
+    GPUPointCloudCoverageValidityProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>
+  > & {
+    output: Readonly<
+      Pick<GPUPointCloudCoverageValidityProps['output'], (typeof OUTPUT_FIELDS)[number]>
+    >;
+  }
+>;
+
 /** Convert coverage bits to per-cell raster validity: surface uses bit 1; terrain/canopy use bit 2.
  * Every output has the coverage row domain. Zero ground elevation remains valid. All rows are written.
  */
 export class GPUPointCloudCoverageValidity implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUPointCloudCoverageValidityProps;
-  constructor(props: GPUPointCloudCoverageValidityProps) {
-    props = snapshotConstructionFields(props, ['id', 'coverage', 'output']);
+  readonly props: GPUPointCloudCoverageValiditySnapshot;
+  constructor(inputProps: GPUPointCloudCoverageValidityProps) {
+    const props = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     this.id = props.id ?? 'gpu-pointcloud-coverage-validity';
     validateGraphPorts(this.id, props, {
       coverage: {required: true, viewType: 'data', formats: ['uint32']},
@@ -78,11 +100,7 @@ export class GPUPointCloudCoverageValidity implements GPUCommandNodeProducer {
     });
     this.props = Object.freeze({
       ...props,
-      output: snapshotConstructionFields(props.output, [
-        'surfaceValidity',
-        'terrainValidity',
-        'canopyValidity'
-      ])
+      output: captureConstructionFields(props.output, OUTPUT_FIELDS)
     });
     for (const [name, view] of Object.entries(this.props.output))
       validateViewLength(this.id, name, view, props.coverage.length);

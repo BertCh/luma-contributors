@@ -3,7 +3,7 @@
 
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import {GPUDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-spatial-clustering';
+import {GPUDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-dbscan';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 
 for (const alias of ['labels', 'parameters', 'clusterCount', 'count'] as const) {

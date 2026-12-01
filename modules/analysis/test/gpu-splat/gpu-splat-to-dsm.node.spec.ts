@@ -45,11 +45,12 @@ function makeDSM() {
       cameraParameters: floatView('camera', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
       records: floatView('records', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: integerView('tile-offsets', 3),
-      pairRows: integerView('pair-rows', 2),
+      sceneRows: integerView('scene-rows', 2),
       status: {
         count: integerView('pair-count', 1),
         requiredCount: integerView('required-count', 1),
-        overflow: integerView('frame-overflow', 1)
+        overflow: integerView('frame-overflow', 1),
+        precisionCullCount: integerView('frame-precision-culls', 1)
       }
     },
     parameters: floatView('parameters', GPU_SPLAT_TO_DSM_PARAMETER_LENGTH),
@@ -294,7 +295,7 @@ it('refuses unsupported frame completeness and checks ownership at zero pair cap
   expect(() => new GPUSplatToDSM({...props, frame: {...props.frame, status}})).toThrow(
     /^gpu-splat-to-dsm frame\.status\.complete is unsupported/
   );
-  const inactiveProps = {...props, frame: {...props.frame, pairRows: integerView('no-pairs', 0)}};
+  const inactiveProps = {...props, frame: {...props.frame, sceneRows: integerView('no-pairs', 0)}};
   const inactiveNodes = new GPUSplatToDSM(inactiveProps).getCommandNodes(graph);
   expect(inactiveNodes.map(node => node.id)).not.toContain('gpu-splat-to-dsm-ray-slopes');
   const foreign = makeDSM();

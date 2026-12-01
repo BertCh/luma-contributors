@@ -56,8 +56,6 @@ export function validateRestrictionInputNames(
   id: string,
   input: {timestamps: unknown; trackOffsets: unknown}
 ): void {
-  validateRequirement(id, !('times' in input), 'times was removed; use timestamps');
-  validateRequirement(id, !('offsets' in input), 'offsets was removed; use trackOffsets');
   validateRequirement(
     id,
     input.timestamps !== undefined && input.trackOffsets !== undefined,
@@ -124,20 +122,20 @@ export class GPUTrajectoryRestrictionOperation extends GPUContributorOperation {
           id: props.id,
           spatialContext: props.spatialContext,
           temporalContext: props.temporalContext,
-          positions: getView<'float32x2'>('sourcePositions'),
+          positions: getView('sourcePositions', 'float32x2'),
           times:
             props.timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('times')
-              : getView<'float32'>('times'),
-          offsets: getView<'uint32'>('offsets'),
-          parameters: getView<'float32'>('parameters'),
-          timeOrigin: props.timeOrigin !== undefined ? getView<'uint32'>('timeOrigin') : undefined,
+              ? getView('times', 'uint32x2')
+              : getView('times', 'float32'),
+          offsets: getView('offsets', 'uint32'),
+          parameters: getView('parameters', 'float32'),
+          timeOrigin: props.timeOrigin !== undefined ? getView('timeOrigin', 'uint32') : undefined,
           pairwiseTracks: props.pairwiseTracks,
           pairs: props.pairs
             ? {
-                first: getView<'uint32'>('pairFirst'),
-                second: getView<'uint32'>('pairSecond'),
-                count: props.pairs.count !== undefined ? getView<'uint32'>('pairCount') : undefined
+                first: getView('pairFirst', 'uint32'),
+                second: getView('pairSecond', 'uint32'),
+                count: props.pairs.count !== undefined ? getView('pairCount', 'uint32') : undefined
               }
             : undefined,
           intervalsPerPair: props.intervalsPerPair,

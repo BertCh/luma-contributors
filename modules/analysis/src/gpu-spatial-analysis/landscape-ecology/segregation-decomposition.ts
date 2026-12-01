@@ -68,7 +68,6 @@ export function addSegregationDecompositionRecipe<Parameters>(
   props: GPUSegregationDecompositionProps
 ) {
   const id = props.id ?? 'segregation-decomposition';
-  validateRequirement(id, !('outputs' in props), 'outputs was removed; use output');
   // Every rejection happens here, before the first graph.add (RCP-101).
   validateRequirement(
     id,

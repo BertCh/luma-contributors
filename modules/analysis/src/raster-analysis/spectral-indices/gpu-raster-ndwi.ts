@@ -4,7 +4,7 @@
 
 import type {GPUCommandGraph, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import type {GPURasterBand} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   RasterSpectralIndex,
   snapshotSpectralIndexProps,
@@ -35,28 +35,49 @@ export class GPURasterNDWI
   extends RasterSpectralIndex<GPURasterNDWIProps>
   implements GPUCommandNodeProducer
 {
-  constructor(props: GPURasterNDWIProps) {
-    const captured = snapshotConstructionFields(
-      props as GPURasterNDWIProps & {
-        green?: GPURasterBand;
-        shortwaveInfrared?: GPURasterBand;
-      },
-      ['id', 'width', 'height', 'output', 'outputValidity', 'epsilon', 'clamp', 'method']
-    );
-    if (captured.method !== 'gao' && captured.method !== 'mcfeeters')
-      throw new Error('GPURasterNDWI requires an explicit gao or mcfeeters method');
-    const sources = snapshotConstructionFields(
-      props as GPURasterNDWIProps & {
-        green?: GPURasterBand;
-        shortwaveInfrared?: GPURasterBand;
-      },
-      ['nearInfrared', captured.method === 'gao' ? 'shortwaveInfrared' : 'green']
-    );
-    props = snapshotSpectralIndexProps({...captured, ...sources}, [
-      'method',
-      'nearInfrared',
-      captured.method === 'gao' ? 'shortwaveInfrared' : 'green'
+  constructor(inputProps: GPURasterNDWIProps) {
+    const captured = captureConstructionFields(inputProps, [
+      'id',
+      'width',
+      'height',
+      'output',
+      'outputValidity',
+      'epsilon',
+      'clamp',
+      'method'
     ]);
+    const {method} = captured;
+    if (method !== 'gao' && method !== 'mcfeeters')
+      throw new Error('GPURasterNDWI requires an explicit gao or mcfeeters method');
+    // Use the captured discriminator to select the source fields without reading the live method again.
+    let props: Readonly<GPURasterNDWIProps>;
+    if (method === 'gao') {
+      const sources = captureConstructionFields(
+        inputProps as Pick<
+          Extract<GPURasterNDWIProps, {method: 'gao'}>,
+          'nearInfrared' | 'shortwaveInfrared'
+        >,
+        ['nearInfrared', 'shortwaveInfrared']
+      );
+      props = snapshotSpectralIndexProps({...captured, method, ...sources}, [
+        'method',
+        'nearInfrared',
+        'shortwaveInfrared'
+      ]);
+    } else {
+      const sources = captureConstructionFields(
+        inputProps as Pick<
+          Extract<GPURasterNDWIProps, {method: 'mcfeeters'}>,
+          'nearInfrared' | 'green'
+        >,
+        ['nearInfrared', 'green']
+      );
+      props = snapshotSpectralIndexProps({...captured, method, ...sources}, [
+        'method',
+        'nearInfrared',
+        'green'
+      ]);
+    }
     super(props, 'gpu-raster-ndwi', [
       props.nearInfrared,
       props.method === 'gao' ? props.shortwaveInfrared : props.green

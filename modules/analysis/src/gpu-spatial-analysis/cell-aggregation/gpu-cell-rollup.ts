@@ -44,7 +44,7 @@ import {
 } from '../../analysis-core/kernels/cell-key-wgsl';
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -83,6 +83,17 @@ export type GPUCellRollupProps = {
   output: GPUCellTable;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'family',
+  'spatialContext',
+  'sourceResolution',
+  'resolution',
+  'source',
+  'sumScale',
+  'output'
+] as const satisfies readonly (keyof GPUCellRollupProps)[];
+
 /**
  * Rolls a sorted cell table up to a coarser resolution without re-reading the source rows.
  *
@@ -97,7 +108,7 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUCellRollupProps;
+  readonly props: Readonly<Pick<GPUCellRollupProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
   /** Key layout of the output resolution. */
   readonly layout: CellKeyLayout;
   /** Fixed-point scale of the sums. */
@@ -108,18 +119,12 @@ export class GPUCellRollup implements GPUCommandNodeProducer {
   private readonly extraCounts: readonly GraphDataView<'uint32'>[];
 
   constructor(props: GPUCellRollupProps);
-  constructor(props: GPUCellRollupProps, extraCounts: readonly GraphDataView<'uint32'>[] = []) {
-    const fields = snapshotConstructionFields(props, [
-      'id',
-      'family',
-      'spatialContext',
-      'sourceResolution',
-      'resolution',
-      'source',
-      'sumScale',
-      'output'
-    ]);
-    props = Object.freeze({
+  constructor(
+    inputProps: GPUCellRollupProps,
+    extraCounts: readonly GraphDataView<'uint32'>[] = []
+  ) {
+    const fields = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const props = Object.freeze({
       ...fields,
       source: snapshotCellTable(fields.source),
       output: snapshotCellTable(fields.output),

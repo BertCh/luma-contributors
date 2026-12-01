@@ -7,7 +7,7 @@ import {
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUTrajectorySegments, type GPUTrajectorySegmentsProps} from './gpu-trajectory-segments';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 /** Graph-value form of tripleg and optional trip construction. */
@@ -53,10 +53,8 @@ export type TrajectorySegmentsOperationProps = Pick<
 };
 
 /** @internal Freeze validated port maps and settings shared by both operation forms. */
-export function snapshotTrajectorySegmentsOperationProps(
-  props: TrajectorySegmentsOperationProps
-): TrajectorySegmentsOperationProps {
-  props = snapshotConstructionFields(props, [
+export function snapshotTrajectorySegmentsOperationProps(input: TrajectorySegmentsOperationProps) {
+  const props = captureConstructionFields(input, [
     'id',
     'temporalContext',
     'positions',
@@ -71,10 +69,11 @@ export function snapshotTrajectorySegmentsOperationProps(
     'staypoints',
     'output'
   ]);
-  const table = <Table extends TrajectorySegmentsOperationProps['output']['triplegs']>(
+  type Output = TrajectorySegmentsOperationProps['output'];
+  const table = <Table extends Output['triplegs'] & Partial<NonNullable<Output['trips']>>>(
     value: Table
-  ): Table => {
-    const captured = snapshotConstructionFields(value, [
+  ) => {
+    const captured = captureConstructionFields(value, [
       'ids',
       'status',
       'startRows',
@@ -84,10 +83,10 @@ export function snapshotTrajectorySegmentsOperationProps(
       'originStaypoints',
       'destinationStaypoints',
       'triplegTripIds'
-    ] as (keyof Table)[]);
+    ]);
     return {
       ...captured,
-      status: snapshotConstructionFields(captured.status, [
+      status: captureConstructionFields(captured.status, [
         'count',
         'overflow',
         'requiredCount',
@@ -95,10 +94,10 @@ export function snapshotTrajectorySegmentsOperationProps(
       ])
     };
   };
-  const output = snapshotConstructionFields(props.output, ['triplegs', 'trips']);
+  const output = captureConstructionFields(props.output, ['triplegs', 'trips']);
   const staypoints =
     props.staypoints &&
-    snapshotConstructionFields(props.staypoints, [
+    captureConstructionFields(props.staypoints, [
       'tracks',
       'startRows',
       'finishRows',
@@ -110,13 +109,13 @@ export function snapshotTrajectorySegmentsOperationProps(
     output: {triplegs: table(output.triplegs), trips: output.trips && table(output.trips)},
     staypoints: staypoints && {
       ...staypoints,
-      status: snapshotConstructionFields(staypoints.status, [
+      status: captureConstructionFields(staypoints.status, [
         'count',
         'overflow',
         'candidateOverflow'
       ])
     }
-  };
+  } as const;
   const id = captured.id ?? 'trajectory-segments';
   validateRequirement(
     id,
@@ -136,8 +135,8 @@ export function snapshotTrajectorySegmentsOperationProps(
 
 /** GPU segments operation; all settings except parameter contents are compile-time. */
 export class GPUTrajectorySegmentsOperation extends GPUContributorOperation {
-  constructor(props: TrajectorySegmentsOperationProps) {
-    props = snapshotTrajectorySegmentsOperationProps(props);
+  constructor(input: TrajectorySegmentsOperationProps) {
+    const props = snapshotTrajectorySegmentsOperationProps(input);
     const id = props.id ?? 'trajectory-segments';
     const {triplegs, trips} = props.output;
     const outputs: Record<string, GPUContributorOperationOutput> = {};
@@ -197,27 +196,27 @@ export class GPUTrajectorySegmentsOperation extends GPUContributorOperation {
         return new GPUTrajectorySegments({
           id,
           temporalContext: props.temporalContext,
-          positions: getView<'float32x2'>('positions'),
+          positions: getView('positions', 'float32x2'),
           timestamps:
             props.timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
-          staypointIds: getView<'uint32'>('staypointIds'),
-          parameters: getView<'float32'>('parameters'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
+          staypointIds: getView('staypointIds', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           staypoints: props.staypoints
             ? {
-                tracks: getView<'uint32'>('stayTracks'),
-                startRows: getView<'uint32'>('stayStartRows'),
-                finishRows: getView<'uint32'>('stayFinishRows'),
-                durations: getView<'float32'>('stayDurations'),
+                tracks: getView('stayTracks', 'uint32'),
+                startRows: getView('stayStartRows', 'uint32'),
+                finishRows: getView('stayFinishRows', 'uint32'),
+                durations: getView('stayDurations', 'float32'),
                 status: {
-                  count: getView<'uint32'>('stayCount'),
+                  count: getView('stayCount', 'uint32'),
                   overflow: props.staypoints.status.overflow
-                    ? getView<'uint32'>('stayOverflow')
+                    ? getView('stayOverflow', 'uint32')
                     : undefined,
                   candidateOverflow: props.staypoints.status.candidateOverflow
-                    ? getView<'uint32'>('stayCandidateOverflow')
+                    ? getView('stayCandidateOverflow', 'uint32')
                     : undefined
                 }
               }

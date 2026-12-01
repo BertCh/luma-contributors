@@ -4,7 +4,7 @@
 
 import {validatePointProcessView} from './point-process-utils';
 import {getSamplingReplayParameters, validateSamplingSeed} from './sampling-seed';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotContinuousSampleFrame} from './continuous-sample-frame-construction';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 
@@ -108,6 +108,20 @@ export type GPUContinuousSpatialSampleProps = {
   };
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'spatialContext',
+  'frame',
+  'spacing',
+  'seed',
+  'replicate',
+  'waves',
+  'capacity',
+  'maximumCandidates',
+  'parameters',
+  'output'
+] as const satisfies readonly (keyof GPUContinuousSpatialSampleProps)[];
+
 /**
  * Continuous random-shift probability sampling. A uniform phase translates an arc-length lattice
  * or a planar square lattice; every eligible infinitesimal frame element has the same known
@@ -131,26 +145,16 @@ export class GPUContinuousSpatialSample implements GPUCommandNodeProducer {
     parameterSource: 'constructor' | 'resident-view';
     effectiveSeedSource: 'scalar' | 'resident-parameters';
   }>;
-  readonly props: GPUContinuousSpatialSampleProps;
-  constructor(props: GPUContinuousSpatialSampleProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'frame',
-      'spacing',
-      'seed',
-      'replicate',
-      'waves',
-      'capacity',
-      'maximumCandidates',
-      'parameters',
-      'output'
-    ]);
+  readonly props: Readonly<
+    Pick<GPUContinuousSpatialSampleProps, (typeof CONSTRUCTION_FIELDS)[number]>
+  >;
+  constructor(inputProps: GPUContinuousSpatialSampleProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     const id = captured.id ?? 'continuous-spatial-sample';
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       frame: snapshotContinuousSampleFrame(id, captured.frame),
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'positions',
         'designWeights',
         'provenance',

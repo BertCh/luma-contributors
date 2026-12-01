@@ -4,7 +4,7 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUSolarPosition} from './gpu-solar-position';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {TerrainAtLeastOne} from '../hydrology/terrain-output';
 
@@ -19,11 +19,15 @@ export type SolarPositionOperationProps = {
   output: TerrainAtLeastOne<{azimuth?: string; altitude?: string; daylight?: string}>;
 };
 
+const OUTPUT_FIELDS = [
+  'azimuth',
+  'altitude',
+  'daylight'
+] as const satisfies readonly (keyof SolarPositionOperationProps['output'])[];
+
 /** @internal Capture shared CPU/GPU topology, including inherited declared getters. */
-export function snapshotSolarPositionOperationProps(
-  props: SolarPositionOperationProps
-): SolarPositionOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotSolarPositionOperationProps(props: SolarPositionOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'positions',
     'parameters',
@@ -31,19 +35,26 @@ export function snapshotSolarPositionOperationProps(
     'refraction',
     'output'
   ]);
-  const output = snapshotConstructionFields(captured.output, ['azimuth', 'altitude', 'daylight']);
+  const output = captureConstructionFields(captured.output, OUTPUT_FIELDS);
+  validateSolarPositionOutput(captured.id ?? 'solar-position', output);
+  return Object.freeze({...captured, output});
+}
+
+function validateSolarPositionOutput(
+  id: string,
+  output: Readonly<Pick<SolarPositionOperationProps['output'], (typeof OUTPUT_FIELDS)[number]>>
+): asserts output is Readonly<SolarPositionOperationProps['output']> {
   validateRequirement(
-    captured.id ?? 'solar-position',
+    id,
     output.azimuth !== undefined || output.altitude !== undefined || output.daylight !== undefined,
     'output must contain azimuth, altitude or daylight; received an empty selection'
   );
-  return Object.freeze({...captured, output});
 }
 
 /** GPU solar position as an operation; all props are compile-time except the input contents. */
 export class GPUSolarPositionOperation extends GPUContributorOperation {
-  constructor(props: SolarPositionOperationProps) {
-    props = snapshotSolarPositionOperationProps(props);
+  constructor(inputProps: SolarPositionOperationProps) {
+    const props = snapshotSolarPositionOperationProps(inputProps);
     const id = props.id ?? 'solar-position';
     super({
       id,
@@ -69,8 +80,8 @@ export class GPUSolarPositionOperation extends GPUContributorOperation {
         };
         return new GPUSolarPosition({
           id,
-          positions: getView<'float32x2'>('positions'),
-          parameters: getView<'float32'>('parameters'),
+          positions: getView('positions', 'float32x2'),
+          parameters: getView('parameters', 'float32'),
           refraction: props.refraction,
           output:
             output.azimuth !== undefined

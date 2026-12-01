@@ -40,11 +40,11 @@ export class GPUTerrainBranchingFlowOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUTerrainBranchingFlow({
           ...props,
-          fractions: getView<'float32'>('fractions'),
-          values: getView<'float32'>('values'),
+          fractions: getView('fractions', 'float32'),
+          values: getView('values', 'float32'),
           edgeLengths:
-            props.edgeLengths !== undefined ? getView<'float32'>('edgeLengths') : undefined,
-          validity: props.validity !== undefined ? getView<'uint32'>('validity') : undefined,
+            props.edgeLengths !== undefined ? getView('edgeLengths', 'float32') : undefined,
+          validity: props.validity !== undefined ? getView('validity', 'uint32') : undefined,
           output: {
             values: getView<'float32'>('valuesOutput'),
             status: getView<'uint32'>('status'),

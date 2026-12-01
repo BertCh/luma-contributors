@@ -433,7 +433,7 @@ it('review 2 R5: binary output retains chunk-only kNN provenance for an adaptive
             rowCount: 1,
             transform: 'raw' as const,
             symmetric: true as const,
-            provenance: {source: 'review', criterion: 'knn', k: 1}
+            provenance: {source: 'review', criterion: 'knn', neighborCount: 1}
           }
         }
       }))
@@ -1008,7 +1008,7 @@ it('R5: adaptive chunks inherit outer-only kNN provenance and retain local row c
           rowCount: 2,
           transform: 'raw',
           symmetric: true,
-          provenance: {source: 'review', criterion: 'knn', k: 1}
+          provenance: {source: 'review', criterion: 'knn', neighborCount: 1}
         },
         chunks: [0, 1].map(rowStart => ({
           rowStart,

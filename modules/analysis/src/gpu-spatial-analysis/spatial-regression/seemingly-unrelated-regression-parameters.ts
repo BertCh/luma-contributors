@@ -22,7 +22,10 @@ export const GPU_SUR_STATUS_INVALID_PARAMETERS = 5;
 const MINIMUM_TOLERANCE = 2 ** -126;
 const MAXIMUM_TOLERANCE = 3.4028234663852886e38;
 /** Per-frame convergence setting, independent of the construction-time iteration budget. */
-export type GPUSeeminglyUnrelatedRegressionSettings = {tolerance?: number};
+export type GPUSeeminglyUnrelatedRegressionSettings = {
+  /** Relative coefficient-change threshold, a positive normal float32 defaulting to 1e-5. */
+  tolerance?: number;
+};
 
 /** Packs the per-frame tolerance. Use GPUParameterBuffer.write between encodings.
  * GPU tolerance must remain a finite normal positive float32; use the CPU twin for a smaller

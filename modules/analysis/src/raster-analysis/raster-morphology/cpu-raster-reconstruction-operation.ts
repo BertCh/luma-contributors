@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -118,8 +118,8 @@ export function computeRasterReconstructionOnCPU(
  * Band samples, scale and offset use float32 conversion before multiplication/addition, as on the GPU.
  */
 export class CPURasterReconstructionOperation extends GPUCPUOperation {
-  constructor(props: RasterReconstructionOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: RasterReconstructionOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'marker',
@@ -129,26 +129,29 @@ export class CPURasterReconstructionOperation extends GPUCPUOperation {
       'maximumIterations',
       'output'
     ]);
-    const output = snapshotConstructionFields(props.output, ['values', 'validity', 'status']);
-    props = {
-      ...props,
+    const output = captureConstructionFields(captured.output, ['values', 'validity', 'status']);
+    const normalized = {
+      ...captured,
       output: Object.freeze({
         ...output,
-        status: snapshotConstructionFields(output.status, [
+        status: captureConstructionFields(output.status, [
           'converged',
           'iterationCount',
           'iterationLimitReached'
         ])
       })
     };
-    props = captureRasterMorphologyOperationProps(
+    const props = captureRasterMorphologyOperationProps(
       {
-        ...props,
+        ...normalized,
         marker:
-          typeof props.marker === 'string'
-            ? props.marker
-            : snapshotRasterOperationBand(props.marker),
-        mask: typeof props.mask === 'string' ? props.mask : snapshotRasterOperationBand(props.mask)
+          typeof normalized.marker === 'string'
+            ? normalized.marker
+            : snapshotRasterOperationBand(normalized.marker),
+        mask:
+          typeof normalized.mask === 'string'
+            ? normalized.mask
+            : snapshotRasterOperationBand(normalized.mask)
       },
       'reconstruction'
     );

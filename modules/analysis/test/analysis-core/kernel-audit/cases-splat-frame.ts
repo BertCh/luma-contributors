@@ -60,7 +60,7 @@ export function createSplatFrameAuditProps(
     output: {
       records: view('float32', rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: view('uint32', getSplatTileLayout(width, height, tileSize).tileCount + 1),
-      pairRows: view('uint32', pairCapacity),
+      sceneRows: view('uint32', pairCapacity),
       status: {
         count: view('uint32', 1),
         requiredCount: view('uint32', 1),

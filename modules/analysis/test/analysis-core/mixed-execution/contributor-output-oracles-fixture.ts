@@ -15,10 +15,10 @@ export function createCopyOperation() {
     createContributor: getView => {
       const copy = <Parameters>(
         source: string,
-        destination: string,
+        destination: 'first' | 'second',
         id: string
       ): GPUCommandGraphCopyNode<Parameters> => {
-        const input = getView<'uint32'>(source);
+        const input = getView(source, 'uint32');
         const output = getView<'uint32'>(destination);
         return {
           id,

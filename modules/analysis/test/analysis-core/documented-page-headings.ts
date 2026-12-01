@@ -64,20 +64,14 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-network/alternative-routes.md': [],
   'gpu-network/concepts.md': [],
   'gpu-network/expansion.md': [],
-  'gpu-network/flow-models-mob10.md': ['GPUKernelFlowSmoothing', 'GPURadiationFlowModel'],
   'gpu-network/origin-destination-flow-models.md': [
     'GPUKernelFlowSmoothing',
     'GPURadiationFlowModel'
   ],
   'gpu-network/k-shortest-paths.md': [],
-  'gpu-network/map-matched-edge-volumes-mob05.md': [],
   'gpu-network/map-matched-edge-volumes.md': [],
   'gpu-network/network-movement-benchmarks.md': [],
   'gpu-network/network-movement-coverage.md': ['GPUNetworkLouvain'],
-  'gpu-network/network-time-geography-mob09.md': [
-    'GPUNetworkPotentialPathArea',
-    'GPUNetworkTravelTimePercentiles'
-  ],
   'gpu-network/network-time-geography.md': [
     'GPUNetworkPotentialPathArea',
     'GPUNetworkTravelTimePercentiles'
@@ -124,7 +118,6 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'gpu-raster/focal-pairs.md': [],
   'gpu-raster/fractional-categorical-statistics.md': [],
   'gpu-raster/fractional-zonal-distribution.md': [],
-  'gpu-raster/lagrangian-diagnostics-mob06.md': [],
   'gpu-raster/flow-map-and-particle-diagnostics.md': [
     'GPUFiniteTimeLyapunovExponent',
     'GPULagrangianFlowMap',
@@ -301,7 +294,6 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUHealpixCellAggregation',
     'GPUHealpixPointToCell'
   ],
-  'gpu-spatial-analysis/home-range-and-recursion-mob07.md': [],
   'gpu-spatial-analysis/home-ranges-and-recursions.md': [
     'GPUBrownianBridgeUtilization',
     'GPUTrajectoryRecursions',

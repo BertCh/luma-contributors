@@ -20,7 +20,7 @@ import type {
   GPUStatusScalar
 } from '../../analysis-core/contracts/status';
 import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -54,7 +54,7 @@ import {
 import {
   snapshotSplatFrameStatus,
   snapshotSplatInputStatus,
-  validateSplatFramePort,
+  validateSplatFramePortSnapshot,
   type GPUSplatFramePort
 } from './splat-frame-port';
 import {SPLAT_FRAME_CAMERA_WGSL} from './splat-frame-projection-wgsl';
@@ -222,7 +222,7 @@ export type GPUSplatViewshedProps = GPUSplatViewshedSettings & {
  * a contributor before the cutoff. The first uninspected depth can establish that the cutoff
  * is resolved, even if every inspected row fails the alpha threshold.
  * `status.visibleCount` counts visible codes. `status.candidateOverflow` accounts for dropped
- * frame pairs, all tiles over the cap, target producer loss and a target count above capacity.
+ * frame pairs, precision culls, tiles over the cap, target producer loss and a target count above capacity.
  * When observer candidates are
  * missing, reported transmittance bounds the full product over eligible rows before applying
  * the transmittance floor. With frame pair loss, the reported value may be above or below the
@@ -258,8 +258,8 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
   private readonly maximumTileSplats: number;
 
   /** Snapshots and validates the frame, target shape and output bindings. */
-  constructor(props: GPUSplatViewshedProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatViewshedProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'frame',
       'targets',
@@ -278,7 +278,7 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
     const id = props.id ?? IDENTIFIER;
     this.id = id;
     validateRequirement(id, props.frame != null, 'frame must be given');
-    const frameFields = snapshotConstructionFields(props.frame, [
+    const frameFields = captureConstructionFields(props.frame, [
       'cameraKind',
       'width',
       'height',
@@ -287,14 +287,14 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
       'cameraParameters',
       'records',
       'tileOffsets',
-      'pairRows',
+      'sceneRows',
       'status'
     ]);
-    const frame = {
+    const frameSnapshot = {
       ...frameFields,
       status: snapshotSplatFrameStatus(id, frameFields.status)
     };
-    validateSplatFramePort(id, frame);
+    const {frame} = validateSplatFramePortSnapshot(id, frameSnapshot);
     validateRequirement(
       id,
       frame.cameraKind !== 'slice',
@@ -368,7 +368,7 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
     );
 
     validateRequirement(id, props.output != null, 'output must be given');
-    const fields = snapshotConstructionFields(props.output, [
+    const fields = captureConstructionFields(props.output, [
       'transmittance',
       'targetStatus',
       'occluderRows',
@@ -376,7 +376,7 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSplatWritableStatus(id, fields.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(fields.status, STATUS_FIELDS);
+    const status = captureConstructionFields(fields.status, STATUS_FIELDS);
     this.output = {...fields, status};
 
     const outputs: Record<string, GraphDataView> = {};
@@ -406,7 +406,7 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
       'frame.cameraParameters': frame.cameraParameters,
       'frame.records': frame.records,
       'frame.tileOffsets': frame.tileOffsets,
-      'frame.pairRows': frame.pairRows,
+      'frame.sceneRows': frame.sceneRows,
       ...Object.fromEntries(
         Object.entries(frame.status).map(([name, view]) => [`frame.status.${name}`, view])
       )
@@ -429,9 +429,9 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
     // Reset, project, composite, publish, and the 256-way reduction levels plus publication.
     const reductionLevels = Math.max(1, Math.ceil(Math.log2(targetCount) / 8));
     // The shared builder checks tiles in a separate pass when there are no query invocations.
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
     const needsEmptyBatchTileCheck =
-      hasCandidates && frame.pairRows.length > this.maximumTileSplats;
+      hasCandidates && frame.sceneRows.length > this.maximumTileSplats;
     const targetLossViews = TARGET_STATUS_FIELDS.map(
       name => [`targetStatus.${name}`, targetStatus[name]] as const
     );
@@ -439,6 +439,7 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
       targetCount: this.targetCount,
       ...Object.fromEntries(targetLossViews),
       'frame.status.overflow': frame.status.overflow,
+      'frame.status.precisionCullCount': frame.status.precisionCullCount,
       'output.status.visibleCount': status.visibleCount,
       'output.status.candidateOverflow': status.candidateOverflow,
       'frame.tileOffsets':
@@ -452,7 +453,7 @@ export class GPUSplatViewshed implements GPUCommandNodeProducer {
         parameters,
         'frame.cameraParameters': frame.cameraParameters,
         'frame.records': hasCandidates ? frame.records : undefined,
-        'frame.pairRows': hasCandidates ? frame.pairRows : undefined,
+        'frame.sceneRows': hasCandidates ? frame.sceneRows : undefined,
         ...outputs
       })
     };

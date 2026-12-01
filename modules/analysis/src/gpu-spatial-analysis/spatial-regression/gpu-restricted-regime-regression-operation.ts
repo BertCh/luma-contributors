@@ -161,23 +161,23 @@ export class GPURestrictedRegimeRegressionOperation extends GPUContributorOperat
         new GPURestrictedRegimeRegression({
           ...props,
           id,
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
-          regimes: getView<'uint32'>('regimes'),
-          mask: props.mask ? getView<'uint32'>('mask') : undefined,
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
+          regimes: getView('regimes', 'uint32'),
+          mask: props.mask ? getView('mask', 'uint32') : undefined,
           robust:
             props.robust?.type === 'hac'
               ? {
                   type: 'hac',
                   kernelWeights: {
-                    offsets: getView<'uint32'>('kernelOffsets'),
-                    neighbors: getView<'uint32'>('kernelNeighbors'),
-                    weights: getView<'float32'>('kernelWeights'),
+                    offsets: getView('kernelOffsets', 'uint32'),
+                    neighbors: getView('kernelNeighbors', 'uint32'),
+                    weights: getView('kernelWeights', 'float32'),
                     information: kernel?.information,
                     status: Object.fromEntries(
                       Object.keys(kernel?.status ?? {}).map(name => [
                         name,
-                        getView<'uint32'>(`kernel_${name}`)
+                        getView(`kernel_${name}`, 'uint32')
                       ])
                     )
                   }

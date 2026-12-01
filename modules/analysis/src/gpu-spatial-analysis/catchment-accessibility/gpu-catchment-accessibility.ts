@@ -12,7 +12,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   getAccessibilityWeightsLossChecks,
@@ -162,13 +162,17 @@ export class GPUCatchmentAccessibility implements GPUCommandNodeProducer {
 
   constructor(props: GPUCatchmentAccessibilityProps) {
     const id = props.id ?? 'catchment-accessibility';
-    validateRequirement(
-      id,
-      !('validity' in props.output),
-      'output.validity was removed. Use output.demandValidity'
-    );
     props = {
-      ...props,
+      ...captureConstructionFields(props, [
+        'id',
+        'method',
+        'supply',
+        'demand',
+        'facilityWeights',
+        'demandWeights',
+        'costsComplete',
+        'output'
+      ]),
       facilityWeights: {
         ...props.facilityWeights,
         status: props.facilityWeights.status ? {...props.facilityWeights.status} : undefined
@@ -179,7 +183,7 @@ export class GPUCatchmentAccessibility implements GPUCommandNodeProducer {
             status: props.demandWeights.status ? {...props.demandWeights.status} : undefined
           }
         : undefined,
-      output: snapshotConstructionFields(props.output, [
+      output: captureConstructionFields(props.output, [
         'accessibility',
         'ratios',
         'reachableFacilities',

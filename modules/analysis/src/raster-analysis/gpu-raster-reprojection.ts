@@ -40,7 +40,7 @@ import {
 } from '../analysis-core/kernels/gpu-contributor-utils';
 import {resolveGPURasterContext} from '../analysis-core/contracts/raster-grid';
 import {IS_FINITE_VALUE_WGSL} from '../analysis-core/kernels/wgsl-common';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {
   requireRasterLength,
   validateRasterExpansionViews,
@@ -88,7 +88,9 @@ export const GPU_RASTER_REPROJECTION_PARAMETER_VERSION = 3;
 
 /** Per-frame grids; dimensions, CRS and pixel interpretation must match the contributor. */
 export type GPURasterReprojectionSettings = {
+  /** Input grid whose affine maps source pixel coordinates into its CRS. */
   sourceGrid: GPURasterMetadata;
+  /** Output grid whose affine maps destination pixel coordinates into its CRS. */
   destinationGrid: GPURasterMetadata;
   /** Same compiled inverse projection used by the contributor. */
   inverseProjection?: CompiledProjection;
@@ -245,6 +247,27 @@ export function getGPURasterReprojectionParameterValues(
   return target;
 }
 
+function snapshotRasterReprojectionProps(inputProps: GPURasterReprojectionProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'sourceGrid',
+    'destinationGrid',
+    'input',
+    'inverseProjection',
+    'method',
+    'noDataPolicy',
+    'parameters',
+    'output'
+  ]);
+  return Object.freeze({
+    ...captured,
+    input: snapshotRasterBand(captured.input),
+    sourceGrid: snapshotRasterGrid(captured.sourceGrid),
+    destinationGrid: snapshotRasterGrid(captured.destinationGrid),
+    output: captureConstructionFields(captured.output, ['values', 'validity', 'labels'])
+  });
+}
+
 /**
  * Destination-driven grid alignment/reprojection. Generates destination centers and projects them
  * inside the sampling kernel, without full-destination scratch buffers. It inverts the source affine
@@ -274,30 +297,13 @@ export function getGPURasterReprojectionParameterValues(
  */
 export class GPURasterReprojection implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPURasterReprojectionProps;
+  readonly props: ReturnType<typeof snapshotRasterReprojectionProps>;
   private readonly projectionShader?: ProjectionShader;
   private projectionParameters?: GPUParameterBuffer<'uint32'>;
   private projectionRegistered = false;
   private affineParameters?: GPUParameterBuffer<'float32'>;
-  constructor(props: GPURasterReprojectionProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'sourceGrid',
-      'destinationGrid',
-      'input',
-      'inverseProjection',
-      'method',
-      'noDataPolicy',
-      'parameters',
-      'output'
-    ]);
-    props = Object.freeze({
-      ...props,
-      input: snapshotRasterBand(props.input),
-      sourceGrid: snapshotRasterGrid(props.sourceGrid),
-      destinationGrid: snapshotRasterGrid(props.destinationGrid),
-      output: snapshotConstructionFields(props.output, ['values', 'validity', 'labels'])
-    });
+  constructor(inputProps: GPURasterReprojectionProps) {
+    const props = snapshotRasterReprojectionProps(inputProps);
     this.id = props.id ?? 'raster-reprojection';
     validateRasterOption(this.id, 'method', props.method ?? 'bilinear', ['nearest', 'bilinear']);
     validateRasterOption(this.id, 'noDataPolicy', props.noDataPolicy ?? 'propagate', [

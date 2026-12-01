@@ -127,7 +127,7 @@ it.each([
       ]);
       expect(await readIntegers(meshComplete.buffer), diagnostic).toEqual([Number(!clipped)]);
       if (clipped) {
-        expect(await readIntegers(mesh.sourceCells!.buffer)).toEqual([1, 1]);
+        expect(await readIntegers(mesh.extractionCellIndices!.buffer)).toEqual([1, 1]);
         // At the smaller scale, three sigma fits inside reach one. Replay must clear both stages.
         scales.buffer.write(new Float32Array(3).fill(0.25));
         await fixture.run();
@@ -523,12 +523,13 @@ it('places a horizontal isosurface between voxel centres with the closed-form ar
       });
       const positions = await readFloats(mesh.positions.buffer);
       const normals = await readFloats(mesh.normalRows!.buffer);
-      const sources = await readIntegers(mesh.sourceCells!.buffer);
+      const extractionCellIndices = await readIntegers(mesh.extractionCellIndices!.buffer);
       let measuredArea = 0;
       for (let triangle = 0; triangle < count; triangle++) {
-        expect(sources[triangle], `plane triangle ${triangle} source at isovalue ${isovalue}`).toBe(
-          firstCell + Math.floor(triangle / 2)
-        );
+        expect(
+          extractionCellIndices[triangle],
+          `plane triangle ${triangle} extraction cell at isovalue ${isovalue}`
+        ).toBe(firstCell + Math.floor(triangle / 2));
         const first = readPoint(positions, triangle * 9);
         const second = readPoint(positions, triangle * 9 + 3);
         const third = readPoint(positions, triangle * 9 + 6);
@@ -622,7 +623,7 @@ it('writes exactly one whole triangle at capacity and clears overflow when a cor
       expectNear(normals[vertex * 3 + 1], 0, 1e-6, `overflow triangle vertex ${vertex} normal y`);
       expectNear(normals[vertex * 3 + 2], 1, 1e-6, `overflow triangle vertex ${vertex} normal z`);
     }
-    expect(await readIntegers(mesh.sourceCells!.buffer)).toEqual([0]);
+    expect(await readIntegers(mesh.extractionCellIndices!.buffer)).toEqual([0]);
 
     for (const minimumWeight of [0.25, 0.5]) {
       parameters.buffer.write(getGPUSplatToMeshParameterValues({minimumWeight}, grid));
@@ -712,13 +713,15 @@ it('uses the oriented face normal when wider differences point behind a thin sur
       requiredCount: 6,
       overflow: 0
     });
-    const sources = await readIntegers(mesh.sourceCells!.buffer);
-    expect(sources, 'two triangles from each successive z cell').toEqual([0, 0, 1, 1, 2, 2]);
+    const extractionCellIndices = await readIntegers(mesh.extractionCellIndices!.buffer);
+    expect(extractionCellIndices, 'two triangles from each successive z cell').toEqual([
+      0, 0, 1, 1, 2, 2
+    ]);
     const positions = await readFloats(mesh.positions.buffer);
     const normals = await readFloats(mesh.normalRows!.buffer);
     // Both central differences of the middle crossing are negative because their stencils
     // span other crossings. A normal based on the gradient alone points straight backward.
-    for (const [triangle, source] of sources.entries()) {
+    for (const [triangle, source] of extractionCellIndices.entries()) {
       if (source !== 1) continue;
       const first = readPoint(positions, triangle * 9);
       const second = readPoint(positions, triangle * 9 + 3);
@@ -863,7 +866,7 @@ it('matches the independent classic triangle counts and ordered edges for all 25
     const values = new Float32Array(dimensions[0] * dimensions[1] * dimensions[2]);
     const weights = new Float32Array(values.length);
     const capacity = CLASSIC_MARCHING_CUBES_CASES.reduce((sum, row) => sum + row.length / 3, 0);
-    const expectedSources: number[] = [];
+    const expectedExtractionCellIndices: number[] = [];
     const expectedPositions: number[] = [];
     const expectedCases: number[] = [];
     // One voxel of masked padding separates every test cube from its neighbors.
@@ -884,7 +887,7 @@ it('matches the independent classic triangle counts and ordered edges for all 25
       for (const [index, edge] of edges.entries()) {
         const [first, second] = CUBE_EDGES[edge];
         if (index % 3 === 0) {
-          expectedSources.push(base[0] + 23 * (base[1] + 23 * base[2]));
+          expectedExtractionCellIndices.push(base[0] + 23 * (base[1] + 23 * base[2]));
           expectedCases.push(caseIndex);
         }
         for (const [axis, coordinate] of base.entries()) {
@@ -911,10 +914,12 @@ it('matches the independent classic triangle counts and ordered edges for all 25
       overflow: 0
     });
     const positions = await readFloats(mesh.positions.buffer);
-    const sources = await readIntegers(mesh.sourceCells!.buffer);
+    const extractionCellIndices = await readIntegers(mesh.extractionCellIndices!.buffer);
     for (let triangle = 0; triangle < capacity; triangle++) {
       const label = `case ${expectedCases[triangle]}, emitted triangle ${triangle}`;
-      expect(sources[triangle], `${label} source cell`).toBe(expectedSources[triangle]);
+      expect(extractionCellIndices[triangle], `${label} extraction cell`).toBe(
+        expectedExtractionCellIndices[triangle]
+      );
       // All expected coordinates are exact in float32 for sign-only samples and this unit grid.
       expect(positions.slice(triangle * 9, triangle * 9 + 9), `${label} ordered edges`).toEqual(
         expectedPositions.slice(triangle * 9, triangle * 9 + 9)

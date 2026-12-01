@@ -70,6 +70,7 @@ export type GPUColorScaleResidentThresholdSettings = Omit<
   GPUColorScaleSettings,
   'scale' | 'domainCount'
 > & {
+  /** Selects threshold lookup, which derives `k + 1` edges from a positive class count `k` in the GPU `classCount` view. */
   scale: 'threshold';
   domainCount?: never;
 };

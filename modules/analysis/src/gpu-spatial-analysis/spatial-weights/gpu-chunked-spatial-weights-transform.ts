@@ -3,6 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateSpatialStatisticsBindings} from './spatial-statistics-bindings';
+import {
+  createForwardedWeightsCompleteNodes,
+  createForwardedWeightsCompleteView,
+  createWeightsInputIncompleteNodes,
+  getWeightsInputIncompleteDestination,
+  getWeightsLossSources,
+  type GPUWeightsInputStatus
+} from './spatial-weights-loss';
 import {getSpatialWeightsTransformBindingViews} from './spatial-weights-transform-bindings';
 import {resolveKernelShapeName} from '../shared/kernel-shape-name';
 import {
@@ -67,8 +75,11 @@ export type GPUChunkedSpatialWeightsTransformProps = {
   /**
    * Destination per chunk (same order, each as long as that chunk's `neighbors`). Omitted entries
    * (or the whole array) write in place. `'average-reciprocal'` needs separate outputs.
+   * Supply the array as `output.weights` to also request `output.status.inputIncomplete`.
    */
-  output?: readonly (GraphDataView<'float32'> | undefined)[];
+  output?:
+    | readonly (GraphDataView<'float32'> | undefined)[]
+    | {weights?: readonly (GraphDataView<'float32'> | undefined)[]; status?: GPUWeightsInputStatus};
   doubleSum?: 'one' | 'rows';
   kernel?: GPUSpatialWeightsKernel;
   /** Numeric default, adaptive mode, or a shared per-frame fixed-bandwidth parameter view. */
@@ -84,8 +95,10 @@ export type GPUChunkedSpatialWeightsTransformProps = {
  * whole scratch CSR (linear in the chunk count, see {@link GPUChunkedSpatialWeightsTranspose}) and
  * looks the reverse weight up there. Results equal the whole transform at any chunking; `double` and
  * `variance` sums can differ from the whole sum only by float32 association of the partials.
- * Root and chunk status views are forwarded for downstream weights algebra to combine.
- * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
+ * Root and chunk capacity flags are forwarded. A supplied root or chunk certificate enables a
+ * matrix certificate that accounts for all input certificates and capacity flags.
+ * `candidateOverflow` reports capacity loss only. A failed input certificate clears
+ * `outputWeights.status.complete` and sets optional `output.status.inputIncomplete`.
  *
  * Per-frame: weight/output contents and a shared bandwidth parameter view. Compile-time:
  * operation, kernel, adaptive versus fixed bandwidth, chunk topology and optional views.
@@ -98,12 +111,14 @@ export type GPUChunkedSpatialWeightsTransformProps = {
 export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer {
   readonly id: string;
   readonly props: GPUChunkedSpatialWeightsTransformProps;
+  private readonly transformOutput?: readonly (GraphDataView<'float32'> | undefined)[];
+  private readonly inputIncomplete?: GraphDataView<'uint32'>;
   /** The transformed chunks with `information` attached. */
   readonly outputWeights: GPUChunkedSpatialWeights;
   private readonly chunkTransforms: GPUSpatialWeightsTransform[];
 
-  constructor(props: GPUChunkedSpatialWeightsTransformProps) {
-    props = snapshotWeightsFields(props, [
+  constructor(rawProps: GPUChunkedSpatialWeightsTransformProps) {
+    const captured = snapshotWeightsFields(rawProps, [
       'id',
       'operation',
       'weights',
@@ -113,17 +128,27 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
       'bandwidth',
       'spatialContext'
     ]);
-    props = Object.freeze({
-      ...props,
-      weights: snapshotWeightsPort(props.weights),
-      ...(props.output ? {output: Object.freeze([...props.output])} : {}),
-      ...(props.spatialContext
-        ? {spatialContext: snapshotWeightsSpatialContext(props.spatialContext)}
+    const isViewArray = (
+      output: NonNullable<GPUChunkedSpatialWeightsTransformProps['output']>
+    ): output is readonly (GraphDataView<'float32'> | undefined)[] => Array.isArray(output);
+    const rawOutput = captured.output;
+    const destination =
+      rawOutput && !isViewArray(rawOutput)
+        ? snapshotWeightsFields(rawOutput, ['weights', 'status'])
+        : undefined;
+    const views = rawOutput && isViewArray(rawOutput) ? rawOutput : destination?.weights;
+    const normalized = Object.freeze({
+      ...captured,
+      output: views ? Object.freeze([...views]) : undefined,
+      weights: snapshotWeightsPort(captured.weights),
+      ...(captured.spatialContext
+        ? {spatialContext: snapshotWeightsSpatialContext(captured.spatialContext)}
         : {})
     });
+    const props = normalized;
     const id = props.id ?? 'chunked-spatial-weights-transform';
     this.id = id;
-    this.props = props;
+    this.transformOutput = props.output;
     validateSpatialWeightsTransformOperation(id, props.operation);
     if (props.kernel !== undefined) {
       resolveKernelShapeName(id, props.kernel, [
@@ -137,6 +162,25 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
     const rows = validateGPUChunkedSpatialWeights(id, props.weights);
     const {weights, output} = props;
     validateWeightsLossSources(id, [weights], true);
+    const sources = getWeightsLossSources([weights], id, true);
+    this.inputIncomplete = getWeightsInputIncompleteDestination(id, destination?.status, [
+      ...getGPUSpatialWeightsOrChunksViews(weights, true),
+      ...Object.values(weights.status ?? {}),
+      ...weights.chunks.flatMap(chunk => Object.values(chunk.weights.status ?? {})),
+      ...(output ?? []),
+      typeof props.bandwidth === 'object' ? props.bandwidth : undefined
+    ]);
+    this.props = destination
+      ? Object.freeze({
+          ...props,
+          output: Object.freeze({
+            weights: props.output,
+            ...(destination.status
+              ? {status: Object.freeze({inputIncomplete: this.inputIncomplete})}
+              : {})
+          })
+        })
+      : props;
     if (output && output.length !== weights.chunks.length) {
       throw new Error(`${id} output must hold one entry per chunk`);
     }
@@ -191,6 +235,8 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
         id: `${id}-chunk${chunkIndex}`,
         weights: {
           ...chunk.weights,
+          // This private contributor writes only the CSR. The parent certifies the matrix.
+          status: undefined,
           spatialContext: chunk.weights.spatialContext ?? weights.spatialContext,
           // A chunk field that is present but undefined does not erase the matrix declaration
           // (for example criterion: 'knn', which an adaptive kernel needs); a defined chunk
@@ -239,9 +285,16 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
           : {})
       }
     };
+    const complete = createForwardedWeightsCompleteView(
+      id,
+      weights.chunks[0].weights.offsets,
+      sources,
+      weights.status?.complete
+    );
     this.outputWeights = {
       ...weights,
       information,
+      status: complete ? {...weights.status, complete} : weights.status,
       chunks: weights.chunks.map((chunk, chunkIndex) => ({
         ...chunk,
         weights: {
@@ -270,6 +323,24 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
+    const {id, props, inputIncomplete} = this;
+    const sources = getWeightsLossSources([props.weights], id, true);
+    validateGraphViewsBelongToGraph(id, graph, [inputIncomplete]);
+    const statusNodes = [
+      ...createForwardedWeightsCompleteNodes(
+        graph,
+        id,
+        sources,
+        this.outputWeights.status?.complete
+      ),
+      ...createWeightsInputIncompleteNodes(graph, id, sources.complete, inputIncomplete)
+    ];
+    return [...this.getTransformNodes(graph), ...statusNodes];
+  }
+
+  private getTransformNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): readonly GPUCommandNode<Parameters>[] {
     validateSpatialStatisticsBindings(
       graph,
       this.id,
@@ -278,7 +349,7 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
           getSpatialWeightsTransformBindingViews({
             ...this.props,
             weights: chunk.weights,
-            output: this.props.output?.[chunkIndex]
+            output: this.transformOutput?.[chunkIndex]
           })
         )
       },
@@ -304,7 +375,7 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
       ...getGPUSpatialWeightsOrChunksViews(weights, true),
       ...Object.values(weights.status ?? {}),
       ...weights.chunks.flatMap(chunk => Object.values(chunk.weights.status ?? {})),
-      ...(props.output ?? []),
+      ...(this.transformOutput ?? []),
       typeof props.bandwidth === 'object' ? props.bandwidth : undefined
     ]);
     if (operation === 'row' || operation === 'binary' || operation === 'kernel') {
@@ -343,7 +414,7 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
                 },
                 {
                   name: 'values',
-                  view: props.output![chunkIndex]!,
+                  view: this.transformOutput![chunkIndex]!,
                   type: 'f32' as const,
                   access: 'read_write' as const
                 }
@@ -508,7 +579,12 @@ export class GPUChunkedSpatialWeightsTransform implements GPUCommandNodeProducer
             {name: 'offsets', view: chunk.weights.offsets, type: 'u32', access: 'read'},
             {name: 'neighbors', view: chunk.weights.neighbors, type: 'u32', access: 'read'},
             {name: 'source', view: chunk.weights.weights, type: 'f32', access: 'read'},
-            {name: 'values', view: props.output![chunkIndex]!, type: 'f32', access: 'read_write'},
+            {
+              name: 'values',
+              view: this.transformOutput![chunkIndex]!,
+              type: 'f32',
+              access: 'read_write'
+            },
             {name: 'reverseOffsets', view: scratch.offsets, type: 'u32', access: 'read'},
             {name: 'reverseNeighbors', view: scratch.neighbors, type: 'u32', access: 'read'},
             {name: 'reverseWeights', view: scratch.weights, type: 'f32', access: 'read'}

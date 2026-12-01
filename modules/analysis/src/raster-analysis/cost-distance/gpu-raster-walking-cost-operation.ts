@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   snapshotRasterGrid,
   snapshotRasterWalkingModel
@@ -39,8 +39,8 @@ export type RasterWalkingCostOperationProps = Pick<
 
 /** GPU directed walking cost as a vector operation. */
 export class GPURasterWalkingCostOperation extends GPUContributorOperation {
-  constructor(props: RasterWalkingCostOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: RasterWalkingCostOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'cellSizeMode',
@@ -52,16 +52,16 @@ export class GPURasterWalkingCostOperation extends GPUContributorOperation {
       'parameters',
       'output'
     ]);
-    const output = snapshotConstructionFields(props.output, ['costs', 'validity', 'status']);
-    props = Object.freeze({
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      model: snapshotRasterWalkingModel(props.model, props.id ?? 'raster-walking-cost'),
-      elevation: snapshotRasterOperationBand(props.elevation),
-      friction: snapshotRasterOperationBand(props.friction),
+    const output = captureConstructionFields(captured.output, ['costs', 'validity', 'status']);
+    const props = Object.freeze({
+      ...captured,
+      grid: snapshotRasterGrid(captured.grid),
+      model: snapshotRasterWalkingModel(captured.model, captured.id ?? 'raster-walking-cost'),
+      elevation: snapshotRasterOperationBand(captured.elevation),
+      friction: snapshotRasterOperationBand(captured.friction),
       output: Object.freeze({
         ...output,
-        status: snapshotConstructionFields(output.status, [
+        status: captureConstructionFields(output.status, [
           'converged',
           'iterationLimitReached',
           'iterationCount',
@@ -123,14 +123,14 @@ export class GPURasterWalkingCostOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPURasterWalkingCost({
           ...props,
-          elevation: resolveRasterOperationBand(props.elevation, port =>
-            getView(port === 'values' ? 'elevationValues' : 'elevationValidity')
+          elevation: resolveRasterOperationBand(props.elevation, (port, format) =>
+            getView(port === 'values' ? 'elevationValues' : 'elevationValidity', format)
           ),
-          friction: resolveRasterOperationBand(props.friction, port =>
-            getView(port === 'values' ? 'frictionValues' : 'frictionValidity')
+          friction: resolveRasterOperationBand(props.friction, (port, format) =>
+            getView(port === 'values' ? 'frictionValues' : 'frictionValidity', format)
           ),
-          sources: getView<'uint32'>('sources'),
-          parameters: getView<'float32'>('parameters'),
+          sources: getView('sources', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           output: {
             costs: getView<'float32'>('costs'),
             validity: getView<'uint32'>('validity'),

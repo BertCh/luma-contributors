@@ -119,8 +119,8 @@ export function getRuntimeInventoryIssues(
   barrels: Readonly<Record<string, Record<string, unknown>>>
 ): string[] {
   const packageName = '@luma-contributors/analysis';
-  // Root forwarding and ontology metadata are not contributor-family runtime entries.
-  const excluded = new Set([packageName, packageName + '/gpu-spatial-analysis/ontology']);
+  // Root lookup and catalog metadata are not contributor-family runtime entries.
+  const excluded = new Set([packageName, packageName + '/catalog']);
   const issues = new Set<string>();
   const origins = new Map<string, unknown>();
   for (const record of inventory) {

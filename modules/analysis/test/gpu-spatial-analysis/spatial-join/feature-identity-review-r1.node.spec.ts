@@ -247,7 +247,7 @@ it('S3 point hierarchy is checked once before traversal', () => {
   // One complete monotonic/endpoints validation (4 reads), then three traversal reads.
   expect(reads).toBeLessThanOrEqual(7);
 });
-it('U1 CPU buffer operation accepts radius-only descriptors and rejects retired distance', () => {
+it('U1 CPU buffer operation accepts radius descriptors', () => {
   const output = Object.fromEntries(
     [
       'outputMask',
@@ -274,6 +274,4 @@ it('U1 CPU buffer operation accepts radius-only descriptors and rejects retired 
   };
   const operation = createCPUBufferSelectionOperation(input);
   expect(operation.inputs['distance']).toBe('radius');
-  const legacyInput = {...input, distance: {value: 'different', length: 1}};
-  expect(() => createCPUBufferSelectionOperation(legacyInput)).toThrow(/distance.*radius/);
 });

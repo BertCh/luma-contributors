@@ -195,7 +195,7 @@ it('consumes GPU-produced CSR and propagates per-row box loss and recovery on re
       maximumRowCells: 1,
       output: {
         cellOffsets: fixture.view('uint32', new Uint32Array(513)).view,
-        pairRows: fixture.view('uint32', new Uint32Array(512)).view,
+        sceneRows: fixture.view('uint32', new Uint32Array(512)).view,
         status: {
           count: count.view,
           requiredCount: fixture.view('uint32', Uint32Array.of(0)).view,
@@ -298,7 +298,7 @@ it('uses the producing grid CSR to own density just below a large-coordinate cel
       ).view,
       output: {
         cellOffsets: offsets.view,
-        pairRows: fixture.view('uint32', new Uint32Array(1)).view,
+        sceneRows: fixture.view('uint32', new Uint32Array(1)).view,
         status: {
           count: scalar(),
           requiredCount: scalar(),
@@ -360,7 +360,7 @@ it('keeps a parallel ray on the low side of a rounded grid-relative plane', asyn
       ).view,
       output: {
         cellOffsets: offsets.view,
-        pairRows: fixture.view('uint32', new Uint32Array(1)).view,
+        sceneRows: fixture.view('uint32', new Uint32Array(1)).view,
         status: {
           count: scalar(),
           requiredCount: scalar(),
@@ -420,7 +420,7 @@ function addRealGrid(
     parameters: fixture.view('float32', getGPUSplatRayGridParameterValues(settings)).view,
     output: {
       cellOffsets: offsets.view,
-      pairRows: pairs.view,
+      sceneRows: pairs.view,
       status: {
         count: scalarView(),
         requiredCount: scalarView(),
@@ -791,7 +791,7 @@ it('distinguishes orthographic tile eligibility from ray support at the same pix
       output: {
         records: fixture.view('float32', new Float32Array(GPU_SPLAT_FRAME_RECORD_STRIDE)).view,
         tileOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-        pairRows: fixture.view('uint32', new Uint32Array(1)).view,
+        sceneRows: fixture.view('uint32', new Uint32Array(1)).view,
         status: {count: scalar(), requiredCount: scalar(), overflow: scalar()}
       }
     });
@@ -1044,7 +1044,7 @@ it('rejects rounded alpha equality for an offset sphere and keeps the coincident
       output: {
         records: fixture.view('float32', new Float32Array(GPU_SPLAT_FRAME_RECORD_STRIDE)).view,
         tileOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-        pairRows: fixture.view('uint32', new Uint32Array(1)).view,
+        sceneRows: fixture.view('uint32', new Uint32Array(1)).view,
         status: {count: scalar(), requiredCount: scalar(), overflow: scalar()}
       }
     });
@@ -1120,7 +1120,7 @@ it.each([
           new Float32Array(depths.length * GPU_SPLAT_FRAME_RECORD_STRIDE)
         ).view,
         tileOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-        pairRows: fixture.view('uint32', new Uint32Array(depths.length)).view,
+        sceneRows: fixture.view('uint32', new Uint32Array(depths.length)).view,
         status: {count: scalar(), requiredCount: scalar(), overflow: scalar()}
       }
     });

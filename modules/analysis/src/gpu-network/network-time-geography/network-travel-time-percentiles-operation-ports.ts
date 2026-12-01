@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateOperationGraphNames,
@@ -13,32 +16,33 @@ import type {NetworkTravelTimePercentilesOperationProps} from './gpu-network-tra
 const KNOWN_OUTPUTS = ['travelTimes', 'reachedCounts', 'status', 'unrepresentable'] as const;
 
 /** Construction-time props and the selected graph ports. @internal */
-export type NetworkTravelTimePercentilesOperationPorts = Readonly<{
-  /** Construction-time copy of the caller's props for deferred execution. */
-  props: Readonly<NetworkTravelTimePercentilesOperationProps>;
-  /** Logical input port to graph value name. */
-  inputs: Readonly<Record<string, string>>;
-  /** Selected output ports, including their graph value names, formats and lengths. */
-  outputs: Readonly<Record<string, GPUContributorOperationOutput>>;
-}>;
+export type NetworkTravelTimePercentilesOperationPorts = ReturnType<
+  typeof getNetworkTravelTimePercentilesOperationPorts
+>;
 
 /** Capture and validate graph port names without applying either backend's limits. @internal */
 export function getNetworkTravelTimePercentilesOperationPorts(
   inputProps: NetworkTravelTimePercentilesOperationProps
-): NetworkTravelTimePercentilesOperationPorts {
+) {
   const inputId = inputProps.id;
   const id = inputId ?? 'network-travel-time-percentiles';
   const inputOutput = inputProps.output;
   const outputKeys = Object.keys(inputOutput);
+  const enumerableOutputs: (typeof KNOWN_OUTPUTS)[number][] = [];
+  const isKnownOutput = (key: string): key is (typeof KNOWN_OUTPUTS)[number] =>
+    KNOWN_OUTPUTS.some(port => port === key);
   for (const key of outputKeys) {
-    if (KNOWN_OUTPUTS.some(port => port === key)) continue;
+    if (isKnownOutput(key)) {
+      enumerableOutputs.push(key);
+      continue;
+    }
     validateRequirement(
       id,
       false,
       `output.${key} is not an output of this operation (known: ${KNOWN_OUTPUTS.join(', ')})`
     );
   }
-  const settings = snapshotConstructionFields(inputProps, [
+  const settings = captureConstructionFields(inputProps, [
     'stateCount',
     'transitionCount',
     'stateVertices',
@@ -58,10 +62,19 @@ export function getNetworkTravelTimePercentilesOperationPorts(
     ...settings,
     id: inputId,
     percentiles: Object.freeze(Array.from(settings.percentiles)),
-    output: snapshotConstructionFields(inputOutput, [
-      ...(outputKeys as (typeof KNOWN_OUTPUTS)[number][]),
+    // The two lists together attempt every known key, including the required travelTimes port.
+    output: captureConstructionFieldSubset(inputOutput, [
+      ...enumerableOutputs,
       ...KNOWN_OUTPUTS.filter(port => !outputKeys.includes(port))
-    ])
+    ]) as Readonly<
+      Partial<
+        Pick<NetworkTravelTimePercentilesOperationProps['output'], (typeof KNOWN_OUTPUTS)[number]>
+      > &
+        Pick<
+          NetworkTravelTimePercentilesOperationProps['output'],
+          Extract<(typeof KNOWN_OUTPUTS)[number], 'travelTimes'>
+        >
+    >
   });
   const inputs = Object.freeze({
     stateVertices: props.stateVertices,

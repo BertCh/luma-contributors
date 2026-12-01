@@ -69,20 +69,20 @@ export class GPUSpatialErrorGMOperation extends GPUContributorOperation {
       createContributor: getView => {
         validateRequirement(
           id,
-          getView('response').length === props.rowCount,
+          getView('response', 'float32').length === props.rowCount,
           'response length must equal rowCount'
         );
         return new GPUSpatialErrorGM({
           ...props,
           id,
           weights: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights')
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32')
           },
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
-          traceParameters: props.traceParameters ? getView<'uint32'>('traceParameters') : undefined,
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
+          traceParameters: props.traceParameters ? getView('traceParameters', 'uint32') : undefined,
           output: {
             status: {code: getView<'uint32'>('code')},
             table: getView<'float32'>('table'),

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createTransientView,
   type GPUCommandGraph,
@@ -153,14 +153,14 @@ export class GPUValueCube implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUValueCubeProps;
+  readonly props: Readonly<GPUValueCubeProps>;
   /** Number of input rows. */
   readonly rowCount: number;
   /** `cellCount * periodCount`. */
   readonly binCount: number;
 
   constructor(props: GPUValueCubeProps) {
-    props = snapshotConstructionFields(props, [
+    props = captureConstructionFields(props, [
       'id',
       'scaleMode',
       'cellCount',
@@ -180,15 +180,15 @@ export class GPUValueCube implements GPUCommandNodeProducer {
     );
     props = {
       ...props,
-      output: snapshotConstructionFields(props.output, ['counts', 'sums', 'means', 'status'])
+      output: captureConstructionFields(props.output, ['counts', 'sums', 'means', 'status'])
     };
     this.id = props.id ?? 'value-cube';
     props = Object.freeze({
       ...props,
       output: Object.freeze({
-        ...snapshotConstructionFields(props.output, ['counts', 'sums', 'means', 'status']),
+        ...captureConstructionFields(props.output, ['counts', 'sums', 'means', 'status']),
         status: props.output.status
-          ? snapshotConstructionFields(props.output.status, ['invalidCount'])
+          ? captureConstructionFields(props.output.status, ['invalidCount'])
           : undefined
       })
     });

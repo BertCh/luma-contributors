@@ -17,6 +17,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   registerCompiledWGSLKernelNodeRecord,
   registerWGSLKernelNodeRecord,
@@ -84,22 +85,26 @@ export function createCellRowKernelNode<Parameters>(
     recordKernel?: boolean;
   }
 ): GPUCommandNode<Parameters> {
-  const parameterBinding: WGSLKernelBinding = {
+  const parameterBinding = Object.freeze({
     name: 'chunkParameters',
     view: props.parameters,
     type: 'u32',
     access: 'read'
-  };
-  const bindings = [parameterBinding, ...props.bindings];
-  const {preparedSource} = props;
+  } satisfies WGSLKernelBinding);
+  const rowBindings = props.bindings.map(({name, view, type, access, components, scope}) =>
+    Object.freeze({name, view, type, access, components, scope})
+  );
+  const bindings = Object.freeze([parameterBinding, ...rowBindings]);
+  const {id, preparedSource, declarations, body} = captureConstructionFields(props, [
+    'id',
+    'preparedSource',
+    'declarations',
+    'body'
+  ]);
+  const kernelId = props.kernelId ?? id;
   let source = preparedSource?.source;
   if (source === undefined) {
-    source = getCellRowKernelSource(
-      parameterBinding,
-      props.bindings,
-      props.declarations,
-      props.body
-    );
+    source = getCellRowKernelSource(parameterBinding, rowBindings, declarations, body);
     if (preparedSource?.fp64Module) {
       source = new WGSLShaderAssembler().assembleWGSLShader({
         platformInfo: getPlatformInfo(graph.device),
@@ -114,27 +119,41 @@ export function createCellRowKernelNode<Parameters>(
     }
     if (preparedSource) preparedSource.source = source;
   }
-  const kernelSource = source;
-  const layout =
-    props.layout ??
-    getBoundedDispatchLayout(
-      props.operation,
-      Math.max(props.length, 1),
-      CELL_ROW_WORKGROUP_SIZE,
-      graph.device.limits.maxComputeWorkgroupsPerDimension
-    );
+  const kernelDescription = Object.freeze({
+    entryPoint: 'main',
+    workgroupSize: Object.freeze([CELL_ROW_WORKGROUP_SIZE, 1, 1] as const),
+    bindings: Object.freeze(
+      bindings.map((binding, location) =>
+        Object.freeze({
+          name: binding.name,
+          group: 0,
+          location,
+          type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+        })
+      )
+    ),
+    source
+  });
+  const layout = props.layout
+    ? {...props.layout}
+    : getBoundedDispatchLayout(
+        props.operation,
+        Math.max(props.length, 1),
+        CELL_ROW_WORKGROUP_SIZE,
+        graph.device.limits.maxComputeWorkgroupsPerDimension
+      );
   const kernelRecord: WGSLKernelNodeRecord | undefined =
     props.recordKernel === false
       ? undefined
       : {
-          id: props.id,
+          id,
           operation: props.operation,
           variant: props.variant,
-          source: kernelSource,
-          body: props.body,
-          ...(!preparedSource ? {declarations: props.declarations} : {}),
-          entryPoint: 'main',
-          workgroupSize: [CELL_ROW_WORKGROUP_SIZE, 1, 1],
+          source: kernelDescription.source,
+          body,
+          ...(!preparedSource ? {declarations} : {}),
+          entryPoint: kernelDescription.entryPoint,
+          workgroupSize: kernelDescription.workgroupSize,
           workgroups: [layout.x, layout.y, layout.z],
           invocationCount: props.length,
           constants: {},
@@ -146,7 +165,8 @@ export function createCellRowKernelNode<Parameters>(
         };
   if (kernelRecord) registerWGSLKernelNodeRecord(graph, kernelRecord);
   return createGPUComputeCommandNode<Parameters>({
-    id: props.id,
+    id,
+    kernel: kernelDescription,
     resources: bindings.map(binding => ({
       buffer: binding.view,
       usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
@@ -160,16 +180,9 @@ export function createCellRowKernelNode<Parameters>(
     },
     compile: function compileRecordedKernel({device}) {
       const kernel = new Kernel(device, {
-        id: props.kernelId ?? props.id,
-        source: kernelSource,
-        shaderLayout: {
-          bindings: bindings.map((binding, location) => ({
-            name: binding.name,
-            group: 0,
-            location,
-            type: binding.access === 'read' ? 'read-only-storage' : 'storage'
-          }))
-        }
+        id: kernelId,
+        source: kernelDescription.source,
+        shaderLayout: {bindings: [...kernelDescription.bindings]}
       });
       if (kernelRecord) {
         registerCompiledWGSLKernelNodeRecord(graph, kernelRecord, compileRecordedKernel);

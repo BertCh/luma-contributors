@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getTrajectoryVotePositionWGSL} from './geographic-vote';
 import {
   validateTrajectoryBindings,
@@ -194,6 +194,42 @@ export type GPUTrajectoryStaypointsProps = GPUTrajectoryGeometryFields & {
   output: GPUTrajectoryStaypointsOutput;
 };
 
+const STAYPOINTS_STATUS_FIELDS = [
+  'count',
+  'overflow',
+  'requiredCount',
+  'candidateOverflow',
+  'missingFixCount'
+] as const;
+type StaypointsStatusField = (typeof STAYPOINTS_STATUS_FIELDS)[number];
+type EmptyStaypointsStatus = Partial<Record<StaypointsStatusField, never>>;
+type StaypointsStatusSnapshot = Readonly<
+  Pick<GPUTrajectoryStaypointsOutput['status'], StaypointsStatusField>
+>;
+
+/** @internal Preserve the empty fallback used by validation in both operation forms. */
+export function captureTrajectoryStaypointsStatus<
+  Status extends Partial<Record<StaypointsStatusField, unknown>>
+>(
+  status: Status | undefined | null
+): Readonly<EmptyStaypointsStatus> | Readonly<Pick<Status, StaypointsStatusField>> {
+  const emptyStatus: EmptyStaypointsStatus = {};
+  return status == null
+    ? captureConstructionFields(emptyStatus, STAYPOINTS_STATUS_FIELDS)
+    : captureConstructionFields(status, STAYPOINTS_STATUS_FIELDS);
+}
+
+function validateStaypointsStatus(
+  id: string,
+  snapshot: {output: {status: StaypointsStatusSnapshot | EmptyStaypointsStatus}}
+): asserts snapshot is {output: {status: StaypointsStatusSnapshot}} {
+  validateRequirement(
+    id,
+    Boolean(snapshot.output.status?.candidateOverflow),
+    'output.status.candidateOverflow is required; pass a one-row uint32 view'
+  );
+}
+
 /**
  * Staypoint detection with trackintel's `sliding` semantics (Li et al. 2008), computed in a
  * bounded number of GPU passes.
@@ -224,14 +260,14 @@ export class GPUTrajectoryStaypoints implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTrajectoryStaypointsProps;
+  readonly props;
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
   /** Forward search cap in rows. */
   readonly maximumSearchRows: number;
 
-  constructor(props: GPUTrajectoryStaypointsProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(input: GPUTrajectoryStaypointsProps) {
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'temporalContext',
@@ -244,7 +280,7 @@ export class GPUTrajectoryStaypoints implements GPUCommandNodeProducer {
       'missingFixPolicy',
       'output'
     ]);
-    const capturedOutput = snapshotConstructionFields(props.output, [
+    const capturedOutput = captureConstructionFields(snapshot.output, [
       'ids',
       'status',
       'drawInstanceCount',
@@ -255,23 +291,16 @@ export class GPUTrajectoryStaypoints implements GPUCommandNodeProducer {
       'durations',
       'staypointIds'
     ]);
-    props = {
-      ...props,
+    const props = {
+      ...snapshot,
       output: {
         ...capturedOutput,
-        status: snapshotConstructionFields(
-          capturedOutput.status ?? ({} as typeof capturedOutput.status),
-          ['count', 'overflow', 'requiredCount', 'candidateOverflow', 'missingFixCount']
-        )
+        status: captureTrajectoryStaypointsStatus(capturedOutput.status)
       }
     };
     this.id = props.id ?? 'trajectory-staypoints';
+    validateStaypointsStatus(this.id, props);
     this.props = props;
-    validateRequirement(
-      this.id,
-      Boolean(props.output.status?.candidateOverflow),
-      'output.status.candidateOverflow is required; pass a one-row uint32 view'
-    );
     validateSinglePackedView(
       props.output.status.candidateOverflow,
       ['uint32'],

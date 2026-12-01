@@ -88,22 +88,15 @@ it('UCT-10 retains output destinations in the service-area writer', () => {
   }
 });
 
-it('UCT-10 rejects the retired output prop before mutation and permits a same-ID retry', () => {
+it('UCT-10 accepts caller-owned recipe outputs', () => {
   const {device, harness, props} = createFixture();
-  const add = vi.spyOn(GPUCommandGraph.prototype, 'add');
   try {
     const converged = harness.output('converged', 'uint32', 1);
     props.output = {status: {serviceAreaConverged: converged}};
-    const retired = {...props, outputs: props.output};
-    expect(() => addDriveTimeCatchmentRecipe(harness.graph, retired)).toThrow(
-      /outputs was removed; use output/
-    );
-    expect(add).not.toHaveBeenCalled();
     expect(
       addDriveTimeCatchmentRecipe(harness.graph, props).status.serviceAreaConverged === converged
     ).toBe(true);
   } finally {
-    add.mockRestore();
     harness.destroy();
     device.destroy();
   }
@@ -319,23 +312,6 @@ it('B2 rejects destinations for disabled stages', () => {
       harness.destroy();
       device.destroy();
     }
-  }
-});
-
-it('B2 rejects the retired join destination prop before declarations', () => {
-  const {device, harness, props} = createFixture();
-  const add = vi.spyOn(GPUCommandGraph.prototype, 'add');
-  try {
-    props.output = {isochroneDemand: {pointFeatureIds: harness.output('one', 'uint32', 1)}};
-    const retired = {...props, outputs: {isochroneDemand: props.output.isochroneDemand}};
-    expect(() => addDriveTimeCatchmentRecipe(harness.graph, retired)).toThrow(
-      /outputs was removed; use output/
-    );
-    expect(add).not.toHaveBeenCalled();
-  } finally {
-    add.mockRestore();
-    harness.destroy();
-    device.destroy();
   }
 });
 

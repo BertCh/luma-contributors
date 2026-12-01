@@ -4,9 +4,10 @@
 
 import {expect, expectTypeOf, it} from 'vitest';
 import {Buffer} from '@luma.gl/core';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
   GPUSplatDepth,
+  GPUSplatFrame,
   getGPUSplatDepthParameterValues,
   GPU_SPLAT_CAMERA_PARAMETER_LENGTH,
   GPU_SPLAT_DEPTH_PARAMETER_LENGTH,
@@ -15,7 +16,8 @@ import {
   GPU_SPLAT_MAXIMUM_TILE_SIZE,
   GPU_SPLAT_MAXIMUM_TILE_SPLATS,
   type GPUSplatDepthProps,
-  type GPUSplatDepthRasterPort
+  type GPUSplatDepthRasterPort,
+  type GPUSplatDepthStatistic
 } from '@luma-contributors/analysis/splat-analysis';
 import {auditWGSLModule} from '../analysis-core/kernel-audit/kernel-audit-wgsl';
 import {createNullWebGPUDevice, getParsedKernelSources} from '../utils/gpu-contributor-test-utils';
@@ -40,11 +42,12 @@ function makeDepth(rowCount = 2) {
       rowCount,
       records: view('records', 'float32', rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: view('offsets', 'uint32', 3),
-      pairRows: view('pair-rows', 'uint32', rowCount),
+      sceneRows: view('scene-rows', 'uint32', rowCount),
       cameraParameters: view('camera', 'float32', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
       status: {
         count: view('pair-count', 'uint32', 1),
         requiredCount: view('required-count', 'uint32', 1),
+        precisionCullCount: view('frame-precision-culls', 'uint32', 1),
         overflow: view('frame-overflow', 'uint32', 1),
         invalidCount: view('frame-invalid', 'uint32', 1)
       }
@@ -72,6 +75,36 @@ function makeDepth(rowCount = 2) {
   } satisfies GPUSplatDepthProps;
   return {graph, view, props};
 }
+
+it('rejects replacing a produced frame port status with the caller destination map', () => {
+  const {graph, props} = makeDepth();
+  try {
+    const {records, tileOffsets, sceneRows, status} = props.frame;
+    const output = {
+      records,
+      tileOffsets,
+      sceneRows,
+      status: {
+        count: status.count,
+        requiredCount: status.requiredCount,
+        overflow: status.overflow,
+        invalidCount: status.invalidCount
+      }
+    };
+    const frame = new GPUSplatFrame({...props.frame, scene: props.scene, output});
+    expect(() => new GPUSplatDepth({...props, frame: frame.port})).not.toThrow();
+    expect(
+      () =>
+        new GPUSplatDepth({
+          ...props,
+          // @ts-expect-error Caller destinations do not include the graph-owned precision count.
+          frame: {...frame.port, status: output.status}
+        })
+    ).toThrow('gpu-splat-depth frame.status.precisionCullCount must be given');
+  } finally {
+    graph.device.destroy();
+  }
+});
 
 it('checks the image, tile edge, and list capacities at construction', () => {
   const {props} = makeDepth();
@@ -231,7 +264,7 @@ it.each([
   const ownStatus = {...props.frame.status, ...evidence};
   const inheritedStatus = Object.assign(Object.create(evidence), props.frame.status);
   const message = new RegExp(
-    `^gpu-splat-depth frame\\.status\\.${name} is unsupported; frame loss must be conveyed by frame\\.status\\.overflow$`
+    `^gpu-splat-depth frame\\.status\\.${name} is unsupported; use frame\\.status\\.overflow for capacity and frame\\.status\\.precisionCullCount for projection precision$`
   );
   for (const status of [ownStatus, inheritedStatus]) {
     expect(() => new GPUSplatDepth({...props, frame: {...props.frame, status}})).toThrow(message);
@@ -250,7 +283,7 @@ it('rejects hidden and inherited completeness certificates without a writer', ()
   const inherited = Object.assign(Object.create(prototype), original);
   for (const status of [hidden, inherited]) {
     expect(() => new GPUSplatDepth({...props, output: {...props.output, status}})).toThrow(
-      /^gpu-splat-depth output\.status\.complete is unsupported; accepted fields are candidateOverflow, invalidCount$/
+      /^gpu-splat-depth output\.status\.complete is unsupported; accepted fields are candidateOverflow, invalidCount, precisionCullCount$/
     );
   }
 });
@@ -378,8 +411,11 @@ it('snapshots nested views, options and the walk cap and audits every generated 
   });
   expect(producer.port.expected.statistic).toBe('expected');
   expect(producer.port.median.statistic).toBe('median');
-  expect(producer.port.firstSurface.statistic).toBe('firstSurface');
-  expect(producer.port.maximumWeight.statistic).toBe('maximumWeight');
+  expect(producer.port.firstSurface.statistic).toBe('first-surface');
+  expect(producer.port.maximumWeight.statistic).toBe('maximum-weight');
+  expectTypeOf(producer.port.firstSurface.statistic).toEqualTypeOf<'first-surface'>();
+  expectTypeOf(producer.port.maximumWeight.statistic).toEqualTypeOf<'maximum-weight'>();
+  expectTypeOf<GPUSplatDepthRasterPort['statistic']>().toEqualTypeOf<GPUSplatDepthStatistic>();
   expect(producer.port.expected.cameraParameters).toBe(cameraParameters);
   expect(producer.port.expected.depth.buffer).toBe(outputDepth);
   expect(producer.port.expected.validity).toBe(validity);
@@ -420,7 +456,7 @@ it('declares an empty-scene replay that rewrites validity without binding empty 
   expect(nodes).toHaveLength(4);
   const sources = getParsedKernelSources(nodes);
   const composite = sources.get('gpu-splat-depth-composite');
-  expect(composite).not.toMatch(/getRayMaximumDepth|readPairRows|readPositions/);
+  expect(composite).not.toMatch(/getRayMaximumDepth|readSceneRows|readPositions/);
   expect(producer.port.expected).toBeUndefined();
   for (const {id, source, constants} of sources.configurations) {
     expect(auditWGSLModule(source, constants), id).toEqual([]);
@@ -447,4 +483,50 @@ it('checks ownership and format of inactive views without binding them', () => {
   });
   const empty = new GPUSplatDepth({...props, parameters});
   expect(empty.getCommandNodes(graph)).toHaveLength(empty.estimatedCommandNodeCount);
+});
+
+it('always publishes the frame precision count on depth ports', () => {
+  const {graph, view, props} = makeDepth();
+  const framePrecision = view('frame-precision', 'uint32', 1);
+  const frame = {
+    ...props.frame,
+    status: {...props.frame.status, precisionCullCount: framePrecision}
+  };
+  const create = (id: string, precisionCullCount?: GraphDataView<'uint32'>) =>
+    new GPUSplatDepth({
+      ...props,
+      id,
+      frame,
+      output: {...props.output, status: {...props.output.status, precisionCullCount}}
+    });
+  expect(() => create('wide', view('wide-precision', 'uint32', 2))).toThrow(
+    /output\.status\.precisionCullCount must have 1 rows/
+  );
+  expect(() => create('alias', framePrecision)).toThrow(
+    /output\.status\.precisionCullCount conflicts with frame\.status\.precisionCullCount/
+  );
+  const supplied = view('depth-precision', 'uint32', 1);
+  for (const [id, destination] of [
+    ['default-precision', undefined],
+    ['supplied-precision', supplied]
+  ] as const) {
+    const depth = create(id, destination);
+    const precision = depth.port.status.precisionCullCount;
+    expect(precision).toMatchObject({
+      format: 'uint32',
+      length: 1,
+      buffer: {graph, transient: true}
+    });
+    expect(depth.port.expected.status.precisionCullCount).toBe(precision);
+    if (destination) expect(precision).toBe(destination);
+    const nodes = depth.getCommandNodes(graph);
+    expect(nodes).toHaveLength(depth.estimatedCommandNodeCount);
+    const reset = getParsedKernelSources(nodes).configurations.find(
+      ({id: nodeId}) => nodeId === `${id}-reset-overflow`
+    );
+    expect(reset?.source).toContain(
+      'precisionCullCount[precisionCullCountOffset] = framePrecisionCullCount[framePrecisionCullCountOffset]'
+    );
+    expect(reset?.source).toContain('1u, frameOverflow[frameOverflowOffset] != 0u);');
+  }
 });

@@ -17,7 +17,7 @@ import type {
   GPUStatusScalar
 } from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -60,9 +60,11 @@ const STATUS_FIELDS = [
   'nonfiniteDepthCount',
   'candidateOverflow',
   'invalidParameters',
+  'precisionCullCount',
   'complete'
 ] as const;
 const OBSERVATION_STATUS_FIELDS = ['overflow', 'candidateOverflow', 'complete'] as const;
+const OBSERVATION_LOSS_FIELDS = [...OBSERVATION_STATUS_FIELDS, 'precisionCullCount'] as const;
 
 /** Float32 words in a TSDF settings view. The shared camera uses a separate view. */
 export const GPU_SPLAT_TSDF_FUSION_PARAMETER_LENGTH = SPLAT_TSDF_PARAMETER_WORDS;
@@ -97,16 +99,16 @@ function packParameters(
   return new Float32Array([truncation, maximumWeight, ...grid.origin, grid.cellSize]);
 }
 
-/** Optional upstream raster loss evidence. Nonzero capacity flags or zero complete reject the view. */
+/** Raster loss evidence. Every supplied status map must carry its projection precision count. */
 export type GPUSplatTSDFFusionObservationStatus = Partial<
   Pick<GPUBoundedResultStatusPort, (typeof OBSERVATION_STATUS_FIELDS)[number]>
->;
+> & {precisionCullCount: GPUStatusScalar};
 
 /**
  * TSDF diagnostics, one packed uint32 word per view. A nonzero `overflow` or
  * `candidateOverflow` from the depth or weight producer sets `candidateOverflow`.
- * The frame currently also raises the upstream raster's `candidateOverflow` for
- * projection-precision culls. `complete` certifies this submission's integration only.
+ * `precisionCullCount` separately reports the sum of distinct depth and weight precision counts.
+ * `complete` certifies this submission's integration only.
  */
 export type GPUSplatTSDFFusionStatus = Required<
   Pick<GPUBoundedResultStatusPort, 'candidateOverflow' | 'complete'>
@@ -117,6 +119,8 @@ export type GPUSplatTSDFFusionStatus = Required<
   nonfiniteDepthCount: GPUStatusScalar;
   /** One when invalid live fusion settings suppress both reset and integration. */
   invalidParameters: GPUStatusScalar;
+  /** Optional sum of upstream precision counts, saturated at the uint32 maximum. */
+  precisionCullCount?: GPUStatusScalar;
 };
 
 /** In-place voxel fields and diagnostics owned by the caller. */
@@ -135,7 +139,7 @@ export type GPUSplatTSDFFusionProps = GPUSplatTSDFFusionSettings & {
   id?: string;
   /** Optional packed float32 observation weight per pixel. Omit for unit weights. */
   pixelWeights?: GraphDataView<'float32'>;
-  /** Upstream status of pixelWeights, for example GPUSplatCoverage's output status. */
+  /** Upstream status of pixelWeights. Pass GPUSplatCoverage.status for coverage weights. */
   weightStatus?: GPUSplatTSDFFusionObservationStatus;
   /** Local Cartesian voxel grid, whose origin is the minimum corner. */
   grid: GPUSplatVoxelGrid;
@@ -223,8 +227,8 @@ export type GPUSplatTSDFFusionProps = GPUSplatTSDFFusionSettings & {
  * Count records the number of integrated voxels. Depth descriptors carry producer loss by
  * identity. Supply depthStatus for raw views and weightStatus for upstream pixelWeights.
  * Either incomplete input skips pixel reads and writes zero counts. candidateOverflow is one
- * for a reported upstream capacity loss. A zero upstream complete rejects the input even
- * when no capacity cause is reported. invalidParameters is one when a live truncation,
+ * for a reported upstream capacity loss. A nonzero upstream precisionCullCount or a zero
+ * upstream complete also rejects integration. invalidParameters is one when a live truncation,
  * maximumWeight or cell size is outside the positive normal float32 range, or when a live
  * grid origin is nonfinite. Invalid settings leave both voxel fields untouched.
  * complete is one when this submission processes its observation under the documented skip
@@ -251,8 +255,8 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
   private readonly statusViews: readonly (GraphDataView | undefined)[];
 
   /** Validates and captures the grid, raster shape, frame defaults and port identities. */
-  constructor(props: GPUSplatTSDFFusionProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatTSDFFusionProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'depthRaster',
       'width',
@@ -287,10 +291,25 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
         metrics: ['native']
       })
     );
+    type RasterFields =
+      | 'width'
+      | 'height'
+      | 'depth'
+      | 'validity'
+      | 'depthKind'
+      | 'cameraKind'
+      | 'cameraParameters';
+    type RawDepthFields = Readonly<
+      Pick<
+        Extract<GPUSplatTSDFFusionProps, {depthRaster?: never}>,
+        keyof Pick<typeof props, RasterFields>
+      >
+    >;
+    // The raw branch of the input requires dimensions and views that are optional on the port branch.
     const raster =
       props.depthRaster === undefined
-        ? {...props, status: props.depthStatus}
-        : snapshotConstructionFields(props.depthRaster, [
+        ? {...(props as RawDepthFields), status: props.depthStatus}
+        : captureConstructionFields(props.depthRaster, [
             'width',
             'height',
             'depth',
@@ -337,11 +356,18 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
     );
     const depthStatusPath = props.depthRaster === undefined ? 'depthStatus' : 'depthRaster.status';
     const readStatus = createSplatInputStatusReader(id);
-    const depthStatus = readStatus(depthStatusPath, raster.status, OBSERVATION_STATUS_FIELDS);
-    const weightStatusSnapshot = readStatus(
-      'weightStatus',
-      weightStatus,
-      OBSERVATION_STATUS_FIELDS
+    const depthStatus = readStatus(depthStatusPath, raster.status, OBSERVATION_LOSS_FIELDS);
+    const weightStatusSnapshot = readStatus('weightStatus', weightStatus, OBSERVATION_LOSS_FIELDS);
+    validateRequirement(
+      id,
+      (props.depthRaster === undefined && raster.status === undefined) ||
+        depthStatus.precisionCullCount !== undefined,
+      `${depthStatusPath}.precisionCullCount must be given`
+    );
+    validateRequirement(
+      id,
+      weightStatus === undefined || weightStatusSnapshot.precisionCullCount !== undefined,
+      'weightStatus.precisionCullCount must be given'
     );
     const upstreamStatus = [
       [depthStatusPath, depthStatus],
@@ -355,6 +381,10 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
           : [{path: `${name}.${field}`, view, capacityLoss: field !== 'complete'}];
       })
     );
+    const precisionStatus = upstreamStatus.flatMap(([path, {precisionCullCount}]) =>
+      precisionCullCount ? [{path: `${path}.precisionCullCount`, view: precisionCullCount}] : []
+    );
+    const precisionCounts = [...new Set(precisionStatus.map(({view}) => view))];
     const statusViews = Object.fromEntries(
       upstreamStatus.flatMap(([path, snapshot]) =>
         Object.entries(snapshot).map(([field, view]) => [`${path}.${field}`, view] as const)
@@ -366,7 +396,7 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
       'depthRaster.status.candidateOverflow must be given'
     );
     validateRequirement(id, props.grid != null, 'grid must be given');
-    const gridFields = snapshotConstructionFields(props.grid, ['origin', 'cellSize', 'dimensions']);
+    const gridFields = captureConstructionFields(props.grid, ['origin', 'cellSize', 'dimensions']);
     const grid: GPUSplatVoxelGrid = {
       ...gridFields,
       origin: gridFields.origin && [...gridFields.origin],
@@ -385,11 +415,13 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
       distances,
       weights,
       status: suppliedStatus
-    } = snapshotConstructionFields(props.output, ['distances', 'weights', 'status']);
+    } = captureConstructionFields(props.output, ['distances', 'weights', 'status']);
     validateSplatWritableStatus(id, suppliedStatus, STATUS_FIELDS);
-    const status = snapshotConstructionFields(suppliedStatus, STATUS_FIELDS);
+    const status = captureConstructionFields(suppliedStatus, STATUS_FIELDS);
     const inputs = {depth, validity, pixelWeights, parameters, cameraParameters};
-    const lossViews = Object.fromEntries(observationStatus.map(({path, view}) => [path, view]));
+    const lossViews = Object.fromEntries(
+      [...observationStatus, ...precisionStatus].map(({path, view}) => [path, view])
+    );
     const statusOutputs = Object.fromEntries(
       STATUS_FIELDS.map(field => [`output.status.${field}`, status[field]])
     );
@@ -417,6 +449,7 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
       validateViewLength(id, name, view, length);
     }
     for (const [name, view] of Object.entries(statusOutputs)) {
+      if (name === 'output.status.precisionCullCount' && view === undefined) continue;
       validateRequirement(id, view != null, `${name} must be given`);
       validateSinglePackedView(view, ['uint32'], `${id} ${name}`);
       validateViewLength(id, name, view, 1);
@@ -442,6 +475,7 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
       cameraKind,
       cameraSource,
       observationStatus,
+      precisionCounts,
       reset,
       cellCount,
       initialValues,
@@ -451,7 +485,12 @@ export class GPUSplatTSDFFusion implements GPUCommandNodeProducer {
     // GPUReduction emits at least one 256-row level and a final publish node for each flag.
     const reductionNodes = Math.max(1, Math.ceil(Math.log2(cellCount) / 8)) + 1;
     this.estimatedCommandNodeCount =
-      4 + 2 * reductionNodes + (reset ? 2 : 0) + (parameters ? 0 : 1) + (initialCamera ? 1 : 0);
+      4 +
+      2 * reductionNodes +
+      (reset ? 2 : 0) +
+      (parameters ? 0 : 1) +
+      (initialCamera ? 1 : 0) +
+      Number(precisionCounts.length > 0 || status.precisionCullCount !== undefined);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
   }
 

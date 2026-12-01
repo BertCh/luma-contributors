@@ -10,9 +10,9 @@ import {
   type GPUCommandNodeProducer,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {GPUKeyLookup} from '../../dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../dataframe-analysis/key-join/gpu-key-lookup';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGPUStorageBindingByteLength,
   validateGraphOutputsDisjointFromInputs,
@@ -145,6 +145,14 @@ export function validatePopulationSupportAlignmentViews<Parameters>(
     ]);
 }
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'populations',
+  'sourceIds',
+  'targetIds',
+  'output'
+] as const satisfies readonly (keyof GPUPopulationSupportAlignmentProps)[];
+
 /**
  * Exact support-ID alignment using two sort/index joins and parallel status reductions.
  * Duplicate sources/targets invalidate the target row; sources absent from the target support
@@ -156,25 +164,16 @@ export function validatePopulationSupportAlignmentViews<Parameters>(
  */
 export class GPUPopulationSupportAlignment implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUPopulationSupportAlignmentProps;
+  readonly props: Readonly<
+    Pick<GPUPopulationSupportAlignmentProps, (typeof CONSTRUCTION_FIELDS)[number]>
+  >;
 
-  constructor(props: GPUPopulationSupportAlignmentProps) {
-    validateRequirement(
-      props.id ?? 'population-support-alignment',
-      !('outputs' in props),
-      'outputs was removed; use output'
-    );
-    const construction = snapshotConstructionFields(props, [
-      'id',
-      'populations',
-      'sourceIds',
-      'targetIds',
-      'output'
-    ]);
+  constructor(inputProps: GPUPopulationSupportAlignmentProps) {
+    const construction = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     const output =
       construction.output &&
-      snapshotConstructionFields(construction.output, POPULATION_SUPPORT_ALIGNMENT_OUTPUT_NAMES);
-    props = Object.freeze({...construction, output});
+      captureConstructionFields(construction.output, POPULATION_SUPPORT_ALIGNMENT_OUTPUT_NAMES);
+    const props = Object.freeze({...construction, output});
     this.id = props.id ?? 'population-support-alignment';
     this.props = props;
     const {id} = this;

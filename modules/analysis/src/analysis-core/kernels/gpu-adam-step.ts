@@ -20,7 +20,7 @@ import {createWGSLDispatchGate, createWGSLKernelNode} from './wgsl-kernel-nodes'
 import {GPU_ADAM_STEP_PARAMETER_LENGTH} from './adam-step-parameters';
 import {ADAM_MOMENT_RANGE_WGSL, getAdamBiasCorrectionWGSL} from './adam-step-wgsl';
 import {validateDisjointWritableViews} from './graph-chunk-dispatch';
-import {snapshotConstructionFields} from './construction-snapshot';
+import {captureConstructionFields} from './construction-snapshot';
 
 /** Keeps history small (40 kB) and bias correction bounded to 14 binary-composition rounds. */
 export const GPU_ADAM_STEP_MAXIMUM_ITERATIONS = 10_000;
@@ -48,6 +48,40 @@ export type GPUAdamStepProps = {
   output: GPUAdamStepOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'gradients',
+  'loss',
+  'parameters',
+  'maximumIterations',
+  'output'
+] as const satisfies readonly (keyof GPUAdamStepProps)[];
+const OUTPUT_FIELDS = [
+  'weights',
+  'firstMoment',
+  'secondMoment',
+  'lossHistory',
+  'status'
+] as const satisfies readonly (keyof GPUAdamStepProps['output'])[];
+const STATUS_FIELDS = [
+  'iterationCount',
+  'converged',
+  'iterationLimitReached',
+  'invalidCount'
+] as const satisfies readonly (keyof NonNullable<GPUAdamStepProps['output']['status']>)[];
+
+type GPUAdamStepSnapshot = Readonly<
+  Pick<GPUAdamStepProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<
+      Pick<GPUAdamStepProps['output'], Exclude<(typeof OUTPUT_FIELDS)[number], 'status'>> & {
+        status: Readonly<
+          Pick<NonNullable<GPUAdamStepProps['output']['status']>, (typeof STATUS_FIELDS)[number]>
+        >;
+      }
+    >;
+  }
+>;
+
 /**
  * One bias-corrected Adam update (Kingma and Ba, Algorithm 1), with a persistent GPU iteration
  * budget. Compile-time: parameter count and maximumIterations. Per-frame: parameters, gradients,
@@ -61,33 +95,15 @@ export type GPUAdamStepProps = {
  */
 export class GPUAdamStep implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUAdamStepProps;
+  readonly props: GPUAdamStepSnapshot;
   readonly estimatedCommandNodeCount = 2;
 
-  constructor(props: GPUAdamStepProps) {
-    props = Object.freeze({
-      ...snapshotConstructionFields(props, [
-        'id',
-        'gradients',
-        'loss',
-        'parameters',
-        'maximumIterations',
-        'output'
-      ]),
+  constructor(inputProps: GPUAdamStepProps) {
+    const props = Object.freeze({
+      ...captureConstructionFields(inputProps, CONSTRUCTION_FIELDS),
       output: Object.freeze({
-        ...snapshotConstructionFields(props.output, [
-          'weights',
-          'firstMoment',
-          'secondMoment',
-          'lossHistory',
-          'status'
-        ]),
-        status: snapshotConstructionFields(props.output.status, [
-          'iterationCount',
-          'converged',
-          'iterationLimitReached',
-          'invalidCount'
-        ])
+        ...captureConstructionFields(inputProps.output, OUTPUT_FIELDS),
+        status: captureConstructionFields(inputProps.output.status, STATUS_FIELDS)
       })
     });
     this.id = props.id ?? 'adam-step';

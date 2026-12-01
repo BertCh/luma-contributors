@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {
   GPUCommandGraph,
@@ -102,42 +102,82 @@ export const GPU_POINT_CLOUD_VOXEL_MERGE_STATUS_COUNT_OVERFLOW = 1;
 /** `GPUPointCloudVoxelMerge` status bit 2: a global representative row ID overflows. */
 export const GPU_POINT_CLOUD_VOXEL_MERGE_STATUS_REPRESENTATIVE_OVERFLOW = 2;
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'partitionPolicy',
+  'parts',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudVoxelMergeProps)[];
+const OUTPUT_FIELDS = [
+  'counts',
+  'centroids',
+  'representatives',
+  'attribute',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudVoxelMergeProps['output'])[];
+
+const PART_FIELDS = [
+  'counts',
+  'centroids',
+  'representatives',
+  'sourceRowOffset',
+  'attribute'
+] as const satisfies readonly (keyof GPUPointCloudVoxelMergeProps['parts'][number])[];
+const ATTRIBUTE_FIELDS = ['means', 'counts'] as const satisfies readonly (keyof NonNullable<
+  GPUPointCloudVoxelMergeOutput['attribute']
+>)[];
+type VoxelAttributeSnapshot = Readonly<
+  Pick<NonNullable<GPUPointCloudVoxelMergeOutput['attribute']>, (typeof ATTRIBUTE_FIELDS)[number]>
+>;
+type VoxelPartSnapshot = Readonly<
+  Pick<
+    GPUPointCloudVoxelMergeProps['parts'][number],
+    Exclude<(typeof PART_FIELDS)[number], 'attribute'>
+  > & {
+    attribute?: VoxelAttributeSnapshot;
+  }
+>;
+
+type GPUPointCloudVoxelMergeSnapshot = Readonly<
+  Pick<
+    GPUPointCloudVoxelMergeProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'parts'>
+  > & {
+    parts: readonly VoxelPartSnapshot[];
+    output: Readonly<
+      Pick<GPUPointCloudVoxelMergeOutput, Exclude<(typeof OUTPUT_FIELDS)[number], 'attribute'>> & {
+        attribute?: VoxelAttributeSnapshot;
+      }
+    >;
+  }
+>;
+
 /** Explicit associative sufficient-statistic merge; no concatenation or halo deduplication is inferred. */
 export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
+  readonly props: GPUPointCloudVoxelMergeSnapshot;
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkContributors?: readonly GPUPointCloudVoxelMerge[];
   private readonly chunkViews?: GraphChunkDispatchViews;
-  constructor(readonly props: GPUPointCloudVoxelMergeProps) {
-    props = snapshotConstructionFields(props, ['id', 'partitionPolicy', 'parts', 'output']);
-    this.id = props.id ?? 'gpu-pointcloud-voxel-merge';
+  constructor(inputProps: GPUPointCloudVoxelMergeProps) {
+    this.props = inputProps;
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'gpu-pointcloud-voxel-merge';
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      captured.output !== undefined && captured.output !== null,
       'output must be given'
     );
-    const output = snapshotConstructionFields(props.output, [
-      'counts',
-      'centroids',
-      'representatives',
-      'attribute',
-      'status'
-    ]);
-    this.props = props = Object.freeze({
-      ...props,
+    const output = captureConstructionFields(captured.output, OUTPUT_FIELDS);
+    const props = Object.freeze({
+      ...captured,
       parts: Object.freeze(
-        props.parts.map(part => {
-          const captured = snapshotConstructionFields(part, [
-            'counts',
-            'centroids',
-            'representatives',
-            'sourceRowOffset',
-            'attribute'
-          ]);
+        captured.parts.map(part => {
+          const captured = captureConstructionFields(part, PART_FIELDS);
           return Object.freeze({
             ...captured,
             attribute: captured.attribute
-              ? snapshotConstructionFields(captured.attribute, ['means', 'counts'])
+              ? captureConstructionFields(captured.attribute, ATTRIBUTE_FIELDS)
               : undefined
           });
         })
@@ -145,10 +185,11 @@ export class GPUPointCloudVoxelMerge implements GPUCommandNodeProducer {
       output: Object.freeze({
         ...output,
         attribute: output.attribute
-          ? snapshotConstructionFields(output.attribute, ['means', 'counts'])
+          ? captureConstructionFields(output.attribute, ATTRIBUTE_FIELDS)
           : undefined
       })
     });
+    this.props = props;
     validateRequirement(
       this.id,
       props.partitionPolicy === 'disjoint-owned-rows',

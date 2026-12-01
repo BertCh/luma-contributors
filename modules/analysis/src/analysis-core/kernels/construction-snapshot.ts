@@ -6,13 +6,14 @@ import type {GPUSpatialContext, GPUSpatialFrame} from '../contracts/spatial-cont
 const constructionSpatialContextSnapshots = new WeakSet<GPUSpatialContext>();
 
 /**
- * @internal Capture declared fields once, including inherited and non-enumerable getters.
- * Returns a partial copy typed as the whole props object. Prefer {@link captureConstructionFields}.
+ * Copy and freeze the listed fields once, including inherited and non-enumerable getters, keeping
+ * absent fields distinct from explicitly undefined ones. Callers type the result through
+ * {@link captureConstructionFields} or {@link captureConstructionFieldSubset}.
  */
-export function snapshotConstructionFields<Props extends object>(
+function copyConstructionFields<Props extends object>(
   props: Props,
   fields: readonly (keyof Props)[]
-): Props {
+): object {
   const entries: [keyof Props, unknown][] = [];
   for (const field of fields) {
     const value = props[field];
@@ -20,7 +21,7 @@ export function snapshotConstructionFields<Props extends object>(
     // the presence check, so absent fields remain distinct from explicitly undefined fields.
     if (value !== undefined || field in props) entries.push([field, value]);
   }
-  return Object.freeze(Object.fromEntries(entries)) as Props;
+  return Object.freeze(Object.fromEntries(entries));
 }
 
 /** @internal Capture and freeze a tuple's selected fields, preserving property presence and value identity. */
@@ -31,7 +32,19 @@ export function captureConstructionFields<
   props: Props,
   fields: Keys & (number extends Keys['length'] ? never : unknown)
 ): Readonly<Pick<Props, Keys[number]>> {
-  return snapshotConstructionFields(props, fields);
+  return copyConstructionFields(props, fields) as Readonly<Pick<Props, Keys[number]>>;
+}
+
+/**
+ * @internal Capture and freeze fields whose list is computed at run time (filtered, branch-dependent
+ * or caller-supplied). Every captured field is typed optional, because the list may omit any of
+ * them; prefer {@link captureConstructionFields} whenever the list can be a literal tuple.
+ */
+export function captureConstructionFieldSubset<Props extends object, Key extends keyof Props>(
+  props: Props,
+  fields: readonly Key[]
+): Readonly<Partial<Pick<Props, Key>>> {
+  return copyConstructionFields(props, fields) as Readonly<Partial<Pick<Props, Key>>>;
 }
 
 /** @internal Copy and freeze context metadata without cloning graph views or buffers. */
@@ -39,7 +52,7 @@ export function snapshotConstructionSpatialContext(context: GPUSpatialContext): 
   // Only reuse snapshots produced here. A caller-frozen descriptor may still have changing
   // getters or mutable nested metadata, so Object.isFrozen alone is insufficient.
   if (constructionSpatialContextSnapshots.has(context)) return context;
-  const snapshot = snapshotConstructionFields(context, [
+  const snapshot = captureConstructionFields(context, [
     'coordinateSpace',
     'metric',
     'units',
@@ -53,7 +66,7 @@ export function snapshotConstructionSpatialContext(context: GPUSpatialContext): 
   ]);
   const frame =
     snapshot.frame &&
-    snapshotConstructionFields(snapshot.frame, [
+    captureConstructionFields(snapshot.frame, [
       'id',
       'kind',
       'origin',
@@ -72,7 +85,7 @@ export function snapshotConstructionSpatialContext(context: GPUSpatialContext): 
     ...snapshot,
     ...(snapshot.ellipsoid
       ? {
-          ellipsoid: snapshotConstructionFields(snapshot.ellipsoid, ['semiMajorAxis', 'flattening'])
+          ellipsoid: captureConstructionFields(snapshot.ellipsoid, ['semiMajorAxis', 'flattening'])
         }
       : {}),
     ...(frame
@@ -87,11 +100,7 @@ export function snapshotConstructionSpatialContext(context: GPUSpatialContext): 
               : {}),
             ...(unit
               ? {
-                  unit: snapshotConstructionFields(unit, [
-                    'name',
-                    'metersPerUnit',
-                    'degreesPerUnit'
-                  ])
+                  unit: captureConstructionFields(unit, ['name', 'metersPerUnit', 'degreesPerUnit'])
                 }
               : {})
           })

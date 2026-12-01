@@ -43,9 +43,9 @@ export class GPUPopulationSupportAlignmentOperation extends GPUContributorOperat
       createContributor: getView =>
         new GPUPopulationSupportAlignment({
           id: props.id,
-          populations: getView<'float32x2'>('inputPopulations'),
-          sourceIds: getView<'uint32'>('sourceIds'),
-          targetIds: getView<'uint32'>('targetIds'),
+          populations: getView('inputPopulations', 'float32x2'),
+          sourceIds: getView('sourceIds', 'uint32'),
+          targetIds: getView('targetIds', 'uint32'),
           output: {
             populations: getView<'float32x2'>('populations'),
             alignmentCode: getView<'uint32'>('alignmentCode'),

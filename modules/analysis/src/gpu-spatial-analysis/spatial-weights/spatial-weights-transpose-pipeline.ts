@@ -35,10 +35,15 @@ import {
   validateGPUSpatialWeights,
   type GPUSpatialWeights
 } from './spatial-weights';
+import {
+  type GPUWeightsInputStatus,
+  getWeightsInputIncompleteDestination
+} from './spatial-weights-loss';
 import {snapshotWeightsPort} from './weights-construction-snapshot';
 
 /** Caller-owned output of {@link GPUSpatialWeightsTranspose}: the CSR of `W'`. */
 export type GPUSpatialWeightsTransposeOutput = GPUSpatialWeights & {
+  status?: GPUWeightsInputStatus;
   /**
    * Optional one-uint32 output: the number of positions `(i, j)` of the union of the patterns of
    * `W` and `W'` whose weights differ by more than `symmetryTolerance` or that are present in one
@@ -85,8 +90,9 @@ export function planSpatialWeightsTranspose(
   const {weights, output} = props;
   validateRequirement(
     id,
-    !output.status || Object.values(output.status).every(view => !view),
-    'output.status is unsupported for packed transpose because destination diagnostics are not written; omit output.status or use chunked output'
+    !output.status ||
+      Object.entries(output.status).every(([name, view]) => name === 'inputIncomplete' || !view),
+    'output.status is unsupported for packed transpose except output.status.inputIncomplete; input status is forwarded except count and requiredCount; read offsets[columnCount] for the retained count; use chunked output for capacity destinations'
   );
   const rows = validateGPUSpatialWeightsOrChunks(id, weights);
   const dispatches = getGPUSpatialWeightsChunkDispatches(weights);
@@ -94,7 +100,7 @@ export function planSpatialWeightsTranspose(
   if (!Number.isInteger(columns) || columns < 1) {
     throw new Error(`${id} columnCount must be a positive integer`);
   }
-  const outputRows = validateGPUSpatialWeights(id, output, 'output');
+  const outputRows = validateGPUSpatialWeights(id, {...output, status: undefined}, 'output');
   if (outputRows !== columns) {
     throw new Error(`${id} output.offsets must hold columnCount + 1 entries`);
   }
@@ -129,32 +135,43 @@ export function planSpatialWeightsTranspose(
   // two columns lose half the mass). A declared symmetric W lists only neighbors in [0, rows), so a
   // square transpose of it keeps every slot (W' = W).
   const keepsEverySlot = columns === rows && weights.information?.symmetric === true;
-  const outputWeights = describeGPUSpatialWeights(output, {
-    spatialContext: weights.spatialContext,
-    information: {
-      rowCount: columns,
-      transform:
-        inputTransform === 'row' ||
-        inputTransform === 'variance' ||
-        (inputTransform === 'double' && !keepsEverySlot)
-          ? 'unknown'
-          : inputTransform,
-      symmetric: rows === columns ? (weights.information?.symmetric ?? 'unknown') : 'unknown',
-      hasSelfWeights: weights.information?.hasSelfWeights,
-      provenance: {...weights.information?.provenance, source: operation, criterion: 'transpose'}
-    },
-    status: getSpatialWeightsTransposeInputStatus(weights.status)
-  });
-  validateGraphOutputsDisjointFromInputs(
-    id,
-    [output.offsets, output.neighbors, output.weights, output.distances, output.asymmetricSlots],
-    [
-      typeof props.symmetryTolerance === 'object' ? props.symmetryTolerance : undefined,
-      ...getGPUSpatialWeightsOrChunksViews(weights, true),
-      ...Object.values(weights.status ?? {}),
-      ...dispatches.flatMap(dispatch => Object.values(dispatch.weights.status ?? {}))
-    ]
+  const outputWeights = describeGPUSpatialWeights(
+    {...output, status: undefined},
+    {
+      spatialContext: weights.spatialContext,
+      information: {
+        rowCount: columns,
+        transform:
+          inputTransform === 'row' ||
+          inputTransform === 'variance' ||
+          (inputTransform === 'double' && !keepsEverySlot)
+            ? 'unknown'
+            : inputTransform,
+        symmetric: rows === columns ? (weights.information?.symmetric ?? 'unknown') : 'unknown',
+        hasSelfWeights: weights.information?.hasSelfWeights,
+        provenance: {...weights.information?.provenance, source: operation, criterion: 'transpose'}
+      },
+      status: getSpatialWeightsTransposeInputStatus(weights.status)
+    }
   );
+  const inputViews = [
+    typeof props.symmetryTolerance === 'object' ? props.symmetryTolerance : undefined,
+    ...getGPUSpatialWeightsOrChunksViews(weights, true),
+    ...Object.values(weights.status ?? {}),
+    ...dispatches.flatMap(dispatch => Object.values(dispatch.weights.status ?? {}))
+  ];
+  const outputViews = [
+    output.offsets,
+    output.neighbors,
+    output.weights,
+    output.distances,
+    output.asymmetricSlots
+  ];
+  getWeightsInputIncompleteDestination(id, {inputIncomplete: output.status?.inputIncomplete}, [
+    ...inputViews,
+    ...outputViews
+  ]);
+  validateGraphOutputsDisjointFromInputs(id, outputViews, inputViews);
   validateSpatialStatisticsWritableDispatches(
     id,
     {

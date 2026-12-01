@@ -14,7 +14,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -222,7 +222,7 @@ export class GPUSplatToVoxelGrid implements GPUCommandNodeProducer {
       maximumReachCells,
       supportSigma,
       minimumAlpha
-    } = snapshotConstructionFields(props, [
+    } = captureConstructionFields(props, [
       'id',
       'scene',
       'grid',
@@ -252,7 +252,7 @@ export class GPUSplatToVoxelGrid implements GPUCommandNodeProducer {
     );
 
     validateRequirement(id, grid != null, 'grid must be given');
-    const gridSnapshot = snapshotConstructionFields(grid, ['origin', 'cellSize', 'dimensions']);
+    const gridSnapshot = captureConstructionFields(grid, ['origin', 'cellSize', 'dimensions']);
     const capturedGrid: GPUSplatVoxelGrid = {
       ...gridSnapshot,
       origin: gridSnapshot.origin && [...gridSnapshot.origin],
@@ -288,7 +288,7 @@ export class GPUSplatToVoxelGrid implements GPUCommandNodeProducer {
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateRequirement(id, output != null, 'output must be given');
-    const fields = snapshotConstructionFields(output, FIELD_NAMES);
+    const fields = captureConstructionFields(output, FIELD_NAMES);
     validateRequirement(
       id,
       FIELD_NAMES.some(name => fields[name] !== undefined),
@@ -309,7 +309,7 @@ export class GPUSplatToVoxelGrid implements GPUCommandNodeProducer {
 
     const suppliedStatus = output.status;
     validateSplatWritableStatus(id, suppliedStatus, STATUS_NAMES);
-    const status = snapshotConstructionFields(suppliedStatus, STATUS_NAMES);
+    const status = captureConstructionFields(suppliedStatus, STATUS_NAMES);
     for (const name of STATUS_NAMES) {
       const view = status[name];
       if (name === 'complete' && view === undefined) continue;

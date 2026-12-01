@@ -17,12 +17,6 @@ const metadata: GPUPermutationInferenceMetadata = {
 };
 
 it('SSR-114 decodes recorded full, early-stopped and unavailable global draws', () => {
-  expect(() =>
-    decodeGPUGlobalPermutationTestInferenceMetadata(
-      {...metadata, ...{permutationCount: 9}},
-      new Float32Array(12)
-    )
-  ).toThrow(/permutationCount was removed.*requestedPermutationCount/);
   for (const count of [9, 2]) {
     const summary = new Float32Array(12);
     summary[3] = count;
@@ -75,7 +69,7 @@ it('SSR-114 retains actual local draws and the untested sentinel without mutatin
   );
 });
 
-it('S2 rejects impossible recorded draw counts and keeps the legacy count planned in both decoders', () => {
+it('S2 rejects impossible recorded draw counts and preserves only declared planned metadata in both decoders', () => {
   const fixed: GPUPermutationInferenceMetadata = {
     ...metadata,
     requestedPermutationCount: 13,
@@ -96,14 +90,30 @@ it('S2 rejects impossible recorded draw counts and keeps the legacy count planne
     ).toThrow(/permutationCount/);
   }
   summary[3] = 5;
-  expect(decodeGPUGlobalPermutationTestInferenceMetadata(stopped, summary)).toMatchObject({
-    requestedPermutationCount: 13,
-    actualPermutationCount: 5
+  const input = {
+    ...stopped,
+    seed: 7,
+    significanceLevel: 0.05,
+    pValueConstruction: 'upper-tail-count' as const,
+    get permutationCount(): number {
+      throw new Error('undeclared metadata was read');
+    }
+  };
+  const declared = {
+    ...stopped,
+    seed: input.seed,
+    significanceLevel: input.significanceLevel,
+    pValueConstruction: input.pValueConstruction
+  };
+  expect(decodeGPUGlobalPermutationTestInferenceMetadata(input, summary)).toStrictEqual({
+    ...declared,
+    actualPermutationCount: 5,
+    available: true,
+    stoppedEarly: true
   });
-  expect(
-    decodeGPULocalPermutationTestInferenceMetadata(stopped, Uint32Array.of(5), 1)
-      .requestedPermutationCount
-  ).toBe(13);
+  expect(decodeGPULocalPermutationTestInferenceMetadata(input, Uint32Array.of(5), 1)).toStrictEqual(
+    {...declared, actualPermutationCounts: Uint32Array.of(5)}
+  );
 });
 
 it('SSR-114 accepts foreign buffers and rejects the wrong typed element kind', () => {

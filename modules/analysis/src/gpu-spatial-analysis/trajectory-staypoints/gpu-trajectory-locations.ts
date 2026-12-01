@@ -43,7 +43,7 @@ import {GEODESIC_WGSL} from '../geometry-measures/geodesic-wgsl';
 import {MOVEMENT_SENTINEL_WGSL} from './movement-common';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -139,6 +139,42 @@ export type GPUTrajectoryLocationsProps = {
   output: GPUTrajectoryLocationsOutput;
 };
 
+const LOCATIONS_STATUS_FIELDS = [
+  'count',
+  'iterationCount',
+  'converged',
+  'complete',
+  'iterationLimitReached'
+] as const;
+type LocationsStatusField = (typeof LOCATIONS_STATUS_FIELDS)[number];
+type EmptyLocationsStatus = Partial<Record<LocationsStatusField, never>>;
+type LocationsStatusSnapshot = Readonly<
+  Pick<GPUTrajectoryLocationsOutput['status'], LocationsStatusField>
+>;
+
+/** @internal Preserve the empty fallback used by validation in both operation forms. */
+export function captureTrajectoryLocationsStatus<
+  Status extends Partial<Record<LocationsStatusField, unknown>>
+>(
+  status: Status | undefined | null
+): Readonly<EmptyLocationsStatus> | Readonly<Pick<Status, LocationsStatusField>> {
+  const emptyStatus: EmptyLocationsStatus = {};
+  return status == null
+    ? captureConstructionFields(emptyStatus, LOCATIONS_STATUS_FIELDS)
+    : captureConstructionFields(status, LOCATIONS_STATUS_FIELDS);
+}
+
+function validateLocationsStatus(
+  id: string,
+  snapshot: {output: {status: LocationsStatusSnapshot | EmptyLocationsStatus}}
+): asserts snapshot is {output: {status: LocationsStatusSnapshot}} {
+  validateRequirement(
+    id,
+    Boolean(snapshot.output.status?.iterationLimitReached),
+    'output.status.iterationLimitReached is required; pass a one-row uint32 view'
+  );
+}
+
 /**
  * Staypoint locations per track with trackintel's `generate_locations` (DBSCAN, `num_samples=1`,
  * `agg_level='user'`) semantics: connected components of the graph joining staypoints of one track
@@ -163,13 +199,13 @@ export type GPUTrajectoryLocationsProps = {
  */
 export class GPUTrajectoryLocations implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUTrajectoryLocationsProps;
+  readonly props;
   readonly spatialContext: GPUSpatialContext;
   readonly maximumIterations: number;
   readonly capacity: number;
 
-  constructor(props: GPUTrajectoryLocationsProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(input: GPUTrajectoryLocationsProps) {
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'centroids',
@@ -180,35 +216,28 @@ export class GPUTrajectoryLocations implements GPUCommandNodeProducer {
       'maximumIterations',
       'output'
     ]);
-    const capturedOutput = snapshotConstructionFields(props.output, [
+    const capturedOutput = captureConstructionFields(snapshot.output, [
       'locationIds',
       'centers',
       'status'
     ]);
-    props = Object.freeze({
-      ...props,
-      staypointStatus: props.staypointStatus
-        ? snapshotConstructionFields(props.staypointStatus, ['overflow', 'candidateOverflow'])
+    const props = Object.freeze({
+      ...snapshot,
+      staypointStatus: snapshot.staypointStatus
+        ? captureConstructionFields(snapshot.staypointStatus, ['overflow', 'candidateOverflow'])
         : undefined,
-      spatialContext: props.spatialContext
-        ? snapshotConstructionSpatialContext(props.spatialContext)
+      spatialContext: snapshot.spatialContext
+        ? snapshotConstructionSpatialContext(snapshot.spatialContext)
         : undefined,
       output: Object.freeze({
         ...capturedOutput,
-        status: snapshotConstructionFields(
-          capturedOutput.status ?? ({} as typeof capturedOutput.status),
-          ['count', 'iterationCount', 'converged', 'complete', 'iterationLimitReached']
-        )
+        status: captureTrajectoryLocationsStatus(capturedOutput.status)
       })
     });
     this.id = props.id ?? 'trajectory-locations';
-    this.props = props;
     const id = this.id;
-    validateRequirement(
-      id,
-      Boolean(props.output.status?.iterationLimitReached),
-      'output.status.iterationLimitReached is required; pass a one-row uint32 view'
-    );
+    validateLocationsStatus(id, props);
+    this.props = props;
     this.spatialContext = resolveGPUSpatialContext(
       id,
       props.spatialContext,

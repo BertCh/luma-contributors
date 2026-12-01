@@ -24,7 +24,7 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getCooperativeMannKendallBody,
   getSliceStateWGSL,
@@ -234,6 +234,46 @@ export type GPUEmergingHotSpotsProps = {
   output: GPUEmergingHotSpotsOutput;
 };
 
+function snapshotEmergingHotSpotsProps(inputProps: GPUEmergingHotSpotsProps) {
+  const props = captureConstructionFields(inputProps, [
+    'id',
+    'values',
+    'weights',
+    'selfWeight',
+    'gridWidth',
+    'gridHeight',
+    'sliceCount',
+    'maximumRadius',
+    'mask',
+    'parameters',
+    'multipleTesting',
+    'finalSlice',
+    'trendAutocorrelationCorrection',
+    'trendCorrectionMaximumLag',
+    'trendCorrectionCriticalZ',
+    'output'
+  ]);
+  return {
+    ...props,
+    output: captureConstructionFields(props.output, [
+      'giZScores',
+      'pValues',
+      'adjustedPValues',
+      'lastValidSlice',
+      'trendZ',
+      'trendP',
+      'trendS',
+      'category',
+      'hotSliceCount',
+      'coldSliceCount',
+      'globalStatistics',
+      'includedCount',
+      'count'
+    ]),
+    weights: props.weights ? snapshotWeightsPort(props.weights) : undefined
+  };
+}
+
 /**
  * ArcGIS-style emerging hot spot analysis over a dense space-time cube with lattice or CSR neighborhoods.
  *
@@ -342,7 +382,7 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUEmergingHotSpotsProps;
+  readonly props: ReturnType<typeof snapshotEmergingHotSpotsProps>;
   private readonly populationCount?: GraphDataView<'uint32'>;
   /** Resolved correction method (`'benjamini-hochberg'` when the prop is omitted). */
   readonly multipleTesting: GPUMultipleTestingMethod;
@@ -351,44 +391,8 @@ export class GPUEmergingHotSpots implements GPUCommandNodeProducer {
   /** Resolved Mann-Kendall variance correction (`'none'` when the prop is omitted). */
   readonly trendAutocorrelationCorrection: 'none' | 'hamed-rao' | 'yue-wang';
 
-  constructor(props: GPUEmergingHotSpotsProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'values',
-      'weights',
-      'selfWeight',
-      'gridWidth',
-      'gridHeight',
-      'sliceCount',
-      'maximumRadius',
-      'mask',
-      'parameters',
-      'multipleTesting',
-      'finalSlice',
-      'trendAutocorrelationCorrection',
-      'trendCorrectionMaximumLag',
-      'trendCorrectionCriticalZ',
-      'output'
-    ]);
-    props = {
-      ...props,
-      output: snapshotConstructionFields(props.output, [
-        'giZScores',
-        'pValues',
-        'adjustedPValues',
-        'lastValidSlice',
-        'trendZ',
-        'trendP',
-        'trendS',
-        'category',
-        'hotSliceCount',
-        'coldSliceCount',
-        'globalStatistics',
-        'includedCount',
-        'count'
-      ]),
-      weights: props.weights ? snapshotWeightsPort(props.weights) : undefined
-    };
+  constructor(inputProps: GPUEmergingHotSpotsProps) {
+    const props = snapshotEmergingHotSpotsProps(inputProps);
     this.id = props.id ?? 'emerging-hot-spots';
     this.props = props;
     this.populationCount = resolveStatisticsPopulationCount(this.id, props.output);

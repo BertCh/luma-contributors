@@ -14,7 +14,9 @@ import {
 export const GPU_POINT_CLOUD_GRID_PARAMETER_LENGTH = 4;
 
 export type GPUPointCloudGridSettings = {
+  /** Grid corner at the minimum coordinates in the local point-cloud frame, with omitted Z packed as zero. */
   origin: readonly [number, number] | readonly [number, number, number];
+  /** Positive cell width along each grid axis, in local point-cloud coordinate units. */
   cellSize: number;
 };
 

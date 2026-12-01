@@ -4,7 +4,7 @@
 
 import type {Device} from '@luma.gl/core';
 import type {GPUAnalysisRoute} from '../analysis-core/contracts/analysis-execution-planning';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {validateRasterStorageBindings} from './raster-grid/raster-storage-preflight';
 import {
   createTransientView,
@@ -945,7 +945,7 @@ function getCategoricalScratchByteLengths(
 function snapshotCategoricalProps(
   props: GPURasterFractionalCategoricalStatisticsProps
 ): GPURasterFractionalCategoricalStatisticsProps {
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(props, [
     'id',
     'grid',
     'input',
@@ -958,7 +958,7 @@ function snapshotCategoricalProps(
     'cellSizeMode',
     'output'
   ]);
-  const coverage = snapshotConstructionFields(captured.coverage, [
+  const coverage = captureConstructionFields(captured.coverage, [
     'zoneIds',
     'cellIds',
     'fractions',
@@ -971,14 +971,14 @@ function snapshotCategoricalProps(
     input: snapshotRasterBand(captured.input) as GPURasterBand<'uint32'>,
     coverage: {
       ...coverage,
-      status: snapshotConstructionFields(coverage.status, [
+      status: captureConstructionFields(coverage.status, [
         'count',
         'requiredCount',
         'overflow',
         'candidateOverflow'
       ])
     },
-    output: snapshotConstructionFields(captured.output, [
+    output: captureConstructionFields(captured.output, [
       'coverageSums',
       'classAreas',
       'proportions',

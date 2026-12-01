@@ -4,7 +4,7 @@
 
 import {getSumOverflowNodes} from './sum-overflow-nodes';
 import {FINITE_MEAN_WGSL} from './finite-mean-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -119,17 +119,17 @@ type GPUKeyLookupAggregateFields = {
  * Unmatched float aggregates are NaN; a matched group with no finite values has sum 0 and
  * mean/minimum/maximum NaN. Caller-scale words and their loss status are independent.
  */
-export type GPUKeyLookupAggregate = GPUKeyLookupAggregateFields &
-  (
-    | {
-        operation: 'count' | 'count-distinct';
-        output: GraphDataView<'float32'> | GraphDataView<'uint32'>;
-      }
-    | {
-        operation: Exclude<GPUKeyLookupAggregateOperation, 'count' | 'count-distinct'>;
-        output: GraphDataView<'float32'>;
-      }
-  );
+export type GPUKeyLookupAggregate = GPUKeyLookupAggregateFields & GPUKeyLookupAggregateOutput;
+
+type GPUKeyLookupAggregateOutput =
+  | {
+      operation: 'count' | 'count-distinct';
+      output: GraphDataView<'float32'> | GraphDataView<'uint32'>;
+    }
+  | {
+      operation: Exclude<GPUKeyLookupAggregateOperation, 'count' | 'count-distinct'>;
+      output: GraphDataView<'float32'>;
+    };
 
 /** Outputs of {@link GPUKeyLookup}. Left-aligned unless noted. */
 export type GPUKeyLookupOutput = {
@@ -190,6 +190,104 @@ export type GPUKeyLookupProps = {
   output: GPUKeyLookupOutput;
 };
 
+type KeyLookupAggregateSnapshot<
+  Keys extends keyof GPUKeyLookupAggregate,
+  Aggregate extends GPUKeyLookupAggregate = GPUKeyLookupAggregate
+> = Aggregate extends GPUKeyLookupAggregate ? Readonly<Pick<Aggregate, Keys>> : never;
+
+function captureKeyLookupProps(inputProps: GPUKeyLookupProps) {
+  const snapshot = captureConstructionFields(inputProps, [
+    'id',
+    'leftKeys',
+    'rightKeys',
+    'rightTable',
+    'leftMask',
+    'rightMask',
+    'compactMatchedLeftRows',
+    'gather',
+    'aggregates',
+    'sumScale',
+    'scaleMode',
+    'output'
+  ]);
+  const id = snapshot.id ?? 'key-join';
+  const {compactMatchedLeftRows} = snapshot;
+  validateRequirement(
+    id,
+    compactMatchedLeftRows === undefined || typeof compactMatchedLeftRows === 'boolean',
+    `compactMatchedLeftRows must be a boolean; received ${String(compactMatchedLeftRows)}`
+  );
+  const declaredOutput = captureConstructionFields(snapshot.output, [
+    'rightRows',
+    'matchCounts',
+    'matched',
+    'rightMatched',
+    'rows',
+    'status'
+  ]);
+  const compact = declaredOutput.rows
+    ? captureConstructionFields(declaredOutput.rows, ['ids', 'status'])
+    : undefined;
+  const props = Object.freeze({
+    ...snapshot,
+    rightTable: snapshot.rightTable
+      ? Object.freeze({
+          keys: snapshot.rightTable.keys,
+          status: captureConstructionFields(snapshot.rightTable.status, [
+            'overflow',
+            'candidateOverflow'
+          ])
+        })
+      : undefined,
+    gather: snapshot.gather
+      ? Object.freeze(
+          snapshot.gather.map(entry =>
+            captureConstructionFields(entry, ['column', 'output', 'unmatchedValue'])
+          )
+        )
+      : undefined,
+    aggregates: snapshot.aggregates
+      ? Object.freeze(
+          snapshot.aggregates.map((entry, index) => {
+            const fields = captureConstructionFields(entry, [
+              'operation',
+              'column',
+              'output',
+              'sums',
+              'status'
+            ]);
+            // Pick loses the union's relationship between the copied operation and output.
+            const aggregate = fields as KeyLookupAggregateSnapshot<keyof typeof fields>;
+            return Object.freeze({
+              ...aggregate,
+              status: aggregate.status
+                ? captureConstructionFields(aggregate.status, ['sumOverflow'])
+                : undefined
+            });
+          })
+        )
+      : undefined,
+    output: Object.freeze({
+      ...declaredOutput,
+      status: declaredOutput.status
+        ? captureConstructionFields(declaredOutput.status, ['complete', 'candidateOverflow'])
+        : undefined,
+      rows: compact
+        ? Object.freeze({
+            ...compact,
+            status: captureConstructionFields(compact.status, [
+              'count',
+              'overflow',
+              'candidateOverflow',
+              'requiredCount'
+            ])
+          })
+        : undefined
+    })
+  });
+  return {id, compactMatchedLeftRows, props};
+}
+
 /**
  * Looks up each left row's key in a right table, entirely on the GPU.
  *
@@ -216,114 +314,15 @@ export class GPUKeyLookup implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUKeyLookupProps;
+  readonly props: ReturnType<typeof captureKeyLookupProps>['props'];
   /** Whether to publish compact matched left row indices in output.rows. */
   readonly compactMatchedLeftRows: boolean;
   /** Fixed-point scale of the `sums` words. */
   readonly sumScale: number;
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUKeyLookupProps) {
-    const inputProps = props;
-    props = snapshotConstructionFields(props, [
-      'id',
-      'leftKeys',
-      'rightKeys',
-      'rightTable',
-      'leftMask',
-      'rightMask',
-      'compactMatchedLeftRows',
-      'gather',
-      'aggregates',
-      'sumScale',
-      'scaleMode',
-      'output'
-    ]);
-    const id = props.id ?? 'key-join';
-    for (const legacyProp of ['kind', 'how']) {
-      validateRequirement(
-        id,
-        !(legacyProp in inputProps || Reflect.get(inputProps, legacyProp) !== undefined),
-        `${legacyProp} was removed; use compactMatchedLeftRows`
-      );
-    }
-    const {compactMatchedLeftRows} = props;
-    validateRequirement(
-      id,
-      compactMatchedLeftRows === undefined || typeof compactMatchedLeftRows === 'boolean',
-      `compactMatchedLeftRows must be a boolean; received ${String(compactMatchedLeftRows)}`
-    );
-    const declaredOutput = snapshotConstructionFields(props.output, [
-      'rightRows',
-      'matchCounts',
-      'matched',
-      'rightMatched',
-      'rows',
-      'status'
-    ]);
-    const compact = declaredOutput.rows
-      ? snapshotConstructionFields(declaredOutput.rows, ['ids', 'status'])
-      : undefined;
-    props = Object.freeze({
-      ...props,
-      rightTable: props.rightTable
-        ? Object.freeze({
-            keys: props.rightTable.keys,
-            status: snapshotConstructionFields(props.rightTable.status, [
-              'overflow',
-              'candidateOverflow'
-            ])
-          })
-        : undefined,
-      gather: props.gather
-        ? Object.freeze(
-            props.gather.map(entry =>
-              snapshotConstructionFields(entry, ['column', 'output', 'unmatchedValue'])
-            )
-          )
-        : undefined,
-      aggregates: props.aggregates
-        ? Object.freeze(
-            props.aggregates.map((entry, index) => {
-              validateRequirement(
-                id,
-                !('sumOverflow' in entry || Reflect.get(entry, 'sumOverflow') !== undefined),
-                `aggregates[${index}].sumOverflow was removed; use aggregates[${index}].status.sumOverflow`
-              );
-              entry = snapshotConstructionFields(entry, [
-                'operation',
-                'column',
-                'output',
-                'sums',
-                'status'
-              ]);
-              return Object.freeze({
-                ...entry,
-                status: entry.status
-                  ? snapshotConstructionFields(entry.status, ['sumOverflow'])
-                  : undefined
-              });
-            })
-          )
-        : undefined,
-      output: Object.freeze({
-        ...declaredOutput,
-        status: declaredOutput.status
-          ? snapshotConstructionFields(declaredOutput.status, ['complete', 'candidateOverflow'])
-          : undefined,
-        rows: compact
-          ? Object.freeze({
-              ...compact,
-              status: snapshotConstructionFields(compact.status, [
-                'count',
-                'overflow',
-                'candidateOverflow',
-                'requiredCount'
-              ])
-            })
-          : undefined
-      })
-    });
+  constructor(inputProps: GPUKeyLookupProps) {
+    const {id, compactMatchedLeftRows, props} = captureKeyLookupProps(inputProps);
     this.id = id;
     this.props = props;
     this.compactMatchedLeftRows = compactMatchedLeftRows ?? false;

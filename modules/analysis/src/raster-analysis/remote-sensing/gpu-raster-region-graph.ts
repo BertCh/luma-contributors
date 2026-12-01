@@ -43,7 +43,7 @@ import {
   getRasterRegionBoruvkaRoundCount
 } from './raster-region-boruvka';
 import {RASTER_FINITE_WGSL, rasterBinding, validateRasterGraph} from './raster-kernel-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterRegionGrid} from './raster-region-snapshot';
 import type {
   GPUAnalysisExecutionPlanner,
@@ -267,7 +267,7 @@ export class GPURasterRegionGraph implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
   readonly props: GPURasterRegionGraphProps;
   constructor(inputProps: GPURasterRegionGraphProps) {
-    const captured = snapshotConstructionFields(inputProps, [
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'labels',
@@ -280,7 +280,7 @@ export class GPURasterRegionGraph implements GPUCommandNodeProducer {
       'maximumIterations',
       'output'
     ]);
-    const output = snapshotConstructionFields(captured.output, [
+    const output = captureConstructionFields(captured.output, [
       'adjacency',
       'weights',
       'mapping',
@@ -291,7 +291,7 @@ export class GPURasterRegionGraph implements GPUCommandNodeProducer {
       grid: snapshotRasterRegionGrid(captured.grid),
       output: {
         ...output,
-        status: snapshotConstructionFields(output.status, ['iterationLimitReached', 'complete'])
+        status: captureConstructionFields(output.status, ['iterationLimitReached', 'complete'])
       }
     };
     this.props = props;

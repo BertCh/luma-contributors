@@ -21,7 +21,7 @@ import type {
   GPUUint32Rows
 } from '../../analysis-core/kernels/gpu-contributor-types';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createFillNode,
   createPublishNode,
@@ -205,10 +205,10 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTimeWindowFilterProps;
+  readonly props: Readonly<GPUTimeWindowFilterProps>;
 
   constructor(props: GPUTimeWindowFilterProps) {
-    props = snapshotConstructionFields(props, [
+    props = captureConstructionFields(props, [
       'id',
       'timestamps',
       'timestampsLow',
@@ -222,7 +222,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
       'sorted',
       'validateOrder'
     ]);
-    const declaredOutput = snapshotConstructionFields(props.output, [
+    const declaredOutput = captureConstructionFields(props.output, [
       'rows',
       'ids',
       'status',
@@ -240,7 +240,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
       additionalPredicates: props.additionalPredicates
         ? Object.freeze(
             props.additionalPredicates.map(predicate => {
-              const captured = snapshotConstructionFields(predicate, ['kind', 'mask']);
+              const captured = captureConstructionFields(predicate, ['kind', 'mask']);
               return Object.freeze({
                 ...captured,
                 kind: Array.isArray(captured.kind)
@@ -252,7 +252,7 @@ export class GPUTimeWindowFilter implements GPUCommandNodeProducer {
         : undefined,
       output: Object.freeze({
         ...declaredOutput,
-        status: snapshotConstructionFields(declaredOutput.status, [
+        status: captureConstructionFields(declaredOutput.status, [
           'count',
           'overflow',
           'candidateOverflow',

@@ -81,7 +81,10 @@ for (const inherited of [false, true]) {
           classCount: {format: 'uint32', length: 1},
           classCounts: {format: 'uint32', length: 2}
         });
-        expect(operation.createContributor(getView)).toHaveProperty('props.mask', getView('mask'));
+        expect(operation.createContributor(getView)).toHaveProperty(
+          'props.mask',
+          getView('mask', 'uint32')
+        );
       } finally {
         device.destroy();
       }

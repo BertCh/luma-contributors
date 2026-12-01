@@ -9,7 +9,9 @@ import {
   GPUSplatDepth,
   GPUSplatFrame,
   GPUSplatNormals,
+  GPUSplatToMesh,
   GPUSplatToVoxelGrid,
+  GPUSplatTSDFFusion,
   GPU_SPLAT_FRAME_RECORD_STRIDE,
   getGPUSplatCameraParameterValues,
   getGPUSplatFrameParameterValues,
@@ -106,12 +108,12 @@ function makeFrameFixture(
     : undefined;
   const records = view('float32', new Float32Array(recordWords).fill(NaN), 4);
   const tileOffsets = view('uint32', new Uint32Array(tileOffsetWords).fill(0xffffffff), 4);
-  const pairRows =
+  const sceneRows =
     pairCapacity > 0
       ? view('uint32', new Uint32Array(pairCapacity).fill(0xffffffff), 8)
       : undefined;
   const pairView =
-    pairRows?.view ??
+    sceneRows?.view ??
     graph.createDataView(view('uint32', new Uint32Array([0xffffffff])).view.buffer, {
       format: 'uint32',
       byteOffset: 4,
@@ -121,14 +123,16 @@ function makeFrameFixture(
   const requiredCount = view('uint32', new Uint32Array([0xffffffff]), 8);
   const overflow = view('uint32', new Uint32Array([0xffffffff]), 12);
   const invalidCount = view('uint32', new Uint32Array([0xffffffff]), 16);
+  const precisionCullCount = view('uint32', new Uint32Array([0xffffffff]), 20);
   const output: GPUSplatFrameOutput = {
     records: records.view,
     tileOffsets: tileOffsets.view,
-    pairRows: pairView,
+    sceneRows: pairView,
     status: {
       count: count.view,
       requiredCount: requiredCount.view,
       overflow: overflow.view,
+      precisionCullCount: precisionCullCount.view,
       ...(includeDiagnostics ? {invalidCount: invalidCount.view} : {})
     }
   };
@@ -165,24 +169,34 @@ function makeFrameFixture(
       settings: parameters?.buffer
     },
     async readFrame() {
-      const [recordValues, offsets, rows, counts, requiredCounts, overflowFlags, invalidCounts] =
-        await Promise.all([
-          readFloats(records.buffer, 4),
-          readIntegers(tileOffsets.buffer, 4),
-          pairRows ? readIntegers(pairRows.buffer, 8) : [],
-          readIntegers(count.buffer, 4),
-          readIntegers(requiredCount.buffer, 8),
-          readIntegers(overflow.buffer, 12),
-          readIntegers(invalidCount.buffer, 16)
-        ]);
+      const [
+        recordValues,
+        offsets,
+        rows,
+        counts,
+        requiredCounts,
+        overflowFlags,
+        invalidCounts,
+        precisionCullCounts
+      ] = await Promise.all([
+        readFloats(records.buffer, 4),
+        readIntegers(tileOffsets.buffer, 4),
+        sceneRows ? readIntegers(sceneRows.buffer, 8) : [],
+        readIntegers(count.buffer, 4),
+        readIntegers(requiredCount.buffer, 8),
+        readIntegers(overflow.buffer, 12),
+        readIntegers(invalidCount.buffer, 16),
+        readIntegers(precisionCullCount.buffer, 20)
+      ]);
       return {
         records: recordValues.slice(0, recordWords),
         tileOffsets: offsets,
-        pairRows: rows.slice(0, counts[0]),
+        sceneRows: rows.slice(0, counts[0]),
         count: counts[0],
         requiredCount: requiredCounts[0],
         overflow: overflowFlags[0],
-        invalidCount: invalidCounts[0]
+        invalidCount: invalidCounts[0],
+        precisionCullCount: precisionCullCounts[0]
       };
     }
   };
@@ -212,8 +226,8 @@ function expectFrame(actual: GPUFrameReadback, reference: SplatReferenceFrame, l
     invalid: reference.invalidCount
   });
   expect(actual.tileOffsets, `${label} CSR offsets`).toEqual([...reference.tileOffsets]);
-  expect(actual.pairRows, `${label} sorted live pair rows`).toEqual([
-    ...reference.pairRows.subarray(0, reference.count)
+  expect(actual.sceneRows, `${label} sorted live pair rows`).toEqual([
+    ...reference.sceneRows.subarray(0, reference.count)
   ]);
   expect(actual.records.length, `${label} record length`).toBe(reference.recordsFloat64.length);
   for (const [index, expected] of reference.recordsFloat64.entries()) {
@@ -295,7 +309,7 @@ it('projects the perspective Jacobian, rotates conics and lists front splats fir
     // Source order is far then near. Every shared tile must contain the near row first.
     let sharedTiles = 0;
     for (let tile = 0; tile + 1 < result.tileOffsets.length; tile++) {
-      const list = result.pairRows.slice(result.tileOffsets[tile], result.tileOffsets[tile + 1]);
+      const list = result.sceneRows.slice(result.tileOffsets[tile], result.tileOffsets[tile + 1]);
       if (!list.includes(0) || !list.includes(1)) continue;
       sharedTiles++;
       expect(
@@ -371,7 +385,7 @@ it('preserves the centred contribution when the perspective Jacobian alone overf
     ]);
     expectNear(record(result, 0, 4), 0, 0, 'conic B');
     expect(result.records.slice(5), 'conic C, amplitude and radius').toEqual([1 / 64, 0.75, 24]);
-    expect(result.pairRows).toEqual([0]);
+    expect(result.sceneRows).toEqual([0]);
     expect([result.count, result.requiredCount, result.overflow, result.invalidCount]).toEqual([
       1, 1, 0, 0
     ]);
@@ -384,7 +398,8 @@ it('propagates unresolved support to Coverage when a centred radius overflows', 
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const camera = {...orthographic, principalPoint: [0.5, 0.5] as const};
-  const scene = makeScene([{position: [0, 0, 1], scale: [2 ** 127, 1, 1], opacity: 0.8}]);
+  const unresolved = {position: [0, 0, 1], scale: [2 ** 127, 1, 1], opacity: 0.8} as const;
+  const scene = makeScene([unresolved, unresolved, {...unresolved, mask: 0}]);
   const fixture = makeFrameFixture(device, scene, camera, {
     width: 1,
     height: 1,
@@ -394,20 +409,35 @@ it('propagates unresolved support to Coverage when a centred radius overflows', 
   try {
     const opacity = fixture.view('float32', Float32Array.of(NaN));
     const candidateOverflow = fixture.view('uint32', Uint32Array.of(0xffffffff));
+    const precisionCullCount = fixture.view('uint32', Uint32Array.of(0xffffffff));
     fixture.graph.add(
       new GPUSplatCoverage({
         frame: fixture.frame,
-        output: {opacity: opacity.view, status: {candidateOverflow: candidateOverflow.view}}
+        output: {
+          opacity: opacity.view,
+          status: {
+            candidateOverflow: candidateOverflow.view,
+            precisionCullCount: precisionCullCount.view
+          }
+        }
       })
     );
     await fixture.run();
     const result = await fixture.readFrame();
     expect(Object.is(record(result, 0, 7), -0), 'unresolved support marker').toBe(true);
-    expect([result.count, result.requiredCount, result.overflow, result.invalidCount]).toEqual([
-      0, 0, 1, 0
-    ]);
+    expect(Object.is(record(result, 1, 7), -0), 'second unresolved support marker').toBe(true);
+    expect(Object.is(record(result, 2, 7), 0), 'masked radius').toBe(true);
+    // Maintainer decision of 2026-12-01 (item 7): only pair capacity sets frame overflow.
+    expect([
+      result.count,
+      result.requiredCount,
+      result.overflow,
+      result.invalidCount,
+      result.precisionCullCount
+    ]).toEqual([0, 0, 0, 0, 2]);
     expect(await readFloats(opacity.buffer)).toEqual([0]);
-    expect(await readIntegers(candidateOverflow.buffer)).toEqual([1]);
+    expect(await readIntegers(candidateOverflow.buffer)).toEqual([0]);
+    expect(await readIntegers(precisionCullCount.buffer)).toEqual([2]);
   } finally {
     fixture.destroy();
   }
@@ -491,7 +521,7 @@ it('keeps exact orthographic tile demand when a tilted circular splat twists', a
         frame.overflow
       ]);
       expect(frame.tileOffsets, label).toEqual([...packed.tileOffsets]);
-      expect(frame.pairRows, label).toEqual([...packed.pairRows.subarray(0, packed.count)]);
+      expect(frame.sceneRows, label).toEqual([...packed.sceneRows.subarray(0, packed.count)]);
       for (const [word, expected] of packed.records.entries()) {
         // The conic inverts variances 1 and 1/16. Budget 16 float32 ULPs at
         // its largest coefficient (16) for quaternion projection and inversion.
@@ -608,7 +638,7 @@ it('includes both nadir elevation bounds and excludes their adjacent exterior fl
     await fixture.run();
     const result = await fixture.readFrame();
     expectFrame(result, computeSplatFrameOnCPU(scene, camera, options), 'nadir elevation bounds');
-    expect(result.pairRows).toEqual([2, 1]);
+    expect(result.sceneRows).toEqual([2, 1]);
     expect(result.tileOffsets).toEqual([0, 2]);
     expect([result.count, result.requiredCount, result.overflow, result.invalidCount]).toEqual([
       2, 2, 0, 0
@@ -626,7 +656,7 @@ it('includes both nadir elevation bounds and excludes their adjacent exterior fl
     fixture.frameInputs.camera.write(getGPUSplatCameraParameterValues(genericCamera), 8);
     await fixture.run();
     const generic = await fixture.readFrame();
-    expect(generic.pairRows).toEqual([2, 0, 1]);
+    expect(generic.sceneRows).toEqual([2, 0, 1]);
     expect(generic.tileOffsets).toEqual([0, 3]);
     expect([generic.count, generic.requiredCount, generic.overflow, generic.invalidCount]).toEqual([
       3, 3, 0, 0
@@ -659,7 +689,7 @@ it('keeps a deterministic prefix one slot short and rewrites all outputs on per-
       0, 2, 4, 4, 6, 7, 7, 7, 7, 7
     ]);
     expect(
-      before.pairRows,
+      before.sceneRows,
       'drop the last tile of row 1, then sort retained pairs by signed depth'
     ).toEqual([1, 0, 1, 0, 1, 0, 0]);
 
@@ -723,7 +753,7 @@ it('uses inclusive upper tile bounds and exclusive outer image bounds', async ()
     expect(result.tileOffsets, 'half-open image and conservative closed support').toEqual([
       0, 2, 4, 4
     ]);
-    expect(result.pairRows, 'boundary tile membership ordered by row').toEqual([0, 2, 0, 1]);
+    expect(result.sceneRows, 'boundary tile membership ordered by row').toEqual([0, 2, 0, 1]);
   } finally {
     fixture.destroy();
   }
@@ -769,6 +799,7 @@ it('rewrites empty frames and reports overflow at zero pair capacity', async () 
         [result.count, result.requiredCount, result.overflow, result.invalidCount],
         label
       ).toEqual(expectedStatus);
+      expect(result.precisionCullCount, label).toBe(0);
     } finally {
       fixture.destroy();
     }
@@ -839,7 +870,7 @@ it('stably sorts signed depths and equal-depth rows through the radix route', as
     const result = await fixture.readFrame();
     expectFrame(result, computeSplatFrameOnCPU(scene, orthographic, options), 'signed radix depth');
     expect([result.count, result.overflow], 'radix route with sentinel pairs').toEqual([312, 0]);
-    expect(result.pairRows.slice(0, 6), 'stable leading negative-depth ties').toEqual([
+    expect(result.sceneRows.slice(0, 6), 'stable leading negative-depth ties').toEqual([
       2, 7, 10, 15, 18, 23
     ]);
   } finally {
@@ -909,19 +940,27 @@ it('flags a thin rotated conic that cannot represent its axial falloff', async (
           `precision-cull marker: ${result.records}`
         ).toBe(true);
         expect(result.tileOffsets).toEqual([0, 0, 0, 0, 0]);
+        // Maintainer decision of 2026-12-01 (item 7): precision culls are not pair overflow.
         expect(
-          [result.count, result.requiredCount, result.overflow, result.invalidCount],
-          'precision loss reaches frame overflow'
-        ).toEqual([0, 0, 1, 0]);
+          [
+            result.count,
+            result.requiredCount,
+            result.overflow,
+            result.invalidCount,
+            result.precisionCullCount
+          ],
+          'the frame counts the precision cull separately'
+        ).toEqual([0, 0, 0, 0, 1]);
         fixture.frameInputs.mask.write(new Uint32Array([0]), 4);
         await fixture.run();
         const replayed = await fixture.readFrame();
         expect(Object.is(record(replayed, 0, 7), 0), 'masked row clears the precision marker').toBe(
           true
         );
-        expect([replayed.count, replayed.overflow], 'precision loss is reset on replay').toEqual([
-          0, 0
-        ]);
+        expect(
+          [replayed.count, replayed.overflow, replayed.precisionCullCount],
+          'precision loss is reset on replay'
+        ).toEqual([0, 0, 0]);
       } else {
         expectFrame(result, reference, 'representable thin slice');
         expectNear(quadratic ?? NaN, 0.5, 1e-4, 'packed axial quadratic');
@@ -929,6 +968,158 @@ it('flags a thin rotated conic that cannot represent its axial falloff', async (
     } finally {
       fixture.destroy();
     }
+  }
+});
+
+it.each([
+  {
+    cause: 'projection precision',
+    minorScale: 1 / 1024,
+    pairCapacity: 64,
+    capacityLoss: 0,
+    precisionCulls: 1
+  },
+  {cause: 'pair capacity', minorScale: 0.5, pairCapacity: 1, capacityLoss: 1, precisionCulls: 0}
+])('reports $cause independently through depth, coverage, fusion and meshing', async ({
+  minorScale,
+  pairCapacity,
+  capacityLoss,
+  precisionCulls
+}) => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const cosine = Math.fround(Math.SQRT1_2);
+  const camera: GPUSplatOrthographicCamera = {
+    ...orthographic,
+    viewMatrix: [cosine, cosine, 0, 0, -cosine, cosine, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    principalPoint: [0.5, 0.5]
+  };
+  const scene = makeScene([{position: [0, 0, 0], scale: [32, minorScale, 1]}]);
+  const options = {width: 32, height: 32, tileSize: 16, pairCapacity, lowPassVariance: 0};
+  const fixture = makeFrameFixture(device, scene, camera, options);
+  const {graph, view} = fixture;
+  const scalar = () => view('uint32', Uint32Array.of(0xffffffff));
+  const pixels = options.width * options.height;
+  const depthCapacity = scalar();
+  const depthPrecision = scalar();
+  const coverageCapacity = scalar();
+  const coveragePrecision = scalar();
+  const fusionCapacity = scalar();
+  const fusionPrecision = scalar();
+  const fusionComplete = scalar();
+  const fusionCount = scalar();
+  const meshCapacity = scalar();
+  const meshPrecision = scalar();
+  const meshComplete = scalar();
+  const pixelWeights = view('float32', new Float32Array(pixels));
+
+  try {
+    const depth = new GPUSplatDepth({
+      frame: fixture.frame,
+      output: {
+        expected: {
+          depth: view('float32', new Float32Array(pixels)).view,
+          validity: view('uint32', new Uint32Array(pixels)).view
+        },
+        status: {candidateOverflow: depthCapacity.view, precisionCullCount: depthPrecision.view}
+      }
+    });
+    graph.add(depth);
+    const coverage = new GPUSplatCoverage({
+      frame: fixture.frame,
+      output: {
+        opacity: pixelWeights.view,
+        status: {
+          candidateOverflow: coverageCapacity.view,
+          precisionCullCount: coveragePrecision.view
+        }
+      }
+    });
+    graph.add(coverage);
+
+    const grid = {origin: [0, 0, 0], cellSize: 1, dimensions: [2, 2, 2]} as const;
+    const distances = view('float32', new Float32Array(8).fill(-0.75));
+    const weights = view('float32', new Float32Array(8).fill(3));
+    const fieldStatus = {
+      candidateOverflow: fusionCapacity.view,
+      precisionCullCount: fusionPrecision.view
+    };
+    graph.add(
+      new GPUSplatTSDFFusion({
+        depthRaster: depth.port.expected,
+        grid,
+        truncation: 2,
+        maximumWeight: 10,
+        output: {
+          distances: distances.view,
+          weights: weights.view,
+          status: {
+            ...fieldStatus,
+            count: fusionCount.view,
+            nonfiniteDepthCount: scalar().view,
+            invalidParameters: scalar().view,
+            complete: fusionComplete.view
+          }
+        }
+      })
+    );
+    graph.add(
+      new GPUSplatToMesh({
+        field: distances.view,
+        weights: weights.view,
+        // Exercise the field cause gate independently of the fusion certificate.
+        fieldStatus,
+        grid,
+        output: {
+          positions: view('float32x3', new Float32Array(9)).view,
+          status: {
+            count: scalar().view,
+            requiredCount: scalar().view,
+            overflow: scalar().view,
+            candidateOverflow: meshCapacity.view,
+            precisionCullCount: meshPrecision.view,
+            complete: meshComplete.view
+          }
+        }
+      })
+    );
+
+    const readScalars = async (...targets: ReturnType<typeof scalar>[]) =>
+      Promise.all(targets.map(async target => (await readIntegers(target.buffer))[0]));
+    await fixture.run();
+    const frame = await fixture.readFrame();
+    if (precisionCulls) {
+      expect(frame.requiredCount).toBe(0);
+      expect(Object.is(record(frame, 0, 7), -0)).toBe(true);
+    } else {
+      expect(frame.requiredCount).toBeGreaterThan(pairCapacity);
+    }
+    expect([frame.overflow, frame.precisionCullCount]).toEqual([capacityLoss, precisionCulls]);
+    expect(await readScalars(depthCapacity, depthPrecision)).toEqual([
+      capacityLoss,
+      precisionCulls
+    ]);
+    expect(await readScalars(coverageCapacity, coveragePrecision)).toEqual([
+      capacityLoss,
+      precisionCulls
+    ]);
+    expect(await readScalars(fusionCapacity, fusionComplete, fusionPrecision, fusionCount)).toEqual(
+      [capacityLoss, 0, precisionCulls, 0]
+    );
+    expect(await readScalars(meshCapacity, meshComplete, meshPrecision)).toEqual([
+      capacityLoss,
+      0,
+      precisionCulls
+    ]);
+    expect(await readFloats(distances.buffer)).toEqual(new Array(8).fill(-0.75));
+    expect(await readFloats(weights.buffer)).toEqual(new Array(8).fill(3));
+
+    fixture.frameInputs.mask.write(Uint32Array.of(0), 4);
+    await fixture.run();
+    expect(await readScalars(fusionCapacity, fusionComplete, fusionPrecision)).toEqual([0, 1, 0]);
+    expect(await readScalars(meshCapacity, meshComplete, meshPrecision)).toEqual([0, 1, 0]);
+  } finally {
+    fixture.destroy();
   }
 });
 
@@ -957,7 +1148,7 @@ it('keeps a fractional footprint below its tile boundary at exact pair capacity'
       computeSplatFrameOnCPU(scene, camera, options),
       'fractional support endpoint'
     );
-    expect([result.requiredCount, result.overflow, ...result.pairRows]).toEqual([2, 0, 0, 1]);
+    expect([result.requiredCount, result.overflow, ...result.sceneRows]).toEqual([2, 0, 0, 1]);
   } finally {
     fixture.destroy();
   }
@@ -1132,7 +1323,7 @@ it('preserves an exact blurred integer radius at pair capacity', async () => {
     const result = await fixture.readFrame();
     expectFrame(result, computeSplatFrameOnCPU(scene, camera, options), 'exact blurred radius');
     expect([record(result, 0, 7), record(result, 1, 7)]).toEqual([3, 4]);
-    expect([result.count, result.requiredCount, result.overflow, ...result.pairRows]).toEqual([
+    expect([result.count, result.requiredCount, result.overflow, ...result.sceneRows]).toEqual([
       2, 2, 0, 0, 1
     ]);
   } finally {
@@ -1193,7 +1384,8 @@ it('clears visible conic loss when the thin slice moves entirely off-image', asy
   try {
     await fixture.run();
     const before = await fixture.readFrame();
-    expect(before.overflow, 'visible precision loss').toBe(1);
+    // Maintainer decision of 2026-12-01 (item 7): the marker has its own count.
+    expect([before.overflow, before.precisionCullCount], 'visible precision loss').toEqual([0, 1]);
     expect(Object.is(record(before, 0, 7), -0)).toBe(true);
     scene.positions[0] = 1024;
     fixture.frameInputs.positions.write(scene.positions, 4);
@@ -1205,7 +1397,9 @@ it('clears visible conic loss when the thin slice moves entirely off-image', asy
       'fully off-image thin slice'
     );
     expect(after.records, 'outside footprint clears the marker').toEqual(new Array(8).fill(0));
-    expect([after.count, after.requiredCount, after.overflow]).toEqual([0, 0, 0]);
+    expect([after.count, after.requiredCount, after.overflow, after.precisionCullCount]).toEqual([
+      0, 0, 0, 0
+    ]);
   } finally {
     fixture.destroy();
   }
@@ -1234,7 +1428,7 @@ it('preserves camera-relative depth and front-to-back order across elevation can
       1 + sine,
       1
     ]);
-    expect(before.pairRows, 'farther row 0 sorts behind row 1').toEqual([1, 0]);
+    expect(before.sceneRows, 'farther row 0 sorts behind row 1').toEqual([1, 0]);
     const clipped = {...camera, far: 1 + 2 ** -14};
     fixture.frameInputs.camera.write(getGPUSplatCameraParameterValues(clipped), 8);
     await fixture.run();
@@ -1244,7 +1438,7 @@ it('preserves camera-relative depth and front-to-back order across elevation can
       computeSplatFrameOnCPU(scene, clipped, options),
       'translated depth clipping replay'
     );
-    expect(after.pairRows, 'far-plane clipping removes only the farther row').toEqual([1]);
+    expect(after.sceneRows, 'far-plane clipping removes only the farther row').toEqual([1]);
   } finally {
     fixture.destroy();
   }
@@ -1327,7 +1521,7 @@ it.each([
     await fixture.run();
     const frame = await fixture.readFrame();
     expectFrame(frame, computeSplatFrameOnCPU(scene, camera, options), 'thin-axis Frame output');
-    expect(frame.pairRows).toEqual([0]);
+    expect(frame.sceneRows).toEqual([0]);
     expect(frame.overflow).toBe(0);
     expect(await readIntegers(validity.buffer)).toEqual([1]);
     expect(await readIntegers(candidateOverflow.buffer)).toEqual([0]);

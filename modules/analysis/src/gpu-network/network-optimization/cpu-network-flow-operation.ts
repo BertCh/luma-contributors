@@ -4,7 +4,7 @@
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getCPUOperationUint32Rows} from '../../analysis-core/operations/cpu-operation-rows';
 import {
   getNetworkOptimizationCPUStatus,
@@ -93,9 +93,9 @@ export type CPUNetworkFlowResult = {
  */
 export function computeNetworkFlowOnCPU(
   input: CPUNetworkFlowInput,
-  options: CPUNetworkFlowOptions
+  originalOptions: CPUNetworkFlowOptions
 ): CPUNetworkFlowResult {
-  options = snapshotConstructionFields(options, [
+  const options = captureConstructionFields(originalOptions, [
     'nodeCount',
     'solver',
     'mode',

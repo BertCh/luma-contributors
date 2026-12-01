@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {
   GPUCommandGraph,
@@ -273,6 +273,36 @@ function getPointCloudICPInitialTransform(
   return localInitialTransform;
 }
 
+const CONSTRUCTION_FIELDS = [
+  'parameters',
+  'id',
+  'source',
+  'target',
+  'origin',
+  'initialTransform',
+  'maximumDistance',
+  'targetGrid',
+  'metric',
+  'targetNormals',
+  'robust',
+  'maximumIterations',
+  'translationTolerance',
+  'rotationTolerance',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudICPProps)[];
+const OUTPUT_FIELDS = [
+  'transform',
+  'history',
+  'inlierMask',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudICPProps['output'])[];
+
+type GPUPointCloudICPSnapshot = Readonly<
+  Pick<GPUPointCloudICPProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<Pick<GPUPointCloudICPProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * Bounded GPU iterative closest point registration with point-to-point and point-to-plane metrics and distance rejection.
  * Per-frame: input contents and parameters (maximumDistance, robust scale, convergence tolerances
@@ -283,44 +313,24 @@ function getPointCloudICPInitialTransform(
  * both spellings must agree when supplied; the budget is resolved at construction.
  */
 export class GPUPointCloudICP implements GPUCommandNodeProducer {
+  readonly props: GPUPointCloudICPSnapshot;
   readonly id: string;
   readonly maximumIterations: number;
   readonly estimatedCommandNodeCount: number;
   /** Initial transform in the local frame of `origin` (identity origin when omitted). */
   private readonly localInitialTransform: readonly number[];
-  constructor(readonly props: GPUPointCloudICPProps) {
-    const hasRemovedIterations = 'iterations' in props;
-    props = snapshotConstructionFields(props, [
-      'parameters',
-      'id',
-      'source',
-      'target',
-      'origin',
-      'initialTransform',
-      'maximumDistance',
-      'targetGrid',
-      'metric',
-      'targetNormals',
-      'robust',
-      'maximumIterations',
-      'translationTolerance',
-      'rotationTolerance',
-      'output'
-    ]);
-    this.id = props.id ?? 'gpu-pointcloud-icp';
-    validateRequirement(
-      this.id,
-      !hasRemovedIterations,
-      'iterations was removed; use maximumIterations'
-    );
-    props = {
-      ...props,
+  constructor(inputProps: GPUPointCloudICPProps) {
+    this.props = inputProps;
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'gpu-pointcloud-icp';
+    const normalized = {
+      ...captured,
       robust:
-        props.robust && typeof props.robust === 'object'
-          ? snapshotConstructionFields(props.robust, ['method', 'scale'])
-          : props.robust
+        captured.robust && typeof captured.robust === 'object'
+          ? captureConstructionFields(captured.robust, ['method', 'scale'])
+          : captured.robust
     };
-    validateGraphPorts(this.id, props, {
+    validateGraphPorts(this.id, normalized, {
       source: {required: true, viewType: 'data', formats: ['float32x3']},
       target: {required: true, viewType: 'data', formats: ['float32x3']},
       targetNormals: {required: false, viewType: 'data', formats: ['float32x3']},
@@ -332,18 +342,14 @@ export class GPUPointCloudICP implements GPUCommandNodeProducer {
     });
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      normalized.output !== undefined && normalized.output !== null,
       'output must be given'
     );
-    this.props = props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, [
-        'transform',
-        'history',
-        'inlierMask',
-        'status'
-      ])
+    const props = Object.freeze({
+      ...normalized,
+      output: captureConstructionFields(normalized.output, OUTPUT_FIELDS)
     });
+    this.props = props;
     validatePointCloudPackedViews(
       this.id,
       {

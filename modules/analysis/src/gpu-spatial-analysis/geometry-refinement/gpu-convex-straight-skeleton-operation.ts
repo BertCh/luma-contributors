@@ -67,8 +67,8 @@ export class GPUConvexStraightSkeletonOperation extends GPUContributorOperation 
       createContributor: getView =>
         new GPUConvexStraightSkeleton({
           ...props,
-          positions: getView<'float32x2'>('positions'),
-          ringOffsets: getView<'uint32'>('ringOffsets'),
+          positions: getView('positions', 'float32x2'),
+          ringOffsets: getView('ringOffsets', 'uint32'),
           output: {
             segments: getView<'float32x4'>('segments'),
             sourceEdges: getView<'uint32x2'>('sourceEdges'),

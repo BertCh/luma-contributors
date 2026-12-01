@@ -53,13 +53,13 @@ export class GPUClassBreaksOperation extends GPUContributorOperation {
       id: props.id ?? 'class-breaks',
       ...getClassBreaksOperationPorts(props),
       createContributor: getView => {
-        const values = getView<'float32' | 'uint32' | 'sint32'>('values');
+        const values = getView('values', ['uint32', 'sint32', 'float32'] as const);
         validateClassBreaksInput(props.id ?? 'class-breaks', props, values);
         return new GPUClassBreaks({
           ...props,
           values,
-          parameters: getView<'float32'>('parameters'),
-          mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
+          parameters: getView('parameters', 'float32'),
+          mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
           output: {
             breaks: getView<'float32'>('breaks'),
             classCount: getView<'uint32'>('classCount'),

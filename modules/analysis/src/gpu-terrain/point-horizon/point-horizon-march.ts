@@ -371,23 +371,6 @@ export type GPUPointHorizonModelOptions = {
   segmentTolerance?: number;
 };
 
-/** Rejects removed bin-selection props, including on the visibility contributor. @internal */
-function validatePointHorizonRemovedAzimuthOptions(
-  id: string,
-  options: GPUPointHorizonModelOptions
-): void {
-  validateRequirement(
-    id,
-    !('firstAzimuth' in options),
-    'firstAzimuth was removed; use firstAzimuthIndex'
-  );
-  validateRequirement(
-    id,
-    !('azimuthSpan' in options),
-    'azimuthSpan was removed; use azimuthBinCount'
-  );
-}
-
 /** Validated, defaulted model. @internal */
 export type ResolvedPointHorizonModel = {
   grid: GPURasterMetadata;
@@ -442,7 +425,6 @@ export function resolvePointHorizonModel(
     'azimuthCount' | 'firstAzimuthIndex' | 'azimuthBinCount'
   > = options
 ): ResolvedPointHorizonModel {
-  validatePointHorizonRemovedAzimuthOptions(id, options);
   const {width, height} = grid;
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 2 || height < 2) {
     throw new Error(`${id} dimensions must be integers of at least 2`);

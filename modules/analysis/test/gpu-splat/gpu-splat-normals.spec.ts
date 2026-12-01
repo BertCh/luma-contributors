@@ -102,7 +102,7 @@ function addFrame(
         ),
         4
       ).view,
-      pairRows: view('uint32', new Uint32Array(pairCapacity), 8).view,
+      sceneRows: view('uint32', new Uint32Array(pairCapacity), 8).view,
       status: {
         count: view('uint32', new Uint32Array(1), 4).view,
         requiredCount: view('uint32', new Uint32Array(1), 8).view,
@@ -880,10 +880,7 @@ it('rewrites raw depth loss when upstream overflow alone changes', async () => {
         cameraParameters,
         depth,
         validity,
-        depthStatus: {
-          overflow: overflow.view,
-          candidateOverflow: status.candidateOverflow
-        },
+        depthStatus: {...status, overflow: overflow.view},
         output: result.output
       })
     );

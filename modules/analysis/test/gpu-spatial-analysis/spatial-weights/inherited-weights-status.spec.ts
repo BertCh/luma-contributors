@@ -64,8 +64,11 @@ it.each([
       distances: []
     });
     const evidence = rig.input(Uint32Array.of(clean), 'uint32', 1);
+    const suppliedCertificate =
+      field === 'complete' ? evidence : rig.input(Uint32Array.of(1), 'uint32', 1);
+    const inputIncomplete = rig.output('uint32', 1);
     const weights = describeGPUSpatialWeights(
-      {...input, status: {[field]: evidence}},
+      {...input, status: {complete: suppliedCertificate, [field]: evidence}},
       {
         information: {rowCount: 2, transform: 'raw', symmetric: false},
         status: {[field]: undefined}
@@ -82,25 +85,35 @@ it.each([
     const operation = {operation: 'selfWeight', selfWeight: 1} as const;
     const producer =
       layout === 'packed'
-        ? new GPUSpatialWeightsAlgebra({...operation, weights, output})
+        ? new GPUSpatialWeightsAlgebra({
+            ...operation,
+            weights,
+            output: {...output, status: {...output.status, inputIncomplete: inputIncomplete.view}}
+          })
         : new GPUChunkedSpatialWeightsAlgebra({
             ...operation,
             weights: {rowCount: 2, chunks: [{rowStart: 0, rowCount: 2, weights}]},
-            output: {chunks: [{rowStart: 0, rowCount: 2, weights: output}]}
+            output: {
+              status: {inputIncomplete: inputIncomplete.view},
+              chunks: [{rowStart: 0, rowCount: 2, weights: output}]
+            }
           });
     const published = producer.outputWeights.status!;
     rig.graph.add(producer);
     const readStatus = observeWeightsStatus(rig, published);
-    if (field === 'candidateOverflow') expect(published.complete).toBeUndefined();
-    else {
-      expect(published.complete).toBeDefined();
-      expect(published.complete).not.toBe(evidence);
-    }
+    expect(published.complete).toBeDefined();
+    expect(published.complete).not.toBe(suppliedCertificate);
     compiled = rig.graph.compile();
     for (const value of [incomplete, clean]) {
       rig.bufferOf(evidence).write(Uint32Array.of(value));
       submitGraph(device, compiled, undefined);
-      expect(await readStatus()).toEqual(field === 'complete' ? [0, 1 - value, value] : [0, value]);
+      // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+      expect(await readStatus()).toEqual(
+        field === 'complete' ? [0, 0, value] : [0, value, 1 - value]
+      );
+      expect(await readUint32(inputIncomplete.buffer, 1)).toEqual([
+        field === 'complete' ? 1 - value : 0
+      ]);
     }
     expect(await destination.read()).toStrictEqual({
       offsets: [0, 2, 4],
@@ -133,6 +146,7 @@ it.each([
     const childComplete = rig.input(Uint32Array.of(1), 'uint32', 1);
     const childOverflow = rig.input(Uint32Array.of(0), 'uint32', 1);
     const destination = rig.weightsOutput(3, capacity);
+    const inputIncomplete = rig.output('uint32', 1);
     const transpose = new GPUChunkedSpatialWeightsTranspose({
       weights: {
         rowCount: 3,
@@ -146,6 +160,7 @@ it.each([
         ]
       },
       output: {
+        status: {inputIncomplete: inputIncomplete.view},
         chunks: [
           {
             rowStart: 0,
@@ -169,9 +184,10 @@ it.each([
     expect(published.complete).not.toBe(childComplete);
     const readStatus = observeWeightsStatus(rig, published);
     compiled = rig.graph.compile();
+    // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
     for (const [root, child, inheritedOverflow, expectedCandidate, expectedComplete] of [
-      [0, 1, 0, 1, 0],
-      [1, 0, 0, 1, 0],
+      [0, 1, 0, 0, 0],
+      [1, 0, 0, 0, 0],
       [1, 1, 1, 1, 0],
       [1, 1, 0, 0, 1]
     ]) {
@@ -184,6 +200,7 @@ it.each([
         expectedCandidate,
         expectedOverflow ? 0 : expectedComplete
       ]);
+      expect(await readUint32(inputIncomplete.buffer, 1)).toEqual([root && child ? 0 : 1]);
     }
     expect(await destination.read()).toStrictEqual({
       offsets: [0, 0, 0, capacity],
@@ -219,9 +236,13 @@ it('network weights through packed transpose report an inherited failed certific
         status: {overflow: rig.output('uint32', 1).view, complete: rig.output('uint32', 1).view}
       }
     });
+    const inputIncomplete = rig.output('uint32', 1);
     const transpose = new GPUChunkedSpatialWeightsTranspose({
       weights: {rowCount: 3, chunks: [{rowStart: 0, rowCount: 3, weights: network.outputWeights}]},
-      output: rig.weightsOutput(3, 4).spatialWeights
+      output: {
+        ...rig.weightsOutput(3, 4).spatialWeights,
+        status: {inputIncomplete: inputIncomplete.view}
+      }
     });
     rig.graph.add(network);
     rig.graph.add(transpose);
@@ -249,11 +270,13 @@ it('network weights through packed transpose report an inherited failed certific
       })
     );
     compiled = rig.graph.compile();
-    for (const certified of [0, 1]) {
+    for (const certified of [1, 0, 1]) {
       rig.bufferOf(costsComplete).write(Uint32Array.of(certified));
       submitGraph(device, compiled, undefined);
-      expect(await readStatus()).toEqual([1 - certified, certified]);
-      expect(await readUint32(candidateOverflow.buffer, 1)).toEqual([1 - certified]);
+      // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+      expect(await readStatus()).toEqual([0, certified]);
+      expect(await readUint32(inputIncomplete.buffer, 1)).toEqual([1 - certified]);
+      expect(await readUint32(candidateOverflow.buffer, 1)).toEqual([0]);
       expect(await readUint32(complete.buffer, 1)).toEqual([certified]);
       expect(await readUint32(analysisCount.buffer, 1)).toEqual([certified ? 3 : 0]);
       const result = await readFloat32(summary.buffer, GPU_GLOBAL_PERMUTATION_SUMMARY.length);

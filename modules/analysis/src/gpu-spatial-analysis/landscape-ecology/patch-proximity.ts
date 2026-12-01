@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getSpatialAnalysisPackedKernelNodes,
   validateSpatialAnalysisPackedOutputAllocations
@@ -118,11 +118,6 @@ function addPatchProximityReferenceRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   inputProps: GPUPatchProximityProps
 ) {
-  validateRequirement(
-    inputProps.id ?? 'patch-proximity',
-    !('outputs' in inputProps),
-    'outputs was removed; use output'
-  );
   const props = prepareLandscapePatchInput(graph, inputProps.id ?? 'patch-proximity', inputProps);
   const id = props.id ?? 'patch-proximity';
   for (const [name, value, accepted] of [
@@ -189,7 +184,7 @@ function addPatchProximityReferenceRecipe<Parameters>(
   );
   const output =
     props.output &&
-    snapshotConstructionFields(props.output, [
+    captureConstructionFields(props.output, [
       'core',
       'distances',
       'metrics',

@@ -67,7 +67,7 @@ fixture = {
     "mask": mask.tolist(),
     "radius": radius,
     "capacity": capacity,
-    "k": rank,
+    "neighborCount": rank,
     "minimumAlpha": minimum_alpha,
     "expected": expected,
 }

@@ -9,7 +9,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
 import {
   createWGSLKernelNode,
@@ -121,10 +121,10 @@ export class GPUSpatialEmpiricalBayesRates implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialEmpiricalBayesRatesProps;
+  readonly props;
 
-  constructor(props: GPUSpatialEmpiricalBayesRatesProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUSpatialEmpiricalBayesRatesProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'events',
       'populations',
@@ -132,10 +132,10 @@ export class GPUSpatialEmpiricalBayesRates implements GPUCommandNodeProducer {
       'mask',
       'output'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       weights: snapshotWeightsPort(captured.weights),
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'spatialRates',
         'smoothedRates',
         'priorMeans',

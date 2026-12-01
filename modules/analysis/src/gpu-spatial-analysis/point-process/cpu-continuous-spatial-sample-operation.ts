@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateSamplingSeed} from './sampling-seed';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotContinuousSampleFrame} from './continuous-sample-frame-construction';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
@@ -138,7 +138,7 @@ export function computeContinuousSpatialSampleOnCPU(
   input: CPUContinuousSpatialSampleInput,
   options: CPUContinuousSpatialSampleOptions
 ): CPUContinuousSpatialSampleResult {
-  const capturedOptions = snapshotConstructionFields(options, [
+  const capturedOptions = captureConstructionFields(options, [
     'id',
     'spatialContext',
     'spacing',

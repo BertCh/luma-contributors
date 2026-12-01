@@ -538,10 +538,11 @@ it.each([
   const requiredCount = view('uint32', 1);
   expect(requiredCount).not.toBe(fixture.output.status.requiredRingCount);
   const status = {...fixture.output.status, requiredCount};
-  const output = {...fixture.output, status};
-  const props = {...fixture.contributor.props, output};
-  expect(() =>
-    kind === 'make-valid'
+  const construct = (
+    status: typeof fixture.output.status & {requiredCount?: typeof requiredCount}
+  ) => {
+    const props = {...fixture.contributor.props, output: {...fixture.output, status}};
+    return kind === 'make-valid'
       ? new GPUMakeValid(props)
       : new GPUPolygonize({
           ...props,
@@ -550,8 +551,15 @@ it.each([
             positions: props.polygons.positions,
             lineOffsets: props.polygons.ringOffsets
           }
-        })
-  ).toThrow(/make-valid-oracle.*output.status.requiredCount.*requiredRingCount/);
+        });
+  };
+  expect(() => construct(status)).toThrow(
+    /make-valid-oracle.*output.status.requiredCount.*requiredRingCount/
+  );
+  expect(
+    construct({...fixture.output.status, requiredCount: undefined}).props.output.status
+      .requiredRingCount
+  ).toBe(fixture.output.status.requiredRingCount);
   // Intermediate ports still require their segment/directed cardinality destinations.
   expect(fixture.output.nodedSegments.status.requiredCount).toBeDefined();
   expect(fixture.output.directedEdges.status.requiredCount).toBeDefined();

@@ -18,7 +18,7 @@ import {
 import type {GPUComputationRecorder} from './computation-recorder';
 import {createGPUKernelAnnotation} from './create-kernel-annotation';
 import {validateOption} from '../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 
 const TRANSFER_WORKGROUP_SIZE = 256;
 
@@ -43,38 +43,46 @@ export type GPUTransferMaskProps = {
   recorder?: GPUComputationRecorder;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'source',
+  'target',
+  'relation',
+  'mode',
+  'recorder'
+] as const satisfies readonly (keyof GPUTransferMaskProps)[];
+
+type GPUTransferMaskSnapshot = Readonly<
+  Pick<GPUTransferMaskProps, (typeof CONSTRUCTION_FIELDS)[number]>
+>;
+
 /** Clears and scatters a selection mask across a GPU-resident relation. */
 export class GPUTransferMask implements GPUCommandNodeProducer {
-  private readonly props: GPUTransferMaskProps;
+  private readonly props: GPUTransferMaskSnapshot;
 
   /** Validates packed uint32 formats, relation lengths and separate output storage. */
   constructor(props: GPUTransferMaskProps) {
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'source',
-      'target',
-      'relation',
-      'mode',
-      'recorder'
-    ]);
+    const snapshot = captureConstructionFields(props, CONSTRUCTION_FIELDS);
     const {id, source, target} = snapshot;
     const mode = snapshot.mode === undefined ? 'any' : snapshot.mode;
     validateOption(id, 'mode', mode, ['any', 'count']);
-    const layout = snapshot.relation.layout;
+    const {layout} = captureConstructionFields(snapshot.relation, ['layout']);
     validateOption(id, 'relation.layout', layout, ['index', 'csr']);
     const relation: GPUTransferMaskRelation =
       layout === 'index'
         ? Object.freeze({
             layout,
-            targets: (snapshot.relation as Extract<GPUTransferMaskRelation, {layout: 'index'}>)
-              .targets
+            ...captureConstructionFields(
+              snapshot.relation as Extract<GPUTransferMaskRelation, {layout: 'index'}>,
+              ['targets']
+            )
           })
         : Object.freeze({
             layout,
-            offsets: (snapshot.relation as Extract<GPUTransferMaskRelation, {layout: 'csr'}>)
-              .offsets,
-            neighbors: (snapshot.relation as Extract<GPUTransferMaskRelation, {layout: 'csr'}>)
-              .neighbors
+            ...captureConstructionFields(
+              snapshot.relation as Extract<GPUTransferMaskRelation, {layout: 'csr'}>,
+              ['offsets', 'neighbors']
+            )
           });
     this.props = Object.freeze({...snapshot, mode, relation});
     for (const [name, view] of Object.entries(this.getBindings())) {
@@ -92,11 +100,21 @@ export class GPUTransferMask implements GPUCommandNodeProducer {
     }
   }
 
-  /** Produces two bounded compute nodes without adding them to the graph. */
+  /** Produces and records two bounded compute nodes without adding them to the graph. */
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
-    const {id, source, relation, target} = this.props;
+    const {nodes, recordAnnotations} = this.prepareCommandNodes(graph);
+    recordAnnotations();
+    return nodes;
+  }
+
+  /** Prepares nodes for preflight. Call recordAnnotations after installing them in the graph. */
+  prepareCommandNodes<Parameters>(graph: GPUCommandGraph<Parameters>): {
+    nodes: readonly GPUCommandNode<Parameters>[];
+    recordAnnotations: () => void;
+  } {
+    const {id, source, relation, target, recorder} = this.props;
     const mode = this.props.mode ?? 'any';
     const allBindings = this.getBindings();
     for (const view of Object.values(allBindings)) {
@@ -104,7 +122,8 @@ export class GPUTransferMask implements GPUCommandNodeProducer {
         throw new Error(`${id} views must belong to the target graph`);
       }
     }
-    return (['clear', 'scatter'] as const).map(phase => {
+    const recordNodeAnnotations: (() => void)[] = [];
+    const nodes = (['clear', 'scatter'] as const).map(phase => {
       const bindings = phase === 'clear' ? {targetMask: target} : allBindings;
       const entries = Object.entries(bindings);
       const elementCount = phase === 'clear' ? target.length : source.length;
@@ -192,8 +211,9 @@ fn main(
           };
         }
       });
-      return this.props.recorder
-        ? this.props.recorder.recordNode(
+      if (recorder) {
+        recordNodeAnnotations.push(() =>
+          recorder.recordNode(
             node,
             createGPUKernelAnnotation({
               op: 'GPUTransferMask',
@@ -211,8 +231,16 @@ fn main(
               }))
             })
           )
-        : node;
+        );
+      }
+      return node;
     });
+    return {
+      nodes,
+      recordAnnotations: () => {
+        for (const recordAnnotation of recordNodeAnnotations) recordAnnotation();
+      }
+    };
   }
 
   private getBindings(): Record<string, GraphDataView<'uint32'>> {

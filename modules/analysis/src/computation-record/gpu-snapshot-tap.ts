@@ -12,7 +12,7 @@ import {
 import type {GPUSnapshotArena, GPUSnapshotLabel} from './gpu-snapshot-arena';
 import type {GPUComputationRecorder} from './computation-recorder';
 import {validateRequirement} from '../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 
 /** One snapshot tap: copies named views into the next frame of an arena. */
 export type GPUSnapshotTapProps = {
@@ -37,6 +37,20 @@ export type GPUSnapshotTapProps = {
   recorder?: GPUComputationRecorder;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'arena',
+  'views',
+  'afterNode',
+  'label',
+  'iteration',
+  'recorder'
+] as const satisfies readonly (keyof GPUSnapshotTapProps)[];
+
+type GPUSnapshotTapSnapshot = Readonly<
+  Pick<GPUSnapshotTapProps, (typeof CONSTRUCTION_FIELDS)[number]>
+>;
+
 /**
  * A copy node that snapshots views of a graph into a {@link GPUSnapshotArena} at a chosen point of
  * the authored sequence. Taps are ordinary published `GPUCommandGraph` copy nodes, so they need no
@@ -50,7 +64,7 @@ export type GPUSnapshotTapProps = {
  * `arena.markSubmitted(checkpoint)`. Neither submission nor discard may split one encoder's frames.
  */
 export class GPUSnapshotTap implements GPUCommandNodeProducer<any> {
-  readonly props: GPUSnapshotTapProps;
+  readonly props: GPUSnapshotTapSnapshot;
   private readonly sources: readonly {
     name: string;
     buffer: GraphBufferHandle;
@@ -58,15 +72,7 @@ export class GPUSnapshotTap implements GPUCommandNodeProducer<any> {
   }[];
 
   constructor(props: GPUSnapshotTapProps) {
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'arena',
-      'views',
-      'afterNode',
-      'label',
-      'iteration',
-      'recorder'
-    ]);
+    const snapshot = captureConstructionFields(props, CONSTRUCTION_FIELDS);
     this.props = Object.freeze({...snapshot, views: Object.freeze({...snapshot.views})});
     const {id, arena, views} = this.props;
     validateRequirement(

@@ -123,11 +123,6 @@ export class GPUTerrainDepressionHierarchy implements GPUCommandNodeProducer {
     this.id = props.id ?? 'terrain-depression-hierarchy';
     validateRequirement(
       this.id,
-      !Object.hasOwn(props.output ?? {}, 'ports'),
-      'output.ports was removed; supply output.status.count, output.status.requiredCount and output.status.overflow as one-row uint32 views'
-    );
-    validateRequirement(
-      this.id,
       !isGraphDataView(props.output?.status),
       'output.status must be a map; supply output.status.count, output.status.requiredCount and output.status.overflow as one-row uint32 views'
     );

@@ -628,23 +628,6 @@ const DESTINATIONS = [
   ['raster resistance connectivity', 'potentials', 'float32', 4, 'outputs.potentials']
 ] as const;
 
-it('R1 S5 raster resistance rejects required destinations split across maps', () => {
-  const context = createContext();
-  try {
-    const fixture = FIXTURES['raster resistance connectivity'];
-    const props = fixture.props(context.view);
-    const output = props['output'] as Record<string, unknown>;
-    props['output'] = {potentials: output['potentials'], diagnostics: output['diagnostics']};
-    props['outputs'] = {
-      vertexCurrents: output['vertexCurrents'],
-      solverStatus: output['solverStatus']
-    };
-    expect(() => fixture.recipe(context.graph, props as never)).toThrow(/outputs.*use output/);
-  } finally {
-    context.device.destroy();
-  }
-});
-
 it('R1 B3 S2 captures shared inherited status destinations once', () => {
   const context = createContext();
   try {
@@ -690,23 +673,6 @@ it('R1 B1 visibility preflights output storage before mutation', () => {
     expect([
       ...(context.graph as unknown as {buffers: Map<string, unknown>}).buffers.keys()
     ]).toEqual(before);
-  } finally {
-    context.device.destroy();
-  }
-});
-
-it('R1 B1 retired viewpoint destinations reject before BVH construction', () => {
-  const context = createContext();
-  try {
-    const fixture = FIXTURES['visibility graph reference'];
-    const props = {
-      ...fixture.props(context.view),
-      obstacleIndex: 'bvh',
-      output: {viewpointClassifications: context.view('uint32', 4)},
-      outputs: {viewpointClassifications: context.view('uint32', 4)}
-    };
-    expect(() => fixture.recipe(context.graph, props as never)).toThrow(/outputs.*use output/);
-    expect(getNodeCount(context.graph)).toBe(0);
   } finally {
     context.device.destroy();
   }
@@ -842,29 +808,6 @@ it('R1 S1 cellSize rejects extra entries before copying', () => {
 });
 
 it.each([
-  ['building adjacency', 'structurePerimeters', 'float32', 2],
-  ['street profiles', 'facadeLengths', 'float32x2', 8],
-  ['landscape metrics', 'patchParents', 'uint32', 2],
-  ['patch proximity reference', 'patchParents', 'uint32', 2],
-  ['patch proximity boundary', 'patchParents', 'uint32', 2],
-  ['segregation decomposition', 'distribution', 'float32', 8]
-] as const)('R1 S2 %s rejects inactive %s conflicts', (name, port, format, length) => {
-  const context = createContext();
-  try {
-    const fixture = FIXTURES[name];
-    const props = fixture.props(context.view);
-    delete props['streetSegment'];
-    delete props['randomization'];
-    props['output'] = {[port]: context.view(format, length)};
-    props['outputs'] = {[port]: context.view(format, length)};
-    expect(() => fixture.recipe(context.graph, props as never)).toThrow(/outputs.*use output/);
-    expect(getNodeCount(context.graph)).toBe(0);
-  } finally {
-    context.device.destroy();
-  }
-});
-
-it.each([
   ['visibility graph reference', 'searchStructure'],
   ['isovists', 'obstacleIndex'],
   ['building tessellation reference', 'enclosureMode'],
@@ -932,15 +875,11 @@ function getResultPath(value: unknown, path: string): unknown {
   return value;
 }
 
-it('W3-08 the shared resolver preserves bare view identity and rejects the removed prop', () => {
+it('W3-08 the shared resolver preserves bare view identity', () => {
   const context = createContext();
   try {
     const view = context.view('float32', 4);
     expect(resolveRecipeDestinations('bare', {output: view})).toBe(view);
-    const retired = {output: view, outputs: context.view('float32', 4)};
-    expect(() => resolveRecipeDestinations('bare', retired)).toThrow(
-      /outputs was removed; use output/
-    );
   } finally {
     context.device.destroy();
   }
@@ -975,28 +914,6 @@ it.each(
     props['output'] = supplied;
     const result = fixture.recipe(context.graph, props as never) as Record<string, unknown>;
     expect(getResultPath(result, resultPath) === destination).toBe(true);
-  } finally {
-    context.device.destroy();
-  }
-});
-
-it.each(
-  DESTINATIONS
-)('W3-08 %s rejects conflicting destinations before side effects', (name, port, format, length) => {
-  const context = createContext();
-  try {
-    const fixture = FIXTURES[name];
-    const props = fixture.props(context.view);
-    props['output'] = {...(props['output'] as object), [port]: context.view(format, length)};
-    props['outputs'] = {[port]: context.view(format, length)};
-    const before = [
-      ...(context.graph as unknown as {buffers: Map<string, unknown>}).buffers.keys()
-    ];
-    expect(() => fixture.recipe(context.graph, props as never)).toThrow(/outputs.*use output/);
-    expect(getNodeCount(context.graph)).toBe(0);
-    expect([
-      ...(context.graph as unknown as {buffers: Map<string, unknown>}).buffers.keys()
-    ]).toEqual(before);
   } finally {
     context.device.destroy();
   }

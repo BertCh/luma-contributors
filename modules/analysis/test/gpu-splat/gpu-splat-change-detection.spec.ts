@@ -534,7 +534,7 @@ function addSurveyFrame(
       records: fixture.view('float32', new Float32Array(length * GPU_SPLAT_FRAME_RECORD_STRIDE))
         .view,
       tileOffsets: fixture.view('uint32', new Uint32Array(width + 1)).view,
-      pairRows: fixture.view('uint32', new Uint32Array(length * width)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(length * width)).view,
       status: {
         count: surveyScalar(fixture).view,
         requiredCount: surveyScalar(fixture).view,
@@ -627,15 +627,17 @@ it('keeps an equal DSM surface present when only one orthomosaic has usable colo
       );
       const coverage = surveyFloat(fixture);
       const opacityValidity = surveyScalar(fixture);
-      const opacityStatus = {candidateOverflow: surveyScalar(fixture).view};
-      fixture.graph.add(
-        new GPUSplatCoverage({
-          id: `${id}-coverage`,
-          frame: source.frame,
-          minimumOpacity: 0.7,
-          output: {opacity: coverage.view, validity: opacityValidity.view, status: opacityStatus}
-        })
-      );
+      const coverageProducer = new GPUSplatCoverage({
+        id: `${id}-coverage`,
+        frame: source.frame,
+        minimumOpacity: 0.7,
+        output: {
+          opacity: coverage.view,
+          validity: opacityValidity.view,
+          status: {candidateOverflow: surveyScalar(fixture).view}
+        }
+      });
+      fixture.graph.add(coverageProducer);
       return {
         dsm,
         colorValidity,
@@ -649,7 +651,7 @@ it('keeps an equal DSM surface present when only one orthomosaic has usable colo
           colorStatus,
           opacity: coverage.view,
           opacityValidity: opacityValidity.view,
-          opacityStatus
+          opacityStatus: coverageProducer.status
         }
       };
     }
@@ -880,7 +882,7 @@ it('rejects different depth statistics from the same two-layer producer', async 
       }
     };
     expect(() => new GPUSplatChangeDetection(props)).toThrow(
-      'before.depthRaster.statistic and after.depthRaster.statistic must match'
+      'before.depthRaster.statistic and after.depthRaster.statistic must match when both are supplied'
     );
     await fixture.run();
     expectClose(await readFloats(firstSurface.buffer), [5], 0, 'first surface');

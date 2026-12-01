@@ -27,21 +27,16 @@ const STATUS_FIELDS = [
   'count',
   'requiredCount'
 ] as const;
-const RETIRED_FIELDS = [
-  ...STATUS_FIELDS.map(name => [name, name] as const),
-  ['weightsOverflow', 'overflow'],
-  ['weightsCandidateOverflow', 'candidateOverflow']
-] as const;
 
-/** @internal Check supplied certificates and retained extent, including individual chunks. */
-export function hasCPUWeightsLoss(id: string, input: CPUWeightsLossInput): boolean {
-  for (const [retired, replacement] of RETIRED_FIELDS) {
-    validateRequirement(
-      id,
-      Reflect.get(input, retired) === undefined,
-      `weights.${retired} was removed; use weights.status.${replacement}`
-    );
-  }
+/** @internal Read capacity and certificate evidence independently, including individual chunks. */
+export function getCPUWeightsLoss(
+  id: string,
+  input: CPUWeightsLossInput
+): {
+  capacityLoss: boolean;
+  inputIncomplete: boolean;
+  hasCertificate: boolean;
+} {
   const {status, offsets, neighbors, chunks} = input;
   for (const name of STATUS_FIELDS) {
     const view = status?.[name];
@@ -75,10 +70,22 @@ export function hasCPUWeightsLoss(id: string, input: CPUWeightsLossInput): boole
       (retained !== undefined && required > retained) ||
       (neighbors !== undefined && required > neighbors.length);
   }
-  return (
-    countLoss ||
-    status?.complete?.[0] === 0 ||
-    Boolean(status?.overflow?.[0] || status?.candidateOverflow?.[0]) ||
-    Boolean(chunks?.some(chunk => hasCPUWeightsLoss(id, chunk.weights)))
-  );
+  const evidence = {
+    capacityLoss: countLoss || Boolean(status?.overflow?.[0] || status?.candidateOverflow?.[0]),
+    inputIncomplete: status?.complete?.[0] === 0,
+    hasCertificate: status?.complete !== undefined
+  };
+  for (const chunk of chunks ?? []) {
+    const child = getCPUWeightsLoss(id, chunk.weights);
+    evidence.capacityLoss ||= child.capacityLoss;
+    evidence.inputIncomplete ||= child.inputIncomplete;
+    evidence.hasCertificate ||= child.hasCertificate;
+  }
+  return evidence;
+}
+
+/** @internal Check supplied certificates and retained extent, including individual chunks. */
+export function hasCPUWeightsLoss(id: string, input: CPUWeightsLossInput): boolean {
+  const {capacityLoss, inputIncomplete} = getCPUWeightsLoss(id, input);
+  return capacityLoss || inputIncomplete;
 }

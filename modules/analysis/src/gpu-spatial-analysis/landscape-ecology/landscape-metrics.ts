@@ -10,7 +10,7 @@ import {
   type LandscapePatchInput
 } from './landscape-patch-input';
 import {reconcileLandscapePatchLabels} from './reconcile-patches';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {addLandscapePatchMetrics} from './landscape-patch-metrics';
 import {getSortedSegmentSumNodes} from '../../analysis-core/kernels/sorted-segment-sums';
@@ -96,13 +96,12 @@ export function addLandscapeMetricsRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   inputProps: GPULandscapeMetricsProps
 ) {
-  validateRequirement(
+  const prepared = prepareLandscapePatchInput(
+    graph,
     inputProps.id ?? 'landscape-metrics',
-    !('outputs' in inputProps),
-    'outputs was removed; use output'
+    inputProps
   );
-  let props = prepareLandscapePatchInput(graph, inputProps.id ?? 'landscape-metrics', inputProps);
-  props = snapshotConstructionFields(props, [
+  const props = captureConstructionFields(prepared, [
     'id',
     'patches',
     'denseLabels',
@@ -174,20 +173,17 @@ export function addLandscapeMetricsRecipe<Parameters>(
     patchCount * 16,
     'reduce the patch count'
   );
-  const output = snapshotConstructionFields<NonNullable<GPULandscapeMetricsProps['output']>>(
-    props.output ?? {},
-    [
-      'patchMetrics',
-      'classMetrics',
-      'classAdjacency',
-      'aggregation',
-      'landscape',
-      'landscapeAggregation',
-      'landscapeCohesion',
-      'reconciledPatches',
-      'patchParents'
-    ]
-  );
+  const output = captureConstructionFields(props.output ?? {}, [
+    'patchMetrics',
+    'classMetrics',
+    'classAdjacency',
+    'aggregation',
+    'landscape',
+    'landscapeAggregation',
+    'landscapeCohesion',
+    'reconciledPatches',
+    'patchParents'
+  ]);
   validateRecipeBoundary(
     graph,
     id,

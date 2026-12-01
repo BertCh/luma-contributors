@@ -5,7 +5,6 @@
 import {
   GPUSplatRaycast,
   GPUSplatRayGrid,
-  validateSplatRayGridPort,
   validateSplatRayGridQueryCompatibility,
   type GPUSplatRayGridOutput,
   type GPUSplatRayGridPort,
@@ -15,6 +14,7 @@ import {Buffer} from '@luma.gl/core';
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, expectTypeOf, it} from 'vitest';
 import {snapshotSplatRayGridStatus} from '../../src/splat-analysis/operations/splat-ray-grid-nodes';
+import {validateSplatRayGridPort} from '../../src/splat-analysis/operations/splat-ray-grid-port';
 import {GPU_SPLAT_RAY_GRID_MAXIMUM_ROW_COUNT} from '../../src/splat-analysis/operations/gpu-splat-ray-grid';
 import {createSplatRayGridAuditProps} from '../analysis-core/kernel-audit/cases-splat-raygrid';
 import {
@@ -398,7 +398,7 @@ it('rejects outputs sharing inputs or other output buffers, even at disjoint off
     ).toThrow(
       /^gpu-splat-ray-grid outputs must not share buffers with inputs: output\.status\.count conflicts with scene\.mask/
     );
-    const sameOutputBuffer = graph.createDataView(props.output.pairRows.buffer, {
+    const sameOutputBuffer = graph.createDataView(props.output.sceneRows.buffer, {
       format: 'uint32',
       length: 1,
       byteOffset: 256
@@ -410,7 +410,7 @@ it('rejects outputs sharing inputs or other output buffers, even at disjoint off
           output: {...props.output, status: {...props.output.status, complete: sameOutputBuffer}}
         })
     ).toThrow(
-      /^gpu-splat-ray-grid output\.status\.complete must use a separate output buffer from output\.pairRows/
+      /^gpu-splat-ray-grid output\.status\.complete must use a separate output buffer from output\.sceneRows/
     );
   } finally {
     device.destroy();
@@ -513,14 +513,14 @@ it('checks ownership and format for an unused pair buffer without binding it', (
           ...props,
           output: {
             ...props.output,
-            pairRows: view('float32', 300) as unknown as typeof props.output.pairRows
+            sceneRows: view('float32', 300) as unknown as typeof props.output.sceneRows
           }
         })
-    ).toThrow(/^gpu-splat-ray-grid rayGrid\.pairRows must be packed.*uint32/);
+    ).toThrow(/^gpu-splat-ray-grid rayGrid\.sceneRows must be packed.*uint32/);
 
     const foreignPairs = new GPUSplatRayGrid({
       ...props,
-      output: {...props.output, pairRows: foreignContext.view('uint32', 300)}
+      output: {...props.output, sceneRows: foreignContext.view('uint32', 300)}
     });
     expect(() => foreignPairs.getCommandNodes(graph)).toThrow(
       /^gpu-splat-ray-grid views must belong to the target graph/
@@ -533,7 +533,7 @@ it('checks ownership and format for an unused pair buffer without binding it', (
     expect(
       nodes.some(node =>
         node.resources?.some(
-          resource => 'buffer' in resource && resource.buffer === grid.port.pairRows
+          resource => 'buffer' in resource && resource.buffer === grid.port.sceneRows
         )
       )
     ).toBe(false);

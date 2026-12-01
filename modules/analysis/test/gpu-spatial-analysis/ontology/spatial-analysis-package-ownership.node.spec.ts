@@ -5,7 +5,7 @@
 import {expect, it} from 'vitest';
 import * as analysisCore from '../../../src/analysis-core/index';
 import * as spatialAnalysis from '../../../src/gpu-spatial-analysis/index';
-import * as spatialOntology from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import * as spatialOntology from '@luma-contributors/analysis/catalog';
 import * as terrain from '../../../src/gpu-terrain/index';
 
 it('resolves every ontology operator from its declared public entry', () => {

@@ -18,15 +18,6 @@ export type ModalSpeedOptions = {
   unknownModePolicy?: 'last-bin' | 'exclude';
 };
 
-/** @internal Reject the retired key on the caller's original options. */
-export function validateModalSpeedOptionName(id: string, options: object): void {
-  validateRequirement(
-    id,
-    !('modeSpeedBreaks' in options),
-    'modeSpeedBreaks was removed; use modeSpeedUpperBoundsFloat32'
-  );
-}
-
 /** @internal Normalize the same encoded table in every backend and operation. */
 export function resolveModalSpeedOptions(
   id: string,

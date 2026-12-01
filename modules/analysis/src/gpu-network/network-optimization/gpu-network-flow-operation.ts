@@ -12,7 +12,10 @@ import {
   validateNetworkFlowOptions,
   type GPUNetworkFlowProps
 } from './gpu-network-flow';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateNetworkFlowPathShape, snapshotNetworkFlowPaths} from './network-flow-paths';
 
@@ -64,10 +67,8 @@ export type NetworkFlowOperationProps = Pick<
 };
 
 /** Capture the declared shape and named port maps for both operation forms. @internal */
-export function snapshotNetworkFlowOperationProps(
-  props: NetworkFlowOperationProps
-): NetworkFlowOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotNetworkFlowOperationProps(props: NetworkFlowOperationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'nodeCount',
     'edgeCount',
@@ -85,7 +86,7 @@ export function snapshotNetworkFlowOperationProps(
     'topology',
     'output'
   ]);
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'flow',
     'cut',
     'summary',
@@ -93,26 +94,27 @@ export function snapshotNetworkFlowOperationProps(
     'paths',
     'status'
   ]);
+  const status: Readonly<Record<string, string | undefined>> | undefined = output.status;
   return Object.freeze({
     ...snapshot,
     topology:
-      snapshot.topology && snapshotConstructionFields(snapshot.topology, ['offsets', 'neighbors']),
+      snapshot.topology && captureConstructionFields(snapshot.topology, ['offsets', 'neighbors']),
     output: Object.freeze({
       ...output,
       paths: snapshotNetworkFlowPaths(output.paths, snapshot.id ?? 'network-flow'),
       status:
-        output.status &&
-        snapshotConstructionFields(
-          output.status,
+        status &&
+        captureConstructionFieldSubset(
+          status,
           Array.from(
             new Set([
-              ...Object.keys(output.status),
+              ...Object.keys(status),
               'invalidCount',
               'iterationCount',
               'converged',
               'iterationLimitReached'
             ])
-          ) as (keyof NetworkOptimizationStatusValues)[]
+          )
         )
     })
   });
@@ -213,14 +215,14 @@ export class GPUNetworkFlowOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUNetworkFlow({
           ...props,
-          edges: getView<'uint32x2'>('edges'),
-          capacities: getView<'uint32'>('capacities'),
-          parameters: getView<'uint32'>('parameters'),
-          costs: props.costs === undefined ? undefined : getView<'uint32'>('costs'),
+          edges: getView('edges', 'uint32x2'),
+          capacities: getView('capacities', 'uint32'),
+          parameters: getView('parameters', 'uint32'),
+          costs: props.costs === undefined ? undefined : getView('costs', 'uint32'),
           topology: props.topology
             ? {
-                offsets: getView<'uint32'>('topologyOffsets'),
-                neighbors: getView<'uint32'>('topologyNeighbors')
+                offsets: getView('topologyOffsets', 'uint32'),
+                neighbors: getView('topologyNeighbors', 'uint32')
               }
             : undefined,
           output: {

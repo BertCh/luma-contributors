@@ -12,7 +12,7 @@ import {
   type GPUCommandNode,
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   getAccessibilityWeightsLossChecks,
@@ -173,13 +173,16 @@ export class GPUHuffTradeAreas implements GPUCommandNodeProducer {
 
   constructor(props: GPUHuffTradeAreasProps) {
     const id = props.id ?? 'huff-trade-areas';
-    validateRequirement(
-      id,
-      !('validity' in props.output),
-      'output.validity was removed. Use output.demandValidity'
-    );
     props = {
-      ...props,
+      ...captureConstructionFields(props, [
+        'id',
+        'attractiveness',
+        'demandWeights',
+        'facilityWeights',
+        'demand',
+        'parameters',
+        'output'
+      ]),
       demandWeights: {
         ...props.demandWeights,
         status: props.demandWeights.status ? {...props.demandWeights.status} : undefined
@@ -190,7 +193,7 @@ export class GPUHuffTradeAreas implements GPUCommandNodeProducer {
             status: props.facilityWeights.status ? {...props.facilityWeights.status} : undefined
           }
         : undefined,
-      output: snapshotConstructionFields(props.output, [
+      output: captureConstructionFields(props.output, [
         'tradeArea',
         'probabilities',
         'tradeAreaProbability',

@@ -45,6 +45,19 @@ function getChunkedWeightsStatusIssues(guide: string): string[] {
 
 const GUIDE_PATH = join(DOCS_ROOT, 'analysis-catalog.md');
 const CROSS_REFERENCE_PATH = join(DOCS_ROOT, 'gpu-spatial-analysis-cross-reference.md');
+const ANALYSIS_PACKAGE_DIRECTORY = join(REPOSITORY_ROOT, 'modules/analysis');
+const {exports: PACKAGE_EXPORTS} = JSON.parse(
+  readFileSync(join(ANALYSIS_PACKAGE_DIRECTORY, 'package.json'), 'utf8')
+) as {exports: Record<string, {import: string}>};
+const PUBLIC_ENTRY_FILES = new Map(
+  Object.entries(PACKAGE_EXPORTS).map(([entry, target]) => [
+    entry === '.' ? entry : entry.slice(2),
+    join(
+      ANALYSIS_PACKAGE_DIRECTORY,
+      target.import.replace('./dist/', 'src/').replace(/\.js$/, '.ts')
+    )
+  ])
+);
 
 function getSections(
   text: string
@@ -197,6 +210,7 @@ function getDocumentEntry(page: string): string | undefined {
   )
     return family;
   const entries: Record<string, string> = {
+    'analysis-catalog.md': 'catalog',
     'gpu-raster': 'raster-analysis',
     'gpu-dataframe-analysis.md': 'dataframe-analysis',
     'forest-inference.md': 'dataframe-analysis',
@@ -212,16 +226,9 @@ function getDocumentEntry(page: string): string | undefined {
 }
 
 function hasOwnedHeading(entry: string, name: string, headings: readonly OwnedHeading[]): boolean {
-  // The package root re-exports recording infrastructure; ontology aliases the spatial entry.
-  const owner =
-    entry === '.'
-      ? 'computation-record'
-      : entry === 'gpu-spatial-analysis/ontology'
-        ? 'gpu-spatial-analysis'
-        : entry;
   return headings.some(
     section =>
-      section.entry === owner &&
+      section.entry === entry &&
       new RegExp(`\\b${name}\\b`).test(section.heading) &&
       (!section.target || hasResolvingContract(section.target, [name], ''))
   );
@@ -298,16 +305,12 @@ function getReferenceTargetIssues(reference: Reference, guide: string): string[]
   if (/parameters$/i.test(section.heading))
     return [`generated Parameters section: ${reference.target}`];
   const isGuide = !file || resolve(DOCS_ROOT, file) === GUIDE_PATH;
+  const entryFile = PUBLIC_ENTRY_FILES.get(reference.entry);
   return reference.names.flatMap(name => {
-    const entryFile = join(
-      REPOSITORY_ROOT,
-      'modules/analysis/src',
-      reference.entry === '.' ? '' : reference.entry,
-      'index.ts'
-    );
     if (
-      !getPublicClasses(entryFile, publicClassCache).has(name) &&
-      !getPublicFunctions(entryFile, publicFunctionCache).has(name)
+      !entryFile ||
+      (!getPublicClasses(entryFile, publicClassCache).has(name) &&
+        !getPublicFunctions(entryFile, publicFunctionCache).has(name))
     )
       return [`wrong public entry: ${reference.entry}:${name}`];
     const isInfrastructureSection =
@@ -726,9 +729,27 @@ function getPublicFunctions(
   return names;
 }
 
-function getHelperAvailabilityIssues(section: string, available: ReadonlySet<string>): string[] {
+const HELPER_ENTRIES = new Map([
+  ['@luma-contributors/analysis', '.'],
+  ['@luma-contributors/analysis/catalog', 'catalog']
+]);
+
+function getHelperExportsByEntry(): Map<string, Set<string>> {
+  return new Map(
+    [...HELPER_ENTRIES].map(([specifier, entry]) => {
+      const file = PUBLIC_ENTRY_FILES.get(entry);
+      if (!file) throw new Error(`Missing manifest entry for ${specifier}`);
+      return [specifier, new Set(getPublicFunctions(file, publicFunctionCache).keys())];
+    })
+  );
+}
+
+function getHelperAvailabilityIssues(
+  section: string,
+  available: ReadonlyMap<string, ReadonlySet<string>>
+): string[] {
   const names = ['describeOutputs', 'searchGPUAnalysisTasks'];
-  const imports = new Set<string>();
+  const imports: {specifier: string; name: string; localName: string}[] = [];
   const calls = new Set<string>();
   const unavailable = new Set<string>();
   type MarkdownNode = {
@@ -751,12 +772,23 @@ function getHelperAvailabilityIssues(section: string, available: ReadonlySet<str
         if (
           typescript.isImportDeclaration(statement) &&
           typescript.isStringLiteral(statement.moduleSpecifier) &&
-          statement.moduleSpecifier.text ===
-            '@luma-contributors/analysis/gpu-spatial-analysis/ontology'
+          HELPER_ENTRIES.has(statement.moduleSpecifier.text)
         ) {
           const bindings = statement.importClause?.namedBindings;
-          if (bindings && typescript.isNamedImports(bindings))
-            for (const element of bindings.elements) imports.add(element.name.text);
+          if (
+            !statement.importClause?.isTypeOnly &&
+            bindings &&
+            typescript.isNamedImports(bindings)
+          ) {
+            for (const element of bindings.elements) {
+              if (element.isTypeOnly) continue;
+              imports.push({
+                specifier: statement.moduleSpecifier.text,
+                name: (element.propertyName ?? element.name).text,
+                localName: element.name.text
+              });
+            }
+          }
         }
         if (typescript.isCallExpression(statement) && typescript.isIdentifier(statement.expression))
           calls.add(statement.expression.text);
@@ -813,15 +845,21 @@ function getHelperAvailabilityIssues(section: string, available: ReadonlySet<str
     node.children?.forEach(visit);
   };
   visit(unified().use(remarkParse).parse(section));
-  return names.flatMap(name => {
-    if (available.has(name))
-      return unavailable.has(name) || !imports.has(name) || !calls.has(name)
+  const importIssues = imports.flatMap(({specifier, name}) =>
+    available.get(specifier)?.has(name) ? [] : [`${name} is not exported by ${specifier}`]
+  );
+  const exampleIssues = names.flatMap(name => {
+    const helperImports = imports.filter(imported => imported.name === name);
+    const called = calls.has(name) || helperImports.some(imported => calls.has(imported.localName));
+    if ([...available.values()].some(exports => exports.has(name)))
+      return unavailable.has(name) || !helperImports.length || !called
         ? [`${name}: stale or missing public example`]
         : [];
-    return imports.has(name) || calls.has(name)
+    return helperImports.length || called
       ? [`${name}: unavailable helper advertised as callable`]
       : [];
   });
+  return [...importIssues, ...exampleIssues];
 }
 
 function getArraySourceIssues(guide: string): string[] {
@@ -842,15 +880,10 @@ function getArraySourceIssues(guide: string): string[] {
             ) && line.includes(String.fromCharCode(96) + form.exportName + String.fromCharCode(96))
         );
       for (const array of operator.forms.arrays ?? []) {
-        const declaration = getPublicFunctions(
-          join(
-            REPOSITORY_ROOT,
-            'modules/analysis/src',
-            array.package.replace('@luma-contributors/analysis/', ''),
-            'index.ts'
-          ),
-          cache
-        ).get(array.exportName);
+        const entryFile = PUBLIC_ENTRY_FILES.get(
+          array.package.replace('@luma-contributors/analysis/', '')
+        );
+        const declaration = entryFile && getPublicFunctions(entryFile, cache).get(array.exportName);
         const link =
           row &&
           [...row.matchAll(/\[\x60(\w+)\x60\]\(([^)]+)\)/g)].find(
@@ -891,7 +924,7 @@ describe('catalog reference targets', () => {
     expect(depth).toContain("the product's `statistic`");
     expect(change).toMatch(/same named\s+depth product in both epochs/);
     expect(change).toMatch(
-      /rejects two typed\s+depth descriptors with different `statistic` values/
+      /rejects two typed\s+depth descriptors with different `statistic`\s+values/
     );
     expect(change).toContain('Request a variance');
     expect(variance).toMatch(/Frozen descriptor.*`variance: null`/);
@@ -1033,7 +1066,7 @@ describe('catalog reference targets', () => {
       getSections(readFileSync(GUIDE_PATH, 'utf8')).find(
         section => section.anchor === 'forms-task-search-and-output-plans'
       )?.text ?? '';
-    const both = new Set(['describeOutputs', 'searchGPUAnalysisTasks']);
+    const both = getHelperExportsByEntry();
     expect(
       getHelperAvailabilityIssues(
         section + '\nBoth helpers are unavailable in the public ontology entry.',
@@ -1043,22 +1076,22 @@ describe('catalog reference targets', () => {
     expect(
       getHelperAvailabilityIssues(
         'Call `describeOutputs(identity, mode, sizes)` from the public ontology entry.',
-        new Set()
+        new Map()
       )
     ).toContain('describeOutputs: unavailable helper advertised as callable');
     const mixed =
-      "```ts\nimport {describeOutputs} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';\ndescribeOutputs(identity, mode, sizes);\n```\n\n`describeOutputs` is available; `searchGPUAnalysisTasks` is unavailable in the public ontology entry.";
-    expect(getHelperAvailabilityIssues(mixed, new Set(['describeOutputs']))).toEqual([]);
+      "```ts\nimport {describeOutputs} from '@luma-contributors/analysis/catalog';\ndescribeOutputs(identity, mode, sizes);\n```\n\n`describeOutputs` is available; `searchGPUAnalysisTasks` is unavailable in the public ontology entry.";
+    const outputOnly = new Map([
+      ['@luma-contributors/analysis/catalog', new Set(['describeOutputs'])]
+    ]);
+    expect(getHelperAvailabilityIssues(mixed, outputOnly)).toEqual([]);
     expect(
-      getHelperAvailabilityIssues(
-        mixed.replace('available; ', 'available and '),
-        new Set(['describeOutputs'])
-      )
+      getHelperAvailabilityIssues(mixed.replace('available; ', 'available and '), outputOnly)
     ).toEqual([]);
     expect(
       getHelperAvailabilityIssues(
         mixed.replace('searchGPUAnalysisTasks` is unavailable', 'describeOutputs` is unavailable'),
-        new Set(['describeOutputs'])
+        outputOnly
       )
     ).not.toEqual([]);
   });
@@ -1260,14 +1293,21 @@ describe('catalog reference targets', () => {
 
   it('DST-11 matches callable examples and availability claims to actual public exports', () => {
     const guide = readFileSync(GUIDE_PATH, 'utf8');
-    const exports = getPublicFunctions(
-      join(REPOSITORY_ROOT, 'modules/analysis/src/gpu-spatial-analysis/ontology/index.ts')
-    );
     const section =
       getSections(guide).find(section => section.anchor === 'forms-task-search-and-output-plans')
         ?.text ?? '';
-    const available = new Set(exports.keys());
+    const available = getHelperExportsByEntry();
     expect(getHelperAvailabilityIssues(section, available)).toEqual([]);
+    const wrongEntry = [
+      '```ts',
+      "import {describeOutputs, searchGPUAnalysisTasks} from '@luma-contributors/analysis';",
+      'describeOutputs(identity, mode, sizes);',
+      "searchGPUAnalysisTasks('change point');",
+      '```'
+    ].join('\n');
+    expect(getHelperAvailabilityIssues(wrongEntry, available)).toEqual([
+      'describeOutputs is not exported by @luma-contributors/analysis'
+    ]);
     expect(
       getHelperAvailabilityIssues(
         section + '\nPending public exports: describeOutputs and searchGPUAnalysisTasks.',
@@ -1275,8 +1315,12 @@ describe('catalog reference targets', () => {
       )
     ).not.toEqual([]);
     for (const name of ['describeOutputs', 'searchGPUAnalysisTasks']) {
-      const missing = new Set(available);
-      missing.delete(name);
+      const missing = new Map(
+        [...available].map(([specifier, exports]) => [
+          specifier,
+          new Set([...exports].filter(exportName => exportName !== name))
+        ])
+      );
       expect(getHelperAvailabilityIssues(section, missing)).toContain(
         `${name}: unavailable helper advertised as callable`
       );
@@ -1554,10 +1598,11 @@ describe('catalog reference targets', () => {
     expect(spatial.items.filter(item => typeof item !== 'string').length).toBeGreaterThanOrEqual(7);
   });
 
-  it('DST-15 separates compatibility URLs from canonical task destinations without losing anchors', () => {
+  it('DR-15 uses canonical task destinations and removes the retired sidebar groups and pages', () => {
     const navigation = JSON.parse(
       readFileSync(join(REPOSITORY_ROOT, 'docs/table-of-contents.json'), 'utf8')
     ) as NavigationItem[];
+    const pages = getNavigationPages(navigation);
     const root = navigation[0];
     if (!root || typeof root === 'string') throw new Error('missing root category');
     for (const [label, canonical, legacy] of [
@@ -1587,24 +1632,23 @@ describe('catalog reference targets', () => {
     ] as const) {
       const family = root.items.find(item => typeof item !== 'string' && item.label === label);
       if (!family || typeof family === 'string') throw new Error(`missing family ${label}`);
-      const compatibility = family.items.find(
+      const hasCompatibilityGroup = family.items.some(
         item => typeof item !== 'string' && item.label === 'Compatibility URLs'
       );
-      if (!compatibility || typeof compatibility === 'string')
-        throw new Error(`missing compatibility group ${label}`);
-      expect(getNavigationPages(compatibility.items).sort()).toEqual(
-        legacy.map(page => 'api/' + page).sort()
-      );
-      const tasks = getNavigationPages(family.items.filter(item => item !== compatibility));
+      expect(hasCompatibilityGroup, label).toBe(false);
+      const tasks = getNavigationPages(family.items);
       for (const page of canonical) expect(tasks).toContain('api/' + page);
-      for (const page of legacy) expect(tasks).not.toContain('api/' + page);
+      for (const page of legacy) {
+        expect(pages).not.toContain('api/' + page);
+        expect(existsSync(join(DOCS_ROOT, page + '.md'))).toBe(false);
+      }
     }
     const guide = readFileSync(GUIDE_PATH, 'utf8');
     expect(
       getReferences(guide).find(reference => reference.names.includes('GPUMapMatchedEdgeVolumes'))
         ?.target
     ).toBe('./gpu-network/map-matched-edge-volumes.md#edge-volumes-of-map-matched-tracks');
-    // The rendered heading is the label alone; a historical URL in it must not affect the slug.
+    // A linked heading derives its slug from the label.
     expect(
       getSections('## [Edge volumes of map-matched tracks](./map-matched-edge-volumes.md)')[0]
         ?.anchor
@@ -1621,9 +1665,9 @@ describe('catalog reference targets', () => {
       )
     ).toBe(false);
     for (const [page, anchor] of [
-      ['gpu-network/map-matched-edge-volumes-mob05.md', 'edge-volumes-of-map-matched-tracks'],
-      ['gpu-network/flow-models-mob10.md', 'gpuradiationflowmodel'],
-      ['gpu-network/network-time-geography-mob09.md', 'gpunetworktraveltimepercentiles']
+      ['gpu-network/map-matched-edge-volumes.md', 'edge-volumes-of-map-matched-tracks'],
+      ['gpu-network/origin-destination-flow-models.md', 'gpuradiationflowmodel'],
+      ['gpu-network/network-time-geography.md', 'gpunetworktraveltimepercentiles']
     ])
       expect(getContractSection(readFileSync(join(DOCS_ROOT, page), 'utf8'), anchor)).toBeDefined();
   });
@@ -1672,28 +1716,18 @@ describe('catalog reference targets', () => {
   it('DOC-108 gives each public class an actual heading or an entry-qualified reference section', () => {
     const guide = readFileSync(GUIDE_PATH, 'utf8');
     const references = getReferences(guide);
-    const headings = ANALYSIS_DOC_PAGES.filter(page => page !== 'analysis-catalog.md').flatMap(
-      page =>
-        getSections(readFileSync(join(DOCS_ROOT, page), 'utf8'))
-          .filter(section => !/parameters$/i.test(section.heading))
-          .map(section => ({
-            ...section,
-            entry: getDocumentEntry(page),
-            target: './' + page + '#' + section.anchor
-          }))
+    const headings = ANALYSIS_DOC_PAGES.flatMap(page =>
+      getSections(readFileSync(join(DOCS_ROOT, page), 'utf8'))
+        .filter(section => !/parameters$/i.test(section.heading))
+        .map(section => ({
+          ...section,
+          entry: getDocumentEntry(page),
+          target: './' + page + '#' + section.anchor
+        }))
     );
-    const manifest = JSON.parse(
-      readFileSync(join(REPOSITORY_ROOT, 'modules/analysis/package.json'), 'utf8')
-    ) as {exports: Record<string, {import: string}>};
     const missing: string[] = [];
-    for (const [entry, target] of Object.entries(manifest.exports)) {
-      const file = join(
-        REPOSITORY_ROOT,
-        'modules/analysis',
-        target.import.replace('./dist/', 'src/').replace(/\.js$/, '.ts')
-      );
+    for (const [entryName, file] of PUBLIC_ENTRY_FILES) {
       for (const name of getPublicClasses(file)) {
-        const entryName = entry === '.' ? '.' : entry.slice(2);
         const reference = references.find(
           reference => reference.entry === entryName && reference.names.includes(name)
         );

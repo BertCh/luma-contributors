@@ -65,11 +65,11 @@ export class GPUTerrainCatchmentSummaryOperation extends GPUContributorOperation
       createContributor: getView =>
         new GPUTerrainCatchmentSummary({
           ...props,
-          elevation: getView<'float32'>('elevation'),
-          basinIds: getView<'uint32'>('basinIds'),
-          streams: getView<'uint32'>('streams'),
-          flowDirections: getView<'uint32'>('flowDirections'),
-          validity: props.validity !== undefined ? getView<'uint32'>('validity') : undefined,
+          elevation: getView('elevation', 'float32'),
+          basinIds: getView('basinIds', 'uint32'),
+          streams: getView('streams', 'uint32'),
+          flowDirections: getView('flowDirections', 'uint32'),
+          validity: props.validity !== undefined ? getView('validity', 'uint32') : undefined,
           output: {
             statistics: getView<'float32'>('statistics'),
             hypsometry: getView<'float32'>('hypsometry'),

@@ -104,7 +104,7 @@ fn getStatisticsOffset(row: u32) -> u32 {
     const candidateOverflow = frameLoss
       ? graph.createDataView(frameLoss.buffer, {format: 'uint32', length: 1, byteOffset: index * 4})
       : output.status.candidateOverflow;
-    const activeScratch = frame.pairRows.length ? scratch : undefined;
+    const activeScratch = frame.sceneRows.length ? scratch : undefined;
     const plan = prepareSplatComposite({
       id: frameLoss ? `${id}-frame-${index}` : id,
       operation: OPERATION,

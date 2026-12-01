@@ -26,7 +26,7 @@ import {
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {getGPUSegregationLayout} from './segregation-layout';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /**
  * WGSL accessors of one scale's `environment` table: `units * K` weighted group counts, then
@@ -222,7 +222,7 @@ export class GPUSegregation implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSegregationProps;
+  readonly props;
   /** Number of scales. */
   readonly scaleCount: number;
   /** Number of units, `groupCounts.length / groupCount`. */
@@ -230,8 +230,8 @@ export class GPUSegregation implements GPUCommandNodeProducer {
   readonly parameterValues: Float32Array;
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUSegregationProps) {
-    const construction = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUSegregationProps) {
+    const construction = captureConstructionFields(inputProps, [
       'id',
       'parameters',
       'groupCount',
@@ -248,10 +248,10 @@ export class GPUSegregation implements GPUCommandNodeProducer {
       Object.freeze(
         construction.scales.map(weights => (weights ? snapshotWeightsPort(weights) : null))
       );
-    props = Object.freeze({
+    const props = Object.freeze({
       ...construction,
       ...(scalesSnapshot ? {scales: scalesSnapshot} : {}),
-      output: snapshotConstructionFields(construction.output, [
+      output: captureConstructionFields(construction.output, [
         'indices',
         'invalidUnitCount',
         'localEnvironment',

@@ -3,7 +3,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {it} from 'vitest';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {GPUValueCube} from '../../../src/dataframe-analysis/value-cube/gpu-value-cube';
 import {GPUEmergingHotSpots} from '../../../src/gpu-spatial-analysis/emerging-hot-spots/index';
 import {requireTestDevice} from '../../../src/testing/require-test-device';

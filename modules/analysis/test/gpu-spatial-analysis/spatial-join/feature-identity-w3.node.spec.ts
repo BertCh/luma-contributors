@@ -76,7 +76,7 @@ it('UGE-15 multipart sparse matches deduplicate polygons and retain loss diagnos
   expect(Array.from(truncated.candidateOverflow)).toEqual([1]);
   expect(Array.from(truncated.candidateTruncated)).toEqual([1]);
 });
-it('UGE-06 radius selects inclusively and rejects retired distance', () => {
+it('UGE-06 radius selects inclusively', () => {
   const input = {
     points: {kind: 'points' as const, positions: Float32Array.of(0, 0)},
     features: {kind: 'points' as const, positions: Float32Array.of(0, 0)},
@@ -87,10 +87,6 @@ it('UGE-06 radius selects inclusively and rejects retired distance', () => {
       computeBufferSelectionOnCPU(input, {candidateCapacity: 1, matchCapacity: 1}).outputMask
     )
   ).toEqual([1]);
-  const legacy = {...input, distance: 0};
-  expect(() =>
-    computeBufferSelectionOnCPU(legacy, {candidateCapacity: 1, matchCapacity: 1})
-  ).toThrow(/distance.*radius/);
 });
 for (const reverse of [false, true]) {
   it(`UGE-06 certified radius threshold, reverse=${reverse}`, () => {

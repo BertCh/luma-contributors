@@ -24,11 +24,7 @@ import {
 } from '../../analysis-core/operations/cpu-trajectory-rows';
 import {getCPUTrajectoryDistance} from '../../analysis-core/operations/cpu-trajectory-distance';
 import {GPU_MOVEMENT_SENTINEL} from '../trajectory-staypoints/movement-common';
-import {
-  resolveModalSpeedOptions,
-  validateModalSpeedOptionName,
-  type ModalSpeedOptions
-} from './modal-split-options';
+import {resolveModalSpeedOptions, type ModalSpeedOptions} from './modal-split-options';
 import {isModalSpeedBelowBound} from './modal-speed-comparison';
 import type {GPUModalSplitMetric} from './gpu-modal-split';
 import {
@@ -59,7 +55,6 @@ export type CPUModalSplitOptions = ModalSpeedOptions & {
 export type CPUModalSplitResult = {modalSplit: Float32Array; predictedModes: Uint32Array};
 
 function validateOptions(id: string, options: CPUModalSplitOptions): readonly number[] | undefined {
-  validateModalSpeedOptionName(id, options);
   validateRequirement(
     id,
     ['count', 'distance', 'duration'].includes(options.metric),

@@ -25,7 +25,7 @@ it('distinguishes status causes from completeness certificates in the analysis m
   );
   expect(model).toContain('use `invalidInput` for invalid draw counts.');
   expect(model).toContain(
-    'Splat fusion reports upstream capacity loss in `candidateOverflow` and invalid live settings in `invalidParameters`.'
+    'Splat fusion reports upstream capacity loss in `candidateOverflow`, projection precision culls in `precisionCullCount` and invalid live settings in `invalidParameters`.'
   );
   expect(model).toContain(
     '`nonfiniteDepthCount` counts voxel lookups that find a nonfinite depth at a pixel marked valid.'

@@ -18,7 +18,6 @@ import {
   makeCPUVector,
   getCPUVectorRows
 } from '../../utils/mixed-execution-test-utils';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {requireTestDevice} from '../../utils/require-test-device';
 import {expectRegressionRowsClose} from './regression-operation-test-utils';
 import {
@@ -123,8 +122,7 @@ for (const [fitMode, getterStatus] of [
       graph.add(operation);
       const compiled = graph.compile(device, {
         outputs: OUTPUTS,
-        outputLocations: Object.fromEntries(OUTPUTS.map(name => [name, 'cpu' as const])),
-        lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+        outputLocations: Object.fromEntries(OUTPUTS.map(name => [name, 'cpu' as const]))
       });
       try {
         for (const candidateOverflow of [1, 0]) {

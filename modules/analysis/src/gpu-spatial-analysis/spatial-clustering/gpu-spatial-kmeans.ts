@@ -317,11 +317,6 @@ export class GPUSpatialKMeans implements GPUCommandNodeProducer {
 
   constructor(props: GPUSpatialKMeansProps) {
     const id = props.id ?? 'kmeans';
-    validateRequirement(
-      {id, contributor: 'GPUSpatialKMeans', messagePrefix: `${id}:`},
-      !('k' in props),
-      'k was renamed; use clusterCount'
-    );
     this.id = id;
     props = {...props, output: {...props.output, status: {...props.output.status}}};
     this.props = props;

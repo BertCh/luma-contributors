@@ -457,6 +457,7 @@ it('keeps committed inventory paths, ports, kinds and references equal to curren
       : operator
   );
   const extracted = await extractInventory(operators);
+  expect(inventory.entryPoints).toEqual(extracted.entryPoints);
   const packageName = '@luma-contributors/analysis/gpu-spatial-analysis';
   const optics = {symbol: 'GPUOPTICS', importPath: packageName};
   const opticsForms = {

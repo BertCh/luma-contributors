@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {
   snapshotRasterFractionalDistributionOutput,
   snapshotRasterFractionalDistributionCoverage
@@ -158,8 +158,8 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
   readonly id: string;
   readonly props: GPURasterFractionalZonalDistributionProps;
 
-  constructor(props: GPURasterFractionalZonalDistributionProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPURasterFractionalZonalDistributionProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -173,7 +173,7 @@ export class GPURasterFractionalZonalDistribution implements GPUCommandNodeProdu
       'probabilities',
       'output'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       input: snapshotRasterBand(captured.input),
       output: snapshotRasterFractionalDistributionOutput(captured.output),

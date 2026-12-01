@@ -4,7 +4,7 @@
 
 import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {expect, it} from 'vitest';
-import {GPUDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-spatial-clustering';
+import {GPUDBSCAN} from '../../../src/gpu-spatial-analysis/spatial-clustering/gpu-dbscan';
 import {getGPUDBSCANParameterValues} from '../../../src/gpu-spatial-analysis/spatial-clustering/spatial-clustering-parameters';
 import {AnalysisRig} from '../catchment-accessibility/rig';
 import {requireTestDevice} from '../../utils/require-test-device';

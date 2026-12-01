@@ -85,7 +85,7 @@ it('UGE-10 preserves an empty MultiPolygon row and rejects incomplete terminal o
   }
 });
 
-it('UGE-07 maps clippedLengths in both operation backends and rejects the retired output name', async () => {
+it('UGE-07 maps clippedLengths in both operation backends', async () => {
   const {createCPULineLengthPerPolygonOperation} = await import(
     '../../../src/gpu-spatial-analysis/line-density/cpu-line-length-per-polygon-operation'
   );
@@ -119,8 +119,6 @@ it('UGE-07 maps clippedLengths in both operation backends and rejects the retire
   expect(createLineLengthPerPolygonOperation(props).outputs['clippedLengths'].format).toBe(
     'float32'
   );
-  const legacy = {...props, output: {...props.output, lengths: 'clip'}};
-  expect(() => createLineLengthPerPolygonOperation(legacy)).toThrow(/lengths.*clippedLengths/);
   const inputs = createSamplingCPUInputs({
     linespositions: {format: 'float32x2', values: Float32Array.of(-1, 0.5, 1, 0.5)},
     lineslineOffsets: {format: 'uint32', values: Uint32Array.of(0, 2)},
@@ -161,7 +159,6 @@ it('UGE-07 maps clippedLengths in both operation backends and rejects the retire
   const getterResult = await getterOperation.execute({inputs});
   expect(getterResult['clip']).toEqual(Float32Array.of(0.5));
   expect(getterResult['count']).toEqual(Uint32Array.of(1));
-  expect(() => createCPULineLengthPerPolygonOperation(legacy)).toThrow(/lengths.*clippedLengths/);
 });
 
 it('UGE-07 generates valid planar and spherical clipping kernels with clippedLengths', async () => {

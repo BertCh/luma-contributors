@@ -1,60 +1,64 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {
   GPURegionSelection,
+  GPURegionShape,
   GPURegionMaskOutput,
   GPURegionStatisticsOutput
 } from './region-statistics-types';
 
 /** Capture a selection's declared fields without cloning per-frame views. @internal */
-export function snapshotRegionSelection<Region extends GPURegionSelection>(region: Region): Region {
-  const selection: GPURegionSelection = region;
+export function snapshotRegionSelection(selection: GPURegionShape): Readonly<GPURegionShape>;
+export function snapshotRegionSelection(
+  selection: GPURegionSelection
+): Readonly<GPURegionSelection>;
+export function snapshotRegionSelection(selection: GPURegionSelection) {
   let result: GPURegionSelection;
   switch (selection.kind) {
     case 'rectangle':
       result = {
-        ...snapshotConstructionFields(selection, ['bounds', 'screenTransform']),
+        ...captureConstructionFields(selection, ['bounds', 'screenTransform']),
         kind: 'rectangle'
       };
       break;
     case 'polygon':
       result = {
-        ...snapshotConstructionFields(selection, ['vertices', 'vertexCount', 'screenTransform']),
+        ...captureConstructionFields(selection, ['vertices', 'vertexCount', 'screenTransform']),
         kind: 'polygon'
       };
       break;
     case 'radius':
-      result = {...snapshotConstructionFields(selection, ['circle']), kind: 'radius'};
+      result = {...captureConstructionFields(selection, ['circle']), kind: 'radius'};
       break;
     case 'mask': {
-      const captured = snapshotConstructionFields(selection, ['mask', 'summary', 'status']);
+      const captured = captureConstructionFields(selection, ['mask', 'summary', 'status']);
       result = {
         ...captured,
         kind: 'mask',
         ...(captured.status
-          ? {status: snapshotConstructionFields(captured.status, ['overflow'])}
+          ? {status: captureConstructionFields(captured.status, ['overflow'])}
           : {})
       };
       break;
     }
     case 'pick-region':
       result = {
-        ...snapshotConstructionFields(selection, ['picks', 'batchIndex']),
+        ...captureConstructionFields(selection, ['picks', 'batchIndex']),
         kind: 'pick-region'
       };
       break;
   }
-  return Object.freeze(result) as Region;
+  return Object.freeze(result);
 }
 
 /** Capture mask/status port identities, keeping GPU contents live. @internal */
-export function snapshotRegionMaskOutput(output: GPURegionMaskOutput): GPURegionMaskOutput {
-  const result = snapshotConstructionFields(output, ['mask', 'status']);
+export function snapshotRegionMaskOutput(output: GPURegionMaskOutput) {
+  const result = captureConstructionFields(output, ['mask', 'status']);
   return Object.freeze({
     ...result,
-    status: snapshotConstructionFields(result.status, [
+    status: captureConstructionFields(result.status, [
       'overflow',
       'antimeridianUncertainCount',
       'poleUncertainCount'
@@ -63,10 +67,8 @@ export function snapshotRegionMaskOutput(output: GPURegionMaskOutput): GPURegion
 }
 
 /** Capture summary, compact-output and status maps. @internal */
-export function snapshotRegionStatisticsOutput(
-  output: GPURegionStatisticsOutput
-): GPURegionStatisticsOutput {
-  const result = snapshotConstructionFields(output, [
+export function snapshotRegionStatisticsOutput(output: GPURegionStatisticsOutput) {
+  const result = captureConstructionFields(output, [
     'summary',
     'mask',
     'selectedRows',
@@ -74,12 +76,12 @@ export function snapshotRegionStatisticsOutput(
     'status'
   ]);
   const selected =
-    result.selectedRows && snapshotConstructionFields(result.selectedRows, ['ids', 'status']);
+    result.selectedRows && captureConstructionFields(result.selectedRows, ['ids', 'status']);
   return Object.freeze({
     ...result,
     ...(result.status
       ? {
-          status: snapshotConstructionFields(result.status, [
+          status: captureConstructionFields(result.status, [
             'overflow',
             'candidateOverflow',
             'antimeridianUncertainCount',
@@ -91,7 +93,7 @@ export function snapshotRegionStatisticsOutput(
       ? {
           selectedRows: Object.freeze({
             ...selected,
-            status: snapshotConstructionFields(selected.status, [
+            status: captureConstructionFields(selected.status, [
               'count',
               'requiredCount',
               'overflow',

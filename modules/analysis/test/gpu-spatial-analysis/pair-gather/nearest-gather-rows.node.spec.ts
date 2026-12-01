@@ -179,7 +179,7 @@ it('nearest row outputs validate length, aliasing and neighbors mode at construc
   }
 });
 
-it('pair gather refuses ambiguous legacy IDs even through a spread or cast', () => {
+it('pair gather requires neighbor rows and validates slot capacity', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const integers = (name: string, length = 1) => createTransientView(graph, name, 'uint32', length);
@@ -191,21 +191,14 @@ it('pair gather refuses ambiguous legacy IDs even through a spread or cast', () 
     status: {count: integers('count'), overflow: integers('overflow')}
   };
   try {
-    for (const neighbors of [
-      {ids: rows, counts, capacity: 1},
-      {ids: rows, rows, counts, capacity: 1}
-    ]) {
-      expect(
-        () =>
-          new GPUPairGather({
-            id: 'gather-row-validation',
-            neighbors: neighbors as GPUPairGatherNeighbors,
-            output
-          })
-      ).toThrow(
-        /gather-row-validation.*neighbors.rows is required and neighbors.ids is unsupported/
-      );
-    }
+    expect(
+      () =>
+        new GPUPairGather({
+          id: 'gather-row-validation',
+          neighbors: {counts, capacity: 1} as GPUPairGatherNeighbors,
+          output
+        })
+    ).toThrow(/gather-row-validation.*neighbors.rows is required/);
     expect(
       () =>
         new GPUPairGather({

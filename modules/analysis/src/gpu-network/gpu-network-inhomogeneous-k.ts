@@ -4,7 +4,7 @@
 
 import {SCALED_QUOTIENT_WGSL} from '../analysis-core/kernels/scaled-quotient-wgsl';
 
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 
 import {validateNetworkViewBindings, validateNetworkWritableViews} from './network-view-utils';
 
@@ -115,30 +115,10 @@ export type GPUNetworkInhomogeneousKProps = {
  */
 export class GPUNetworkInhomogeneousK implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUNetworkInhomogeneousKProps;
+  readonly props: Readonly<ReturnType<typeof snapshotNetworkInhomogeneousKProps>>;
 
-  constructor(props: GPUNetworkInhomogeneousKProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'eventNodeIds',
-      'intensity',
-      'nodeDistances',
-      'nodeCount',
-      'edgeNodes',
-      'edgeLengths',
-      'radii',
-      'correction',
-      'normalization',
-      'maximumPairCount',
-      'output'
-    ]);
-    const output = snapshotConstructionFields(captured.output, [
-      'k',
-      'numerator',
-      'normalization',
-      'status'
-    ]);
-    props = {...captured, output};
+  constructor(originalProps: GPUNetworkInhomogeneousKProps) {
+    const props = snapshotNetworkInhomogeneousKProps(originalProps);
     this.id = props.id ?? 'network-inhomogeneous-k';
     this.props = props;
     validateNetworkWritableViews(this.id, props.output, [
@@ -493,4 +473,28 @@ function getInputs(props: GPUNetworkInhomogeneousKProps): GraphDataView[] {
     props.edgeLengths,
     props.radii
   ];
+}
+
+function snapshotNetworkInhomogeneousKProps(originalProps: GPUNetworkInhomogeneousKProps) {
+  const captured = captureConstructionFields(originalProps, [
+    'id',
+    'eventNodeIds',
+    'intensity',
+    'nodeDistances',
+    'nodeCount',
+    'edgeNodes',
+    'edgeLengths',
+    'radii',
+    'correction',
+    'normalization',
+    'maximumPairCount',
+    'output'
+  ]);
+  const output = captureConstructionFields(captured.output, [
+    'k',
+    'numerator',
+    'normalization',
+    'status'
+  ]);
+  return {...captured, output};
 }

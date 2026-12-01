@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {captureUrbanLandscapeDestinations} from '../landscape-ecology/urban-landscape-destinations';
 import {
   createTransientView,
@@ -150,8 +150,7 @@ export function prepareVisibilityGraphCSRRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUVisibilityGraphAdjacencyCSRProps
 ) {
-  const hasRemovedOutputs = 'outputs' in props;
-  props = snapshotConstructionFields(props, [
+  props = captureConstructionFields(props, [
     'id',
     'mode',
     'positions',
@@ -168,7 +167,6 @@ export function prepareVisibilityGraphCSRRecipe<Parameters>(
   ]);
 
   const id = props.id ?? 'visibility-graph';
-  validateRequirement(id, !hasRemovedOutputs, 'outputs was removed; use output');
   props = {
     ...props,
     output: captureUrbanLandscapeDestinations(id, {output: props.output}, [

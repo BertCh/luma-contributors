@@ -379,9 +379,6 @@ it('network:G8 counts are conditional on the retained match after scoring loss',
   expect(readFileSync('docs/api/gpu-network/map-matched-edge-volumes.md', 'utf8')).toContain(
     'conditional on the retained match'
   );
-  expect(readFileSync('docs/api/gpu-network/map-matched-edge-volumes-mob05.md', 'utf8')).toContain(
-    '[Edge volumes of map-matched tracks](./map-matched-edge-volumes.md)'
-  );
 });
 
 it('network:G11 certified misses search only the CSR row regardless of spare capacity', () => {

@@ -684,7 +684,7 @@ export class CPUSeeminglyUnrelatedRegressionOperation extends GPUCPUOperation {
     props = {
       ...props,
       iteration: props.iteration ? {...props.iteration} : undefined,
-      output: snapshotSURIterationOutput(id, props.output),
+      output: snapshotSURIterationOutput(props.output),
       spatial: props.spatial
         ? {...props.spatial, weights: {...props.spatial.weights}, output: {...props.spatial.output}}
         : undefined

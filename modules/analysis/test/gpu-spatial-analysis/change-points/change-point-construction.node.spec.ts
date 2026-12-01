@@ -87,7 +87,7 @@ it('W2-15 captures Pettitt direct and operation descriptors and replays the CPU 
     props.output.pValues = 'changed';
     const contributor = operation.createContributor(getView) as GPUPettittTest;
     expect(contributor.props.sliceCount).toBe(4);
-    expect(contributor.props.values).toBe(getView('values'));
+    expect(contributor.props.values).toBe(getView('values', 'float32'));
     expect(contributor.props.output.pValues).toBe(getView('pValues'));
     for (const values of [
       Float32Array.of(0, 0, 10, 10),
@@ -152,7 +152,7 @@ it('W2-15 captures location-change status maps and preserves GPU identities thro
     const contributor = operation.createContributor(getView) as GPULocationChangePoints;
     expect(contributor.props.cost).toBe('mean');
     expect(contributor.props.sliceCount).toBe(4);
-    expect(contributor.props.values).toBe(getView('values'));
+    expect(contributor.props.values).toBe(getView('values', 'float32'));
     expect(contributor.props.output.status!.overflow).toBe(getView('overflow'));
     const direct = contributor.props;
     const originalOverflow = direct.output.status!.overflow;

@@ -681,7 +681,7 @@ function addRenderFrame(
     output: {
       records: records.view,
       tileOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-      pairRows: fixture.view('uint32', new Uint32Array(rowCount)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(rowCount)).view,
       status: {
         count: fixture.view('uint32', new Uint32Array(1)).view,
         requiredCount: fixture.view('uint32', new Uint32Array(1)).view,
@@ -850,14 +850,13 @@ it('rejects truncated Coverage weights independently of complete Depth and resum
       const opacity = fixture.view('float32', new Float32Array([NaN]));
       const candidateOverflow = fixture.view('uint32', new Uint32Array([0xffffffff]));
       const output = {opacity: opacity.view, status: {candidateOverflow: candidateOverflow.view}};
-      fixture.graph.add(
-        new GPUSplatCoverage({
-          id: `coverage-${maximumTileSplats}`,
-          frame,
-          maximumTileSplats,
-          output
-        })
-      );
+      const coverage = new GPUSplatCoverage({
+        id: `coverage-${maximumTileSplats}`,
+        frame,
+        maximumTileSplats,
+        output
+      });
+      fixture.graph.add(coverage);
       const targets = makeOutputs(fixture, 1);
       targets.distances.buffer.write(new Float32Array([1]), targets.distanceOffset);
       targets.weights.buffer.write(new Float32Array([1]));
@@ -866,7 +865,7 @@ it('rejects truncated Coverage weights independently of complete Depth and resum
           id: `coverage-fusion-${maximumTileSplats}`,
           depthRaster: depth.raster,
           pixelWeights: output.opacity,
-          weightStatus: output.status,
+          weightStatus: coverage.status,
           grid: {origin: [-0.5, -0.5, 1.5], cellSize: 1, dimensions: [1, 1, 1]},
           truncation: 1,
           maximumWeight: 4,
@@ -1205,7 +1204,11 @@ it.each([
         height: 1,
         depth: fixture.view('float32', new Float32Array([1])).view,
         validity: fixture.view('uint32', new Uint32Array([1])).view,
-        depthStatus: {overflow: overflow.view, candidateOverflow: candidateOverflow.view},
+        depthStatus: {
+          overflow: overflow.view,
+          candidateOverflow: candidateOverflow.view,
+          precisionCullCount: fixture.view('uint32', new Uint32Array([0])).view
+        },
         camera: ORTHOGRAPHIC_CAMERA,
         grid,
         truncation: 1,
@@ -1370,6 +1373,53 @@ it('extracts the fused plane through Mesh and drops its triangles when replay cl
     expect(await readFloats(volume.weights.buffer)).toEqual([0, 1, 1, 1, 0, 1, 1, 1]);
     expect(await readIntegers(count.buffer)).toEqual([0]);
     expect(await readIntegers(requiredCount.buffer)).toEqual([0]);
+  } finally {
+    fixture.destroy();
+  }
+});
+
+it('rejects precision loss from weights even when the depth raster is valid and complete', async () => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = makeSpatialFixture(device);
+  try {
+    const targets = makeOutputs(fixture, 1);
+    targets.distances.buffer.write(Float32Array.of(0.25), targets.distanceOffset);
+    targets.weights.buffer.write(Float32Array.of(1));
+    const inputPrecision = fixture.view('uint32', Uint32Array.of(2), 4);
+    const outputPrecision = fixture.view('uint32', Uint32Array.of(0xffffffff), 8);
+    fixture.graph.add(
+      new GPUSplatTSDFFusion({
+        camera: ORTHOGRAPHIC_CAMERA,
+        width: 1,
+        height: 1,
+        depthKind: 'z',
+        depth: fixture.view('float32', Float32Array.of(1)).view,
+        validity: fixture.view('uint32', Uint32Array.of(1)).view,
+        pixelWeights: fixture.view('float32', Float32Array.of(1)).view,
+        weightStatus: {precisionCullCount: inputPrecision.view},
+        grid: {origin: [-0.5, -0.5, 1.5], dimensions: [1, 1, 1], cellSize: 1},
+        truncation: 1,
+        maximumWeight: 4,
+        output: {
+          ...targets.output,
+          status: {...targets.output.status, precisionCullCount: outputPrecision.view}
+        }
+      })
+    );
+    await fixture.run();
+    expect(await readIntegers(targets.candidateOverflow.buffer, 4)).toEqual([0]);
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([0]);
+    expect(await readIntegers(outputPrecision.buffer, 8)).toEqual([2]);
+    expect(await readIntegers(targets.count.buffer)).toEqual([0]);
+    expect(await readFloats(targets.weights.buffer)).toEqual([1]);
+
+    inputPrecision.buffer.write(Uint32Array.of(0), 4);
+    await fixture.run();
+    expect(await readIntegers(targets.complete.buffer, 4)).toEqual([1]);
+    expect(await readIntegers(outputPrecision.buffer, 8)).toEqual([0]);
+    expect(await readIntegers(targets.count.buffer)).toEqual([1]);
+    expect(await readFloats(targets.weights.buffer)).toEqual([2]);
   } finally {
     fixture.destroy();
   }

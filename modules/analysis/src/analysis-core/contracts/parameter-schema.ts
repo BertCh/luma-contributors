@@ -3,7 +3,6 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getTypedArrayFromDataType} from '@luma.gl/core';
-import {validateRequirement} from '../kernels/analysis-validation-error';
 
 /** Scalar formats supported by packed spatial-analysis parameter schemas. */
 export type GPUSpatialParameterFormat = 'float32' | 'uint32' | 'sint32';
@@ -29,11 +28,6 @@ export type GPUSpatialParameterSchema<Format extends GPUSpatialParameterFormat> 
   format: Format;
   wordLength: number;
   fields: readonly GPUSpatialParameterField<Format>[];
-  /**
-   * Retired field names mapped to their replacements. A packer refuses a retired key with a
-   * message that names the replacement; it never remaps the value.
-   */
-  renamedFields?: Readonly<Record<string, string>>;
 };
 
 /** Values accepted by a schema packer, keyed by field name. */
@@ -50,8 +44,7 @@ export function defineGPUSpatialParameterSchema<Format extends GPUSpatialParamet
   validateGPUSpatialParameterSchema(schema);
   return Object.freeze({
     ...schema,
-    fields: Object.freeze(schema.fields.map(field => Object.freeze({...field}))),
-    ...(schema.renamedFields ? {renamedFields: Object.freeze({...schema.renamedFields})} : {})
+    fields: Object.freeze(schema.fields.map(field => Object.freeze({...field})))
   });
 }
 
@@ -104,10 +97,6 @@ export function packGPUSpatialParameterValues<Format extends GPUSpatialParameter
   const fieldByName = new Map(schema.fields.map(field => [field.name, field]));
   for (const name of Object.keys(values)) {
     if (!fieldByName.has(name)) {
-      const renamedFields = schema.renamedFields;
-      if (renamedFields && Object.hasOwn(renamedFields, name)) {
-        validateRequirement(schema.id, false, `${name} was renamed; use ${renamedFields[name]}`);
-      }
       throw new Error(`${schema.id} has no parameter named ${name}`);
     }
   }

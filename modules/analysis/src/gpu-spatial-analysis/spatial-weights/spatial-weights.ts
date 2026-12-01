@@ -83,8 +83,8 @@ export type GPUSpatialWeightsProvenance = {
   source: string;
   /** Neighbor criterion, for example `'knn'`, `'distance-band'`, `'queen'`, `'rook'`. */
   criterion?: string;
-  /** `k` of a kNN criterion. */
-  k?: number;
+  /** Neighbour count of a kNN criterion. */
+  neighborCount?: number;
   /** Distance band or kernel bandwidth, in the length unit of {@link GPUSpatialWeights.spatialContext}. */
   radius?: number;
   /** Order of a higher-order or cumulative contiguity matrix. */
@@ -261,7 +261,7 @@ export type GPUSpatialWeightsProducerOutput = Omit<GPUSpatialWeights, 'status'> 
      * computation; see each producer's contract. It need not bound the exact full requirement.
      */
     requiredCount?: GraphDataView<'uint32'>;
-    /** Optional: one after intermediate-stage loss or inherited incomplete input (see each producer). */
+    /** Optional: one after intermediate-stage or inherited capacity loss (see each producer). */
     candidateOverflow?: GraphDataView<'uint32'>;
   };
 };
@@ -274,7 +274,8 @@ export type GPUSpatialWeightsOutput = GPUSpatialWeights &
 export function validateGPUSpatialWeightsProducerStatus(
   id: string,
   status: object | undefined,
-  writesCount = true
+  writesCount = true,
+  writesInputIncomplete = false
 ): void {
   if (!status) {
     validateRequirement(
@@ -288,7 +289,8 @@ export function validateGPUSpatialWeightsProducerStatus(
     'overflow',
     'requiredCount',
     'candidateOverflow',
-    ...(writesCount ? ['count'] : [])
+    ...(writesCount ? ['count'] : []),
+    ...(writesInputIncomplete ? ['inputIncomplete'] : [])
   ];
   for (const [name, view] of Object.entries(status)) {
     if (view !== undefined)
@@ -399,6 +401,8 @@ export function validateGPUSpatialWeightsStoppingStatus(
 
 /**
  * Returns `weights` with `information` attached and the given status views merged over its own.
+ * `candidateOverflow` describes capacity loss. A failed inherited certificate is carried
+ * by `complete`; this metadata helper preserves the certificate by view identity.
  * Inherited completeness and loss views survive omitted or undefined entries. A description
  * may repeat the same evidence view but cannot replace it with a different view. If the merged
  * status contains `complete`, the map supplying that certificate must also list any accompanying

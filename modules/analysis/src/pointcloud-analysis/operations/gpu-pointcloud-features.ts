@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {getPointCloudReadbackLaneReader} from './pointcloud-readback';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT,
   GPU_NEIGHBORHOOD_STATUS_TRUNCATED
@@ -149,6 +149,35 @@ export function decodeGPUPointCloudFeaturesStatus(values: Uint32Array | Uint8Arr
   };
 }
 
+const CONSTRUCTION_FIELDS = [
+  'parameters',
+  'id',
+  'positions',
+  'indices',
+  'counts',
+  'neighborhoodStatus',
+  'capacity',
+  'viewpoint',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudFeaturesProps)[];
+const OUTPUT_FIELDS = [
+  'normals',
+  'eigenvalues',
+  'covariance',
+  'shapes',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudFeaturesProps['output'])[];
+
+type GPUPointCloudFeaturesSnapshot = Readonly<
+  Pick<
+    GPUPointCloudFeaturesProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'capacity'>
+  > & {
+    output: Readonly<Pick<GPUPointCloudFeaturesProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+    capacity: number;
+  }
+>;
+
 /**
  * Centered 3D covariance and the shared symmetric Jacobi eigensolve on GPU neighborhoods.
  * Per-frame: input contents and parameters (orientation). Compile-time: capacity, view shapes and
@@ -160,31 +189,15 @@ export function decodeGPUPointCloudFeaturesStatus(values: Uint32Array | Uint8Arr
 export class GPUPointCloudFeatures implements GPUCommandNodeProducer {
   readonly id: string;
   readonly estimatedCommandNodeCount: number;
-  readonly props: GPUPointCloudFeaturesProps & {capacity: number};
+  readonly props: GPUPointCloudFeaturesSnapshot;
   private readonly chunkPlan: GraphChunkDispatchPlan;
-  constructor(props: GPUPointCloudFeaturesProps) {
-    props = snapshotConstructionFields(props, [
-      'parameters',
-      'id',
-      'positions',
-      'indices',
-      'counts',
-      'neighborhoodStatus',
-      'capacity',
-      'viewpoint',
-      'output'
-    ]);
-    props = Object.freeze({
-      ...props,
-      ...(props.viewpoint && {viewpoint: Object.freeze([...props.viewpoint] as const)}),
-      ...(props.output && {
-        output: snapshotConstructionFields(props.output, [
-          'normals',
-          'eigenvalues',
-          'covariance',
-          'shapes',
-          'status'
-        ])
+  constructor(inputProps: GPUPointCloudFeaturesProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const props = Object.freeze({
+      ...captured,
+      ...(captured.viewpoint && {viewpoint: Object.freeze([...captured.viewpoint] as const)}),
+      ...(captured.output && {
+        output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
       })
     });
     this.id = props.id ?? 'gpu-pointcloud-features';

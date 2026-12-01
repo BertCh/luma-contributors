@@ -17,7 +17,7 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -54,7 +54,7 @@ export type SpaceTimeDiggleTestOperationProps = {
 export function snapshotSpaceTimeDiggleOperationProps(
   input: SpaceTimeDiggleTestOperationProps
 ): SpaceTimeDiggleTestOperationProps {
-  const props = snapshotConstructionFields(input, [
+  const props = captureConstructionFields(input, [
     'id',
     'spatialContext',
     'temporalContext',
@@ -73,34 +73,22 @@ export function snapshotSpaceTimeDiggleOperationProps(
   ]);
   const temporal =
     props.temporalContext &&
-    snapshotConstructionFields(props.temporalContext, [
+    captureConstructionFields(props.temporalContext, [
       'unit',
       'epoch',
       'encoding',
       'timeZone',
       'axis'
     ]);
-  let axis = temporal?.axis;
-  if (axis?.kind === 'regular') {
-    const captured = snapshotConstructionFields(axis, ['kind', 'step']);
-    axis = {
-      ...captured,
-      step:
-        typeof captured.step === 'object' && captured.step !== null
-          ? snapshotConstructionFields(captured.step, ['calendarUnit', 'interval'])
-          : captured.step
-    };
-  } else if (axis) {
-    axis = snapshotConstructionFields(axis, ['kind']);
-  }
+  const temporalSnapshot = temporal && {...temporal, axis: snapshotDiggleAxis(temporal.axis)};
   return {
     ...props,
     gridSize: [...props.gridSize] as [number, number],
     ...(props.spatialContext
       ? {spatialContext: snapshotConstructionSpatialContext(props.spatialContext)}
       : {}),
-    ...(temporal ? {temporalContext: {...temporal, axis: axis!}} : {}),
-    output: snapshotConstructionFields(props.output, [
+    ...(temporalSnapshot ? {temporalContext: temporalSnapshot} : {}),
+    output: captureConstructionFields(props.output, [
       'd',
       'statistics',
       'summary',
@@ -111,6 +99,25 @@ export function snapshotSpaceTimeDiggleOperationProps(
       'temporalK',
       'status'
     ])
+  };
+}
+
+function snapshotDiggleAxis(axis: GPUTemporalContext['axis']): GPUTemporalContext['axis'] {
+  // Let the temporal validator handle an absent axis from an untyped caller.
+  if (!axis) return axis;
+  const capturedKind = captureConstructionFields(axis, ['kind']);
+  const {kind} = capturedKind;
+  if (kind !== 'regular') return capturedKind as Readonly<{kind: typeof kind}>;
+  const {step} = captureConstructionFields(
+    axis as Extract<GPUTemporalContext['axis'], {kind: 'regular'}>,
+    ['step']
+  );
+  return {
+    kind,
+    step:
+      typeof step === 'object' && step !== null
+        ? captureConstructionFields(step, ['calendarUnit', 'interval'])
+        : step
   };
 }
 
@@ -150,7 +157,7 @@ export class GPUSpaceTimeDiggleTestOperation extends GPUContributorOperation {
       },
       outputs,
       createContributor: getView => {
-        const positions = getView<'float32x2'>('positions');
+        const positions = getView('positions', 'float32x2');
         validateRequirement(
           id,
           positions.length === props.rowCount,
@@ -159,10 +166,10 @@ export class GPUSpaceTimeDiggleTestOperation extends GPUContributorOperation {
         return new GPUSpaceTimeDiggleTest({
           ...props,
           positions,
-          times: getView<'float32'>('times'),
-          parameters: getView<'float32'>('parameters'),
-          randomParameters: getView<'uint32'>('randomParameters'),
-          mask: props.mask === undefined ? undefined : getView<'uint32'>('mask'),
+          times: getView('times', 'float32'),
+          parameters: getView('parameters', 'float32'),
+          randomParameters: getView('randomParameters', 'uint32'),
+          mask: props.mask === undefined ? undefined : getView('mask', 'uint32'),
           output: {
             d: getView<'float32'>('d'),
             statistics: getView<'float32'>('statistics'),

@@ -55,7 +55,12 @@ export const GPU_RASTER_STANDARDIZED_INDEX_PARAMETER_LENGTH = 2;
 
 /** Packs the active slice count and the fixed location (`floc`). */
 export function getGPURasterStandardizedIndexParameterValues(
-  settings: {activeSliceCount?: number; location?: number},
+  settings: {
+    /** Number of leading slices to evaluate, defaulting to the full chunk. */
+    activeSliceCount?: number;
+    /** Fixed distribution location in input value units, defaulting to zero and matching calibration. */
+    location?: number;
+  },
   chunkSliceCount: number,
   target: Float32Array = new Float32Array(GPU_RASTER_STANDARDIZED_INDEX_PARAMETER_LENGTH)
 ): Float32Array {

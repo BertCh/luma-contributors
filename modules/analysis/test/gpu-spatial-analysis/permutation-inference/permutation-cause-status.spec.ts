@@ -123,6 +123,7 @@ it('SSR-113 publishes independent local and global causes and clears them on res
     const mask = fixture.uintInput('mask', Uint32Array.of(1, 1, 1, 1));
     const probability = float('probability', scope === 'local' ? 4 : 12);
     const neighbor = scope === 'local' ? uint('cause-neighbors') : undefined;
+    const ineligibleCount = scope === 'local' ? uint('ineligible-count') : undefined;
     const status = {
       overflow: causes.overflow.view,
       weightsOverflow: causes.weightsOverflow.view,
@@ -150,7 +151,8 @@ it('SSR-113 publishes independent local and global causes and clears them on res
               pseudoPValues: probability.view,
               status: {
                 ...status,
-                neighborOverflow: neighbor!.view
+                neighborOverflow: neighbor!.view,
+                ineligibleCount: ineligibleCount!.view
               }
             }
           })
@@ -175,6 +177,7 @@ it('SSR-113 publishes independent local and global causes and clears them on res
       const pValues = scope === 'local' ? results : [results[1]];
       expect(pValues.every(expected.complete ? Number.isFinite : Number.isNaN)).toBe(true);
       if (neighbor) expect((await readUint32(neighbor.buffer, 1))[0]).toBe(expectedNeighbor);
+      if (ineligibleCount) expect(await readUint32(ineligibleCount.buffer, 1)).toEqual([0]);
     };
     try {
       await check({complete: 1});
@@ -197,20 +200,56 @@ it('SSR-113 publishes independent local and global causes and clears them on res
       mask.buffer.write(new Uint32Array(4));
       await check({});
       mask.buffer.write(Uint32Array.of(1, 1, 1, 1));
-      if (neighbor) {
-        fixture.offsets.buffer.write(Uint32Array.of(0, 3, 6, 9, 12));
-        fixture.neighbors.buffer.write(Uint32Array.of(1, 2, 3, 0, 2, 3, 0, 1, 3, 0, 1, 2));
-        await check({overflow: 1}, 1);
-        fixture.offsets.buffer.write(Uint32Array.of(0, 1, 3, 5, 6));
+      if (neighbor && ineligibleCount) {
+        fixture.offsets.buffer.write(Uint32Array.of(0, 3, 4, 5, 6));
+        fixture.neighbors.buffer.write(Uint32Array.of(1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        submitGraph(device, compiled, undefined);
+        const overflowPValues = await readFloat32(probability.buffer, 4);
+        expect(overflowPValues[0]).toBeNaN();
+        expect(overflowPValues.slice(1).every(Number.isFinite)).toBe(true);
+        expect(await readUint32(causes.overflow.buffer, 1)).toEqual([1]);
+        expect(await readUint32(neighbor.buffer, 1)).toEqual([1]);
+        expect(await readUint32(causes.complete.buffer, 1)).toEqual([0]);
+        expect(await readUint32(ineligibleCount.buffer, 1)).toEqual([0]);
+
         fixture.neighbors.buffer.write(Uint32Array.of(1, 0, 2, 1, 3, 2, 0, 0, 0, 0, 0, 0));
         fixture.offsets.buffer.write(Uint32Array.of(0, 1, 3, 4, 4));
         submitGraph(device, compiled, undefined);
         const pValues = await readFloat32(probability.buffer, 4);
         expect(pValues.slice(0, 3).every(Number.isFinite)).toBe(true);
         expect(pValues[3]).toBeNaN();
-        expect(await readUint32(causes.complete.buffer, 1)).toEqual([0]);
+        // A kept island is a design exclusion under the maintainer decision of 2026-12-01 (item 5).
+        expect(await readUint32(causes.complete.buffer, 1)).toEqual([1]);
+        expect(await readUint32(ineligibleCount.buffer, 1)).toEqual([1]);
         expect(await readUint32(causes.overflow.buffer, 1)).toEqual([0]);
+
+        fixture.offsets.buffer.write(new Uint32Array(5));
+        submitGraph(device, compiled, undefined);
+        expect((await readFloat32(probability.buffer, 4)).every(Number.isNaN)).toBe(true);
+        expect(await readUint32(causes.complete.buffer, 1)).toEqual([1]);
+        expect(await readUint32(ineligibleCount.buffer, 1)).toEqual([4]);
+
+        invalid[2] = 0;
+        fixture.parameters.buffer.write(invalid);
+        submitGraph(device, compiled, undefined);
+        expect(await readUint32(causes.invalidInput.buffer, 1)).toEqual([1]);
+        expect(await readUint32(causes.complete.buffer, 1)).toEqual([0]);
+        expect(await readUint32(ineligibleCount.buffer, 1)).toEqual([4]);
+        fixture.parameters.buffer.write(
+          getGPUPermutationParameterValues({seed: 7, permutationCount: 9})
+        );
         fixture.offsets.buffer.write(Uint32Array.of(0, 1, 3, 5, 6));
+
+        fixture.values.buffer.write(Float32Array.of(2, 2, 2, 2));
+        submitGraph(device, compiled, undefined);
+        expect((await readFloat32(probability.buffer, 4)).every(Number.isNaN)).toBe(true);
+        expect(await readUint32(causes.complete.buffer, 1)).toEqual([1]);
+        expect(await readUint32(ineligibleCount.buffer, 1)).toEqual([4]);
+
+        // Finite nonconstant values whose squared deviations overflow are an arithmetic failure.
+        fixture.values.buffer.write(Float32Array.of(1e20, 2e20, 3e20, 4e20));
+        await check({});
+        fixture.values.buffer.write(Float32Array.of(1, 2, 4, 8));
       }
       await check({complete: 1});
     } finally {
@@ -401,12 +440,14 @@ it('DEF-01 inclusive Quantile LISA retains tied draws and SSR-113 marks untested
     fixture.neighbors.buffer.write(Uint32Array.of(1, 3, 0, 2, 1, 3, 0, 2, 0, 0, 0, 0));
     const probabilities = float('p', 4);
     const tested = uint('tested', 4);
+    const complete = uint('test-complete');
+    const quantile = fixture.uintInput('quantile', Uint32Array.of(2, 2));
     graph.add(
       new GPUQuantileLISA({
         weights: fixture.weights,
         values: fixture.values.view,
         parameters: fixture.parameters.view,
-        quantileParameters: fixture.uintInput('quantile', Uint32Array.of(2, 2)).view,
+        quantileParameters: quantile.view,
         maximumPermutations: 99,
         alternative,
         output: {
@@ -418,7 +459,7 @@ it('DEF-01 inclusive Quantile LISA retains tied draws and SSR-113 marks untested
           exceedances: uint('exceedances', 4).view,
           pseudoPValues: probabilities.view,
           tested: tested.view,
-          status: {overflow: uint('overflow').view}
+          status: {overflow: uint('overflow').view, complete: complete.view}
         }
       })
     );
@@ -436,13 +477,23 @@ it('DEF-01 inclusive Quantile LISA retains tied draws and SSR-113 marks untested
           expect(value).toBeCloseTo(alternative === 'geoda-legacy' ? 1 / (count + 1) : 1, 6);
         }
         expect(await readUint32(tested.buffer, 4)).toEqual([1, 1, 1, 1]);
+        expect(await readUint32(complete.buffer, 1)).toEqual([1]);
       }
+      quantile.buffer.write(Uint32Array.of(2, 1));
+      submitGraph(device, compiled, undefined);
+      expect(await readUint32(tested.buffer, 4)).toEqual([0, 0, 0, 0]);
+      // The maintainer decision of 2026-12-01 (item 5) also applies without a count destination.
+      expect(await readUint32(complete.buffer, 1)).toEqual([1]);
+
+      quantile.buffer.write(Uint32Array.of(2, 2));
       fixture.finalLoss.buffer.write(Uint32Array.of(1));
       submitGraph(device, compiled, undefined);
       expect(await readUint32(tested.buffer, 4)).toEqual([0, 0, 0, 0]);
+      expect(await readUint32(complete.buffer, 1)).toEqual([0]);
       fixture.finalLoss.buffer.write(Uint32Array.of(0));
       submitGraph(device, compiled, undefined);
       expect(await readUint32(tested.buffer, 4)).toEqual([1, 1, 1, 1]);
+      expect(await readUint32(complete.buffer, 1)).toEqual([1]);
     } finally {
       compiled.destroy();
       fixture.destroy();
@@ -656,6 +707,78 @@ it('S3 local inference rejects invalid resident cutoffs and clears the cause on 
       const clean = await readFloat32(probabilities.buffer, 4);
       expect(clean).toHaveLength(4);
       expect(clean.every(Number.isFinite)).toBe(true);
+    }
+  } finally {
+    compiled.destroy();
+    fixture.destroy();
+  }
+});
+
+it.each([
+  'localMoran',
+  'localBivariateMoran'
+] as const)('%s distinguishes nonconstant underflow from design exclusions with packed status views', async statistic => {
+  const device = await getWebGPUTestDevice();
+  requireTestDevice(device);
+  const fixture = createFixture(device);
+  const {graph, uint, float} = fixture;
+  const sharedStatus = uint('shared-status', 193);
+  const statusWord = (byteOffset: number) =>
+    graph.createDataView(sharedStatus.view.buffer, {format: 'uint32', length: 1, byteOffset});
+  const exceedances = uint('exceedances', 4);
+  const probabilities = float('probabilities', 4);
+  const tiny = 2 ** -80;
+  const varying = Float32Array.of(-tiny, tiny, -tiny, tiny);
+  const constant = Float32Array.of(2, 2, 2, 2);
+  const secondValues =
+    statistic === 'localBivariateMoran' ? fixture.floatInput('second-values', varying) : undefined;
+  fixture.offsets.buffer.write(Uint32Array.of(0, 2, 4, 6, 8));
+  fixture.neighbors.buffer.write(Uint32Array.of(1, 3, 0, 2, 1, 3, 0, 2));
+  graph.add(
+    new GPULocalPermutationTest({
+      weights: fixture.weights,
+      values: fixture.values.view,
+      secondValues: secondValues?.view,
+      parameters: fixture.parameters.view,
+      statistic,
+      maximumPermutations: 9,
+      output: {
+        exceedances: exceedances.view,
+        pseudoPValues: probabilities.view,
+        status: {
+          overflow: statusWord(0),
+          complete: statusWord(256),
+          invalidInput: statusWord(512),
+          ineligibleCount: statusWord(768)
+        }
+      }
+    })
+  );
+  const compiled = graph.compile();
+  const checkUntested = async (complete: number, ineligibleCount: number) => {
+    submitGraph(device, compiled, undefined);
+    const status = await readUint32(sharedStatus.buffer);
+    expect([status[0], status[64], status[128], status[192]]).toEqual([
+      0,
+      complete,
+      0,
+      ineligibleCount
+    ]);
+    expect(await readUint32(exceedances.buffer)).toEqual(Array(4).fill(0xffffffff));
+    expect((await readFloat32(probabilities.buffer)).every(Number.isNaN)).toBe(true);
+  };
+  try {
+    fixture.values.buffer.write(varying);
+    await checkUntested(0, 0);
+    fixture.values.buffer.write(constant);
+    // Genuine constancy is a design exclusion under the maintainer decision of 2026-12-01 (item 5).
+    await checkUntested(1, 4);
+    if (secondValues) {
+      fixture.values.buffer.write(varying);
+      secondValues.buffer.write(constant);
+      await checkUntested(1, 4);
+      secondValues.buffer.write(varying);
+      await checkUntested(0, 0);
     }
   } finally {
     compiled.destroy();

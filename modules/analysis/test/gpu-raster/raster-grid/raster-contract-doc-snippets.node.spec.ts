@@ -42,7 +42,6 @@ it('DOC-110 typechecks every editable raster and terrain-processing fragment wit
   const pages = [
     'gpu-raster/README.md',
     'gpu-raster/operations.md',
-    'gpu-raster/lagrangian-diagnostics-mob06.md',
     'gpu-terrain/README.md',
     'gpu-terrain/concepts.md',
     'gpu-raster/spectral-indices.md',
@@ -359,7 +358,6 @@ const FAMILY_GUIDES = [
   'gpu-raster/focal-pairs.md',
   'gpu-raster/raster-patches.md',
   'gpu-raster/tile-reprojection.md',
-  'gpu-raster/lagrangian-diagnostics-mob06.md',
   'gpu-raster/flow-map-and-particle-diagnostics.md',
   'gpu-raster/expansion-lenses.md',
   'gpu-terrain/README.md',
@@ -481,19 +479,12 @@ it.each([
     [
       'gpu-raster/flow-map-and-particle-diagnostics.md',
       readFamilyGuide('gpu-raster/flow-map-and-particle-diagnostics.md')
-    ],
-    [
-      'gpu-raster/lagrangian-diagnostics-mob06.md',
-      readFamilyGuide('gpu-raster/lagrangian-diagnostics-mob06.md')
     ]
   ]);
   const generated = generateDocPages([{className, packers: []}], pages);
   expect(generated.undocumented).toEqual([]);
   expect(generated.pages.get('gpu-raster/flow-map-and-particle-diagnostics.md')).toContain(
     `parameters: ${className}`
-  );
-  expect(generated.pages.get('gpu-raster/lagrangian-diagnostics-mob06.md')).not.toContain(
-    'parameters:'
   );
 });
 
@@ -505,11 +496,8 @@ it('REVIEW B3 distinguishes GDAL geotransforms from library affines', () => {
   expect(page).toContain('[710,345]');
 });
 
-it.each([
-  'flow-map-and-particle-diagnostics.md',
-  'lagrangian-diagnostics-mob06.md'
-])('REVIEW B4 gives spatial connectivity ownership and route-specific limits on %s', page => {
-  const text = readFamilyGuide(`gpu-raster/${page}`);
+it('REVIEW B4 gives spatial connectivity ownership and route-specific limits', () => {
+  const text = readFamilyGuide('gpu-raster/flow-map-and-particle-diagnostics.md');
   expect(text).toContain('65,535');
   expect(text).toContain('diagnostics');
   expect(text).toContain(
@@ -805,20 +793,16 @@ it('REVIEW B4 constructs 65-class connectivity while rejecting diagnostics above
   }
 });
 
-it('REVIEW B2 preserves incoming historical flow fragments as canonical links', () => {
-  const page = readFamilyGuide('gpu-raster/lagrangian-diagnostics-mob06.md');
-  for (const fragment of [
-    'gpulagrangianflowmap',
-    'gpulagrangianflowmap-parameters',
-    'gpufinitetimelyapunovexponent',
-    'gpufinitetimelyapunovexponent-parameters',
-    'gpuscalarfieldridges',
-    'gpuscalarfieldridges-parameters'
+it('REVIEW B2 publishes canonical flow reference and parameter headings', () => {
+  const lines = readFamilyGuide('gpu-raster/flow-map-and-particle-diagnostics.md').split('\n');
+  for (const contributor of [
+    'GPULagrangianFlowMap',
+    'GPUFiniteTimeLyapunovExponent',
+    'GPUScalarFieldRidges'
   ]) {
-    expect(page).toContain(`<a id="${fragment}"></a>`);
-    expect(page).toContain(`./flow-map-and-particle-diagnostics.md#${fragment}`);
+    expect(lines).toContain(`## \`${contributor}\``);
+    expect(lines).toContain(`### \`${contributor}\` parameters`);
   }
-  expect(page).not.toContain('{/* parameters:');
 });
 
 it('REVIEW typechecks every owned family-guide fragment independently of concurrently edited pages', () => {

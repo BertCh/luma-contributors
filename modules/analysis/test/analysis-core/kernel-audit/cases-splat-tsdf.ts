@@ -40,7 +40,8 @@ function makeFusionProps(
   const makeObservationStatus = () => ({
     candidateOverflow: view('uint32', 1),
     overflow: view('uint32', 1),
-    complete: view('uint32', 1)
+    complete: view('uint32', 1),
+    precisionCullCount: view('uint32', 1)
   });
   return {
     depthKind: 'z',

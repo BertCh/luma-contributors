@@ -22,10 +22,6 @@ it('SCL-16 plans actual auto and forced routes with numeric binding admission', 
     gridSize: [2, 2] as const
   };
   const limits = {maxBufferSize: 1024, maxStorageBufferBindingSize: 64};
-  const oldShape = {...shape, k: 4};
-  expect(() => GPUNeighborSearch.getExecutionPlan(oldShape, limits)).toThrow(
-    'GPUNeighborSearch.getExecutionPlan: k was renamed; use neighborCount'
-  );
   const plan = GPUNeighborSearch.getExecutionPlan(shape, limits);
   expect(plan.route).toBe('grid');
   expect(plan.gridCellCount).toBe(4);
@@ -61,12 +57,6 @@ it('NAM-02 shares the inverse-distance spelling with nearest-feature weights', (
   expect(getGPUNeighborSearchParameterValues(settings)[5]).toBe(1);
   expect(getGPUNeighborSearchWeightTransform(settings)).toBe('raw');
   expect(getGPUNeighborSearchWeightTransform({...settings, rowStandardize: true})).toBe('row');
-  expect(() =>
-    getGPUNeighborSearchParameterValues({...settings, weightKind: 'binary'} as never)
-  ).toThrow(/weightKind was renamed; use weightType/);
-  expect(() =>
-    getGPUNeighborSearchWeightTransform({...settings, weightKind: 'binary'} as never)
-  ).toThrow(/weightKind was renamed; use weightType/);
   for (const weightType of ['unknown', 'toString', 'inverseDistance']) {
     expect(() => getGPUNeighborSearchParameterValues({bounds, weightType} as never)).toThrow(
       /binary.*inverse-distance.*kernel/
@@ -83,28 +73,9 @@ it('NAM-12 requires a finite positive float32 searchRadius in radius mode', () =
   expect(getGPUNeighborSearchParameterValues({mode: 'radius', bounds, searchRadius: 1.1})[4]).toBe(
     Math.fround(1.1)
   );
-  expect(() =>
-    getGPUNeighborSearchParameterValues({mode: 'radius', bounds, radius: 1.1} as never)
-  ).toThrow('radius was renamed; use searchRadius');
   expect(getGPUNeighborSearchParameterValues({mode: 'knn', bounds})[4]).toBe(Infinity);
   expect(getGPUNeighborSearchParameterValues({bounds})[4]).toBe(Infinity); // legacy overload
   expect(getGPUNeighborSearchParameterValues({mode: 'knn', bounds, maximumDistance: 2})[4]).toBe(2);
-  expect(() =>
-    getGPUNeighborSearchParameterValues({
-      mode: 'knn',
-      bounds,
-      maximumDistance: 2,
-      radius: 3
-    } as never)
-  ).toThrow('radius was renamed; use maximumDistance');
-  expect(() =>
-    getGPUNeighborSearchParameterValues({
-      mode: 'radius',
-      bounds,
-      searchRadius: 2,
-      radius: 3
-    } as never)
-  ).toThrow('radius was renamed; use searchRadius');
   expect(() => getGPUNeighborSearchParameterValues({mode: 'other', bounds} as never)).toThrow(
     /radius.*knn/
   );

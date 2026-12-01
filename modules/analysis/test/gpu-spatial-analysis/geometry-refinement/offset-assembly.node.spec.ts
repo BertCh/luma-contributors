@@ -11,7 +11,6 @@ import {
   gpuGraph
 } from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {GPUOffsetCurveComponentsOperation} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-offset-curve-components-operation';
 import {GPUOffsetCurveComponents} from '../../../src/gpu-spatial-analysis/geometry-refinement/gpu-offset-curve-components';
 import {createOffsetComponentAssemblyNodes} from '../../../src/gpu-spatial-analysis/geometry-refinement/offset-component-assembly';
@@ -68,8 +67,7 @@ it.each([
   });
   graph.add(operation);
   const compiled = graph.compile(device, {
-    outputs: ['status'],
-    lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+    outputs: ['status']
   });
   const input = (
     name: string,

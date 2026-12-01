@@ -420,11 +420,6 @@ export class GPUBufferSelection<
   }
 
   constructor(inputProps: GPUBufferSelectionProps<PointGeometry>) {
-    validateRequirement(
-      inputProps.id ?? 'buffer-selection',
-      !('distance' in inputProps),
-      'distance was removed; use radius'
-    );
     const radius = inputProps.radius;
     validateRequirement(inputProps.id ?? 'buffer-selection', Boolean(radius), 'radius is required');
     const props = Object.freeze({
@@ -450,11 +445,6 @@ export class GPUBufferSelection<
         ...(inputProps.output.status ? {status: Object.freeze({...inputProps.output.status})} : {})
       })
     });
-    validateRequirement(
-      props.id ?? 'buffer-selection',
-      !('nearestFeatureIds' in props.output),
-      'output.nearestFeatureIds is unsupported; use output.nearestFeatureRows'
-    );
     this.id = props.id ?? 'buffer-selection';
     this.props = props;
     const {id} = this;

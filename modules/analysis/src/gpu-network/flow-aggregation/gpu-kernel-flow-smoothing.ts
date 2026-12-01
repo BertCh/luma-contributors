@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateNetworkViewBindings,
   validateNetworkOutputsDisjointFromInputs,
@@ -188,68 +188,10 @@ export class GPUKernelFlowSmoothing implements GPUCommandNodeProducer {
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
   /** Validated properties. */
-  readonly props: Readonly<GPUKernelFlowSmoothingProps>;
+  readonly props: Readonly<ReturnType<typeof snapshotKernelFlowSmoothingProps>>;
 
   constructor(originalProps: GPUKernelFlowSmoothingProps) {
-    const settings = snapshotConstructionFields(originalProps, [
-      'id',
-      'spatialContext',
-      'positions',
-      'locationWeights',
-      'flows',
-      'parameters',
-      'output'
-    ]);
-    const flowSettings =
-      settings.flows.kind === 'matrix'
-        ? snapshotConstructionFields(settings.flows, ['kind', 'matrix'])
-        : snapshotConstructionFields(settings.flows, [
-            'kind',
-            'originZoneIds',
-            'destinationZoneIds',
-            'weights',
-            'count',
-            'completeness',
-            'status'
-          ]);
-    if (flowSettings.kind === 'pairs') {
-      validateRequirement(
-        settings.id ?? 'kernel-flow-smoothing',
-        !('validPairCount' in settings.flows),
-        "flows.validPairCount was removed; use flows.count with completeness: 'known-complete'"
-      );
-    }
-    const outputSettings = snapshotConstructionFields(settings.output, [
-      'smoothed',
-      'radii',
-      'status'
-    ]);
-    const props = {
-      ...settings,
-      flows: {
-        ...flowSettings,
-        ...(flowSettings.kind === 'pairs' &&
-        flowSettings.status &&
-        typeof flowSettings.status === 'object'
-          ? {
-              status: snapshotConstructionFields(flowSettings.status, [
-                'count',
-                'overflow',
-                'candidateOverflow',
-                'pairOverflow',
-                'completeness'
-              ])
-            }
-          : {})
-      },
-      output: {
-        ...outputSettings,
-        ...(outputSettings.status
-          ? {status: snapshotConstructionFields(outputSettings.status, ['complete'])}
-          : {})
-      }
-    };
-
+    const props = snapshotKernelFlowSmoothingProps(originalProps);
     const id = props.id ?? 'kernel-flow-smoothing';
     this.spatialContext = resolveGPUSpatialContext(
       id,
@@ -641,4 +583,66 @@ function getSmoothingPairEvidence(
     ];
   const count = flows.count;
   return count ? [count] : [];
+}
+
+function snapshotKernelFlowSmoothingProps(originalProps: GPUKernelFlowSmoothingProps) {
+  const settings = captureConstructionFields(originalProps, [
+    'id',
+    'spatialContext',
+    'positions',
+    'locationWeights',
+    'flows',
+    'parameters',
+    'output'
+  ]);
+  const {flows} = settings;
+  // Use the captured tag for both branch selection and the stored discriminant.
+  const discriminant: Readonly<{kind: 'matrix'}> | Readonly<{kind: 'pairs'}> =
+    captureConstructionFields(flows, ['kind']);
+  const flowSettings =
+    discriminant.kind === 'matrix'
+      ? {
+          ...discriminant,
+          ...captureConstructionFields(
+            flows as Extract<GPUKernelFlowSmoothingFlows, {kind: 'matrix'}>,
+            ['matrix']
+          )
+        }
+      : {
+          ...discriminant,
+          ...captureConstructionFields(
+            flows as Extract<GPUKernelFlowSmoothingFlows, {kind: 'pairs'}>,
+            ['originZoneIds', 'destinationZoneIds', 'weights', 'count', 'completeness', 'status']
+          )
+        };
+  const outputSettings = captureConstructionFields(settings.output, [
+    'smoothed',
+    'radii',
+    'status'
+  ]);
+  return {
+    ...settings,
+    flows: {
+      ...flowSettings,
+      ...(flowSettings.kind === 'pairs' &&
+      flowSettings.status &&
+      typeof flowSettings.status === 'object'
+        ? {
+            status: captureConstructionFields(flowSettings.status, [
+              'count',
+              'overflow',
+              'candidateOverflow',
+              'pairOverflow',
+              'completeness'
+            ])
+          }
+        : {})
+    },
+    output: {
+      ...outputSettings,
+      ...(outputSettings.status
+        ? {status: captureConstructionFields(outputSettings.status, ['complete'])}
+        : {})
+    }
+  };
 }

@@ -69,6 +69,13 @@ const FORWARDED_WEIGHTS_STATUS = [
   'iterationCount',
   'approximation'
 ] as const;
+const DERIVED_WEIGHTS_STATUS = ['complete', 'inputIncomplete'] as const;
+const WEIGHTS_ALGEBRA_STATUS = [
+  'requiredCount',
+  'overflow',
+  'candidateOverflow',
+  ...DERIVED_WEIGHTS_STATUS
+] as const;
 const PACKED_TRANSPOSE_STATUS = [
   'overflow',
   'candidateOverflow',
@@ -98,10 +105,10 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPUEmergingHotSpots: {status: ['count']},
   // Transforms preserve supplied input status views; chunked transforms keep outer and per-chunk
   // status. Packed transpose strips input cardinalities because output columns can be dropped.
-  GPUSpatialWeightsTransform: {status: FORWARDED_WEIGHTS_STATUS},
-  GPUSpatialWeightsTranspose: {status: PACKED_TRANSPOSE_STATUS},
+  GPUSpatialWeightsTransform: {status: [...FORWARDED_WEIGHTS_STATUS, ...DERIVED_WEIGHTS_STATUS]},
+  GPUSpatialWeightsTranspose: {status: [...PACKED_TRANSPOSE_STATUS, ...DERIVED_WEIGHTS_STATUS]},
   GPUChunkedSpatialWeightsTransform: {
-    status: FORWARDED_WEIGHTS_STATUS,
+    status: [...FORWARDED_WEIGHTS_STATUS, ...DERIVED_WEIGHTS_STATUS],
     documentation: 'docs/api/gpu-spatial-analysis/operators-weights.md'
   },
   GPULocalMoran: {status: ['invalidCount', 'overflow', 'candidateOverflow']},
@@ -177,12 +184,12 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPUCellTableCompare: {status: COMPACT_CANDIDATE_STATUS},
   // Spatial weights.
   GPUChunkedSpatialWeightsAlgebra: {
-    status: ['requiredCount', 'overflow', 'candidateOverflow'],
+    status: WEIGHTS_ALGEBRA_STATUS,
     documentation: 'docs/api/gpu-spatial-analysis/operators-weights.md'
   },
   // Destination chunks publish cardinalities; the outer matrix can carry a complete certificate.
   GPUChunkedSpatialWeightsTranspose: {
-    status: [...FORWARDED_WEIGHTS_STATUS, 'complete'],
+    status: [...FORWARDED_WEIGHTS_STATUS, ...DERIVED_WEIGHTS_STATUS],
     documentation: 'docs/api/gpu-spatial-analysis/operators-weights.md'
   },
   // Validation computes invalidCount and preserves other supplied status views in outputWeights.
@@ -193,7 +200,7 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
   GPUContiguityWeights: {status: ['requiredCount', 'overflow', 'candidateOverflow']},
   GPULatticeWeights: {status: ['requiredCount', 'overflow']},
   GPUNeighborSearch: {status: ['requiredCount', 'overflow', 'invalidCount']},
-  GPUSpatialWeightsAlgebra: {status: ['requiredCount', 'overflow', 'candidateOverflow']},
+  GPUSpatialWeightsAlgebra: {status: WEIGHTS_ALGEBRA_STATUS},
   // The optional compact `edges` list; the packed `status` words are codes, not catalog kinds.
   GPUSpatialWeightsMinimumSpanningTree: {status: COMPACT_CANDIDATE_STATUS},
   GPUSpatialWeightsTraces: {status: ['approximation']},
@@ -238,12 +245,22 @@ const OPERATOR_OVERRIDES: Readonly<Record<string, CompleteOperatorOverride>> = {
       'invalidCount',
       'approximation',
       'weightsOverflow',
-      'invalidInput'
+      'invalidInput',
+      'complete',
+      'ineligibleCount'
     ]
   },
   addPeriodComparisonRecipe: {status: COMPACT_CANDIDATE_STATUS},
   addRateClusterMapRecipe: {
-    status: ['requiredCount', 'overflow', 'candidateOverflow', 'weightsOverflow', 'invalidInput']
+    status: [
+      'requiredCount',
+      'overflow',
+      'candidateOverflow',
+      'weightsOverflow',
+      'invalidInput',
+      'complete',
+      'ineligibleCount'
+    ]
   },
   // Caller-supplied cell IDs retain cells.weights.status as the recipe's weights stage.
   addSpaceTimeHotSpotsRecipe: {status: FORWARDED_WEIGHTS_STATUS},

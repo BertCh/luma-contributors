@@ -10,13 +10,13 @@ export function makeMeshOutput(
   fixture: SpatialFixture,
   capacity: number,
   normals = false,
-  sources = false
+  includeExtractionCellIndices = false
 ) {
   const positions = fixture.view('float32x3', new Float32Array(capacity * 9).fill(NaN));
   const normalRows = normals
     ? fixture.view('float32x3', new Float32Array(capacity * 9).fill(NaN))
     : undefined;
-  const sourceCells = sources
+  const extractionCellIndices = includeExtractionCellIndices
     ? fixture.view('uint32', new Uint32Array(capacity).fill(0xffffffff))
     : undefined;
   const statusViews = {
@@ -27,11 +27,11 @@ export function makeMeshOutput(
   return {
     positions,
     normalRows,
-    sourceCells,
+    extractionCellIndices,
     output: {
       positions: positions.view,
       normals: normalRows?.view,
-      sourceCells: sourceCells?.view,
+      extractionCellIndices: extractionCellIndices?.view,
       status: {
         count: statusViews.count.view,
         requiredCount: statusViews.requiredCount.view,

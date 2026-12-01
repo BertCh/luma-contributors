@@ -283,11 +283,6 @@ export class GPUHDBSCAN implements GPUCommandNodeProducer {
       props.minimumSamples ?? Math.min(props.minimumClusterSize, GPU_HDBSCAN_MAXIMUM_SAMPLES);
     validateCapacity(id, 'minimumSamples', this.minimumSamples, 1, GPU_HDBSCAN_MAXIMUM_SAMPLES);
     const {output} = props;
-    validateRequirement(
-      id,
-      !output.status || !('requiredCount' in output.status),
-      'output.status.requiredCount was removed; use output.status.count for the selected-cluster count'
-    );
     validateSinglePackedView(output.labels, ['uint32'], `${id} output.labels`);
     validateRequirement(
       id,

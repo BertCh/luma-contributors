@@ -8,7 +8,7 @@ import {
 import {getGeneralGProductMomentNodes} from './general-g-product-moments';
 import {getGearyPairDeviationNodes} from './geary-pair-deviations';
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsDescription} from '../spatial-weights/weights-construction-snapshot';
 import {snapshotSpatialAutocorrelationProps} from '../spatial-autocorrelation/spatial-autocorrelation-construction';
 
@@ -263,6 +263,29 @@ export type GPUGlobalSpatialStatisticsOutput = {
   counts?: GraphDataView<'uint32'>;
 };
 
+function snapshotGlobalSpatialStatisticsProps(inputProps: GPUGlobalSpatialStatisticsProps) {
+  const props = captureConstructionFields(inputProps, [
+    'id',
+    'mode',
+    'symmetryStrategy',
+    'weights',
+    'values',
+    'secondValues',
+    'mask',
+    'statistics',
+    'islands',
+    'analyticAlternative',
+    'output'
+  ]);
+  const analyticAlternative = props.analyticAlternative;
+  const weights = snapshotWeightsDescription(props.weights);
+  return Object.freeze({
+    ...snapshotSpatialAutocorrelationProps(props),
+    weights,
+    analyticAlternative
+  });
+}
+
 /**
  * Global spatial autocorrelation from a {@link GPUSpatialWeights} CSR and a value column: Moran's
  * I, Geary's C, Getis-Ord General G, bivariate Moran's I and join counts, each with its analytic
@@ -348,38 +371,14 @@ export class GPUGlobalSpatialStatistics implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUGlobalSpatialStatisticsProps;
+  readonly props: ReturnType<typeof snapshotGlobalSpatialStatisticsProps>;
   /** Resolved island policy. */
   readonly islands: GPUIslandPolicy;
   /** Resolved analytic tail. */
   readonly analyticAlternative: GPUAnalyticAlternative;
 
-  constructor(props: GPUGlobalSpatialStatisticsProps) {
-    validateRequirement(
-      props.id ?? 'global-spatial-statistics',
-      !('alternative' in props),
-      'alternative was removed. Use analyticAlternative'
-    );
-    props = snapshotConstructionFields(props, [
-      'id',
-      'mode',
-      'symmetryStrategy',
-      'weights',
-      'values',
-      'secondValues',
-      'mask',
-      'statistics',
-      'islands',
-      'analyticAlternative',
-      'output'
-    ]);
-    const analyticAlternative = props.analyticAlternative;
-    const weights = snapshotWeightsDescription(props.weights);
-    props = Object.freeze({
-      ...snapshotSpatialAutocorrelationProps(props),
-      weights,
-      analyticAlternative
-    });
+  constructor(inputProps: GPUGlobalSpatialStatisticsProps) {
+    const props = snapshotGlobalSpatialStatisticsProps(inputProps);
     const id = props.id ?? 'global-spatial-statistics';
     this.id = id;
     this.props = props;

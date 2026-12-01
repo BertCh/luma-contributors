@@ -6,7 +6,7 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {describe, expect, it} from 'vitest';
 import {
   getGPUSpaceTimeParameterValues,
-  GPU_JACQUEZ_MAXIMUM_K,
+  GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT,
   GPU_LOCAL_KNOX_SUMMARY,
   GPU_LOCAL_KNOX_SUMMARY_LENGTH,
   GPU_NEAR_REPEAT_CELL_SUMMARY,
@@ -601,6 +601,6 @@ describe('GPUJacquezTest', () => {
       `p ${actual.summary[index.pseudoPGreater]} vs ${jacquez.pseudoPGreater}`
     ).toBe(true);
     expect(jacquez.observed).toBeGreaterThan(jacquez.expectedUnderNull);
-    expect(GPU_JACQUEZ_MAXIMUM_K).toBeGreaterThanOrEqual(jacquez.k);
+    expect(GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT).toBeGreaterThanOrEqual(jacquez.k);
   });
 });

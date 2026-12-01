@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-export {GPUKeyLookup} from './gpu-key-join';
+export {GPUKeyLookup} from './gpu-key-lookup';
 export type {
   GPUKeyLookupAggregate,
   GPUKeyLookupAggregateOperation,
   GPUKeyLookupGather,
   GPUKeyLookupOutput,
   GPUKeyLookupProps
-} from './gpu-key-join';
+} from './gpu-key-lookup';

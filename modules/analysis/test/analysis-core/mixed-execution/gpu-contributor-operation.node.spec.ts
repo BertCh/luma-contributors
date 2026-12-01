@@ -41,9 +41,8 @@ import {
 } from '../../../src/analysis-core/operations/cpu-operation-rows';
 import {
   GPUContributorOperation,
-  GPU_CONTRIBUTOR_OPERATION_LOWERING,
-  GPU_CONTRIBUTOR_OPERATION_TYPE,
   validateOperationGraphNames,
+  type GPUContributorOperationProps,
   type GPUContributorOperationViewGetter
 } from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {GPUVariogramModelFitOperation} from '../../../src/dataframe-analysis/pair-statistics/gpu-variogram-model-fit-operation';
@@ -340,7 +339,6 @@ it('a contributor operation inherits command operation lowering and exposes fres
   expect(operation).toBeInstanceOf(GPUCommandOperation);
   expect(Object.hasOwn(GPUContributorOperation.prototype, 'lower')).toBe(false);
   expect(operation.type).toBe('command-operation');
-  expect(GPU_CONTRIBUTOR_OPERATION_LOWERING.type).toBe(GPU_CONTRIBUTOR_OPERATION_TYPE);
   const {contract} = operation;
   expect(contract.values).toEqual([
     {value: 'lags', access: 'read'},
@@ -361,10 +359,7 @@ it('a contributor operation inherits command operation lowering and exposes fres
   expect(operation.contract).not.toBe(contract);
 });
 
-it.each([
-  false,
-  true
-])('lowers through the built-in command operation with legacy registration enabled=%s', includeLegacyLowering => {
+it('runs a contributor through the graph and replaces the previous contributor on each invocation', async () => {
   const device = createNullWebGPUDevice();
   const destroyed: number[] = [];
   let built = 0;
@@ -404,9 +399,8 @@ it.each([
       })
     )
     .add(operation);
-  const lowerings = includeLegacyLowering ? [GPU_CONTRIBUTOR_OPERATION_LOWERING] : [];
   try {
-    const {lowering} = new GPUGraphCompiler(device, lowerings).compile(graph);
+    const {lowering} = new GPUGraphCompiler(device).compile(graph);
     expect(lowering.nodes).toContainEqual({
       nodeId: 'copy-rows',
       nodeType: 'copy',
@@ -414,9 +408,9 @@ it.each([
     });
     expect(built).toBe(1);
     expect(destroyed).toEqual([]);
-    const compiled = graph.compile(device, {outputs: [], lowerings});
+    const compiled = graph.compile(device, {outputs: []});
     try {
-      compiled.prepare({}).destroy();
+      await compiled.run({});
     } finally {
       compiled.destroy();
     }
@@ -436,7 +430,6 @@ it.each([
   true
 ])('records one entry for a contributor compute node with a runtime predicate enabled=%s', usePredicate => {
   const device = createNullWebGPUDevice();
-  const tracedOperations: string[] = [];
   const operation = new GPUContributorOperation({
     id: 'contributor',
     inputs: {},
@@ -463,18 +456,9 @@ it.each([
   } else {
     program.add(operation);
   }
-  const compiler = new GPUGraphCompiler(device, [
-    {
-      type: GPU_CONTRIBUTOR_OPERATION_TYPE,
-      lower(candidate, context) {
-        tracedOperations.push(candidate.id);
-        GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(candidate, context);
-      }
-    }
-  ]);
+  const compiler = new GPUGraphCompiler(device);
   try {
     const {graph, lowering} = compiler.compile(program, usePredicate ? {scalars: {flag: 1}} : {});
-    expect(tracedOperations).toEqual([]);
     expect(lowering.nodes).toEqual([
       {
         nodeId: 'work',
@@ -517,13 +501,8 @@ it('passes a strided single chunk to the contributor with its existing layout', 
   try {
     const {vectors} = new GPUGraphCompiler(device).compile(program, {vectors: {values: input}});
     const vector = vectors.get('values')!;
-    GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, {
-      resolveVector: () => vector,
-      lower: () => {}
-    } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1]);
-    expect(resolvedViews).toHaveLength(2);
+    expect(resolvedViews).toHaveLength(1);
     expect(resolvedViews[0]).toBe(vector.data[0]);
-    expect(resolvedViews[1]).toBe(vector.data[0]);
     expect(resolvedViews[0]).toMatchObject({
       format: 'uint32',
       length: 2,
@@ -547,13 +526,19 @@ it.each([0, 2])('requires exactly one chunk when a port resolves to %s chunks', 
       return NO_CONTRIBUTOR();
     }
   });
-  const context = {
-    resolveVector: () => ({data: Array.from({length: chunkCount}, () => ({format: 'uint32'}))}),
-    lower: () => {}
-  } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
-  expect(() => GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context)).toThrow(
-    `chunk-count port "source" (graph value "values") must be exactly one chunk, not ${chunkCount}`
-  );
+  const device = createNullWebGPUDevice();
+  const program = new GPUGraph();
+  const chunkLengths = Array.from({length: chunkCount}, () => 1);
+  program.vector('values', 'uint32', {length: chunkCount, chunkLengths});
+  program.add(operation);
+  try {
+    expect(() => new GPUGraphCompiler(device).compile(program)).toThrow(
+      `chunk-count port "source" (graph value "values") must be exactly one chunk, not ${chunkCount}`
+    );
+  } finally {
+    operation.destroy();
+    device.destroy();
+  }
 });
 
 it('a contributor operation rejects ports that cannot be planned, naming the port', () => {
@@ -793,16 +778,7 @@ it('an operation destroys the resource-owning contributor of the previous run', 
   expect(() => plain.destroy()).not.toThrow();
 });
 
-it('the lowering refuses an operation of another class that carries its type', () => {
-  expect(() =>
-    GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(
-      {id: 'impostor', type: GPU_CONTRIBUTOR_OPERATION_TYPE},
-      {} as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1]
-    )
-  ).toThrow('impostor is not a GPUContributorOperation');
-});
-
-it('lowers import-to-require and require-to-import operation identities', () => {
+it('compiles and runs contributor operations in graphs from the opposite module condition', async () => {
   // Targeted source fixture, not a package build. The tooling gate must also exercise packed
   // conditional exports. Only the relative validation dependency is supplied by the host here.
   const source = readFileSync(
@@ -823,58 +799,56 @@ it('lowers import-to-require and require-to-import operation identities', () => 
       name === '../kernels/gpu-contributor-utils' ? contributorUtils : require(name)
   });
   expect(commonjs.exports.GPUContributorOperation).not.toBe(GPUContributorOperation);
-  const imported = new GPUContributorOperation({
-    id: 'imported',
-    inputs: {source: 'values'},
-    outputs: {result: {value: 'flags', format: 'uint32', length: 1}},
-    createContributor: getView => {
-      expect(getView('source', 'float32').format).toBe('float32');
-      expect(getView('result', 'uint32').format).toBe('uint32');
-      return NO_CONTRIBUTOR();
+  const requiredGraph: typeof import('@luma.gl/graph/gpu-core') = require('@luma.gl/graph/gpu-core');
+  expect(requiredGraph.GPUGraph).not.toBe(GPUGraph);
+  for (const [Operation, Graph, Upload] of [
+    [GPUContributorOperation, requiredGraph.GPUGraph, requiredGraph.GPUUploadOperation],
+    [commonjs.exports.GPUContributorOperation, GPUGraph, GPUUploadOperation]
+  ] as const) {
+    const device = createNullWebGPUDevice();
+    let encoded = 0;
+    const operation = new Operation({
+      id: 'cross-format',
+      inputs: {source: 'values'},
+      outputs: {result: {value: 'flags', format: 'uint32', length: 1}},
+      createContributor: getView => {
+        const source = getView('source', 'float32');
+        const result = getView('result', 'uint32');
+        expect(source.format).toBe('float32');
+        expect(result.format).toBe('uint32');
+        return {
+          getCommandNodes: () => [
+            {
+              id: 'cross-format-copy',
+              type: 'copy',
+              resources: [
+                {buffer: source, usage: 'copy-source'},
+                {buffer: result, usage: 'copy-destination'}
+              ],
+              compile: () => ({
+                encode: () => {
+                  encoded++;
+                }
+              })
+            }
+          ]
+        };
+      }
+    });
+    const graph = new Graph()
+      .add(new Upload({output: 'values', format: 'float32', data: Float32Array.of(3)}))
+      .add(operation);
+    let compiled: ReturnType<GPUGraph['compile']> | undefined;
+    try {
+      compiled = graph.compile(device, {outputs: []});
+      await compiled.run({});
+      expect(encoded).toBe(1);
+    } finally {
+      compiled?.destroy();
+      operation.destroy();
+      device.destroy();
     }
-  });
-  const required = new commonjs.exports.GPUContributorOperation({
-    id: 'required',
-    inputs: {source: 'values'},
-    outputs: {result: {value: 'flags', format: 'uint32', length: 1}},
-    createContributor: getView => {
-      expect(getView('source', 'float32').format).toBe('float32');
-      expect(getView('result', 'uint32').format).toBe('uint32');
-      return NO_CONTRIBUTOR();
-    }
-  });
-  expect(imported).toBeInstanceOf(GPUCommandOperation);
-  expect(required).toBeInstanceOf(require('@luma.gl/graph/gpu-core').GPUCommandOperation);
-  let lowered = 0;
-  const resolved: string[] = [];
-  const context = {
-    resolveVector: (value: string) => {
-      resolved.push(value);
-      return {data: [{format: value === 'values' ? 'float32' : 'uint32'}]};
-    },
-    lower: () => {
-      lowered++;
-    }
-  } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
-  commonjs.exports.GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(imported, context);
-  GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(required, context);
-  expect(lowered).toBe(2);
-  expect(resolved).toEqual(['values', 'flags', 'values', 'flags']);
-  // A copied brand does not excuse an invalid protocol implementation or output descriptor.
-  const malformedFactory = {...required, createContributor: undefined, destroy: () => {}};
-  expect(typeof malformedFactory.destroy).toBe('function');
-  expect(() => GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(malformedFactory, context)).toThrow(
-    'required is not a GPUContributorOperation'
-  );
-  const malformedOutput = {
-    ...required,
-    createContributor: NO_CONTRIBUTOR,
-    destroy: () => {},
-    outputs: {result: {value: 'result', format: 'uint32', length: -1}}
-  };
-  expect(() => GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(malformedOutput, context)).toThrow(
-    'required is not a GPUContributorOperation'
-  );
+  }
 });
 
 it('port names are own keys: a name on Object.prototype is an ordinary port', () => {
@@ -886,47 +860,63 @@ it('port names are own keys: a name on Object.prototype is an ordinary port', ()
     outputs: {constructor: {value: 'result', format: 'float32' as const, length: 1}},
     createContributor: getView => {
       getView('constructor');
+      // @ts-expect-error Prototype members are absent from the declared output keys.
       getView('valueOf');
       return NO_CONTRIBUTOR();
     }
   });
-  const resolved: unknown[] = [];
-  const context = {
-    resolveVector: (value: unknown) => {
-      resolved.push(value);
-      return {data: [{format: 'float32'}]};
-    },
-    lower: () => {}
-  } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
-  // `valueOf` is no port of the operation, so it is refused by name, not passed on as a function.
-  expect(() => GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context)).toThrow(
-    'prototype has no port "valueOf"'
-  );
-  expect(resolved).toEqual(['result']);
+  const device = createNullWebGPUDevice();
+  const program = new GPUGraph();
+  program.vector('values', 'float32', 1);
+  program.add(operation);
+  try {
+    expect(() => new GPUGraphCompiler(device).compile(program)).toThrow(
+      'prototype has no port "valueOf"'
+    );
+  } finally {
+    operation.destroy();
+    device.destroy();
+  }
 });
 
 it('checks requested formats and declared output descriptors using logical ports', () => {
+  const outputs = {
+    result: {value: 'graph-result', format: 'float32', length: 1}
+  } satisfies GPUContributorOperationProps['outputs'];
   const run = (
-    createContributor: ConstructorParameters<
-      typeof GPUContributorOperation
-    >[0]['createContributor'],
-    resolvedFormat: GPUGraphVectorFormat = 'uint32'
+    createContributor: GPUContributorOperationProps<typeof outputs>['createContributor'],
+    routeOutputToMask = false
   ) => {
     const operation = new GPUContributorOperation({
       id: 'checked',
       inputs: {mask: 'graph-mask'},
-      outputs: {result: {value: 'graph-result', format: 'float32', length: 1}},
+      outputs,
       createContributor
     });
-    const context = {
-      resolveVector: (value: string) => {
-        expect(['graph-mask', 'graph-result']).toContain(value);
-        return {data: [{format: resolvedFormat}]};
-      },
-      lower: () => {}
-    } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
-    GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context);
+    if (routeOutputToMask) {
+      // Model a misresolved output while preserving the operation's declared descriptor.
+      Object.defineProperty(operation, 'ports', {
+        value: {...operation.ports, result: 'graph-mask'}
+      });
+    }
+    const device = createNullWebGPUDevice();
+    const program = new GPUGraph();
+    program.vector('graph-mask', 'uint32', 1);
+    program.add(operation);
+    try {
+      new GPUGraphCompiler(device).compile(program);
+    } finally {
+      operation.destroy();
+      device.destroy();
+    }
   };
+  expect(() =>
+    run(getView => {
+      // @ts-expect-error Exercise the runtime guard for an unformatted input.
+      getView('mask');
+      return NO_CONTRIBUTOR();
+    })
+  ).toThrow('checked input port "mask" needs a format');
   expect(() =>
     run(getView => {
       getView('mask', 'float32');
@@ -950,16 +940,100 @@ it('checks requested formats and declared output descriptors using logical ports
   ).toThrow('must have format float32 or sint32, not uint32');
   expect(() =>
     run(getView => {
-      getView('result'); // Even the legacy signature checks declared outputs.
+      getView('result', 'uint32');
       return NO_CONTRIBUTOR();
     })
+  ).toThrow(
+    'checked port "result" (graph value "graph-result") must have format uint32, not float32'
+  );
+  expect(() =>
+    run(getView => {
+      getView('result');
+      return NO_CONTRIBUTOR();
+    }, true)
   ).toThrow(
     'checked port "result" (graph value "graph-result") must have format float32, not uint32'
   );
   run(getView => {
-    expect(getView('result', 'float32').format).toBe('float32');
+    expect(getView('result').format).toBe('float32');
     return NO_CONTRIBUTOR();
-  }, 'float32');
+  });
+});
+
+it('types the one-argument overload with the declared output keys', () => {
+  const operation = new GPUContributorOperation({
+    id: 'named-getter',
+    inputs: {source: 'source'},
+    outputs: {
+      result: {value: 'result', format: 'uint32', length: 1},
+      0: {value: 'numeric-result', format: 'uint32', length: 1}
+    },
+    createContributor: getView => {
+      expectTypeOf(getView('source', 'uint32').format).toEqualTypeOf<'uint32'>();
+      // @ts-expect-error The source port requires a format.
+      getView('source');
+      expectTypeOf(getView('result')).toEqualTypeOf<GraphDataView<GPUGraphVectorFormat>>();
+      expectTypeOf(getView('0')).toEqualTypeOf<GraphDataView<GPUGraphVectorFormat>>();
+      return NO_CONTRIBUTOR();
+    }
+  });
+  operation.destroy();
+});
+
+it('rejects a factory typed with a broad getter for a named output map', () => {
+  const outputs = {result: {value: 'result', format: 'uint32', length: 1}} as const;
+  const broadFactory = (getView: GPUContributorOperationViewGetter) => {
+    getView('source');
+    return NO_CONTRIBUTOR();
+  };
+  const operation = new GPUContributorOperation({
+    id: 'pretyped-getter',
+    inputs: {source: 'source'},
+    outputs,
+    // @ts-expect-error This factory could read any input without a format.
+    createContributor: broadFactory
+  });
+  expectTypeOf(broadFactory).not.toExtend<
+    GPUContributorOperationProps<typeof outputs>['createContributor']
+  >();
+  operation.destroy();
+});
+
+it.each([
+  true,
+  false
+])('checks a port that is an output only when writesOptional=%s', writesOptional => {
+  const operation = new GPUContributorOperation({
+    id: 'conditional-getter',
+    inputs: writesOptional ? {} : {optional: 'source'},
+    outputs: {
+      result: {value: 'result', format: 'uint32', length: 1},
+      ...(writesOptional
+        ? {optional: {value: 'optional-result', format: 'uint32' as const, length: 1}}
+        : {})
+    },
+    createContributor: getView => {
+      expect(getView('result').format).toBe('uint32');
+      // @ts-expect-error An optional output requires a format in every branch.
+      expect(getView('optional').format).toBe('uint32');
+      return NO_CONTRIBUTOR();
+    }
+  });
+  const device = createNullWebGPUDevice();
+  const graph = new GPUGraph();
+  if (!writesOptional) graph.vector('source', 'uint32', 1);
+  graph.add(operation);
+  try {
+    const compile = () => new GPUGraphCompiler(device).compile(graph);
+    if (writesOptional) {
+      expect(compile).not.toThrow();
+    } else {
+      expect(compile).toThrow('conditional-getter input port "optional" needs a format');
+    }
+  } finally {
+    operation.destroy();
+    device.destroy();
+  }
 });
 
 it('CPU operation row helpers return packed rows and name the port when the input is wrong', () => {

@@ -12,11 +12,8 @@ import {
   resolveGPUMultipleTestingMethod
 } from './gpu-multiple-testing-adjustment';
 import type {MultipleTestingAdjustmentOperationProps} from './gpu-multiple-testing-adjustment-operation';
-import {
-  MULTIPLE_TESTING_COUNT_OUTPUT_NAMES,
-  validateMultipleTestingCountPorts
-} from './multiple-testing-counts';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {MULTIPLE_TESTING_COUNT_OUTPUT_NAMES} from './multiple-testing-counts';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Scalar float32 adjusted rows and independent one-word uint32 family counts. */
 export type CPUMultipleTestingAdjustmentResult = {
@@ -68,8 +65,8 @@ export function computeMultipleTestingAdjustmentOnCPU(
 
 /** CPU twin. The GPU sort row-count cap is dropped; uint32 output sizes remain. */
 export class CPUMultipleTestingAdjustmentOperation extends GPUCPUOperation {
-  constructor(props: MultipleTestingAdjustmentOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: MultipleTestingAdjustmentOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'pValues',
       'rowCount',
@@ -77,11 +74,10 @@ export class CPUMultipleTestingAdjustmentOperation extends GPUCPUOperation {
       'minimumFamilySize',
       'output'
     ]);
-    const id = props.id ?? 'multiple-testing-adjustment';
-    validateMultipleTestingCountPorts(id, props.output);
-    props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, [
+    const id = captured.id ?? 'multiple-testing-adjustment';
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, [
         'adjustedPValues',
         ...MULTIPLE_TESTING_COUNT_OUTPUT_NAMES
       ])

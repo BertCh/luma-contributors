@@ -7,7 +7,7 @@ import {describe, expect, it} from 'vitest';
 import type {GPUTemporalContext} from '../../../src/analysis-core/contracts/index';
 import {
   getGPUSpaceTimeGuardedRelativeTimes,
-  GPU_JACQUEZ_MAXIMUM_K,
+  GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT,
   GPU_LOCAL_KNOX_SUMMARY_LENGTH,
   GPU_NEAR_REPEAT_CELL_SUMMARY_LENGTH,
   GPU_SPACE_TIME_PARAMETER_LENGTH,
@@ -305,10 +305,7 @@ describe('GPULocalKnox and GPUJacquezTest validation', () => {
   });
 
   it('checks neighborCount against the rows and the maximum', () => {
-    expect(() => makeJacquez(makeViews(), {k: 4})).toThrow(
-      'jacquez-test: k was renamed; use neighborCount'
-    );
-    for (const k of [0, 1.5, GPU_JACQUEZ_MAXIMUM_K + 1]) {
+    for (const k of [0, 1.5, GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT + 1]) {
       expect(() => makeJacquez(makeViews(), {neighborCount: k})).toThrow(
         /neighborCount must be an integer in \[1, 256\]/
       );

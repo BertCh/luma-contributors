@@ -5,7 +5,7 @@ import {
   snapshotLineFeatureGeometry,
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateOutlineOutputPasses} from '../outline-geometry/validate-outline-output-passes';
@@ -65,21 +65,21 @@ export type GPULineLoopRemovalProps = {
  */
 export class GPULineLoopRemoval implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPULineLoopRemovalProps;
-  constructor(props: GPULineLoopRemovalProps) {
-    this.id = props.id ?? 'line-loop-removal';
-    resolveGPUSpatialContext(this.id, props.spatialContext);
-    const snapshot = snapshotConstructionFields(props, [
+  readonly props;
+  constructor(input: GPULineLoopRemovalProps) {
+    this.id = input.id ?? 'line-loop-removal';
+    resolveGPUSpatialContext(this.id, input.spatialContext);
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'lines',
       'intersectionCapacity',
       'output'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       lines: snapshotLineFeatureGeometry(this.id, snapshot.lines),
-      output: snapshotConstructionFields(snapshot.output, [
+      output: captureConstructionFields(snapshot.output, [
         'positions',
         'lineOffsets',
         'featureOffsets',

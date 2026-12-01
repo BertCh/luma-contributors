@@ -18,7 +18,7 @@ import {
   type RasterTimeSeriesField,
   type RasterTimeSeriesScalarView
 } from './raster-time-series-chunks';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphPorts,
   validateCapacity,
@@ -117,6 +117,52 @@ type PackedHANTSProps = Omit<GPURasterHANTSProps, 'output'> & {
   };
 };
 
+function snapshotRasterHANTSProps<
+  Rows extends GraphDataView<'float32'> | GraphVectorView<'float32'>
+>(input: GPURasterHANTSProps<Rows>) {
+  const captured = captureConstructionFields(input, [
+    'id',
+    'cellCount',
+    'sliceCount',
+    'values',
+    'mask',
+    'parameters',
+    'harmonicCount',
+    'rejectionSide',
+    'rejectionPassCount',
+    'dateAxis',
+    'output'
+  ]);
+  const {dateAxis: inputDateAxis, output, ...fields} = captured;
+  const dateAxis =
+    inputDateAxis &&
+    captureConstructionFields(inputDateAxis, ['acquisitionTimes', 'temporalContext']);
+  return Object.freeze({
+    ...fields,
+    ...(Object.hasOwn(captured, 'dateAxis')
+      ? {
+          dateAxis:
+            dateAxis &&
+            Object.freeze({
+              ...dateAxis,
+              temporalContext:
+                dateAxis.temporalContext &&
+                captureConstructionFields(dateAxis.temporalContext, [
+                  'unit',
+                  'epoch',
+                  'encoding',
+                  'timeZone',
+                  'axis'
+                ])
+            })
+        }
+      : {}),
+    output:
+      output &&
+      captureConstructionFields(output, ['smoothed', 'coefficients', 'status', 'diagnostics'])
+  });
+}
+
 /**
  * Harmonic ANalysis of Time Series per cell (Roerink, Menenti and Verhoef 2000; GRASS `r.hants`):
  * a least-squares harmonic fit with a bounded reject-and-refit loop that drops the worst
@@ -135,7 +181,7 @@ export class GPURasterHANTS<
 > implements GPUCommandNodeProducer
 {
   readonly id: string;
-  readonly props: GPURasterHANTSProps<Rows>;
+  readonly props: ReturnType<typeof snapshotRasterHANTSProps<Rows>>;
   readonly estimatedCommandNodeCount: number;
   private readonly chunkProps: readonly GPURasterHANTSProps<Rows>[];
   readonly rejectionPassCount: number;
@@ -143,49 +189,7 @@ export class GPURasterHANTS<
   private readonly ticksPerYear: number;
 
   constructor(input: GPURasterHANTSProps<Rows>) {
-    const captured = snapshotConstructionFields(input, [
-      'id',
-      'cellCount',
-      'sliceCount',
-      'values',
-      'mask',
-      'parameters',
-      'harmonicCount',
-      'rejectionSide',
-      'rejectionPassCount',
-      'dateAxis',
-      'output'
-    ]);
-    const dateAxis =
-      captured.dateAxis &&
-      snapshotConstructionFields(captured.dateAxis, ['acquisitionTimes', 'temporalContext']);
-    const props = Object.freeze({
-      ...captured,
-      ...(dateAxis
-        ? {
-            dateAxis: Object.freeze({
-              ...dateAxis,
-              temporalContext:
-                dateAxis.temporalContext &&
-                snapshotConstructionFields(dateAxis.temporalContext, [
-                  'unit',
-                  'epoch',
-                  'encoding',
-                  'timeZone',
-                  'axis'
-                ])
-            })
-          }
-        : {}),
-      output:
-        captured.output &&
-        snapshotConstructionFields(captured.output, [
-          'smoothed',
-          'coefficients',
-          'status',
-          'diagnostics'
-        ])
-    });
+    const props = snapshotRasterHANTSProps(input);
     this.props = props;
     validateGraphPorts(props.id ?? 'raster-hants', props, {
       values: {required: true, viewType: 'either', formats: ['float32']},

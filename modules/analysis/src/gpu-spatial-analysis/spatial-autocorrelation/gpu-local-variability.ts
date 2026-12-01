@@ -87,7 +87,16 @@ type LocalVariabilityProps = {
   };
 };
 
-function snapshotLocalVariabilityProps<T extends LocalVariabilityProps>(value: T): T {
+const LOCAL_VARIABILITY_OUTPUT_FIELDS = [
+  'statistic',
+  'status',
+  'normalizedResiduals',
+  'residualCount',
+  'includedCount',
+  'count'
+] as const;
+
+function snapshotLocalVariabilityProps<Props extends LocalVariabilityProps>(value: Props) {
   const props = snapshotWeightsFields(value, [
     'id',
     'weights',
@@ -98,17 +107,15 @@ function snapshotLocalVariabilityProps<T extends LocalVariabilityProps>(value: T
     'variableCount',
     'mode'
   ]);
+  // Type the base without the replaced fields while preserving the order of the captured keys.
+  const base: Omit<typeof props, 'weights' | 'output'> = props;
   return Object.freeze({
-    ...props,
+    ...base,
     weights: snapshotWeightsPort(props.weights),
-    output: snapshotWeightsFields(props.output, [
-      'statistic',
-      'status',
-      'normalizedResiduals',
-      'residualCount',
-      'includedCount',
-      'count'
-    ])
+    output: snapshotWeightsFields<Props['output'], typeof LOCAL_VARIABILITY_OUTPUT_FIELDS>(
+      props.output,
+      LOCAL_VARIABILITY_OUTPUT_FIELDS
+    )
   });
 }
 
@@ -142,10 +149,13 @@ export type GPULocalSpatialHeteroscedasticityProps = LocalVariabilityProps & {
  * and publishes residualCount 0. Clearing the flags restores normal computation on resubmission.
  */
 export class GPULocalSpatialHeteroscedasticity implements GPUCommandNodeProducer {
+  readonly props: ReturnType<
+    typeof snapshotLocalVariabilityProps<GPULocalSpatialHeteroscedasticityProps>
+  >;
   readonly id: string;
   private readonly residualPowerValues?: Float32Array;
-  constructor(readonly props: GPULocalSpatialHeteroscedasticityProps) {
-    props = snapshotLocalVariabilityProps(props);
+  constructor(input: GPULocalSpatialHeteroscedasticityProps) {
+    const props = snapshotLocalVariabilityProps(input);
     this.props = props;
     this.id = props.id ?? 'local-spatial-heteroscedasticity';
     validateProps(this.id, props, 1);
@@ -508,10 +518,11 @@ export type GPUMultivariateLocalGearyProps = LocalVariabilityProps & {
  * adapter is reused because valid joint randomization must preserve row pairing across variables.
  */
 export class GPUMultivariateLocalGeary implements GPUCommandNodeProducer {
+  readonly props: ReturnType<typeof snapshotLocalVariabilityProps<GPUMultivariateLocalGearyProps>>;
   readonly id: string;
   private readonly populationCount?: GraphDataView<'uint32'>;
-  constructor(readonly props: GPUMultivariateLocalGearyProps) {
-    props = snapshotLocalVariabilityProps(props);
+  constructor(input: GPUMultivariateLocalGearyProps) {
+    const props = snapshotLocalVariabilityProps(input);
     this.props = props;
     this.id = props.id ?? 'multivariate-local-geary';
     this.populationCount = resolveStatisticsPopulationCount(this.id, props.output);

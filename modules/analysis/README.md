@@ -43,9 +43,9 @@ lists the third-party adaptations.
 
 | Import | Contents | Docs |
 | --- | --- | --- |
-| `@luma-contributors/analysis` | Root (`.`): alias of `computation-record` | [computation record](https://github.com/visgl/luma-contributors/blob/master/docs/api/computation-record.md) |
+| `@luma-contributors/analysis` | Task search, operator lookup and execution form lookup | [analysis catalog](https://github.com/visgl/luma-contributors/blob/master/docs/api/analysis-catalog.md) |
+| `@luma-contributors/analysis/catalog` | Operator and capability catalogs, data ontology, analysis advice and audit helpers | [analysis catalog](https://github.com/visgl/luma-contributors/blob/master/docs/api/analysis-catalog.md) |
 | `@luma-contributors/analysis/gpu-spatial-analysis` | Spatial weights, autocorrelation, regression, interpolation, clustering, joins, density, geometry, accessibility, landscape ecology | [docs/api/gpu-spatial-analysis](https://github.com/visgl/luma-contributors/blob/master/docs/api/gpu-spatial-analysis/README.md) |
-| `@luma-contributors/analysis/gpu-spatial-analysis/ontology` | Operator catalog and analysis ontology | [analysis catalog](https://github.com/visgl/luma-contributors/blob/master/docs/api/analysis-catalog.md) |
 | `@luma-contributors/analysis/gpu-network` | Network statistics, structure, routing, centrality and movement | [docs/api/gpu-network](https://github.com/visgl/luma-contributors/blob/master/docs/api/gpu-network/README.md) |
 | `@luma-contributors/analysis/gpu-terrain` | Terrain derivatives, hydrology and relief | [docs/api/gpu-terrain](https://github.com/visgl/luma-contributors/blob/master/docs/api/gpu-terrain/README.md) |
 | `@luma-contributors/analysis/raster-analysis` | Raster algebra, cost distance, zonal statistics, patches, remote sensing | [docs/api/gpu-raster](https://github.com/visgl/luma-contributors/blob/master/docs/api/gpu-raster/README.md) |

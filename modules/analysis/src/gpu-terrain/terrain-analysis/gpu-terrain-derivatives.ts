@@ -25,7 +25,7 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   captureGraphCommandNodes,
   validateFiniteNumber,
@@ -175,6 +175,36 @@ export type GPUTerrainDerivativesProps = {
   borderMode?: 'one-sided' | GPURasterBorderMode;
 };
 
+const OUTPUT_FIELDS = [
+  'slope',
+  'aspect',
+  'hillshade',
+  'outputValidity',
+  'hillshadeTexture'
+] as const satisfies readonly (keyof GPUTerrainDerivativesOutput)[];
+
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'grid',
+  'elevation',
+  'parameters',
+  'output',
+  'cellSizeMode',
+  'slopeUnits',
+  'rowDirection',
+  'borderMode'
+] as const satisfies readonly (keyof GPUTerrainDerivativesProps)[];
+
+type GPUTerrainDerivativesOutputSnapshot<
+  Output extends GPUTerrainDerivativesOutput = GPUTerrainDerivativesOutput
+> = Output extends unknown ? Readonly<Pick<Output, (typeof OUTPUT_FIELDS)[number]>> : never;
+
+type GPUTerrainDerivativesSnapshot = Readonly<
+  Pick<GPUTerrainDerivativesProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: GPUTerrainDerivativesOutputSnapshot;
+  }
+>;
+
 /**
  * Computes slope, aspect, and hillshade for an elevation tile with Horn's 3x3 method.
  *
@@ -192,35 +222,22 @@ export class GPUTerrainDerivatives implements GPUCommandNodeProducer, GPURasterH
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTerrainDerivativesProps;
+  readonly props: GPUTerrainDerivativesSnapshot;
   /** Source-pixel radius, including the two inward samples used by one-sided extrapolation. */
   readonly requiredHalo: number;
   /** Row direction the kernels use: the prop, or the direction the grid affine states. */
   readonly rowDirection: GPURasterRowDirection;
 
   constructor(input: GPUTerrainDerivativesProps) {
-    const captured = snapshotConstructionFields(input, [
-      'id',
-      'grid',
-      'elevation',
-      'parameters',
-      'output',
-      'cellSizeMode',
-      'slopeUnits',
-      'rowDirection',
-      'borderMode'
-    ]);
+    const captured = captureConstructionFields(input, CONSTRUCTION_FIELDS);
     const props = Object.freeze({
       ...captured,
       grid: snapshotRasterGrid(captured.grid),
       elevation: Object.freeze(snapshotRasterBand(captured.elevation)),
-      output: snapshotConstructionFields(captured.output, [
-        'slope',
-        'aspect',
-        'hillshade',
-        'outputValidity',
-        'hillshadeTexture'
-      ])
+      output: captureConstructionFields(
+        captured.output,
+        OUTPUT_FIELDS
+      ) as GPUTerrainDerivativesOutputSnapshot
     });
     this.id = props.id ?? 'terrain-derivatives';
     this.props = props;

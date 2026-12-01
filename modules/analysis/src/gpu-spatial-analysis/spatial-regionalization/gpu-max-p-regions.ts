@@ -57,7 +57,7 @@ import {
 } from './adjacency-loss-suppression';
 import {getGPUSpatialWeightsLossViews} from '../spatial-weights/gpu-chunked-spatial-weights';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createFinalRegionMassNodes,
   validateFinalRegionMassScratch,
@@ -384,7 +384,7 @@ export type GPUMaxPRegionsProps = {
  */
 export class GPUMaxPRegions implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUMaxPRegionsProps;
+  readonly props: Readonly<GPUMaxPRegionsProps>;
   readonly rowCount: number;
   readonly columnCount: number;
   /** Number of independent constructions. */
@@ -397,7 +397,7 @@ export class GPUMaxPRegions implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
 
   constructor(props: GPUMaxPRegionsProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'weights',
       'values',
@@ -414,7 +414,7 @@ export class GPUMaxPRegions implements GPUCommandNodeProducer {
     props = Object.freeze({
       ...captured,
       weights: snapshotWeightsPort(captured.weights),
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'labels',
         'objective',
         'status',

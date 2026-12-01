@@ -85,18 +85,18 @@ export class GPUCostDistanceOperation extends GPUContributorOperation {
         new GPUCostDistance({
           ...props,
           friction: resolveRasterOperationBand(props.friction, getView),
-          parameters: getView<'float32'>('parameters'),
+          parameters: getView('parameters', 'float32'),
           frictionParameters:
             props.frictionParameters !== undefined
-              ? getView<'float32'>('frictionParameters')
+              ? getView('frictionParameters', 'float32')
               : undefined,
-          sources: props.sources !== undefined ? getView<'uint32'>('sources') : undefined,
+          sources: props.sources !== undefined ? getView('sources', 'uint32') : undefined,
           sourceCosts:
-            props.sourceCosts !== undefined ? getView<'float32'>('sourceCosts') : undefined,
+            props.sourceCosts !== undefined ? getView('sourceCosts', 'float32') : undefined,
           sourceCount:
-            props.sourceCount !== undefined ? getView<'uint32'>('sourceCount') : undefined,
-          sourceMask: props.sourceMask !== undefined ? getView<'uint32'>('sourceMask') : undefined,
-          costBreaks: props.costBreaks !== undefined ? getView<'float32'>('costBreaks') : undefined,
+            props.sourceCount !== undefined ? getView('sourceCount', 'uint32') : undefined,
+          sourceMask: props.sourceMask !== undefined ? getView('sourceMask', 'uint32') : undefined,
+          costBreaks: props.costBreaks !== undefined ? getView('costBreaks', 'float32') : undefined,
           output: {
             costs: getView<'float32'>('costs'),
             settledAt:

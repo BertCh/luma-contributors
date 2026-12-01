@@ -53,9 +53,9 @@ export const SPLAT_DENSITY_REJECTIONS: readonly KernelAuditRejection[] = [
   },
   {
     exportName: 'GPUSplatDensity',
-    name: 'literal k one above the neighbor capacity',
+    name: 'literal neighborCount one above the neighbor capacity',
     kind: 'dispatch',
     limit: 2,
-    rejects: /^Error: gpu-splat-density k must be an integer in \[1, 2\]$/
+    rejects: /^Error: gpu-splat-density neighborCount must be an integer in \[1, 2\]$/
   }
 ];

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateFiniteFloat32,
   validatePairStatisticsBounds,
@@ -55,11 +54,6 @@ export function getGPUVariogramParameterValues(
   if (target.length < GPU_VARIOGRAM_PARAMETER_LENGTH) {
     throw new Error(`GPUVariogram target must hold ${GPU_VARIOGRAM_PARAMETER_LENGTH} elements`);
   }
-  validateRequirement(
-    'GPUVariogram',
-    !('azimuthOffset' in settings),
-    'azimuthOffset was removed. Use sectorOffsetRadians'
-  );
   const sectorOffsetRadians = settings.sectorOffsetRadians ?? 0;
   validatePairStatisticsBounds('GPUVariogram', settings.bounds, settings.maximumDistance);
   validateFiniteFloat32('GPUVariogram', 'sectorOffsetRadians', sectorOffsetRadians);

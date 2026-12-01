@@ -7,10 +7,6 @@ import {
   type CPUHostRowsOptions
 } from '../../analysis-core/operations/compact-host-offsets';
 
-import {
-  snapshotConstructionFields,
-  snapshotConstructionSpatialContext
-} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
@@ -23,6 +19,7 @@ import {
   getCPUOperationUint32Rows
 } from '../../analysis-core/operations/cpu-operation-rows';
 import {
+  captureMinimumBoundsOperation,
   GPUMinimumBoundsOperation,
   type MinimumBoundsOperationProps
 } from './gpu-minimum-bounds-operation';
@@ -417,51 +414,8 @@ export function computeMinimumBoundsOnCPU(input: CPUMinimumBoundsInput): CPUMini
 export class CPUMinimumBoundsOperation extends GPUCPUOperation {
   /** Label provenance alongside the incumbent geometry; omission denotes categorical labels. */
   readonly partitionProvenance: Readonly<{labelsComplete?: string}>;
-  constructor(props: MinimumBoundsOperationProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'storage',
-      'positions',
-      'rowCount',
-      'maximumHullVertices',
-      'output',
-      'labels',
-      'labelsComplete',
-      'groupCount',
-      'ringOffsets',
-      'polygonOffsets',
-      'featureOffsets',
-      'featureCount'
-    ]);
-    validateRequirement(
-      props.id ?? 'minimum-bounds',
-      !('bounds' in props.output),
-      'output.bounds was removed; use output.sourceBounds'
-    );
-    const output = snapshotConstructionFields(props.output, [
-      'rectangleCorners',
-      'rectangleSizes',
-      'circles',
-      'longestLines',
-      'diameters',
-
-      'sourceBounds',
-      'labelsComplete',
-      'precisionLimited',
-      'hullSizes',
-      'status'
-    ]);
-    props = Object.freeze({
-      ...props,
-      ...(props.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(props.spatialContext)}
-        : {}),
-      output: Object.freeze({
-        ...output,
-        status: snapshotConstructionFields(output.status, ['overflow', 'groupOverflow'])
-      })
-    });
+  constructor(inputProps: MinimumBoundsOperationProps) {
+    const props = captureMinimumBoundsOperation(inputProps);
     const id = props.id ?? 'minimum-bounds';
     resolveGPUSpatialContext(id, props.spatialContext);
     validateCapacity(id, 'rowCount', props.rowCount, 0);

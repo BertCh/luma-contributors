@@ -32,11 +32,8 @@ import {
   GPUMultipleTestingAdjustment,
   GPU_MULTIPLE_TESTING_MAXIMUM_ROWS
 } from './gpu-multiple-testing-adjustment';
-import {
-  MULTIPLE_TESTING_COUNT_OUTPUT_NAMES,
-  validateMultipleTestingCountPorts
-} from './multiple-testing-counts';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {MULTIPLE_TESTING_COUNT_OUTPUT_NAMES} from './multiple-testing-counts';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {MULTIPLE_TESTING_P_VALUE_WGSL} from './multiple-testing-p-value-wgsl';
 
 const OPERATION = 'GPURasterFalseDiscoveryRateMask';
@@ -127,6 +124,17 @@ export type GPURasterFalseDiscoveryRateMaskProps = {
   output: GPURasterFalseDiscoveryRateMaskOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'cellCount',
+  'pValues',
+  'validity',
+  'method',
+  'minimumFamilySize',
+  'parameters',
+  'output'
+] as const satisfies readonly (keyof GPURasterFalseDiscoveryRateMaskProps)[];
+
 /**
  * Field significance of a p-value raster: the multiple-testing adjustment of every tested cell
  * (`GPUMultipleTestingAdjustment`: Bonferroni, Holm, Benjamini-Hochberg, Benjamini-Yekutieli) and a
@@ -146,25 +154,19 @@ export type GPURasterFalseDiscoveryRateMaskProps = {
  * `method`, `minimumFamilySize`, the histogram bin count and which optional views exist.
  */
 export class GPURasterFalseDiscoveryRateMask implements GPUCommandNodeProducer {
+  readonly props: Readonly<
+    Pick<GPURasterFalseDiscoveryRateMaskProps, (typeof CONSTRUCTION_FIELDS)[number]>
+  >;
   readonly id: string;
   readonly method: GPURasterFalseDiscoveryRateMethod;
 
-  constructor(readonly props: GPURasterFalseDiscoveryRateMaskProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'cellCount',
-      'pValues',
-      'validity',
-      'method',
-      'minimumFamilySize',
-      'parameters',
-      'output'
-    ]);
-    const id = props.id ?? 'raster-false-discovery-rate-mask';
-    validateMultipleTestingCountPorts(id, props.output);
-    props = Object.freeze({
-      ...props,
-      output: snapshotConstructionFields(props.output, [
+  constructor(inputProps: GPURasterFalseDiscoveryRateMaskProps) {
+    this.props = inputProps;
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const id = captured.id ?? 'raster-false-discovery-rate-mask';
+    const props = Object.freeze({
+      ...captured,
+      output: captureConstructionFields(captured.output, [
         'significant',
         'adjustedPValues',
         ...MULTIPLE_TESTING_COUNT_OUTPUT_NAMES,

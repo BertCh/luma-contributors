@@ -65,7 +65,7 @@ function makeLidar(rayCount = 6, rowCount = 2) {
       rowCount,
       parameters: view('grid-parameters', 'float32', GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH),
       cellOffsets: view('offsets', 'uint32', 9),
-      pairRows: view('pairs', 'uint32', 8),
+      sceneRows: view('pairs', 'uint32', 8),
       status: {
         count: view('pair-count', 'uint32', 1),
         requiredCount: view('required-pairs', 'uint32', 1),

@@ -94,6 +94,7 @@ export type SplatTSDFFusionNodeProps = Pick<
   validity: GraphDataView<'uint32'>;
   cameraSource: GraphDataView<'float32'> | Float32Array;
   observationStatus: readonly {view: GraphDataView<'uint32'>; capacityLoss: boolean}[];
+  precisionCounts: readonly GraphDataView<'uint32'>[];
   cameraKind: 'perspective' | 'orthographic';
   dimensions: GPUSplatVoxelGrid['dimensions'];
   cellCount: number;
@@ -115,6 +116,7 @@ export function getSplatTSDFFusionNodes<Parameters>(
     validity,
     pixelWeights,
     observationStatus,
+    precisionCounts,
     output
   } = props;
   const {distances, weights, status} = output;
@@ -161,6 +163,34 @@ preparedParameters[preparedParametersOffset + ${OBSERVATION_LOSS_WORD}u] =
   select(0.0, 1.0, ${['capacityLoss', ...incomplete].join(' || ')});`
     })
   );
+  if (precisionCounts.length || status.precisionCullCount) {
+    const precisionBindings = precisionCounts.map((view, index) =>
+      getWGSLKernelBinding(`upstreamPrecisionCount${index}`, view)
+    );
+    const sum = precisionBindings.map(
+      ({name}) => `total += min(${name}[${name}Offset], 0xffffffffu - total);`
+    );
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-projection-precision`,
+        operation: OPERATION,
+        invocationCount: 1,
+        bindings: [
+          ...precisionBindings,
+          getWGSLKernelBinding('preparedParameters', integrationParameters, 'read_write'),
+          ...(status.precisionCullCount
+            ? [getWGSLKernelBinding('precisionCullCount', status.precisionCullCount, 'read_write')]
+            : [])
+        ],
+        body: [
+          'var total = 0u;',
+          ...sum,
+          `if (total != 0u) { preparedParameters[preparedParametersOffset + ${OBSERVATION_LOSS_WORD}u] = 1.0; }`,
+          status.precisionCullCount ? 'precisionCullCount[precisionCullCountOffset] = total;' : ''
+        ].join('\n')
+      })
+    );
+  }
   // Publish the translated origin in a separate dispatch. Metal can reassociate the
   // translation with a per-voxel add in the same shader and round away fine-grid offsets.
   nodes.push(

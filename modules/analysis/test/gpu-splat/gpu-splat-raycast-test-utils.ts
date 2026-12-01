@@ -66,7 +66,7 @@ export function uploadRaycastGrid(
       rowCount: packed.scene.opacities.length,
       parameters: fixture.view('float32', packed.parameters).view,
       cellOffsets: fixture.view('uint32', lists.cellOffsets).view,
-      pairRows: fixture.view('uint32', lists.pairRows).view,
+      sceneRows: fixture.view('uint32', lists.sceneRows).view,
       status: {
         count: scalar(lists.count).view,
         requiredCount: scalar(lists.requiredCount).view,

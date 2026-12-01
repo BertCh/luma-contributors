@@ -7,7 +7,7 @@ import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-co
 import {validateShapeDescriptorMeasurements} from './shape-descriptors-measurement-validation';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPUShapeDescriptors,
   type GPUShapeDescriptorsProps,
@@ -31,11 +31,15 @@ export type ShapeDescriptorsOperationProps = Pick<
   output: RequiredGeometryOutput<{[Column in keyof GPUShapeDescriptorsOutput]?: string}>;
 };
 
+function hasShapeDescriptorOutput<Columns extends object>(
+  output: Columns
+): output is RequiredGeometryOutput<Columns> {
+  return Object.values(output).some(value => value !== undefined);
+}
+
 /** @internal Capture supported columns by name for both operation backends. */
-export function snapshotShapeDescriptorsOperation(
-  props: ShapeDescriptorsOperationProps
-): ShapeDescriptorsOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotShapeDescriptorsOperation(props: ShapeDescriptorsOperationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'spatialContext',
     'convexityMethod',
@@ -50,7 +54,7 @@ export function snapshotShapeDescriptorsOperation(
     'featureCount',
     'output'
   ]);
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'areas',
     'perimeters',
     'polsbyPopper',
@@ -63,7 +67,7 @@ export function snapshotShapeDescriptorsOperation(
   ]);
   validateRequirement(
     snapshot.id ?? 'shape-descriptors',
-    Object.values(output).some(value => value !== undefined),
+    hasShapeDescriptorOutput(output),
     'output must name at least one terminal column'
   );
   validateRequirement(
@@ -110,11 +114,11 @@ export class GPUShapeDescriptorsOperation extends GPUContributorOperation {
         new GPUShapeDescriptors({
           ...props,
           id,
-          positions: getView<'float32x2'>('positions'),
-          ringOffsets: getView<'uint32'>('ringOffsets'),
-          polygonOffsets: getView<'uint32'>('polygonOffsets'),
-          featureOffsets: getView<'uint32'>('featureOffsets'),
-          parameters: getView<'float32'>('parameters'),
+          positions: getView('positions', 'float32x2'),
+          ringOffsets: getView('ringOffsets', 'uint32'),
+          polygonOffsets: getView('polygonOffsets', 'uint32'),
+          featureOffsets: getView('featureOffsets', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           output: Object.fromEntries(
             Object.entries(props.output)
               .filter(([, value]) => value !== undefined)

@@ -111,14 +111,10 @@ it('ING-18 distinguishes active solar rows from padded allocation and names the 
   expect(Array.from(target.slice(4))).toEqual(new Array(8).fill(7));
 });
 
-it('UNI-19 resolves explicit RVT degrees and clockwise bin selections and rejects retired props', () => {
+it('UNI-19 resolves explicit RVT degrees and clockwise bin selections', () => {
   const values = getGPUTerrainHorizonParameterValues({rvtDirectionDegrees: 90}, GRID);
   expect(values.length).toBe(12);
   expect(values[8]).toBe(90);
-  const retiredDirection = {rvtDirectionDegrees: 90, anisotropyAzimuthDegrees: 90};
-  expect(() => getGPUTerrainHorizonParameterValues(retiredDirection, GRID)).toThrow(
-    /anisotropyAzimuthDegrees.*removed.*rvtDirectionDegrees/
-  );
   const options = {
     maximumDistance: 10,
     minimumDistance: 1,
@@ -130,14 +126,7 @@ it('UNI-19 resolves explicit RVT degrees and clockwise bin selections and reject
   const model = resolvePointHorizonModel('bins', GRID, options);
   // Eight full-cycle bins, clockwise from grid north: bin 2 is east (90 degrees).
   expect([model.azimuthCount, model.firstAzimuthIndex, model.azimuthBinCount]).toEqual([8, 2, 3]);
-  const retiredFirstBin = {...options, firstAzimuth: 2};
-  expect(() => resolvePointHorizonModel('bins', GRID, retiredFirstBin)).toThrow(
-    /firstAzimuth.*removed.*firstAzimuthIndex/
-  );
   const retiredBinCount = {...options, azimuthSpan: 3};
-  expect(() => resolvePointHorizonModel('bins', GRID, retiredBinCount)).toThrow(
-    /azimuthSpan.*removed.*azimuthBinCount/
-  );
   const context = createKernelAuditContext('visibility-aliases');
   try {
     const props = {
@@ -150,14 +139,8 @@ it('UNI-19 resolves explicit RVT degrees and clockwise bin selections and reject
       output: {visibility: context.view('uint32', 1)}
     };
     expect(() => new GPUPointHorizonVisibility(props)).not.toThrow();
-    expect(() => new GPUPointHorizonVisibility({...props, ...retiredFirstBin})).toThrow(
-      /firstAzimuth.*removed.*firstAzimuthIndex/
-    );
     const inheritedRetiredBinCount: typeof props = Object.create(retiredBinCount);
     Object.assign(inheritedRetiredBinCount, props);
-    expect(() => new GPUPointHorizonVisibility(inheritedRetiredBinCount)).toThrow(
-      /azimuthSpan.*removed.*azimuthBinCount/
-    );
   } finally {
     context.device.destroy();
   }

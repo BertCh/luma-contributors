@@ -253,7 +253,7 @@ it('finds three planted floaters with the real indexed 3D neighborhoods and feed
     );
     const settings = {
       minimumNeighbors: 1,
-      k: 4,
+      neighborCount: 4,
       multiplier: 3,
       minimumFieldDensity: 1e-4,
       maximumScale: 4,
@@ -423,7 +423,7 @@ it('uses the source covariance for hand-written lists and rewrites invalid and o
       ).view
     };
     const settings = {
-      k: 2,
+      neighborCount: 2,
       minimumNeighbors: 1,
       minimumFieldDensity: 0.6,
       minimumOpacity: 0.1,
@@ -648,7 +648,7 @@ it('preserves a half-ulp nearest-distance mean and excludes incomplete queries f
     const sourceStatus = fixture.view('uint32', new Uint32Array(3));
     const parameters = fixture.view(
       'float32',
-      getGPUSplatOutlierDetectionParameterValues({k: 2, multiplier: 1.3})
+      getGPUSplatOutlierDetectionParameterValues({neighborCount: 2, multiplier: 1.3})
     );
     const result = addOutlier(fixture, {
       scene,
@@ -663,7 +663,9 @@ it('preserves a half-ulp nearest-distance mean and excludes incomplete queries f
     expectScores(await result.readScores(), [-Math.sqrt(1.5), 0, Math.sqrt(1.5)], 2e-6);
 
     sourceStatus.buffer.write(new Uint32Array([0, 0, 4]));
-    parameters.buffer.write(getGPUSplatOutlierDetectionParameterValues({k: 2, multiplier: 0.5}));
+    parameters.buffer.write(
+      getGPUSplatOutlierDetectionParameterValues({neighborCount: 2, multiplier: 0.5})
+    );
     await fixture.run();
     await result.expectResult({
       reasons: [0, 0, 0],
@@ -885,7 +887,7 @@ it('uses the complete population across the first 256 rows and clears its moment
       scene,
       neighbors,
       criteria: {sparse: true},
-      k: 1,
+      neighborCount: 1,
       multiplier: 2
     });
     await fixture.run();
@@ -973,7 +975,7 @@ it('averages published distances when their stored squares reverse the refined o
       scene,
       neighbors,
       criteria: {sparse: true},
-      k: 2,
+      neighborCount: 2,
       multiplier: 1
     });
     await fixture.run();
@@ -1240,7 +1242,7 @@ it('distinguishes two centers at distance 2^-76 from true coincidence when their
       scene,
       neighbors,
       criteria: {oversized: true},
-      k: 1,
+      neighborCount: 1,
       scaleMultiplier: 1
     });
     await fixture.run();

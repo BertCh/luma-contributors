@@ -55,7 +55,7 @@ import {
   validateCapacity,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getRasterBandViews,
   getRasterBufferBandNodes,
@@ -384,6 +384,27 @@ export type GPUTerrainHorizonProps = {
   horizonFormat?: GPUTerrainHorizonFormat;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'grid',
+  'elevation',
+  'parameters',
+  'output',
+  'directionCount',
+  'maximumRadius',
+  'stepGrowth',
+  'algorithm',
+  'parameterLayout',
+  'maximumStepsPerDispatch',
+  'cellSizeMode',
+  'rowDirection',
+  'horizonFormat'
+] as const satisfies readonly (keyof GPUTerrainHorizonProps)[];
+
+type GPUTerrainHorizonSnapshot = Readonly<
+  Pick<GPUTerrainHorizonProps, (typeof CONSTRUCTION_FIELDS)[number]>
+>;
+
 /**
  * Computes horizon-angle maps for `directionCount` azimuth sectors by bounded ray marching, plus
  * sky-view factor, openness and anisotropic sky-view factor from the same rays.
@@ -449,7 +470,7 @@ export class GPUTerrainHorizon implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTerrainHorizonProps;
+  readonly props: GPUTerrainHorizonSnapshot;
   /** Number of azimuth sectors. */
   readonly directionCount: number;
   /** Grid-bounded ray-march distances in pixels; empty for sweep, which has no march schedule. */
@@ -465,23 +486,8 @@ export class GPUTerrainHorizon implements GPUCommandNodeProducer {
   /** Row direction the kernels use: the prop, or the direction the grid affine states. */
   readonly rowDirection: GPURasterRowDirection;
 
-  constructor(props: GPUTerrainHorizonProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'grid',
-      'elevation',
-      'parameters',
-      'output',
-      'directionCount',
-      'maximumRadius',
-      'stepGrowth',
-      'algorithm',
-      'parameterLayout',
-      'maximumStepsPerDispatch',
-      'cellSizeMode',
-      'rowDirection',
-      'horizonFormat'
-    ]);
+  constructor(inputProps: GPUTerrainHorizonProps) {
+    const props = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     this.id = props.id ?? 'terrain-horizon';
     this.props = props;
     const {id} = this;

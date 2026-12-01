@@ -48,11 +48,11 @@ it('nearest compact status distinguishes final capacity from candidate loss and 
         new GPUNearestFeatureJoin({
           queries: {
             kind: 'points',
-            positions: harness.getView('queries'),
-            sourceIds: harness.getView('queryIds')
+            positions: harness.getView('queries', 'float32x2'),
+            sourceIds: harness.getView('queryIds', 'uint32')
           },
-          features: {kind: 'points', positions: harness.getView('features')},
-          radius: harness.getView('radius'),
+          features: {kind: 'points', positions: harness.getView('features', 'float32x2')},
+          radius: harness.getView('radius', 'float32'),
           candidateCapacity,
           output: {
             nearestFeatureIds: harness.getView<'uint32'>('nearestIds'),

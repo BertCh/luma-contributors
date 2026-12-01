@@ -113,6 +113,25 @@ export type GPUGaussianRandomFieldProps = {
   | {positions: GraphDataView<'float32x2'>; grid?: never}
 );
 
+function snapshotGaussianRandomFieldProps(props: GPUGaussianRandomFieldProps) {
+  return snapshotInterpolationConstructionProps(
+    props,
+    [
+      'conditioning',
+      'grid',
+      'id',
+      'method',
+      'modeCount',
+      'output',
+      'parameters',
+      'positions',
+      'spatialContext'
+    ],
+    ['values', 'validity', 'status', 'clippedEigenvalueMass'],
+    ['approximation', 'candidateOverflow']
+  );
+}
+
 function binding(name: string, view: GraphDataView, write = false): WGSLKernelBinding {
   return {
     name,
@@ -161,24 +180,10 @@ export class GPUGaussianRandomField implements GPUCommandNodeProducer {
   private readonly paddedWidth: number;
   private readonly paddedHeight: number;
 
-  readonly props: GPUGaussianRandomFieldProps;
-  constructor(props: GPUGaussianRandomFieldProps) {
-    this.props = props = snapshotInterpolationConstructionProps(
-      props,
-      [
-        'conditioning',
-        'grid',
-        'id',
-        'method',
-        'modeCount',
-        'output',
-        'parameters',
-        'positions',
-        'spatialContext'
-      ],
-      ['values', 'validity', 'status', 'clippedEigenvalueMass'],
-      ['approximation', 'candidateOverflow']
-    );
+  readonly props: ReturnType<typeof snapshotGaussianRandomFieldProps>;
+  constructor(input: GPUGaussianRandomFieldProps) {
+    const props = snapshotGaussianRandomFieldProps(input);
+    this.props = props;
     this.id = props.id ?? 'GPUGaussianRandomField';
     resolveGPUSpatialContext(this.id, props.spatialContext, {
       ...GPU_PLANAR_SPATIAL_CONTEXT_SUPPORT,

@@ -4,6 +4,7 @@
 
 import {
   captureDataframeConstructorProps,
+  type DataframeConstructorSnapshot,
   type DataframePropKeys,
   type DataframeOutputSelection
 } from './dataframe-constructor-contracts';
@@ -209,6 +210,24 @@ const COLUMN_OUTPUTS: readonly {
   {name: 'quarter', field: 'quarter'}
 ];
 
+const CALENDAR_BUCKETS_FIELDS = [
+  'id',
+  'timestamps',
+  'unit',
+  'temporalContext',
+  'mask',
+  'utcOffsets',
+  'timeZone',
+  'parameters',
+  'output'
+] as const satisfies readonly (keyof GPUCalendarBucketsProps<GraphDataView | GraphVectorView>)[];
+
+type GPUCalendarBucketsSnapshot<
+  Props extends GPUCalendarBucketsProps<GraphDataView | GraphVectorView>
+> = DataframeConstructorSnapshot<
+  Pick<Props, Extract<keyof Props, (typeof CALENDAR_BUCKETS_FIELDS)[number]>>
+>;
+
 /**
  * Decodes epoch timestamps (milliseconds by default, see `unit`) into calendar columns (year, month, day, hour, minute,
  * weekday, day of year, ISO week, ISO week-year, quarter) and an hour by weekday count matrix, so
@@ -244,7 +263,7 @@ export class GPUCalendarBuckets<
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: Props & GPUCalendarBucketsProps<Props['timestamps']>;
+  readonly props: GPUCalendarBucketsSnapshot<Props>;
   /** Number of input rows. */
   readonly rowCount: number;
   /** Unit of `timestamps`, from `temporalContext` or `unit`. */
@@ -263,19 +282,14 @@ export class GPUCalendarBuckets<
         never
       >
   ) {
-    const props = captureDataframeConstructorProps(input.id ?? 'calendar-buckets', input, [
-      'id',
-      'timestamps',
-      'unit',
-      'temporalContext',
-      'mask',
-      'utcOffsets',
-      'timeZone',
-      'parameters',
-      'output'
-    ]);
+    const declaredInput: Props = input;
+    const props = captureDataframeConstructorProps<Props, typeof CALENDAR_BUCKETS_FIELDS>(
+      input.id ?? 'calendar-buckets',
+      declaredInput,
+      CALENDAR_BUCKETS_FIELDS
+    );
     this.id = props.id ?? 'calendar-buckets';
-    this.props = props as Props & GPUCalendarBucketsProps<Props['timestamps']>;
+    this.props = props;
     const id = this.id;
     const {output} = props;
     this.unit = resolveCalendarUnit(id, props);

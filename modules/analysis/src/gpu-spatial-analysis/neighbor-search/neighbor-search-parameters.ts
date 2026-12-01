@@ -39,7 +39,6 @@ export const GPU_NEIGHBOR_SEARCH_PARAMETER_SCHEMA: GPUSpatialParameterSchema<'fl
     id: 'neighbor-search',
     format: 'float32',
     wordLength: GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH,
-    renamedFields: {radius: 'maximumDistance', weightKind: 'weightType'},
     fields: [
       {name: 'minimumX', format: 'float32', wordOffset: 0, defaultValue: 0, dynamic: true},
       {name: 'minimumY', format: 'float32', wordOffset: 1, defaultValue: 0, dynamic: true},
@@ -166,8 +165,18 @@ export type GPUNeighborSearchSettings = {
 /** Mode-aware settings; the original settings-only overload remains available. */
 export type GPUNeighborSearchModeSettings = GPUNeighborSearchSettings &
   (
-    | {mode: 'radius'; searchRadius: number; maximumDistance?: never}
-    | {mode: 'knn'; searchRadius?: never; maximumDistance?: number}
+    | {
+        /** Validates a required finite search radius for the radius-search contributor. */
+        mode: 'radius';
+        searchRadius: number;
+        maximumDistance?: never;
+      }
+    | {
+        /** Validates an optional distance cutoff for the nearest-neighbor contributor. */
+        mode: 'knn';
+        searchRadius?: never;
+        maximumDistance?: number;
+      }
   );
 
 /** Validates and defaults the weight rule. @internal */
@@ -175,11 +184,6 @@ export function resolveNeighborSearchWeightType(
   settings: Pick<GPUNeighborSearchSettings, 'weightType'>
 ): GPUNeighborSearchWeightType {
   const {weightType} = settings;
-  validateRequirement(
-    'GPUNeighborSearch',
-    !('weightKind' in settings),
-    'weightKind was renamed; use weightType'
-  );
   validateRequirement(
     'GPUNeighborSearch',
     weightType === undefined ||
@@ -223,15 +227,6 @@ export function getGPUNeighborSearchParameterValues(
   settings: GPUNeighborSearchSettings & {mode?: 'radius' | 'knn'}
 ): Float32Array {
   const {mode, searchRadius, maximumDistance} = settings;
-  validateRequirement(
-    'GPUNeighborSearch',
-    !('radius' in settings),
-    mode === 'radius'
-      ? 'radius was renamed; use searchRadius'
-      : mode === 'knn'
-        ? 'radius was renamed; use maximumDistance'
-        : 'radius was renamed; use searchRadius in radius mode or maximumDistance in kNN mode'
-  );
   validateRequirement(
     'GPUNeighborSearch',
     mode === undefined || mode === 'radius' || mode === 'knn',

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 
 import {
@@ -97,50 +97,14 @@ export type GPUNetworkPotentialPathAreaProps = {
  */
 export class GPUNetworkPotentialPathArea implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUNetworkPotentialPathAreaProps;
+  readonly props: Readonly<ReturnType<typeof snapshotNetworkPotentialPathAreaProps>>;
   /** Number of nodes. */
   readonly nodeCount: number;
   /** Number of edge slots. */
   readonly edgeCount: number;
 
   constructor(originalProps: GPUNetworkPotentialPathAreaProps) {
-    const settings = snapshotConstructionFields(originalProps, [
-      'id',
-      'topology',
-      'forwardCosts',
-      'reverseCosts',
-      'forwardComplete',
-      'reverseComplete',
-      'budget',
-      'output'
-    ]);
-    const outputSettings = snapshotConstructionFields(settings.output, [
-      'edgeSlack',
-      'edgeInPrism',
-      'nodeInPrism',
-      'summary',
-      'status'
-    ]);
-    const props = {
-      ...settings,
-      topology: snapshotConstructionFields(settings.topology, [
-        'offsets',
-        'neighbors',
-        'weights',
-        'nodePositions'
-      ]),
-      output: {
-        ...outputSettings,
-        ...(outputSettings.status
-          ? {
-              status: snapshotConstructionFields(outputSettings.status, [
-                'complete',
-                'invalidInput'
-              ])
-            }
-          : {})
-      }
-    };
+    const props = snapshotNetworkPotentialPathAreaProps(originalProps);
     this.id = props.id ?? 'network-potential-path-area';
     this.props = props;
     validateNetworkWritableViews(this.id, {
@@ -420,4 +384,41 @@ for (var slot = offsets[offsetsOffset + index]; slot < offsets[offsetsOffset + i
       })
     ];
   }
+}
+
+function snapshotNetworkPotentialPathAreaProps(originalProps: GPUNetworkPotentialPathAreaProps) {
+  const settings = captureConstructionFields(originalProps, [
+    'id',
+    'topology',
+    'forwardCosts',
+    'reverseCosts',
+    'forwardComplete',
+    'reverseComplete',
+    'budget',
+    'output'
+  ]);
+  const outputSettings = captureConstructionFields(settings.output, [
+    'edgeSlack',
+    'edgeInPrism',
+    'nodeInPrism',
+    'summary',
+    'status'
+  ]);
+  return {
+    ...settings,
+    topology: captureConstructionFields(settings.topology, [
+      'offsets',
+      'neighbors',
+      'weights',
+      'nodePositions'
+    ]),
+    output: {
+      ...outputSettings,
+      ...(outputSettings.status
+        ? {
+            status: captureConstructionFields(outputSettings.status, ['complete', 'invalidInput'])
+          }
+        : {})
+    }
+  };
 }

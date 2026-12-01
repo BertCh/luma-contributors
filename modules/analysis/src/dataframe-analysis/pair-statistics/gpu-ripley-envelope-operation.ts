@@ -8,7 +8,7 @@ import {
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {GPURipleyEnvelope, type GPURipleyEnvelopeStatistic} from './gpu-ripley-envelope';
@@ -48,7 +48,7 @@ export type RipleyEnvelopeOperationProps = {
 export function snapshotRipleyEnvelopeOperation(
   props: RipleyEnvelopeOperationProps
 ): RipleyEnvelopeOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+  const snapshot = captureConstructionFields(props, [
     'id',
     'spatialContext',
     'positions',
@@ -71,7 +71,7 @@ export function snapshotRipleyEnvelopeOperation(
         ? undefined
         : snapshotConstructionSpatialContext(snapshot.spatialContext),
     gridSize: Object.freeze([...snapshot.gridSize]) as readonly [number, number],
-    output: snapshotConstructionFields<RipleyEnvelopeOperationProps['output']>(snapshot.output, [
+    output: captureConstructionFields(snapshot.output, [
       'lower',
       'upper',
       'globalLower',
@@ -116,7 +116,7 @@ export class GPURipleyEnvelopeOperation extends GPUContributorOperation {
       },
       outputs,
       createContributor: getView => {
-        const positions = getView<'float32x2'>('positions');
+        const positions = getView('positions', 'float32x2');
         validateRequirement(
           id,
           positions.length === rowCount,
@@ -125,9 +125,9 @@ export class GPURipleyEnvelopeOperation extends GPUContributorOperation {
         return new GPURipleyEnvelope({
           ...props,
           positions,
-          parameters: getView<'float32'>('parameters'),
-          mask: props.mask === undefined ? undefined : getView<'uint32'>('mask'),
-          observedK: props.observedK === undefined ? undefined : getView<'float32'>('observedK'),
+          parameters: getView('parameters', 'float32'),
+          mask: props.mask === undefined ? undefined : getView('mask', 'uint32'),
+          observedK: props.observedK === undefined ? undefined : getView('observedK', 'float32'),
           output: {
             lower: props.output.lower === undefined ? undefined : getView<'float32'>('lower'),
             upper: props.output.upper === undefined ? undefined : getView<'float32'>('upper'),

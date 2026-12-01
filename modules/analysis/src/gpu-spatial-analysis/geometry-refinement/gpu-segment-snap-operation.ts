@@ -150,9 +150,9 @@ export class GPUSegmentSnapOperation extends GPUContributorOperation {
           candidateCapacity: props.candidateCapacity,
           candidateOverflowPolicy: props.candidateOverflowPolicy,
           maximumVerticesPerLine: props.maximumVerticesPerLine,
-          positions: getView<'float32x2'>('positions'),
-          lineOffsets: getView<'uint32'>('lineOffsets'),
-          referencePositions: getView<'float32x2'>('referencePositions'),
+          positions: getView('positions', 'float32x2'),
+          lineOffsets: getView('lineOffsets', 'uint32'),
+          referencePositions: getView('referencePositions', 'float32x2'),
           output: {
             positions: getView<'float32x2'>('positionsOutput'),
             sourceEdges: getView<'uint32'>('sourceEdges'),

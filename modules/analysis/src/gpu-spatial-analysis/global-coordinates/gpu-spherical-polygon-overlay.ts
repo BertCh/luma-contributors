@@ -20,7 +20,8 @@ import {
 } from '../polygon-overlay/gpu-polygon-overlay';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  snapshotConstructionFields,
+  captureConstructionFieldSubset,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateOutlineOutputPasses} from '../outline-geometry/validate-outline-output-passes';
@@ -60,8 +61,8 @@ const RESULT_STATUS_FIELDS = [
   'ringCount',
   'requiredRingCount',
   'nodedSegmentRequiredCount'
-];
-const BOUNDARY_STATUS_FIELDS = ['count', 'requiredCount', 'overflow', 'candidateOverflow'];
+] as const;
+const BOUNDARY_STATUS_FIELDS = ['count', 'requiredCount', 'overflow', 'candidateOverflow'] as const;
 const RETIRED_STATUS_FIELDS = [
   'requiredCount',
   'iterationCount',
@@ -72,17 +73,13 @@ const RETIRED_STATUS_FIELDS = [
   'uncertainCount'
 ];
 
-function snapshotSphericalOverlayFields<Properties extends object>(
+function snapshotSphericalOverlayStatus<
+  Properties extends object,
+  const Keys extends readonly (keyof Properties & string)[]
+>(
   properties: Properties,
-  declaredFields: readonly string[]
-): Properties {
-  return snapshotConstructionFields(properties, declaredFields as (keyof Properties)[]);
-}
-
-function snapshotSphericalOverlayStatus<Properties extends object>(
-  properties: Properties,
-  supportedFields: readonly string[]
-): Properties {
+  supportedFields: Keys & (number extends Keys['length'] ? never : unknown)
+) {
   // Status is the only descriptor with rejected output keys. Inspect supplied own keys and
   // explicitly known retired names through the prototype chain, without touching unrelated
   // getters on ordinary input/metadata descriptors.
@@ -91,7 +88,12 @@ function snapshotSphericalOverlayStatus<Properties extends object>(
     ...RETIRED_STATUS_FIELDS,
     ...Object.getOwnPropertyNames(properties)
   ]);
-  return snapshotConstructionFields(properties, [...fields] as (keyof Properties)[]);
+  const captured = captureConstructionFieldSubset(
+    properties as Properties & Record<string, unknown>,
+    [...fields]
+  );
+  // Own and retired fields are discovered for validation. Every supported key is always included.
+  return captured as Readonly<Pick<Properties, Keys[number]>>;
 }
 
 function validateSphericalOverlayStatus(
@@ -167,6 +169,21 @@ export type GPUSphericalPolygonOverlayProps = {
   };
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'spatialContext',
+  'left',
+  'right',
+  'operation',
+  'leftComplement',
+  'rightComplement',
+  'chartCenter',
+  'minimumCosine',
+  'vertexTolerance',
+  'capacity',
+  'output'
+] as const satisfies readonly (keyof GPUSphericalPolygonOverlayProps)[];
+
 /**
  * General nonconvex shell/hole Boolean overlay in a supplied spherical hemisphere chart.
  * Gnomonic projection maps minor great-circle arcs to straight lines; the existing snap-rounded
@@ -188,32 +205,21 @@ export class GPUSphericalPolygonOverlay implements GPUCommandNodeProducer {
   private readonly swap: boolean;
   private readonly horizontal: number[];
   private readonly vertical: number[];
-  readonly props: GPUSphericalPolygonOverlayProps;
-  constructor(props: GPUSphericalPolygonOverlayProps) {
+  readonly props: Readonly<
+    Pick<GPUSphericalPolygonOverlayProps, (typeof CONSTRUCTION_FIELDS)[number]>
+  >;
+  constructor(inputProps: GPUSphericalPolygonOverlayProps) {
     // Snapshot nested descriptors before validating so a caller cannot add an unvalidated output
     // or replace a validated view before deferred graph construction. Buffer contents stay mutable.
-    props = snapshotSphericalOverlayFields(props, [
-      'id',
-      'spatialContext',
-      'left',
-      'right',
-      'operation',
-      'leftComplement',
-      'rightComplement',
-      'chartCenter',
-      'minimumCosine',
-      'vertexTolerance',
-      'capacity',
-      'output'
-    ]);
-    const output = snapshotSphericalOverlayFields(props.output, [
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const output = captureConstructionFields(captured.output, [
       'geometry',
       'complement',
       'status',
       'boundary',
       'featureSources'
     ]);
-    const boundary = snapshotSphericalOverlayFields(output.boundary, [
+    const boundary = captureConstructionFields(output.boundary, [
       'endpoints',
       'operandIds',
       'sourceFeatureIds',
@@ -226,16 +232,20 @@ export class GPUSphericalPolygonOverlay implements GPUCommandNodeProducer {
       'polygonOffsets',
       'featureOffsets',
       'sourceIds'
-    ];
-    props = Object.freeze({
-      ...props,
-      chartCenter: Object.freeze([...props.chartCenter]) as readonly [number, number, number],
-      capacity: snapshotSphericalOverlayFields(props.capacity, ['intersections', 'nodedSegments']),
-      left: snapshotSphericalOverlayFields(props.left, operandFields),
-      right: snapshotSphericalOverlayFields(props.right, operandFields),
+    ] as const;
+    const snapshot = Object.freeze({
+      ...captured,
+      chartCenter: Object.freeze([...captured.chartCenter]) as readonly [number, number, number],
+      capacity: captureConstructionFields(captured.capacity, ['intersections', 'nodedSegments']),
+      left: captureConstructionFields(captured.left, operandFields),
+      right: captureConstructionFields(captured.right, operandFields),
       output: Object.freeze({
         ...output,
-        geometry: snapshotSphericalOverlayFields(output.geometry, operandFields),
+        // The existing geometry capture also preserves a supplied sourceIds field.
+        geometry: captureConstructionFields<
+          typeof output.geometry & {sourceIds?: unknown},
+          typeof operandFields
+        >(output.geometry, operandFields),
         status: snapshotSphericalOverlayStatus(output.status, RESULT_STATUS_FIELDS),
         boundary: Object.freeze({
           ...boundary,
@@ -243,7 +253,7 @@ export class GPUSphericalPolygonOverlay implements GPUCommandNodeProducer {
         }),
         ...(output.featureSources
           ? {
-              featureSources: snapshotSphericalOverlayFields(output.featureSources, [
+              featureSources: captureConstructionFields(output.featureSources, [
                 'sourceRows',
                 'operandIds',
                 'mixed'
@@ -252,16 +262,16 @@ export class GPUSphericalPolygonOverlay implements GPUCommandNodeProducer {
           : {})
       })
     });
-    this.id = props.id ?? 'spherical-polygon-overlay';
-    validateSphericalOverlayOperation(this.id, props.operation);
+    this.id = snapshot.id ?? 'spherical-polygon-overlay';
+    validateSphericalOverlayOperation(this.id, snapshot.operation);
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
       snapshotConstructionSpatialContext(
-        props.spatialContext ?? GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT
+        snapshot.spatialContext ?? GPU_SPHERICAL_DEFAULT_SPATIAL_CONTEXT
       ),
       GPU_SPHERICAL_SPATIAL_CONTEXT_SUPPORT
     );
-    props = Object.freeze({...props, spatialContext: this.spatialContext});
+    const props = Object.freeze({...snapshot, spatialContext: this.spatialContext});
     this.props = props;
     validateUnitVector(props.chartCenter, this.id, 'chartCenter');
     validateRequirement(

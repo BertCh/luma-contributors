@@ -323,13 +323,6 @@ it('validates arrays, props and graph ports at construction', () => {
   ).not.toThrow();
 });
 
-it('CPUSinkhornDivergenceOperation rejects inherited blurRadius before capture', () => {
-  const legacy = Object.setPrototypeOf({...PROPS}, {blurRadius: 1});
-  expect(() => new CPUSinkhornDivergenceOperation(legacy)).toThrow(
-    /blurRadius was removed.*transportRadius/
-  );
-});
-
 it('retains an unreachable target residual with transportRadius one', () => {
   // No coupling can cross two cells with radius one: all target mass (one) is missing.
   const result = computeSinkhornDivergenceOnCPU(
@@ -367,10 +360,6 @@ it('pins the independent one-round two-cell iterate and diagnoses legacy ignored
   expect(Array.from(result.converged)).toEqual([0]);
   expect(Array.from(result.iterationLimitReached)).toEqual([1]);
   expect(Array.from(result.iterationCount)).toEqual([1]);
-  expect(() => compute({...{blurRadius: 0}})).toThrow(/blurRadius was removed.*transportRadius/);
-  expect(() => compute({transportRadius: 1, ...{blurRadius: 1}})).toThrow(
-    /blurRadius was removed.*transportRadius/
-  );
 });
 
 it('reports bounded support even when an empty frame performs no iterations', () => {

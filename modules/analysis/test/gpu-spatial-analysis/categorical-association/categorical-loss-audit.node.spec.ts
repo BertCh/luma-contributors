@@ -25,7 +25,13 @@ it.each([
   try {
     const statusValues = {requiredCount: undefined as GraphDataView<'uint32'> | undefined};
     const status = watchConstructionFields(statusValues, 'weights.status');
-    const provenanceValues = {source: 'upload', criterion: 'knn', k: 2, radius: 4, order: 1};
+    const provenanceValues = {
+      source: 'upload',
+      criterion: 'knn',
+      neighborCount: 2,
+      radius: 4,
+      order: 1
+    };
     const provenance = watchConstructionFields(provenanceValues, 'weights.information.provenance');
     const informationValues = {
       rowCount: 8,

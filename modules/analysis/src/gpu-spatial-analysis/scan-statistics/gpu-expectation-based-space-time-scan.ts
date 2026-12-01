@@ -49,7 +49,7 @@ import {
 import {EXPECTATION_BASED_SCAN_RATIO_WGSL} from './expectation-based-scan-ratio-wgsl';
 import {EXPECTATION_BASED_SCAN_POISSON_WGSL} from './expectation-based-scan-poisson-wgsl';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -426,7 +426,7 @@ export class GPUExpectationBasedSpaceTimeScan implements GPUCommandNodeProducer 
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUExpectationBasedSpaceTimeScanProps;
+  readonly props;
   /** Resolved coordinate space, metric and length unit. */
   readonly spatialContext: GPUSpatialContext;
   /** Number of zones. */
@@ -451,8 +451,8 @@ export class GPUExpectationBasedSpaceTimeScan implements GPUCommandNodeProducer 
   readonly estimatedCommandNodeCount: number;
 
   constructor(props: GPUExpectationBasedSpaceTimeScanProps);
-  constructor(props: GPUExpectationBasedSpaceTimeScanProps, batchReplicates?: number) {
-    const construction = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUExpectationBasedSpaceTimeScanProps, batchReplicates?: number) {
+    const construction = captureConstructionFields(inputProps, [
       'id',
       'positions',
       'spatialContext',
@@ -466,12 +466,12 @@ export class GPUExpectationBasedSpaceTimeScan implements GPUCommandNodeProducer 
       'parameters',
       'output'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...construction,
       ...(construction.spatialContext
         ? {spatialContext: snapshotConstructionSpatialContext(construction.spatialContext)}
         : {}),
-      output: snapshotConstructionFields(construction.output, [
+      output: captureConstructionFields(construction.output, [
         'clusterZones',
         'clusterStatistics',
         'statistics',

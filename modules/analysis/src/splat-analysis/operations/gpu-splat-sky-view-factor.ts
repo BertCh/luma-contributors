@@ -13,7 +13,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -199,7 +199,7 @@ export class GPUSplatSkyViewFactor implements GPUCommandNodeProducer {
 
   /** Snapshots the bindings, shape, quadrature and fixed defaults. */
   constructor(props: GPUSplatSkyViewFactorProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'spatialContext',
       'scene',
@@ -241,12 +241,12 @@ export class GPUSplatSkyViewFactor implements GPUCommandNodeProducer {
       'GPU_SPLAT_SKY_VIEW_MAXIMUM_DIRECTION_COUNT'
     );
     validateRequirement(id, captured.output != null, 'output must be given');
-    const {skyViewFactors, openness, validity, targetStatus, status} = snapshotConstructionFields(
+    const {skyViewFactors, openness, validity, targetStatus, status} = captureConstructionFields(
       captured.output,
       ['skyViewFactors', 'openness', 'validity', 'targetStatus', 'status']
     );
     validateSplatWritableStatus(id, status, STATUS_FIELDS);
-    const statusViews = snapshotConstructionFields(status, STATUS_FIELDS);
+    const statusViews = captureConstructionFields(status, STATUS_FIELDS);
     validateRequirement(
       id,
       captured.sectorCount === undefined || openness != null,

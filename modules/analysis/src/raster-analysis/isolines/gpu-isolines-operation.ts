@@ -93,10 +93,10 @@ export class GPUIsolinesOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUIsolines({
           ...props,
-          values: getView<'float32'>('values'),
-          levels: getView<'float32'>('levels'),
-          parameters: getView<'float32'>('parameters'),
-          mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
+          values: getView('values', 'float32'),
+          levels: getView('levels', 'float32'),
+          parameters: getView('parameters', 'float32'),
+          mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
           output: {
             segments: getView<'float32x4'>('segments'),
             segmentLevels: getView<'uint32'>('segmentLevels'),

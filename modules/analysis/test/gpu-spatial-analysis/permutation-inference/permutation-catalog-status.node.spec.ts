@@ -7,15 +7,18 @@ import {entries as statisticsEntries} from '../../../../../website/src/catalog/e
 
 test('Quantile LISA card distinguishes population certification from tested rows', () => {
   const entry = recipeEntries.find(({id}) => id === 'quantile-lisa')!;
+  // The maintainer decision of 2026-12-01 (item 5) separates completeness from design exclusions.
+  expect(entry.explanation).toContain('`status.complete = 1` certifies every eligible row');
   expect(entry.explanation).toContain(
-    '`status.complete = 1` to certify the full analysis population'
+    '`status.ineligibleCount` counts analysis rows untested by design'
   );
   expect(entry.explanation).toContain('`tested = 1` to identify individual rows');
   expect(entry.explanation).toContain('Zero `overflow` only clears the local neighbor-limit flag');
   expect(entry.outputs.find(({name}) => name === 'tested')?.description).toContain(
     '1 for each row'
   );
-  expect(entry.example).toContain('tested, status: {overflow, complete}');
+  expect(entry.example).toContain('tested, status: {overflow, complete, ineligibleCount}');
+  expect(entry.outputs.length).toBeLessThanOrEqual(8);
 });
 
 test('local permutation card lists separate capacity, invalidity, and completeness words', () => {
@@ -27,10 +30,10 @@ test('local permutation card lists separate capacity, invalidity, and completene
     'candidateOverflow',
     'invalidInput',
     'invalidCount',
-    'complete'
+    'complete',
+    'ineligibleCount'
   ])
     expect(status?.type).toContain(`${field}?: GraphDataView<"uint32">`);
-  expect(entry.explanation).toContain(
-    '`complete = 1` certifies that the whole nonempty analysis population was tested'
-  );
+  expect(entry.explanation).toContain('`complete = 1` certifies every eligible row');
+  expect(entry.explanation).toContain('`ineligibleCount` counts design exclusions');
 });

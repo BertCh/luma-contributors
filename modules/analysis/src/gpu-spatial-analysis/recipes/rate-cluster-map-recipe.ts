@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {resolveRecipeDestinations} from './recipe-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {addPreparedRecipe, writeRecipeParameters} from './prepared-recipe';
 
@@ -85,7 +85,8 @@ type GPURateClusterMapPermutationStatus = Required<
     GPULocalPermutationTestOutput['status'],
     'overflow' | 'weightsOverflow' | 'candidateOverflow' | 'invalidInput'
   >
->;
+> &
+  Partial<Pick<GPULocalPermutationTestOutput['status'], 'complete' | 'ineligibleCount'>>;
 
 /** Properties for {@link addRateClusterMapRecipe}. */
 export type GPURateClusterMapRecipeProps = {
@@ -296,7 +297,12 @@ type GPURateClusterMapRecipeViews = {
      */
     weightsRequiredCount: GPUStatusScalar;
     stages: readonly (GPURecipeStatusPort['stages'][number] & {
-      status: Partial<Pick<GPURateClusterMapPermutationStatus, 'weightsOverflow' | 'invalidInput'>>;
+      status: Partial<
+        Pick<
+          GPURateClusterMapPermutationStatus,
+          'weightsOverflow' | 'invalidInput' | 'ineligibleCount'
+        >
+      >;
     })[];
   };
 };
@@ -411,6 +417,8 @@ function declareRateClusterMapRecipe<Parameters>(
       outputs.permutation?.status?.weightsOverflow,
       outputs.permutation?.status?.candidateOverflow,
       outputs.permutation?.status?.invalidInput,
+      outputs.permutation?.status?.complete,
+      outputs.permutation?.status?.ineligibleCount,
       scratch.rawRates,
       scratch.summary,
       scratch.spatialLag,
@@ -617,7 +625,11 @@ function declareRateClusterMapRecipe<Parameters>(
           'uint32',
           1,
           provided.status?.invalidInput
-        )
+        ),
+        ...(provided.status?.complete ? {complete: provided.status.complete} : {}),
+        ...(provided.status?.ineligibleCount
+          ? {ineligibleCount: provided.status.ineligibleCount}
+          : {})
       }
     };
     permutationTest = builder.add(
@@ -683,7 +695,7 @@ function declareRateClusterMapRecipe<Parameters>(
     return localMoran.getInferenceMetadata({significanceLevel: settings.significanceLevel});
   };
   const writeSettings = (settings: GPURateClusterMapRecipeSettings): GPUInferenceMetadata => {
-    settings = snapshotConstructionFields(settings, [
+    settings = captureConstructionFields(settings, [
       'significanceLevel',
       'seed',
       'permutationCount'

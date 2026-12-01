@@ -24,7 +24,7 @@ import {
   validateGPUStorageBindingByteLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {getSamplingReplayParameters, validateSamplingSeed} from './sampling-seed';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSpatialOutputViews} from '../spatial-clustering/spatial-output-validation';
 import {createStableLexicographicIndexSortNodes} from '../../analysis-core/kernels/stable-lexicographic-index-sort';
@@ -76,6 +76,21 @@ export type GPUSpatialBalancedSampleProps = {
   };
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'spatialContext',
+  'positions',
+  'frameIds',
+  'strata',
+  'allocations',
+  'inclusionTickets',
+  'bounds',
+  'seed',
+  'parameters',
+  'replicate',
+  'output'
+] as const satisfies readonly (keyof GPUSpatialBalancedSampleProps)[];
+
 /**
  * Finite-point stratified spatially ordered probability sampling. Sixteen randomly rotated
  * quadtree levels produce an ordering; a uniform integer circular shift selects n distinct
@@ -93,7 +108,9 @@ export type GPUSpatialBalancedSampleProps = {
  */
 export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUSpatialBalancedSampleProps;
+  readonly props: Readonly<
+    Pick<GPUSpatialBalancedSampleProps, (typeof CONSTRUCTION_FIELDS)[number]>
+  >;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
   /** Replayable random stream and design provenance. */
@@ -108,30 +125,17 @@ export class GPUSpatialBalancedSample implements GPUCommandNodeProducer {
     parameterSource: 'constructor' | 'resident-view';
     effectiveSeedSource: 'scalar' | 'resident-parameters';
   }>;
-  constructor(props: GPUSpatialBalancedSampleProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'positions',
-      'frameIds',
-      'strata',
-      'allocations',
-      'inclusionTickets',
-      'bounds',
-      'seed',
-      'parameters',
-      'replicate',
-      'output'
-    ]);
-    props = Object.freeze({
+  constructor(inputProps: GPUSpatialBalancedSampleProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const props = Object.freeze({
       ...captured,
       allocations: Object.freeze(
         captured.allocations.map(allocation =>
-          snapshotConstructionFields(allocation, ['stratumId', 'sampleCount'])
+          captureConstructionFields(allocation, ['stratumId', 'sampleCount'])
         )
       ),
       bounds: Object.freeze([...captured.bounds]) as typeof captured.bounds,
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'frameIds',
         'inclusionProbabilities',
         'designWeights',

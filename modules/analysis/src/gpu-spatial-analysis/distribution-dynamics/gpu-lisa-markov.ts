@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
 import {
   createTransientView,
   GraphDataView,
@@ -149,15 +151,37 @@ export class GPULISAMarkov implements GPUCommandNodeProducer {
   readonly gating: GPULISAMarkovGating;
 
   constructor(props: GPULISAMarkovProps) {
-    props = {
-      ...props,
-      weights: {
-        ...props.weights,
-        information: props.weights.information ? {...props.weights.information} : undefined,
-        status: props.weights.status ? {...props.weights.status} : undefined
-      },
-      output: {...props.output, status: props.output.status ? {...props.output.status} : undefined}
-    };
+    const captured = captureConstructionFields(props, [
+      'id',
+      'values',
+      'weights',
+      'periodCount',
+      'periodLag',
+      'parameters',
+      'mask',
+      'gating',
+      'minimumTransitions',
+      'output'
+    ]);
+    const output = captureConstructionFields(captured.output, [
+      'counts',
+      'probabilities',
+      'rowTotals',
+      'ignored',
+      'homogeneity',
+      'steadyStates',
+      'stateSparsity',
+      'status',
+      'quadrants'
+    ]);
+    props = Object.freeze({
+      ...captured,
+      weights: snapshotWeightsPort(captured.weights),
+      output: Object.freeze({
+        ...output,
+        status: output.status && captureConstructionFields(output.status, ['converged'])
+      })
+    });
     const id = props.id ?? 'lisa-markov';
     this.id = id;
     this.props = props;

@@ -520,16 +520,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addHotSpotAnalysisRecipe(context.graph, {
         ...getDestinationFixture('addHotSpotAnalysisRecipe', context),
         id,
         output: output
           ? {zScores: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -538,8 +536,7 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addRateClusterMapRecipe(context.graph, {
         ...getDestinationFixture('addRateClusterMapRecipe', context),
@@ -549,8 +546,7 @@ const destinationCases = [
               standardizedRates:
                 output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>
             }
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -559,8 +555,7 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addSpatialRegressionRecipe(context.graph, {
         ...getDestinationFixture('addSpatialRegressionRecipe', context),
@@ -571,8 +566,7 @@ const destinationCases = [
                 coefficients: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>
               }
             }
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -581,16 +575,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addPeriodComparisonRecipe(context.graph, {
         ...getDestinationFixture('addPeriodComparisonRecipe', context),
         id,
         output: output
           ? {breaks: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -599,16 +591,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addClusterAndOutlineRecipe(context.graph, {
         ...getDestinationFixture('addClusterAndOutlineRecipe', context),
         id,
         output: output
           ? {labels: output as import('@luma.gl/graph/gpu-core').GraphDataView<'uint32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -617,16 +607,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addChangeOfSupportRecipe(context.graph, {
         ...getDestinationFixture('addChangeOfSupportRecipe', context),
         id,
         output: output
           ? {areas: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -635,16 +623,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addStraightLineCatchmentsRecipe(context.graph, {
         ...getDestinationFixture('addStraightLineCatchmentsRecipe', context),
         id,
         output: output
           ? {distances: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -653,8 +639,7 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addFleetDwellRecipe(context.graph, {
         ...getDestinationFixture('addFleetDwellRecipe', context),
@@ -665,8 +650,7 @@ const destinationCases = [
                 durations: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>
               }
             }
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -675,16 +659,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addFleetDwellZoneEventsRecipe(context.graph, {
         ...getDestinationFixture('addFleetDwellZoneEventsRecipe', context),
         id,
         output: output
           ? {dwellTimes: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -693,16 +675,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addInterpolationDiagnosticsRecipe(context.graph, {
         ...getDestinationFixture('addInterpolationDiagnosticsRecipe', context),
         id,
         output: output
           ? {values: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -711,16 +691,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addSurfacePreparationRecipe(context.graph, {
         ...getDestinationFixture('addSurfacePreparationRecipe', context),
         id,
         output: output
           ? {values: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -729,16 +707,14 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addLocalVariabilityRecipe(context.graph, {
         ...getDestinationFixture('addLocalVariabilityRecipe', context),
         id,
         output: output
           ? {losh: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   },
   {
@@ -747,21 +723,19 @@ const destinationCases = [
     build: (
       context: Context,
       id: string,
-      output?: import('@luma.gl/graph/gpu-core').GraphDataView,
-      outputs?: import('@luma.gl/graph/gpu-core').GraphDataView
+      output?: import('@luma.gl/graph/gpu-core').GraphDataView
     ) =>
       addCellFlowTopologyRecipe(context.graph, {
         ...getDestinationFixture('addCellFlowTopologyRecipe', context),
         id,
         output: output
           ? {outgoingTotals: output as import('@luma.gl/graph/gpu-core').GraphDataView<'float32'>}
-          : undefined,
-        ...(outputs === undefined ? {} : {outputs})
+          : undefined
       })
   }
 ];
 for (const {name, path, build} of destinationCases) {
-  it(`${name} preserves destination identity and rejects the removed prop before a same-ID retry`, () => {
+  it(`${name} preserves destination identity`, () => {
     const context = createDestinationContext();
     try {
       // Each callback is checked against its actual public builder, including output spelling.
@@ -772,20 +746,7 @@ for (const {name, path, build} of destinationCases) {
           .reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], record);
       const layout = read(baseline.outputs) as import('@luma.gl/graph/gpu-core').GraphDataView;
       const supplied = context.view(layout.format as Format, layout.length);
-      const conflict = context.view(layout.format as Format, layout.length);
-      const allocate = vi.spyOn(context.graph, 'createTransientBuffer');
-      const importBuffer = vi.spyOn(context.graph, 'importBuffer');
-      const add = vi.spyOn(context.graph, 'add');
-      expect(() => build(context, 'retry', supplied, conflict)).toThrow(
-        /outputs was removed; use output/
-      );
-      expect(() => build(context, 'retry', undefined, supplied)).toThrow(
-        /outputs was removed; use output/
-      );
-      expect(add).not.toHaveBeenCalled();
-      expect(allocate).not.toHaveBeenCalled();
-      expect(importBuffer).not.toHaveBeenCalled();
-      expect(read(build(context, 'retry', supplied).outputs)).toBe(supplied);
+      expect(read(build(context, 'supplied', supplied).outputs)).toBe(supplied);
     } finally {
       context.destroy();
     }
@@ -805,10 +766,6 @@ it('recipe destinations capture nested leaves and preserve bare views', () => {
     output.status.overflow = second;
     expect(resolved?.status.overflow).toBe(first);
     expect(resolveRecipeDestinations('bare', {output: first})).toBe(first);
-    const retired = {output: first, outputs: second};
-    expect(() => resolveRecipeDestinations('bare', retired)).toThrow(
-      /bare.*outputs was removed; use output/
-    );
     const inherited = Object.create({
       status: Object.defineProperty({}, 'overflow', {get: () => first})
     }) as typeof output;

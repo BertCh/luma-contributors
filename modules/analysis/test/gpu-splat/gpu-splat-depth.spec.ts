@@ -106,7 +106,7 @@ function addFrame(
       records: fixture.view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE))
         .view,
       tileOffsets: fixture.view('uint32', new Uint32Array(tileCount + 1)).view,
-      pairRows: fixture.view('uint32', new Uint32Array(capacity ?? tileCount * rowCount)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(capacity ?? tileCount * rowCount)).view,
       status: {
         count: fixture.view('uint32', new Uint32Array(1)).view,
         requiredCount: fixture.view('uint32', new Uint32Array(1)).view,
@@ -239,7 +239,7 @@ it('matches the float64 walk for two sheets and rewrites thresholds on the compi
     );
     // An unweighted mean or a first-nonzero-alpha median gives the wrong centre result.
     expectPixel(actual, 4, {expected: expectedMean, median: 5, firstSurface: 5, maximumWeight: 5});
-    expect(depth.port.firstSurface?.statistic).toBe('firstSurface');
+    expect(depth.port.firstSurface?.statistic).toBe('first-surface');
     expect(depth.port.expected?.statistic).toBe('expected');
     expect(await readIntegers(output.candidateOverflow.buffer, 4)).toEqual([0]);
 
@@ -1310,7 +1310,7 @@ it.each([
       ).view,
       output: {
         cellOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-        pairRows: scalar(),
+        sceneRows: scalar(),
         status: {
           count: scalar(),
           requiredCount: scalar(),

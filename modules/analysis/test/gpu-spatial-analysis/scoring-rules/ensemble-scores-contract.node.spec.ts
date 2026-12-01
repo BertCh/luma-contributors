@@ -131,7 +131,9 @@ it('TYP-07 asks the core getter to check every input and declared output format'
       format?: Format | readonly Format[]
     ) => {
       calls.push([port, format]);
-      return getter<Format>(port);
+      return format === undefined
+        ? getter<Format>(port)
+        : getter(port, typeof format === 'string' ? [format] : format);
     };
     new GPUEnsembleScoresOperation({
       ensemble: 'members',
@@ -198,10 +200,7 @@ it('NUM-12 estimator validation is consistent in both operations and the contrib
       observations: {format: 'float32', length: 1},
       crps: {format: 'float32', length: 1}
     });
-    for (const invalid of [
-      {estimator: 'fair' as const, fair: false},
-      {estimator: 'unknown' as 'fair'}
-    ]) {
+    for (const invalid of [{estimator: 'unknown' as 'fair'}]) {
       const props = {
         ensemble: 'members',
         observations: 'observed',
@@ -331,9 +330,6 @@ it('B7 preserves the supplied estimator when copying public contributor props', 
       dimension: 1,
       output: {crps: getter('crps', 'float32')}
     });
-    expect(() => new GPUEnsembleScores({...original.props, ...{fair: true}})).toThrow(
-      /fair was removed.*estimator/
-    );
     expect(() => new GPUEnsembleScores({...original.props, estimator: 'fair'})).not.toThrow();
     expect(original.props.estimator).toBeUndefined();
   } finally {

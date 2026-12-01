@@ -8,6 +8,9 @@ import {validateSpatialStatisticsBindings} from './spatial-statistics-bindings';
 import {snapshotWeightsPort} from './weights-construction-snapshot';
 import {
   createWeightsCompleteNodes,
+  createWeightsInputIncompleteNodes,
+  getWeightsInputIncompleteDestination,
+  type GPUWeightsInputStatus,
   createWeightsLossNodes,
   getWeightsLossSources,
   validateWeightsLossSources
@@ -26,12 +29,14 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {getGPUSpatialWeightsOrChunksViews} from './gpu-chunked-spatial-weights';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {
   validateCapacity,
   validateGraphOutputsDisjointFromInputs,
   validateGraphViewsBelongToGraph,
-  validateSinglePackedView
+  validateSinglePackedView,
+  validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateGPUSpatialWeightsProducerStatus,
@@ -40,7 +45,7 @@ import {
   getGPUSpatialWeightsViews,
   type GPUSpatialWeights,
   type GPUSpatialWeightsInformation,
-  type GPUSpatialWeightsProducerOutput as GPUSpatialWeightsOutput,
+  type GPUSpatialWeightsProducerOutput,
   type GPUSpatialWeightsTransformState,
   validateGPUSpatialWeights,
   validateGPUSpatialWeightsOutput,
@@ -64,6 +69,8 @@ import {
 } from './spatial-weights-row-local-stages';
 
 const OPERATION = 'GPUSpatialWeightsAlgebra';
+
+type GPUSpatialWeightsOutput = GPUSpatialWeightsProducerOutput & {status: GPUWeightsInputStatus};
 
 /** Maximum `order` of the `'higherOrder'` operation (one expansion level is added to the graph per order). */
 export const GPU_SPATIAL_WEIGHTS_MAXIMUM_ORDER = 32;
@@ -385,7 +392,8 @@ function getAlgebraOutputInformation(
  * outputWeights folds operand overflow and candidateOverflow into candidateOverflow.
  * If an operand supplies complete, outputWeights publishes a derived complete word accounting
  * for all supplied certificates and both output loss flags.
- * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
+ * `candidateOverflow` reports capacity loss only. A failed input certificate clears
+ * `outputWeights.status.complete` and sets optional `output.status.inputIncomplete`.
  * Operands carrying iterationLimitReached or converged are unsupported. Destination overflow reports
  * only this operation's final capacity; candidateOverflow also carries higher-order work loss.
  * Both flags are overwritten on every submission; requiredCount describes the retained
@@ -412,17 +420,27 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
     props = validateAndSnapshotWeightsAlgebraProps(props);
     validateGPUSpatialWeightsProducerStatus(
       props.id ?? 'spatial-weights-algebra',
-      props.output.status
+      props.output.status,
+      true,
+      true
     );
     const id = props.id ?? 'spatial-weights-algebra';
     this.id = id;
     this.props = props;
-    const outputRows = validateGPUSpatialWeightsOutput(id, props.output, undefined, true);
+    const {inputIncomplete, ...status} = props.output.status;
+    const output = {...props.output, status};
+    const outputRows = validateGPUSpatialWeightsOutput(id, output, undefined, true);
     const inputs = this.getInputWeights();
     const inputNames = inputs.length === 2 ? ['left', 'right'] : ['weights'];
-    inputs.forEach((input, index) =>
-      validateGPUSpatialWeightsStoppingStatus(id, input.status, `${inputNames[index]}.status`)
-    );
+    inputs.forEach((input, index) => {
+      const name = inputNames[index];
+      validateRequirement(
+        id,
+        !('chunks' in input),
+        `${name}.chunks is unsupported for packed algebra; use GPUChunkedSpatialWeightsAlgebra`
+      );
+      validateGPUSpatialWeightsStoppingStatus(id, input.status, `${name}.status`);
+    });
     const inputLossViews = validateWeightsLossSources(id, inputs, true);
     let spatialContext: GPUSpatialContext | undefined;
     for (const input of inputs) {
@@ -533,11 +551,11 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
     ) {
       throw new Error(`${id} output.distances requires weights.distances`);
     }
-    this.outputWeights = describeGPUSpatialWeights(props.output, {
+    this.outputWeights = describeGPUSpatialWeights(output, {
       spatialContext,
       information: getAlgebraOutputInformation(props, outputRows),
       status: {
-        ...props.output.status,
+        ...status,
         requiredCount:
           props.operation === 'higherOrder' && props.order > 1
             ? undefined
@@ -548,7 +566,7 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
       ...getGPUSpatialWeightsViews(props.output),
       ...getGPUSpatialWeightsStatusViews(props.output, true)
     ];
-    validateGraphOutputsDisjointFromInputs(id, outputViews, [
+    const inputViews = [
       ...inputs.flatMap(getGPUSpatialWeightsViews),
       ...inputLossViews,
       props.operation === 'subgraph' ? props.mask : undefined,
@@ -556,7 +574,16 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
       props.operation === 'selfWeight' && typeof props.selfWeight !== 'number'
         ? props.selfWeight
         : undefined
+    ];
+    getWeightsInputIncompleteDestination(id, {inputIncomplete}, [
+      ...inputViews,
+      ...inputs.flatMap(input => [
+        ...getGPUSpatialWeightsOrChunksViews(input, true),
+        ...Object.values(input.status ?? {})
+      ]),
+      ...outputViews
     ]);
+    validateGraphOutputsDisjointFromInputs(id, outputViews, inputViews);
     if (
       props.output.status.candidateOverflow ||
       inputLossViews.length ||
@@ -635,6 +662,7 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
       ...validateWeightsLossSources(id, this.getInputWeights(), true),
       ...getGPUSpatialWeightsViews(props.output),
       ...getGPUSpatialWeightsStatusViews(props.output, true),
+      props.output.status.inputIncomplete,
       props.operation === 'subgraph' ? props.mask : undefined,
       props.operation === 'block' ? props.groupIds : undefined,
       props.operation === 'selfWeight' && typeof props.selfWeight !== 'number'
@@ -671,8 +699,7 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
             `${id}-inherited-candidate`,
             [...sources.overflow, ...sources.candidateOverflow],
             candidate,
-            true,
-            sources.complete
+            true
           )
         : []),
       ...createWeightsCompleteNodes(
@@ -680,6 +707,12 @@ export class GPUSpatialWeightsAlgebra implements GPUCommandNodeProducer {
         `${id}-complete`,
         sources.complete,
         this.outputWeights.status!
+      ),
+      ...createWeightsInputIncompleteNodes(
+        graph,
+        id,
+        sources.complete,
+        props.output.status.inputIncomplete
       )
     ];
   }

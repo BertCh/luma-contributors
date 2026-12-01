@@ -103,21 +103,29 @@ for (const route of [
                         }
                       });
           const weights = producer.outputWeights;
+          const inputIncomplete = rig.output('uint32', 1);
+          const consumerOutput = destination(4);
           const consumer =
             'chunks' in weights
               ? new GPUChunkedSpatialWeightsAlgebra({
                   operation: 'selfWeight',
                   selfWeight: 1,
                   weights,
-                  output: {chunks: [{rowStart: 0, rowCount: 2, weights: destination(4)}]}
+                  output: {
+                    status: {inputIncomplete: inputIncomplete.view},
+                    chunks: [{rowStart: 0, rowCount: 2, weights: consumerOutput}]
+                  }
                 })
               : new GPUSpatialWeightsAlgebra({
                   operation: 'selfWeight',
                   selfWeight: 1,
                   weights,
-                  output: destination(4)
+                  output: {
+                    ...consumerOutput,
+                    status: {...consumerOutput.status, inputIncomplete: inputIncomplete.view}
+                  }
                 });
-          const observed = rig.output('uint32', 1);
+          const observed = rig.output('uint32', 2);
           rig.graph.add(producer);
           rig.graph.add(consumer);
           rig.graph.add({
@@ -133,9 +141,15 @@ for (const route of [
                     type: 'u32',
                     access: 'read'
                   },
+                  {
+                    name: 'certificate',
+                    view: consumer.outputWeights.status!.complete!,
+                    type: 'u32',
+                    access: 'read'
+                  },
                   {name: 'result', view: observed.view, type: 'u32', access: 'read_write'}
                 ],
-                body: 'result[resultOffset] = loss[lossOffset];'
+                body: 'result[resultOffset] = loss[lossOffset]; result[resultOffset + 1u] = certificate[certificateOffset];'
               })
             ]
           });
@@ -144,8 +158,9 @@ for (const route of [
             for (const value of [1, 0, 1]) {
               rig.bufferOf(complete).write(Uint32Array.of(value));
               submitGraph(device, compiled, undefined);
-              // Positive certificate zero is loss even with both negative flags zero.
-              expect(await readUint32(observed.buffer, 1)).toEqual([1 - value]);
+              // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+              expect(await readUint32(observed.buffer, 2)).toEqual([0, value]);
+              expect(await readUint32(inputIncomplete.buffer, 1)).toEqual([1 - value]);
             }
           } finally {
             compiled.destroy();

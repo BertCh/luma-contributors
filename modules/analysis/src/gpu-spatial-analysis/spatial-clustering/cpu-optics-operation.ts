@@ -396,8 +396,8 @@ function computeOPTICSXiExtraction(
 
 /** CPU twin; the visit budget binds, while GPU scheduling/candidate capacities do not apply. */
 export class CPUOPTICSOperation extends GPUCPUOperation {
-  constructor(props: OPTICSOperationProps) {
-    props = snapshotOPTICSOperationProps(props);
+  constructor(inputProps: OPTICSOperationProps) {
+    const props = snapshotOPTICSOperationProps(inputProps);
     const id = props.id ?? 'optics';
     validateOPTICSOptions(id, props.rowCount, props.times !== undefined, props);
     const {output} = props;

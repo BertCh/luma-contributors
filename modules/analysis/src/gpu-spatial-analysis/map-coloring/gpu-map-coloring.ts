@@ -38,7 +38,7 @@ import {
 } from '../spatial-weights/gpu-chunked-spatial-weights';
 import {getWeightsRowBodyWGSL} from '../spatial-regression/chunked-weights-kernels';
 import type {GPUIterationStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
 
 const OPERATION = 'GPUMapColoring';
@@ -190,14 +190,14 @@ export class GPUMapColoring implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUMapColoringProps;
+  readonly props;
   /** Compile-time round cap. */
   readonly maximumIterations: number;
   /** Row order. */
   readonly priority: GPUMapColoringPriority;
 
-  constructor(props: GPUMapColoringProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUMapColoringProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'weights',
       'parameters',
@@ -205,20 +205,20 @@ export class GPUMapColoring implements GPUCommandNodeProducer {
       'priority',
       'output'
     ]);
-    const outputSnapshot = snapshotConstructionFields(captured.output, [
+    const outputSnapshot = captureConstructionFields(captured.output, [
       'colors',
       'colorCount',
       'conflictCount',
       'status'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       weights: snapshotWeightsPort(captured.weights),
       output: Object.freeze({
         ...outputSnapshot,
         ...(outputSnapshot.status
           ? {
-              status: snapshotConstructionFields(outputSnapshot.status, [
+              status: captureConstructionFields(outputSnapshot.status, [
                 'converged',
                 'iterationCount'
               ])

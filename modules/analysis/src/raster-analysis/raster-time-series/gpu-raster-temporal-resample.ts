@@ -44,7 +44,9 @@ export const GPU_RASTER_TEMPORAL_RESAMPLE_PARAMETER_LENGTH = 3;
 
 /** Per-frame settings of {@link GPURasterTemporalResample}, all in centred fractional years. */
 export type GPURasterTemporalResampleSettings = {
+  /** First regular grid coordinate in the source date axis's centred fractional years. */
   gridStart: number;
+  /** Nonnegative interval between regular grid coordinates, in fractional years. */
   gridStep: number;
   /** Largest allowed span between the bracketing observations; defaults to no limit. */
   maximumGap?: number;

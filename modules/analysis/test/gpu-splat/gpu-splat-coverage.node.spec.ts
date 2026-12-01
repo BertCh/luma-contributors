@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUCommandGraph, createTransientView, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
   GPUSplatCoverage,
   getGPUSplatCoverageParameterValues,
@@ -37,10 +37,11 @@ function makeCoverage() {
       cameraParameters: floatView('camera', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
       records: floatView('records', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: integerView('tile-offsets', 3),
-      pairRows: integerView('pair-rows', 2),
+      sceneRows: integerView('scene-rows', 2),
       status: {
         count: integerView('pair-count', 1),
         requiredCount: integerView('required-count', 1),
+        precisionCullCount: integerView('frame-precision-culls', 1),
         overflow: integerView('frame-overflow', 1)
       }
     },
@@ -257,7 +258,7 @@ it('uses the frame port diagnostic for inherited and non-enumerable loss words',
       Object.defineProperty({...props.frame.status}, name, {get: () => loss})
     ]) {
       expect(() => new GPUSplatCoverage({...props, frame: {...props.frame, status}})).toThrow(
-        `gpu-splat-coverage frame.status.${name} is unsupported; frame loss must be conveyed by frame.status.overflow`
+        `gpu-splat-coverage frame.status.${name} is unsupported; use frame.status.overflow for capacity and frame.status.precisionCullCount for projection precision`
       );
     }
   }
@@ -285,12 +286,12 @@ it('checks ownership but does not bind empty frame views at the end of their buf
     length: 0,
     byteOffset: 4
   });
-  const pairRows = graph.createDataView(integerView('empty-pairs-buffer', 1).buffer, {
+  const sceneRows = graph.createDataView(integerView('empty-pairs-buffer', 1).buffer, {
     format: 'uint32',
     length: 0,
     byteOffset: 4
   });
-  const frame = {...props.frame, rowCount: 0, records, pairRows};
+  const frame = {...props.frame, rowCount: 0, records, sceneRows};
   expect(() => new GPUSplatCoverage({...props, frame}).getCommandNodes(graph)).not.toThrow();
 
   const otherGraph = new GPUCommandGraph(createNullWebGPUDevice());
@@ -353,7 +354,7 @@ it('emits the first omitted depth only for ordered walks that opt in', () => {
   const sources = getParsedKernelSources(getSplatCompositeNodes(graph, enabled));
   const source = sources.get(kernelId);
   expect(source).toContain('nextSplatPair = firstPair + candidate + 1u;');
-  expect(source).toMatch(/if \(truncated\) \{\s+let omittedRow = readPairRows\(nextSplatPair\);/);
+  expect(source).toMatch(/if \(truncated\) \{\s+let omittedRow = readSceneRows\(nextSplatPair\);/);
   expect(source).toContain('firstOmittedDepth = readRecords(omittedRow * 8u + 2u);');
   for (const {source, constants} of sources.getConfigurations(kernelId)) {
     expect(auditWGSLModule(source, constants)).toEqual([]);
@@ -450,4 +451,58 @@ it('rejects collisions with generated accessors and binding offsets at construct
   expect(() =>
     prepareSplatComposite({...composite, inputs, includePreciseCompositing: true})
   ).toThrow(/^query-audit kernel names .* collide at splatReachesOpacity/);
+});
+
+it('publishes the precision count separately while other composites keep the combined loss', () => {
+  const {graph, props, integerView} = makeCoverage();
+  const framePrecision = integerView('frame-precision', 1);
+  const frame = {
+    ...props.frame,
+    status: {...props.frame.status, precisionCullCount: framePrecision}
+  };
+  const create = (id: string, precisionCullCount?: GraphDataView<'uint32'>) =>
+    new GPUSplatCoverage({
+      ...props,
+      id,
+      frame,
+      output: {...props.output, status: {...props.output.status, precisionCullCount}}
+    });
+  expect(() => create('wide', integerView('wide-precision', 2))).toThrow(
+    /output\.status\.precisionCullCount must have 1 rows/
+  );
+  expect(() => create('alias', framePrecision)).toThrow(
+    /output\.status\.precisionCullCount conflicts with frame\.status\.precisionCullCount/
+  );
+  const supplied = integerView('coverage-precision', 1);
+  for (const [id, destination] of [
+    ['default-precision', undefined],
+    ['supplied-precision', supplied]
+  ] as const) {
+    const coverage = create(id, destination);
+    const precision = coverage.status.precisionCullCount;
+    expect(precision).toMatchObject({
+      format: 'uint32',
+      length: 1,
+      buffer: {graph, transient: true}
+    });
+    if (destination) expect(precision).toBe(destination);
+    const nodes = coverage.getCommandNodes(graph);
+    expect(nodes).toHaveLength(coverage.estimatedCommandNodeCount);
+    const reset = getParsedKernelSources(nodes).configurations.find(
+      ({id: nodeId}) => nodeId === `${id}-reset-overflow`
+    );
+    expect(reset?.source).toContain(
+      'precisionCullCount[precisionCullCountOffset] = framePrecisionCullCount[framePrecisionCullCountOffset]'
+    );
+    expect(reset?.source).toContain('1u, frameOverflow[frameOverflowOffset] != 0u);');
+  }
+  const combined = prepareSplatComposite({
+    id: 'combined-cause',
+    frame,
+    candidateOverflow: props.output.status.candidateOverflow,
+    finish: ''
+  });
+  expect(combined.reset.body).toContain(
+    'frameOverflow[frameOverflowOffset] != 0u || framePrecisionCullCount[framePrecisionCullCountOffset] != 0u'
+  );
 });

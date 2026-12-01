@@ -55,7 +55,7 @@ import {
   validateNetworkWritableViews
 } from '../network-view-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFieldSubset} from '../../analysis-core/kernels/construction-snapshot';
 import {GPU_NETWORK_ISOCHRONES_PARAMETER_LENGTH} from './network-isochrones-parameters';
 import {
   createIsochronesBandParametersNode,
@@ -364,7 +364,10 @@ export class GPUNetworkIsochrones implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNetworkIsochronesProps;
+  readonly props: IsochroneOptionSnapshot<
+    GPUNetworkIsochronesProps,
+    typeof ISOCHRONE_OPTION_FIELDS
+  >;
   /** Number of network nodes, `costs.length`. */
   readonly nodeCount: number;
   /** Resolved raster accumulation mode, when the raster path is on. */
@@ -373,11 +376,11 @@ export class GPUNetworkIsochrones implements GPUCommandNodeProducer {
   readonly spatialContext: GPUSpatialContext;
   private readonly cellTableCapacity: number;
 
-  constructor(props: GPUNetworkIsochronesProps) {
+  constructor(originalProps: GPUNetworkIsochronesProps) {
     // Contexts are resolved public identities; only option/port maps are owned snapshots.
     // Uploaded topologies may also carry ownership metadata (buffers, devices, graphs). Only
     // declared topology ports belong in this snapshot; resource owners can contain cycles.
-    props = snapshotIsochroneOptions(props, ISOCHRONE_OPTION_FIELDS);
+    const props = snapshotIsochroneOptions(originalProps, ISOCHRONE_OPTION_FIELDS);
     this.id = props.id ?? DEFAULT_ID;
     this.props = props;
     const {id} = this;
@@ -1113,6 +1116,18 @@ export class GPUNetworkIsochrones implements GPUCommandNodeProducer {
 
 type IsochroneOptionFields = {readonly [name: string]: true | IsochroneOptionFields};
 
+type IsochroneOptionSnapshot<Value, Fields> = Value extends object
+  ? string extends keyof Fields
+    ? Readonly<Partial<Record<Extract<keyof Value, string>, unknown>>>
+    : Readonly<{
+        [Name in keyof Value as Name & keyof Fields]: Name extends keyof Fields
+          ? Fields[Name] extends true
+            ? Value[Name]
+            : IsochroneOptionSnapshot<Value[Name], Fields[Name]>
+          : never;
+      }>
+  : Value;
+
 const ISOCHRONE_TOPOLOGY_FIELDS = {
   offsets: true,
   neighbors: true,
@@ -1225,9 +1240,16 @@ const ISOCHRONE_OPTION_FIELDS = {
 } as const satisfies Record<keyof GPUNetworkIsochronesProps, true | IsochroneOptionFields>;
 
 /** Freeze declared option/port maps, retaining graph views and the resolved context identity. */
-function snapshotIsochroneOptions<Value>(value: Value, fields: IsochroneOptionFields): Value {
+function snapshotIsochroneOptions<Value, const Fields extends IsochroneOptionFields>(
+  value: Value,
+  fields: Fields
+): IsochroneOptionSnapshot<Value, Fields>;
+function snapshotIsochroneOptions(value: unknown, fields: IsochroneOptionFields): unknown {
   if (!value || typeof value !== 'object') return value;
-  const snapshot = snapshotConstructionFields(value, Object.keys(fields) as (keyof Value)[]);
+  const snapshot = captureConstructionFieldSubset(
+    value as Readonly<Record<string, unknown>>,
+    Object.keys(fields)
+  );
   return Object.freeze(
     Object.fromEntries(
       Object.entries(snapshot).map(([name, child]) => [
@@ -1235,7 +1257,7 @@ function snapshotIsochroneOptions<Value>(value: Value, fields: IsochroneOptionFi
         fields[name] === true ? child : snapshotIsochroneOptions(child, fields[name])
       ])
     )
-  ) as Value;
+  );
 }
 
 /** Retain caller-facing paths for ownership, usage, and alias diagnostics. */

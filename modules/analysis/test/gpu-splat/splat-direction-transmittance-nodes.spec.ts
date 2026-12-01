@@ -172,7 +172,7 @@ it('uses the shared zero-diagonal rotations through the real grid and generated 
       parameters: fixture.view('float32', getGPUSplatRayGridParameterValues(gridSettings)).view,
       output: {
         cellOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-        pairRows: fixture.view('uint32', new Uint32Array(2)).view,
+        sceneRows: fixture.view('uint32', new Uint32Array(2)).view,
         status: {
           count: scalar().view,
           requiredCount: scalar().view,

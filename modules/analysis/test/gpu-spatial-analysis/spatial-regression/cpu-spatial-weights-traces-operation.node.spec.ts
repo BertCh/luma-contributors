@@ -312,7 +312,7 @@ it('checks both constructions and identical graph contracts', () => {
   ).not.toThrow();
 });
 
-it('STA-01 accepts clean explicit CPU status and refuses candidate loss or a retired flag', () => {
+it('STA-01 accepts clean explicit CPU status and refuses candidate loss', () => {
   const weights = {
     offsets: Uint32Array.of(0, 1, 2),
     neighbors: Uint32Array.of(1, 0),
@@ -329,8 +329,4 @@ it('STA-01 accepts clean explicit CPU status and refuses candidate loss or a ret
       {maximumPower: 2}
     )
   ).toThrow(/incomplete weights/);
-  const retired = {...weights, candidateOverflow: Uint32Array.of(1)};
-  expect(() => computeSpatialWeightsTracesOnCPU({weights: retired}, {maximumPower: 2})).toThrow(
-    /weights\.candidateOverflow was removed; use weights\.status\.candidateOverflow/
-  );
 });

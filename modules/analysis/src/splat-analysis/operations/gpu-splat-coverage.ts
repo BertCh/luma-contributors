@@ -9,7 +9,7 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCandidateStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCommandNodeBudget,
@@ -29,7 +29,7 @@ import {GPU_SPLAT_DEFAULT_MINIMUM_ALPHA} from './splat-limits';
 import {validateSplatWritableStatus} from './splat-scene';
 
 const IDENTIFIER = 'gpu-splat-coverage';
-const STATUS_FIELDS = ['candidateOverflow'] as const;
+const STATUS_FIELDS = ['candidateOverflow', 'precisionCullCount'] as const;
 
 /** Float32 words in the per-frame coverage settings view. */
 export const GPU_SPLAT_COVERAGE_PARAMETER_LENGTH = 2;
@@ -68,8 +68,10 @@ export type GPUSplatCoverageOutput = {
   count?: GraphDataView<'uint32'>;
   /** One when a positive weight contributed and accumulated opacity reaches minimumOpacity. */
   validity?: GraphDataView<'uint32'>;
-  /** Candidate loss on the input frame or in the coverage walk. Rewritten each run. */
-  status: Required<Pick<GPUCandidateStatusPort, (typeof STATUS_FIELDS)[number]>>;
+  /** Capacity loss on the frame or tile walk, plus an optional precision count destination. */
+  status: Required<Pick<GPUCandidateStatusPort, 'candidateOverflow'>> & {
+    precisionCullCount?: GraphDataView<'uint32'>;
+  };
 };
 
 /** Input frame, thresholds and caller-owned coverage outputs. */
@@ -109,8 +111,10 @@ export type GPUSplatCoverageProps = GPUSplatCoverageSettings & {
  * positive-weight visit and tests accumulated opacity inclusively before rounding the raster.
  * The packed 0.99 cutoff means decimal 0.99. A finite walk never passes a cutoff of one,
  * even when the stored opacity rounds to one or the stored transmittance underflows.
- * The required candidateOverflow scalar is one if the frame reports pair or projection loss
- * or if any tile exceeds maximumTileSplats, even if early termination finishes that tile.
+ * The required candidateOverflow scalar is one if frame pair capacity dropped pairs or any
+ * tile exceeds maximumTileSplats, even if early termination finishes that tile. The readable
+ * status always exposes the frame's precisionCullCount and uses graph-owned storage when the
+ * caller omits the destination.
  * Truncated results are written.
  *
  * The minimumAlpha test uses the rounded float32 response. Very small off-centre falloff can
@@ -125,13 +129,16 @@ export class GPUSplatCoverage implements GPUCommandNodeProducer {
   /** Number of nodes declared for this output shape and tile capacity. */
   readonly estimatedCommandNodeCount: number;
 
+  /** Readable coverage status. Both words are rewritten each submission. */
+  readonly status: Readonly<Required<GPUSplatCoverageOutput['status']>>;
+
   private readonly plan: SplatCompositePlan;
   private readonly validity?: GraphDataView<'uint32'>;
   private readonly opacity: GraphDataView<'float32'>;
 
   /** Validates and snapshots the frame, settings and output views. */
-  constructor(props: GPUSplatCoverageProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatCoverageProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'frame',
       'parameters',
@@ -143,12 +150,15 @@ export class GPUSplatCoverage implements GPUCommandNodeProducer {
     const id = props.id ?? IDENTIFIER;
     this.id = id;
     validateRequirement(id, props.output != null, 'output must be given');
-    const {opacity, transmittance, alphaSum, count, validity, status} = snapshotConstructionFields(
+    const {opacity, transmittance, alphaSum, count, validity, status} = captureConstructionFields(
       props.output,
       ['opacity', 'transmittance', 'alphaSum', 'count', 'validity', 'status']
     );
     validateSplatWritableStatus(id, status, STATUS_FIELDS);
-    const {candidateOverflow} = snapshotConstructionFields(status, STATUS_FIELDS);
+    const {candidateOverflow, precisionCullCount} = captureConstructionFields(
+      status,
+      STATUS_FIELDS
+    );
     validateRequirement(id, opacity != null, 'output.opacity must be given');
     validateSinglePackedView(opacity, ['float32'], `${id} output.opacity`);
     this.opacity = opacity;
@@ -183,6 +193,7 @@ export class GPUSplatCoverage implements GPUCommandNodeProducer {
       },
       additionalOutputs: validity ? {opacity} : undefined,
       candidateOverflow,
+      precisionStatus: {precisionCullCount},
       initialize: alphaSum ? 'var summedAlpha = vec2f(0.0);' : undefined,
       visit: alphaSum
         ? `addSplatCompensated(&summedAlpha, alphaWords.x);
@@ -213,6 +224,10 @@ writeValidity(index, bitcast<u32>(opacity) | select(0u, 0x80000000u, valid));`
     this.estimatedCommandNodeCount =
       this.plan.estimatedCommandNodeCount + Number(Boolean(validity));
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    this.status = Object.freeze({
+      candidateOverflow,
+      precisionCullCount: this.plan.precisionCullCount!
+    });
   }
 
   /** Declares the bounded compositing pass and all requested raster and status writes. */

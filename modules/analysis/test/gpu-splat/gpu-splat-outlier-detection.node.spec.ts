@@ -220,7 +220,7 @@ it('packs the exact layout and checks the domains of parameters before upload', 
     Array.from(
       getGPUSplatOutlierDetectionParameterValues({
         minimumNeighbors: 11,
-        k: 5,
+        neighborCount: 5,
         multiplier: 3,
         minimumFieldDensity: 0.25,
         maximumScale: 12,
@@ -231,8 +231,10 @@ it('packs the exact layout and checks the domains of parameters before upload', 
     )
   ).toEqual([11, 5, 3, 0.25, 12, 8, 0.125, 0.5]);
   expect(() =>
-    getGPUSplatOutlierDetectionParameterValues({k: GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY + 1})
-  ).toThrow(/^gpu-splat-outlier-detection k.*64/);
+    getGPUSplatOutlierDetectionParameterValues({
+      neighborCount: GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY + 1
+    })
+  ).toThrow(/^gpu-splat-outlier-detection neighborCount.*64/);
   expect(() =>
     getGPUSplatOutlierDetectionParameterValues({
       minimumNeighbors: GPU_SPLAT_OUTLIER_DETECTION_MAXIMUM_ROWS + 1

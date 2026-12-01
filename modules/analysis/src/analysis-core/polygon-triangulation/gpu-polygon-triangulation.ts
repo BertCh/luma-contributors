@@ -36,7 +36,7 @@ import {EXACT_GEOMETRY_WGSL} from '../kernels/exact-geometry-wgsl';
 import {EXACT_ORIENTATION_WGSL} from '../kernels/exact-orientation-wgsl';
 import {resolveGPUSpatialContext, type GPUSpatialContext} from '../contracts/spatial-context';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../kernels/construction-snapshot';
 import type {GPUPolygonGeometryFields} from '../contracts/index';
@@ -282,6 +282,38 @@ export function validatePolygonTriangulationWorkLimits(
     validateCapacity(id, 'monotoneMaximumVertices', props.monotoneMaximumVertices);
 }
 
+const CONSTRUCTION_FIELDS = [
+  'positions',
+  'featureOffsets',
+  'polygonOffsets',
+  'ringOffsets',
+  'output',
+  'maximumWork',
+  'useZOrderHash',
+  'largePolygonMethod',
+  'monotoneMinimumVertices',
+  'monotoneMaximumVertices'
+] as const satisfies readonly (keyof GPUPolygonTriangulationProps)[];
+const CONTEXT_FIELDS = [
+  'id',
+  'spatialContext'
+] as const satisfies readonly (keyof GPUPolygonTriangulationProps)[];
+const OUTPUT_FIELDS = [
+  'indices',
+  'valid',
+  'triangleCount',
+  'triangleOffsets'
+] as const satisfies readonly (keyof GPUPolygonTriangulationProps['output'])[];
+
+type GPUPolygonTriangulationSnapshot = Readonly<
+  Pick<
+    GPUPolygonTriangulationProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number] | (typeof CONTEXT_FIELDS)[number], 'output'>
+  > & {
+    output: Readonly<Pick<GPUPolygonTriangulationProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * Triangulates polygons with holes on the GPU: the Earcut algorithm behind deck.gl's polygon
  * tessellation, comparable to `geo` `TriangulateEarcut` and Sedona `ST_TriangulatePolygon`.
@@ -334,7 +366,7 @@ export class GPUPolygonTriangulation implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUPolygonTriangulationProps;
+  readonly props: GPUPolygonTriangulationSnapshot;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of polygons, `polygonOffsets.length - 1`. */
@@ -344,8 +376,8 @@ export class GPUPolygonTriangulation implements GPUCommandNodeProducer {
   /** Number of index rows the layout requires. */
   readonly indexCount: number;
 
-  constructor(props: GPUPolygonTriangulationProps) {
-    const contextProps = snapshotConstructionFields(props, ['id', 'spatialContext']);
+  constructor(inputProps: GPUPolygonTriangulationProps) {
+    const contextProps = captureConstructionFields(inputProps, CONTEXT_FIELDS);
     this.id = contextProps.id ?? 'polygon-triangulation';
     const spatialContext =
       contextProps.spatialContext &&
@@ -354,28 +386,12 @@ export class GPUPolygonTriangulation implements GPUCommandNodeProducer {
     this.spatialContext = snapshotConstructionSpatialContext(
       resolveGPUSpatialContext(this.id, spatialContext)
     );
-    const constructionProps = snapshotConstructionFields(props, [
-      'positions',
-      'featureOffsets',
-      'polygonOffsets',
-      'ringOffsets',
-      'output',
-      'maximumWork',
-      'useZOrderHash',
-      'largePolygonMethod',
-      'monotoneMinimumVertices',
-      'monotoneMaximumVertices'
-    ]);
-    props = Object.freeze({
+    const constructionProps = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const props = Object.freeze({
       ...contextProps,
       ...constructionProps,
       spatialContext,
-      output: snapshotConstructionFields(constructionProps.output, [
-        'indices',
-        'valid',
-        'triangleCount',
-        'triangleOffsets'
-      ])
+      output: captureConstructionFields(constructionProps.output, OUTPUT_FIELDS)
     });
     this.props = props;
     const {id} = this;

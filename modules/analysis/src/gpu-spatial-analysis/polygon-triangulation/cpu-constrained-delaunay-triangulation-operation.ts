@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotPolygonTriangulationOperationProps} from '../../analysis-core/polygon-triangulation/gpu-polygon-triangulation-operation';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {resolveGPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
@@ -129,7 +129,7 @@ export type CPUConstrainedDelaunayTriangulationOperationProps =
 /** CPU constrained triangulation twin; no GPU work, flip, scratch or exponent-span budgets. */
 export class CPUConstrainedDelaunayTriangulationOperation extends GPUCPUOperation {
   constructor(props: CPUConstrainedDelaunayTriangulationOperationProps) {
-    props = snapshotConstructionFields(props, [
+    props = captureConstructionFields(props, [
       'id',
       'spatialContext',
       'positions',
@@ -155,7 +155,7 @@ export class CPUConstrainedDelaunayTriangulationOperation extends GPUCPUOperatio
       ...polygon,
       output: Object.freeze({
         ...polygon.output,
-        status: snapshotConstructionFields(props.output.status, ['converged'])
+        status: captureConstructionFields(props.output.status, ['converged'])
       })
     });
     const operation = new GPUConstrainedDelaunayTriangulationOperation(props);

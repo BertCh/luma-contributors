@@ -20,7 +20,7 @@ import {
   validateRequirement,
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_COREGIONALIZATION_MAXIMUM_BIN_COUNT,
   validateCoregionalizationFitOptions,
@@ -73,13 +73,13 @@ export type GPUCoregionalizationFitProps = CoregionalizationFitOptions & {
  * Reference: Goulard & Voltz (1992), doi:10.1007/BF00893750.
  */
 export class GPUCoregionalizationFit implements GPUCommandNodeProducer {
-  readonly props: GPUCoregionalizationFitProps;
+  readonly props: Readonly<GPUCoregionalizationFitProps>;
   readonly id: string;
   readonly maximumIterations: number;
   readonly estimatedCommandNodeCount: number;
 
   constructor(props: GPUCoregionalizationFitProps) {
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(props, [
       'id',
       'variableCount',
       'structureCount',
@@ -90,7 +90,7 @@ export class GPUCoregionalizationFit implements GPUCommandNodeProducer {
       'parameters',
       'output'
     ]);
-    const output = snapshotConstructionFields(snapshot.output, [
+    const output = captureConstructionFields(snapshot.output, [
       'matrices',
       'loadings',
       'diagnostics',
@@ -100,7 +100,7 @@ export class GPUCoregionalizationFit implements GPUCommandNodeProducer {
       ...snapshot,
       output: Object.freeze({
         ...output,
-        status: snapshotConstructionFields(output.status, [
+        status: captureConstructionFields(output.status, [
           'validity',
           'iterationCount',
           'converged',

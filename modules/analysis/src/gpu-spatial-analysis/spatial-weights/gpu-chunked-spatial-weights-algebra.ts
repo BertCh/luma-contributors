@@ -21,6 +21,9 @@ import {
 import {validateSpatialStatisticsWritableDispatches} from './spatial-statistics-writable-dispatches';
 import {
   createWeightsCompleteNodes,
+  createWeightsInputIncompleteNodes,
+  getWeightsInputIncompleteDestination,
+  type GPUWeightsInputStatus,
   createWeightsLossNodes,
   getWeightsLossSources,
   validateWeightsLossSources
@@ -65,6 +68,7 @@ const OPERATION = 'GPUChunkedSpatialWeightsAlgebra';
  * CSR, `status.overflow` and optional `status.requiredCount` (capacity and overflow are per chunk).
  */
 export type GPUChunkedSpatialWeightsOutput = {
+  status?: GPUWeightsInputStatus;
   chunks: readonly {rowStart: number; rowCount: number; weights: GPUSpatialWeightsOutput}[];
 };
 
@@ -110,7 +114,8 @@ export type GPUChunkedSpatialWeightsAlgebraProps =
  * Operand roots and chunks may supply overflow and candidateOverflow as capacity evidence.
  * If any operand supplies complete at either level, the result publishes a matrix certificate
  * accounting for all supplied certificates and both aggregate loss flags.
- * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
+ * `candidateOverflow` reports capacity loss only. A failed input certificate clears
+ * `outputWeights.status.complete` and sets optional `output.status.inputIncomplete`.
  * Supplied iterationLimitReached and converged views are refused.
  * Optional output.chunks[c].weights.status.count is the retained slot count of chunk c, not the matrix total.
  */
@@ -264,6 +269,17 @@ export class GPUChunkedSpatialWeightsAlgebra implements GPUCommandNodeProducer {
       ]),
       inputViews
     );
+    getWeightsInputIncompleteDestination(id, props.output.status, [
+      ...inputViews,
+      ...operands.flatMap(operand => [
+        ...Object.values(operand.status ?? {}),
+        ...operand.chunks.flatMap(chunk => Object.values(chunk.weights.status ?? {}))
+      ]),
+      ...props.output.chunks.flatMap(chunk => [
+        ...getGPUSpatialWeightsViews(chunk.weights),
+        ...getGPUSpatialWeightsStatusViews(chunk.weights, true)
+      ])
+    ]);
     const chunkSelfWeights = props.output.chunks.map((_, index) => this.getChunkSelfWeights(index));
     const information = {
       ...this.getOutputInformation(rows),
@@ -401,6 +417,7 @@ export class GPUChunkedSpatialWeightsAlgebra implements GPUCommandNodeProducer {
       ...this.getOperands().flatMap(weights => getGPUSpatialWeightsOrChunksViews(weights, true)),
       ...validateWeightsLossSources(id, this.getOperands(), true),
       ...Object.values(this.outputWeights.status ?? {}),
+      props.output.status?.inputIncomplete,
       ...props.output.chunks.flatMap(chunk => [
         ...getGPUSpatialWeightsViews(chunk.weights),
         ...getGPUSpatialWeightsStatusViews(chunk.weights, true)
@@ -464,15 +481,19 @@ export class GPUChunkedSpatialWeightsAlgebra implements GPUCommandNodeProducer {
         graph,
         `${id}-aggregate-candidate`,
         [...sources.candidateOverflow, ...inherited.overflow, ...inherited.candidateOverflow],
-        this.outputWeights.status!.candidateOverflow!,
-        false,
-        inherited.complete
+        this.outputWeights.status!.candidateOverflow!
       ),
       ...createWeightsCompleteNodes(
         graph,
         `${id}-complete`,
         inherited.complete,
         this.outputWeights.status!
+      ),
+      ...createWeightsInputIncompleteNodes(
+        graph,
+        id,
+        inherited.complete,
+        props.output.status?.inputIncomplete
       )
     ];
   }

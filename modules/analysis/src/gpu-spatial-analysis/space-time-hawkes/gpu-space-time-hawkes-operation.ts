@@ -95,8 +95,8 @@ export class GPUSpaceTimeHawkesOperation extends GPUContributorOperation {
         )
       },
       createContributor: getView => {
-        const positions = getView<'float32x2'>('positions');
-        const times = getView<'float32'>('times');
+        const positions = getView('positions', 'float32x2');
+        const times = getView('times', 'float32');
         validateViewLength(id, 'positions (rowCount)', positions, rowCount);
         validateViewLength(id, 'times (rowCount)', times, rowCount);
         return new GPUSpaceTimeHawkes({
@@ -107,7 +107,7 @@ export class GPUSpaceTimeHawkesOperation extends GPUContributorOperation {
           maximumParents: props.maximumParents,
           positions,
           times,
-          parameters: getView<'float32'>('parameters'),
+          parameters: getView('parameters', 'float32'),
           output: {
             estimates: getView<'float32'>('estimates'),
             logLikelihood:

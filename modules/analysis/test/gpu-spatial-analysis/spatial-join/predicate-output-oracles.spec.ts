@@ -52,13 +52,13 @@ it('predicate anti join publishes exact bounded unmatched diagnostics independen
       const view = harness.getView;
       harness.graph.add(
         new GPUSpatialPredicateJoin({
-          left: {kind: 'points', positions: view('points')},
+          left: {kind: 'points', positions: view('points', 'float32x2')},
           right: {
             kind: 'polygons',
-            positions: view('positions'),
-            featureOffsets: view('features'),
-            polygonOffsets: view('polygons'),
-            ringOffsets: view('rings')
+            positions: view('positions', 'float32x2'),
+            featureOffsets: view('features', 'uint32'),
+            polygonOffsets: view('polygons', 'uint32'),
+            ringOffsets: view('rings', 'uint32')
           },
           predicate: 'intersects',
           how: 'anti',
@@ -134,11 +134,15 @@ it('predicate CSR uncertainty reports one uncertifiable line pair with other dia
       new GPUSpatialPredicateJoin({
         left: {
           kind: 'lines',
-          positions: view('left'),
-          lineOffsets: view('leftLines'),
-          featureOffsets: view('leftFeatures')
+          positions: view('left', 'float32x2'),
+          lineOffsets: view('leftLines', 'uint32'),
+          featureOffsets: view('leftFeatures', 'uint32')
         },
-        right: {kind: 'lines', positions: view('right'), lineOffsets: view('rightLines')},
+        right: {
+          kind: 'lines',
+          positions: view('right', 'float32x2'),
+          lineOffsets: view('rightLines', 'uint32')
+        },
         predicate: 'intersects',
         candidateCapacity: 8,
         output: {
@@ -185,13 +189,13 @@ it('predicate weights preserve every supported diagnostic with unrelated destina
     const view = harness.getView;
     harness.graph.add(
       new GPUSpatialPredicateJoin({
-        left: {kind: 'points', positions: view('points')},
+        left: {kind: 'points', positions: view('points', 'float32x2')},
         right: {
           kind: 'polygons',
-          positions: view('positions'),
-          featureOffsets: view('features'),
-          polygonOffsets: view('polygons'),
-          ringOffsets: view('rings')
+          positions: view('positions', 'float32x2'),
+          featureOffsets: view('features', 'uint32'),
+          polygonOffsets: view('polygons', 'uint32'),
+          ringOffsets: view('rings', 'uint32')
         },
         predicate: 'intersects',
         candidateCapacity: 4,
@@ -268,13 +272,13 @@ it('predicate CSR uncertainty and candidate count are literal Shapely expectatio
     const view = harness.getView;
     harness.graph.add(
       new GPUSpatialPredicateJoin({
-        left: {kind: 'points', positions: view('points')},
+        left: {kind: 'points', positions: view('points', 'float32x2')},
         right: {
           kind: 'polygons',
-          positions: view('positions'),
-          featureOffsets: view('features'),
-          polygonOffsets: view('polygons'),
-          ringOffsets: view('rings')
+          positions: view('positions', 'float32x2'),
+          featureOffsets: view('features', 'uint32'),
+          polygonOffsets: view('polygons', 'uint32'),
+          ringOffsets: view('rings', 'uint32')
         },
         predicate: 'intersects',
         candidateCapacity: 4,

@@ -13,7 +13,7 @@ import type {
   GPUCandidateStatusPort,
   GPUStatusScalar
 } from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -36,7 +36,7 @@ import {
 } from './gpu-splat-change-detection-nodes';
 import type {GPUSplatDepthRasterPort} from './gpu-splat-depth';
 import type {GPUSplatDepthVariancePort} from './gpu-splat-depth-variance';
-import {createSplatInputStatusReader} from './splat-frame-port';
+import {createSplatInputStatusReader, validateSplatDepthStatus} from './splat-frame-port';
 import {GPU_SPLAT_CAMERA_PARAMETER_LENGTH} from './splat-limits';
 import {validateSplatWritableStatus} from './splat-scene';
 
@@ -65,13 +65,15 @@ export const GPU_SPLAT_CHANGE_CLASS_DISAPPEARED = 4;
 /** Class 5: neither epoch is valid, or a participating input is unusable. */
 export const GPU_SPLAT_CHANGE_CLASS_NO_DATA = 5;
 
-/** Loss evidence and diagnostic counts from a raster producer. Counts are not loss indicators. */
+/** Loss evidence and diagnostic counts from a raster producer. Precision culls indicate loss. */
 export type GPUSplatChangeDetectionInputStatus = Partial<
   Pick<
     GPUBoundedResultStatusPort,
     'candidateOverflow' | 'overflow' | 'complete' | 'count' | 'requiredCount' | 'invalidCount'
   >
 > & {
+  /** Nonzero when the raster frame culled projections for precision. */
+  precisionCullCount?: GPUStatusScalar;
   /** Optional tally of valid DSM cells. */
   validCount?: GPUStatusScalar;
   /** Optional ambiguity tally from GPUSplatDepthVariance. */
@@ -251,7 +253,7 @@ export type GPUSplatChangeDetectionProps = {
   | {surfaceKind: 'depth'; before: DepthEpoch; after: DepthEpoch}
 );
 
-const LOSS_FIELDS = ['candidateOverflow', 'overflow', 'complete'] as const;
+const LOSS_FIELDS = ['candidateOverflow', 'overflow', 'complete', 'precisionCullCount'] as const;
 const RASTER_FIELDS = [
   'difference',
   'levelOfDetection',
@@ -299,13 +301,42 @@ function getRasterPorts(epoch: SplatChangeEpochInput, prefix: string) {
 function resolveEpoch(
   id: string,
   name: 'before' | 'after',
-  props: GPUSplatChangeDetectionProps,
+  props: Readonly<
+    Pick<GPUSplatChangeDetectionProps, 'before' | 'after' | 'surfaceKind' | 'width' | 'height'>
+  >,
   readStatus: ReturnType<typeof createSplatInputStatusReader>
 ) {
   const epoch = props[name];
   const hasVarianceRaster = 'varianceRaster' in epoch;
-  const depthRaster = epoch.depthRaster;
-  const varianceRaster = epoch.varianceRaster;
+  const sourceDepthRaster = epoch.depthRaster;
+  const depthRaster =
+    sourceDepthRaster &&
+    captureConstructionFields(sourceDepthRaster, [
+      'width',
+      'height',
+      'cameraKind',
+      'cameraParameters',
+      'depthKind',
+      'splatDepth',
+      'statistic',
+      'depth',
+      'validity',
+      'status'
+    ]);
+  const sourceVarianceRaster = epoch.varianceRaster;
+  const varianceRaster =
+    sourceVarianceRaster &&
+    captureConstructionFields(sourceVarianceRaster, [
+      'width',
+      'height',
+      'cameraKind',
+      'cameraParameters',
+      'depthKind',
+      'splatDepth',
+      'variance',
+      'validity',
+      'status'
+    ]);
   const variance = varianceRaster?.variance;
   validateRequirement(
     id,
@@ -399,11 +430,11 @@ function resolveEpoch(
     );
     validateRequirement(
       id,
-      statistic === 'firstSurface' ||
+      statistic === 'first-surface' ||
         statistic === 'expected' ||
         statistic === 'median' ||
-        statistic === 'maximumWeight',
-      `${name}.depthRaster.statistic must name a Depth product`
+        statistic === 'maximum-weight',
+      `${name}.depthRaster.statistic must be expected, median, first-surface or maximum-weight`
     );
     validateRequirement(id, depthStatus != null, `${name}.depthRaster.status must be given`);
   }
@@ -447,6 +478,7 @@ function resolveEpoch(
   for (const [field, status] of statusInputs) {
     const path = `${name}.${field}`;
     const captured = readStatus(path, status, LOSS_FIELDS);
+    if (field === 'depthRaster.status') validateSplatDepthStatus(id, path, captured);
     for (const [diagnostic, view] of Object.entries(captured)) {
       if (view !== undefined && !LOSS_FIELDS.some(indicator => indicator === diagnostic)) {
         metadataViews.push([`${path}.${diagnostic}`, view]);
@@ -515,7 +547,7 @@ function getPhysicalBuffer(view: GraphDataView) {
  * On each submission, changedCount totals classes 1–4, gainCount and lossCount total classes
  * 1 and 2, and nonfinitePixelCount counts class-5 pixels with nonfinite values in unmasked rasters.
  * The optional candidateOverflow output is required when either epoch supplies loss evidence.
- * It is one for a nonzero candidateOverflow or overflow, or a complete word other than one, in any
+ * It is one for a nonzero candidateOverflow, overflow or precisionCullCount, or a complete word other than one, in any
  * supplied per-band status or epoch status. The class and volume outputs describe available inputs.
  * Optional
  * elevation gainVolume and signed lossVolume sum the matching float32 `difference * cellArea`
@@ -540,7 +572,7 @@ export class GPUSplatChangeDetection implements GPUCommandNodeProducer {
 
   /** Snapshots port maps and validates the shape without reading any per-frame values. */
   constructor(props: GPUSplatChangeDetectionProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'width',
       'height',
@@ -574,8 +606,8 @@ export class GPUSplatChangeDetection implements GPUCommandNodeProducer {
     validateRequirement(id, fields.output != null, 'output must be given');
     const originalStatus = fields.output.status;
     validateSplatWritableStatus(id, originalStatus, STATUS_FIELDS);
-    const status = snapshotConstructionFields(originalStatus, STATUS_FIELDS);
-    const outputs = snapshotConstructionFields(fields.output, RASTER_FIELDS);
+    const status = captureConstructionFields(originalStatus, STATUS_FIELDS);
+    const outputs = captureConstructionFields(fields.output, RASTER_FIELDS);
     const output = Object.freeze({...outputs, status});
     const hasColor = output.colorDifference !== undefined || output.colorChanged !== undefined;
     const volumeCount =
@@ -608,7 +640,7 @@ export class GPUSplatChangeDetection implements GPUCommandNodeProducer {
       earlier.statistic === undefined ||
         later.statistic === undefined ||
         earlier.statistic === later.statistic,
-      'before.depthRaster.statistic and after.depthRaster.statistic must match'
+      'before.depthRaster.statistic and after.depthRaster.statistic must match when both are supplied'
     );
     const lossPorts = [...earlier.lossPorts, ...later.lossPorts];
     validateRequirement(

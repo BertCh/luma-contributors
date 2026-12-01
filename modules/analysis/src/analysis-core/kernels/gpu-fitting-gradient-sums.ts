@@ -22,7 +22,7 @@ import {
   validateFittingWritableViews
 } from './fitting-utils';
 import {createWGSLKernelNode} from './wgsl-kernel-nodes';
-import {snapshotConstructionFields} from './construction-snapshot';
+import {captureConstructionFields} from './construction-snapshot';
 import {
   createGraphChunkGroupKernelNode,
   validateGraphChunkGroupKernelSupport
@@ -47,6 +47,24 @@ export type GPUFittingGradientSumsProps = {
   output: GPUFittingGradientSumsOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'rowCount',
+  'parameterCount',
+  'gradients',
+  'mask',
+  'output'
+] as const satisfies readonly (keyof GPUFittingGradientSumsProps)[];
+const OUTPUT_FIELDS = [
+  'sums'
+] as const satisfies readonly (keyof GPUFittingGradientSumsProps['output'])[];
+
+type GPUFittingGradientSumsSnapshot = Readonly<
+  Pick<GPUFittingGradientSumsProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<Pick<GPUFittingGradientSumsProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * Fixed-order minibatch gradient sums, also usable for row losses. Total source rowCount is at
  * most 2^24 (16,777,216), including masked rows; parameterCount is at most 100,000. Each packed
@@ -59,20 +77,13 @@ export type GPUFittingGradientSumsProps = {
  */
 export class GPUFittingGradientSums implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUFittingGradientSumsProps;
+  readonly props: GPUFittingGradientSumsSnapshot;
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUFittingGradientSumsProps) {
-    props = Object.freeze({
-      ...snapshotConstructionFields(props, [
-        'id',
-        'rowCount',
-        'parameterCount',
-        'gradients',
-        'mask',
-        'output'
-      ]),
-      output: snapshotConstructionFields(props.output, ['sums'])
+  constructor(inputProps: GPUFittingGradientSumsProps) {
+    const props = Object.freeze({
+      ...captureConstructionFields(inputProps, CONSTRUCTION_FIELDS),
+      output: captureConstructionFields(inputProps.output, OUTPUT_FIELDS)
     });
     this.id = props.id ?? 'fitting-gradient-sums';
     this.props = props;

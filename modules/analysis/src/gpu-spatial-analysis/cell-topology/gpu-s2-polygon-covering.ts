@@ -36,7 +36,7 @@ import {
 } from './s2-covering-parallel';
 export {MAXIMUM_S2_COVERING_INPUT_EDGES_PER_INVOCATION} from './s2-covering-parallel-wgsl';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateCellDispatchOutputs} from '../cell-indexing/cell-dispatch-validation';
@@ -133,6 +133,48 @@ export type GPUS2PolygonCoveringProps = {
   };
 };
 
+function snapshotS2PolygonCoveringProps(inputProps: GPUS2PolygonCoveringProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'positions',
+    'ringOffsets',
+    'complement',
+    'minimumLevel',
+    'maximumLevel',
+    'mode',
+    'capacity',
+    'maximumVisitedCells',
+    'tolerance',
+    'hemisphereCenter',
+    'refinement',
+    'output'
+  ]);
+  return Object.freeze({
+    ...captured,
+    output: captureConstructionFields(captured.output, [
+      'cells',
+      'counts',
+      'status',
+      'visitedCount'
+    ]),
+    ...(captured.hemisphereCenter
+      ? {
+          hemisphereCenter: Object.freeze([...captured.hemisphereCenter]) as readonly [
+            number,
+            number,
+            number
+          ]
+        }
+      : {}),
+    ...(captured.spatialContext
+      ? {
+          spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)
+        }
+      : {})
+  });
+}
+
 /**
  * Adaptive mixed-level S2 interior/exterior cover of one polygon, in a bounded GPU traversal.
  * Both routes prepare rings and classify cells in parallel. One invocation processes at most
@@ -155,47 +197,10 @@ export class GPUS2PolygonCovering implements GPUCommandNodeProducer {
   readonly spatialContext: GPUSpatialContext;
   /** Exact number of command nodes `getCommandNodes` returns. */
   readonly estimatedCommandNodeCount: number;
-  readonly props: GPUS2PolygonCoveringProps;
-  constructor(props: GPUS2PolygonCoveringProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'positions',
-      'ringOffsets',
-      'complement',
-      'minimumLevel',
-      'maximumLevel',
-      'mode',
-      'capacity',
-      'maximumVisitedCells',
-      'tolerance',
-      'hemisphereCenter',
-      'refinement',
-      'output'
-    ]);
-    props = this.props = Object.freeze({
-      ...captured,
-      output: snapshotConstructionFields(captured.output, [
-        'cells',
-        'counts',
-        'status',
-        'visitedCount'
-      ]),
-      ...(captured.hemisphereCenter
-        ? {
-            hemisphereCenter: Object.freeze([...captured.hemisphereCenter]) as readonly [
-              number,
-              number,
-              number
-            ]
-          }
-        : {}),
-      ...(captured.spatialContext
-        ? {
-            spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)
-          }
-        : {})
-    });
+  readonly props: ReturnType<typeof snapshotS2PolygonCoveringProps>;
+  constructor(inputProps: GPUS2PolygonCoveringProps) {
+    const props = snapshotS2PolygonCoveringProps(inputProps);
+    this.props = props;
     this.id = props.id ?? 's2-polygon-covering';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,

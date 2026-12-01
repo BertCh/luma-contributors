@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateSphericalOverlayOperation} from './spherical-overlay-options';
@@ -91,7 +91,7 @@ export function computeSphericalArcOverlayOnCPU(
   input: CPUSphericalArcOverlayInput,
   options: CPUSphericalArcOverlayOptions
 ): CPUSphericalArcOverlayResult {
-  const captured = snapshotConstructionFields(options, [
+  const captured = captureConstructionFields(options, [
     'spatialContext',
     'referencePoint',
     'operation',

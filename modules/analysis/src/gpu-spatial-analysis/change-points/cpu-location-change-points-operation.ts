@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   LOCATION_CHANGE_POINT_MEAN_SCALE_EXPONENT,
   LOCATION_CHANGE_POINT_MEAN_SCALE_THRESHOLD_EXPONENT,
@@ -85,7 +85,7 @@ export function computeLocationChangePointsOnCPU(
   parameters: Float32Array,
   options: CPULocationChangePointsOptions
 ): CPULocationChangePointsResult {
-  options = snapshotConstructionFields(options, [
+  options = captureConstructionFields(options, [
     'id',
     'cellCount',
     'sliceCount',

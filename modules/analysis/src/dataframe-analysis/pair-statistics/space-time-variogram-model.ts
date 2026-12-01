@@ -36,37 +36,62 @@ export type SpaceTimeVariogramStructure = {
  * - `sum-metric`: `gamma = gs(h) + gt(u) + gj(sqrt(h^2 + (anisotropy u)^2))`.
  * - `gneiting`: `C = nugget [h = u = 0] + sill psi^-tau exp(-c h^(2 gamma) psi^(-beta gamma))`
  *   with `psi = a u^(2 alpha) + 1` (Gneiting 2002), where `c = 3 / spatialRange^(2 gamma)` and
- *   `a = (exp(3 / tau) - 1) / temporalRange^(2 alpha)`, so the correlation is `exp(-3)` at
- *   `(spatialRange, 0)` and at `(0, temporalRange)`.
+ *   `a = (exp(3 / tau) - 1) / temporalRange^(2 alpha)`, so the structured covariance is
+ *   `sill * exp(-3)` at `(spatialRange, 0)` and at `(0, temporalRange)`.
  *
  * `anisotropy` is spatial units per unit of time (gstat `stAni`).
  */
 export type SpaceTimeVariogramModel =
   | {
+      /** Selects the product of spatial and temporal correlations. */
       type: 'separable';
+      /** Total variance in squared observation units, nonnegative for fits and strictly positive for GPU kriging and Vecchia packing. */
       sill: number;
+      /** Spatial structure in distance units, with nugget plus sill equal to one. */
       spatial: SpaceTimeVariogramStructure;
+      /** Temporal structure in time-lag units, with nugget plus sill equal to one. */
       temporal: SpaceTimeVariogramStructure;
     }
   | {
+      /** Selects the sum of the marginal covariances plus their scaled product. */
       type: 'product-sum';
+      /** Nonnegative weight on the product of the marginal covariances, in inverse variance units. */
       k: number;
+      /** Spatial structure with range in distance units and variance in squared observation units. */
       spatial: SpaceTimeVariogramStructure;
+      /** Temporal structure with range in time-lag units and variance in squared observation units. */
       temporal: SpaceTimeVariogramStructure;
     }
-  | {type: 'metric'; joint: SpaceTimeVariogramStructure; anisotropy: number}
   | {
-      type: 'sum-metric';
-      spatial: SpaceTimeVariogramStructure;
-      temporal: SpaceTimeVariogramStructure;
+      /** Selects a single structure on the joint space-time distance. */
+      type: 'metric';
+      /** Joint structure with range in spatial distance units after scaling the time lag. */
       joint: SpaceTimeVariogramStructure;
+      /** Positive scale converting time lag to spatial distance in the joint metric. */
       anisotropy: number;
     }
   | {
+      /** Selects the sum of spatial, temporal and joint structures. */
+      type: 'sum-metric';
+      /** Spatial structure with range in distance units and variance in squared observation units. */
+      spatial: SpaceTimeVariogramStructure;
+      /** Temporal structure with range in time-lag units and variance in squared observation units. */
+      temporal: SpaceTimeVariogramStructure;
+      /** Joint structure with range in spatial distance units after scaling the time lag. */
+      joint: SpaceTimeVariogramStructure;
+      /** Positive scale converting time lag to spatial distance in the joint metric. */
+      anisotropy: number;
+    }
+  | {
+      /** Selects the Gneiting correlation with space-time interaction controlled by `beta`. */
       type: 'gneiting';
+      /** Nonnegative microscale covariance in squared observation units, added only at zero spatial and temporal lag. */
       nugget: number;
+      /** Partial sill in squared observation units, nonnegative for fits and strictly positive for GPU kriging and Vecchia packing. */
       sill: number;
+      /** Positive distance at which the structured covariance at zero time lag is `sill * exp(-3)`. */
       spatialRange: number;
+      /** Positive time lag at which the structured covariance at zero spatial distance is `sill * exp(-3)`. */
       temporalRange: number;
       /** Temporal smoothness, in (0, 1]. */
       alpha: number;

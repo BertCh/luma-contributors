@@ -48,7 +48,7 @@ import {
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {EXACT_ORIENTATION_WGSL} from '../../analysis-core/kernels/exact-orientation-wgsl';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRegionSelection, snapshotRegionMaskOutput} from './region-construction-snapshot';
@@ -117,6 +117,15 @@ export type GPURegionMaskProps = {
   output: GPURegionMaskOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'spatialContext',
+  'regionSpatialContext',
+  'positions',
+  'region',
+  'output'
+] as const satisfies readonly (keyof GPURegionMaskProps)[];
+
 /**
  * Writes a 0/1 source-aligned mask of points inside a per-frame rectangle or even-odd lasso
  * polygon, in world space or in screen pixels through a view-projection transform.
@@ -129,20 +138,13 @@ export class GPURegionMask implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPURegionMaskProps;
+  readonly props: Readonly<Pick<GPURegionMaskProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPURegionMaskProps) {
-    const construction = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'regionSpatialContext',
-      'positions',
-      'region',
-      'output'
-    ]);
-    props = Object.freeze({
+  constructor(inputProps: GPURegionMaskProps) {
+    const construction = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const props = Object.freeze({
       ...construction,
       ...(construction.spatialContext
         ? {spatialContext: snapshotConstructionSpatialContext(construction.spatialContext)}

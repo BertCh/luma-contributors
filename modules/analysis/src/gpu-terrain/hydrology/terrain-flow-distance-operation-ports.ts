@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateOperationGraphNames,
@@ -12,34 +15,30 @@ import type {TerrainFlowDistanceOperationProps} from './gpu-terrain-flow-distanc
 import {snapshotRasterGrid} from '../../raster-analysis/raster-band-utils';
 
 const KNOWN_OUTPUTS = ['distance', 'validity', 'terminalCells'] as const;
+type OutputPort = (typeof KNOWN_OUTPUTS)[number];
 
 /** Construction-time props and the selected graph ports. @internal */
-export type TerrainFlowDistanceOperationPorts = Readonly<{
-  /** Construction-time copy of the caller's props for deferred execution. */
-  props: Readonly<TerrainFlowDistanceOperationProps>;
-  /** Logical input port to graph value name. */
-  inputs: Readonly<Record<string, string>>;
-  /** Selected output ports, including their graph value names, formats and lengths. */
-  outputs: Readonly<Record<string, GPUContributorOperationOutput>>;
-}>;
+export type TerrainFlowDistanceOperationPorts = ReturnType<
+  typeof getTerrainFlowDistanceOperationPorts
+>;
 
 /** Capture and validate graph port names without applying either backend's limits. @internal */
 export function getTerrainFlowDistanceOperationPorts(
   inputProps: TerrainFlowDistanceOperationProps
-): TerrainFlowDistanceOperationPorts {
+) {
   const inputId = inputProps.id;
   const id = inputId ?? 'terrain-flow-distance';
   const inputOutput = inputProps.output;
-  const outputKeys = Object.keys(inputOutput);
-  for (const key of outputKeys) {
-    if (KNOWN_OUTPUTS.some(port => port === key)) continue;
+  const outputKeys = Object.keys(inputOutput).filter((key): key is OutputPort => {
+    if (KNOWN_OUTPUTS.some(port => port === key)) return true;
     validateRequirement(
       id,
       false,
       `output.${key} is not an output of this operation (known: ${KNOWN_OUTPUTS.join(', ')})`
     );
-  }
-  const settings = snapshotConstructionFields(inputProps, [
+    return false;
+  });
+  const settings = captureConstructionFields(inputProps, [
     'grid',
     'flowDirections',
     'directionEncoding',
@@ -52,10 +51,11 @@ export function getTerrainFlowDistanceOperationPorts(
     ...settings,
     id: inputId,
     grid: snapshotRasterGrid(settings.grid),
-    output: snapshotConstructionFields(inputOutput, [
-      ...(outputKeys as (typeof KNOWN_OUTPUTS)[number][]),
+    // Each declared port appears either in caller order or in the appended keys.
+    output: captureConstructionFieldSubset(inputOutput, [
+      ...outputKeys,
       ...KNOWN_OUTPUTS.filter(port => !outputKeys.includes(port))
-    ])
+    ]) as Readonly<Pick<TerrainFlowDistanceOperationProps['output'], OutputPort>>
   });
   const inputs = Object.freeze({
     flowDirections: props.flowDirections,

@@ -4,7 +4,7 @@
 
 import {validateNetworkViewBindings, validateNetworkWritableViews} from '../network-view-utils';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -210,7 +210,7 @@ export class GPUNetworkSnapping implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNetworkSnappingProps;
+  readonly props: ReturnType<typeof snapshotNetworkSnappingProps>;
   /** Number of positions to snap. */
   readonly pointCount: number;
   /** Number of network nodes. */
@@ -222,47 +222,8 @@ export class GPUNetworkSnapping implements GPUCommandNodeProducer {
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUNetworkSnappingProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'positions',
-      'spatialContext',
-      'topology',
-      'maximumSnapDistance',
-      'candidateCapacity',
-      'maximumUnindexedWork',
-      'spatialSort',
-      'startDirection',
-      'intersectionAware',
-      'output'
-    ]);
-    const outputSnapshot = snapshotConstructionFields(captured.output, [
-      'snappedEdges',
-      'snapFractions',
-      'snapDistances',
-      'snappedPositions',
-      'sourceCosts',
-      'targetCosts',
-      'startNodes',
-      'startCosts',
-      'status'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      spatialContext:
-        captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
-      topology: snapshotConstructionFields(captured.topology, [
-        'offsets',
-        'neighbors',
-        'weights',
-        'nodePositions'
-      ]),
-      output: Object.freeze({
-        ...outputSnapshot,
-        status:
-          outputSnapshot.status && snapshotConstructionFields(outputSnapshot.status, ['overflow'])
-      })
-    });
+  constructor(originalProps: GPUNetworkSnappingProps) {
+    const props = snapshotNetworkSnappingProps(originalProps);
     this.id = props.id ?? 'network-snapping';
     this.props = props;
     validateNetworkWritableViews(this.id, props.output);
@@ -904,4 +865,47 @@ function getOutputs(props: GPUNetworkSnappingProps): (GraphDataView | undefined)
     output.startCosts,
     output.status?.overflow
   ];
+}
+
+function snapshotNetworkSnappingProps(originalProps: GPUNetworkSnappingProps) {
+  const captured = captureConstructionFields(originalProps, [
+    'id',
+    'positions',
+    'spatialContext',
+    'topology',
+    'maximumSnapDistance',
+    'candidateCapacity',
+    'maximumUnindexedWork',
+    'spatialSort',
+    'startDirection',
+    'intersectionAware',
+    'output'
+  ]);
+  const outputSnapshot = captureConstructionFields(captured.output, [
+    'snappedEdges',
+    'snapFractions',
+    'snapDistances',
+    'snappedPositions',
+    'sourceCosts',
+    'targetCosts',
+    'startNodes',
+    'startCosts',
+    'status'
+  ]);
+  return Object.freeze({
+    ...captured,
+    spatialContext:
+      captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
+    topology: captureConstructionFields(captured.topology, [
+      'offsets',
+      'neighbors',
+      'weights',
+      'nodePositions'
+    ]),
+    output: Object.freeze({
+      ...outputSnapshot,
+      status:
+        outputSnapshot.status && captureConstructionFields(outputSnapshot.status, ['overflow'])
+    })
+  });
 }

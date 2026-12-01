@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {addPreparedRecipe} from './prepared-recipe';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
 import {snapshotRasterBand} from '../../raster-analysis/raster-band-utils';
 import type {GPUVerticalDatumMetadata} from '../../analysis-core/contracts/vertical-datum';
@@ -68,7 +68,7 @@ function declareDrainageNetworkRecipe<Parameters>(
 ) {
   const id = props.id ?? 'drainage-network-recipe';
   const builder = new RecipeBuilder(graph);
-  const capturedFlow = snapshotConstructionFields(props.flow, [
+  const capturedFlow = captureConstructionFields(props.flow, [
     'grid',
     'elevation',
     'parameters',
@@ -85,15 +85,15 @@ function declareDrainageNetworkRecipe<Parameters>(
   const grid = snapshotRasterGrid(capturedFlow.grid);
   const continuation =
     capturedFlow.flatContinuation &&
-    snapshotConstructionFields(capturedFlow.flatContinuation, ['lower', 'higher', 'maximum']);
+    captureConstructionFields(capturedFlow.flatContinuation, ['lower', 'higher', 'maximum']);
   const flow = {
     ...capturedFlow,
     grid,
     elevation: snapshotRasterBand(capturedFlow.elevation),
     flatContinuation: continuation && {
-      lower: snapshotConstructionFields(continuation.lower, ['state', 'values']),
-      higher: snapshotConstructionFields(continuation.higher, ['state', 'values']),
-      maximum: snapshotConstructionFields(continuation.maximum, ['state', 'values'])
+      lower: captureConstructionFields(continuation.lower, ['state', 'values']),
+      higher: captureConstructionFields(continuation.higher, ['state', 'values']),
+      maximum: captureConstructionFields(continuation.maximum, ['state', 'values'])
     }
   };
   const count = grid.width * grid.height;

@@ -38,9 +38,9 @@ it('nearest adapter publishes only its defined flags and preserves literal CSR w
       harness.graph.add(
         new GPUNearestFeatureWeights({
           slotCapacity: 2,
-          neighborRows: view('neighborRows'),
-          neighborCounts: view('neighborCounts'),
-          ...(candidatePresent ? {neighborStatus: {overflow: view<'uint32'>('upstream')}} : {}),
+          neighborRows: view('neighborRows', 'uint32'),
+          neighborCounts: view('neighborCounts', 'uint32'),
+          ...(candidatePresent ? {neighborStatus: {overflow: view('upstream', 'uint32')}} : {}),
           output: {
             offsets: view('offsets'),
             neighbors: view('neighbors'),

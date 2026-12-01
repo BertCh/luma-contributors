@@ -12,7 +12,7 @@ import {
 } from '../../analysis-core/contracts/temporal-context';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -44,8 +44,8 @@ export type TrajectoryRecursionsOperationProps = Pick<
 /** @internal Capture the recursion operation contract before validation or adapter construction. */
 export function snapshotTrajectoryRecursionsOperationProps(
   input: TrajectoryRecursionsOperationProps
-): TrajectoryRecursionsOperationProps {
-  const props = snapshotConstructionFields(input, [
+) {
+  const props = captureConstructionFields(input, [
     'id',
     'spatialContext',
     'temporalContext',
@@ -59,7 +59,7 @@ export function snapshotTrajectoryRecursionsOperationProps(
     'radiusCount',
     'output'
   ]);
-  const output = snapshotConstructionFields(props.output, [
+  const output = captureConstructionFields(props.output, [
     'revisits',
     'residenceTimes',
     'firstPassageTimes',
@@ -68,7 +68,7 @@ export function snapshotTrajectoryRecursionsOperationProps(
   ]);
   const temporal =
     props.temporalContext &&
-    snapshotConstructionFields(props.temporalContext, [
+    captureConstructionFields(props.temporalContext, [
       'unit',
       'epoch',
       'encoding',
@@ -91,7 +91,7 @@ export function snapshotTrajectoryRecursionsOperationProps(
     output: Object.freeze({
       ...output,
       ...(output.status
-        ? {status: snapshotConstructionFields(output.status, ['candidateOverflow'])}
+        ? {status: captureConstructionFields(output.status, ['candidateOverflow'])}
         : {})
     })
   });
@@ -107,15 +107,15 @@ function snapshotRecursionAxis(axis: GPUTemporalAxis): GPUTemporalAxis {
     kind,
     step:
       typeof step === 'object' && step !== null
-        ? snapshotConstructionFields(step, ['calendarUnit', 'interval'])
+        ? captureConstructionFields(step, ['calendarUnit', 'interval'])
         : step
   });
 }
 
 /** GPU recursion analysis as a graph operation. */
 export class GPUTrajectoryRecursionsOperation extends GPUContributorOperation {
-  constructor(props: TrajectoryRecursionsOperationProps) {
-    props = snapshotTrajectoryRecursionsOperationProps(props);
+  constructor(input: TrajectoryRecursionsOperationProps) {
+    const props = snapshotTrajectoryRecursionsOperationProps(input);
     const id = props.id ?? 'trajectory-recursions';
     const {spatialContext, temporalContext, maximumTrackSegments, timestampFormat, output} = props;
     validateRequirement(
@@ -169,13 +169,13 @@ export class GPUTrajectoryRecursionsOperation extends GPUContributorOperation {
           spatialContext,
           temporalContext,
           maximumTrackSegments,
-          positions: getView<'float32x2'>('positions'),
+          positions: getView('positions', 'float32x2'),
           timestamps:
             timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
-          radii: getView<'float32'>('radii'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
+          radii: getView('radii', 'float32'),
           output: {
             revisits: output.revisits ? getView<'uint32'>('revisits') : undefined,
             residenceTimes: output.residenceTimes

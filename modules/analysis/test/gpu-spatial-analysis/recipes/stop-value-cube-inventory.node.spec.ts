@@ -4,7 +4,7 @@
 import {createTransientView, GPUCommandGraph, type GPUCommandNode} from '@luma.gl/graph/gpu-core';
 import {expect, it, vi} from 'vitest';
 import {addStopValueCubeRecipe} from '../../../src/gpu-spatial-analysis/index';
-import {getGPUAnalysisOperator} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {getGPUAnalysisOperator} from '@luma-contributors/analysis/catalog';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   createCPUGraphMemory,

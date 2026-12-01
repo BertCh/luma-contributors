@@ -93,9 +93,9 @@ export class GPURankMarkovOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPURankMarkov({
           id: props.id,
-          values: getView<'float32'>('values'),
+          values: getView('values', 'float32'),
           periodCount: props.periodCount,
-          mask: props.mask === undefined ? undefined : getView<'uint32'>('mask'),
+          mask: props.mask === undefined ? undefined : getView('mask', 'uint32'),
           mode: props.mode,
           tieOrder: props.tieOrder,
           rankingMethod: props.rankingMethod,

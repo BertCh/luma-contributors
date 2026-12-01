@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
@@ -235,8 +235,8 @@ function validateStatisticsOptions(
 
 /** CPU aggregate with the same packed graph values as the GPU operation. */
 export class CPURasterFractionalZonalStatisticsOperation extends GPUCPUOperation {
-  constructor(props: RasterFractionalZonalStatisticsOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: RasterFractionalZonalStatisticsOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -249,25 +249,25 @@ export class CPURasterFractionalZonalStatisticsOperation extends GPUCPUOperation
       'output'
     ]);
     const output = Object.freeze({
-      totals: props.output.totals,
-      means: props.output.means,
-      coveredArea: props.output.coveredArea,
-      validArea: props.output.validArea,
-      validity: props.output.validity
+      totals: captured.output.totals,
+      means: captured.output.means,
+      coveredArea: captured.output.coveredArea,
+      validArea: captured.output.validArea,
+      validity: captured.output.validity
     });
-    const coverage = snapshotConstructionFields(props.coverage, [
+    const coverage = captureConstructionFields(captured.coverage, [
       'zoneIds',
       'cellIds',
       'fractions',
       'zoneValidity',
       'status'
     ]);
-    props = Object.freeze({
-      ...props,
-      input: snapshotRasterOperationBand(props.input),
+    const props = Object.freeze({
+      ...captured,
+      input: snapshotRasterOperationBand(captured.input),
       coverage: Object.freeze({
         ...coverage,
-        status: snapshotConstructionFields(coverage.status, [
+        status: captureConstructionFields(coverage.status, [
           'count',
           'requiredCount',
           'overflow',

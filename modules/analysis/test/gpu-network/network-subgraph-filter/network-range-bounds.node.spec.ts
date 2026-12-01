@@ -29,16 +29,7 @@ it('decimal bounds preserve half-open attribute and closed time membership (PCK-
   expect(Array.from(negative.slice(8, 10))).toEqual([-0.699999988079071, -0.10000000149011612]);
 });
 
-it('rejects each retired range key before packing predicates', () => {
-  for (const [removed, replacement] of [
-    ['nodeRanges', 'nodeAttributeRanges'],
-    ['edgeRanges', 'edgeAttributeRanges'],
-    ['edgeTimeWindow', 'closedEdgeTimeWindow']
-  ]) {
-    expect(() => pack(layout, {[removed]: [0, 1]})).toThrow(
-      new RegExp(removed + ' was removed; use ' + replacement)
-    );
-  }
+it('rejects NaN attribute ranges and preserves an unbounded time window', () => {
   expect(() => pack(layout, {nodeAttributeRanges: [[NaN, 1]]})).toThrow(/nodeAttributeRanges/);
   expect(
     pack(layout, {nodeAttributeRanges: [[0, 0]], closedEdgeTimeWindow: [-Infinity, Infinity]})[9]

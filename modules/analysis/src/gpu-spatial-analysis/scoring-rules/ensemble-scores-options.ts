@@ -23,11 +23,6 @@ export function resolveEnsembleScoresEstimator(
     estimator === undefined || estimator === 'fair' || estimator === 'empirical',
     `estimator must be fair or empirical; received ${String(estimator)}`
   );
-  validateRequirement(
-    id,
-    !('fair' in options),
-    "fair was removed. Use estimator: 'fair' or estimator: 'empirical'"
-  );
   return estimator ?? 'empirical';
 }
 

@@ -92,10 +92,6 @@ function createProps(
 it('GPUNeighborSearch validates modes, neighborCount, grid, weights and lengths', () => {
   const graph = new GPUCommandGraph(createNullWebGPUDevice(), {id: 'neighbor-search-validation'});
   expect(() => new GPUNeighborSearch(createProps(graph))).not.toThrow();
-  const oldProps = {...createProps(graph), k: 4};
-  expect(() => new GPUNeighborSearch(oldProps)).toThrow(
-    'neighbor-search: k was renamed; use neighborCount'
-  );
   expect(
     () => new GPUNeighborSearch(createProps(graph, {mode: 'radius', neighborCount: undefined}))
   ).not.toThrow();
@@ -332,7 +328,7 @@ it('GPUNeighborSearch outputWeights carries rowCount, provenance, symmetry and s
     transform: 'unknown',
     symmetric: 'unknown',
     hasSelfWeights: false,
-    provenance: {source: 'GPUNeighborSearch', criterion: 'knn', k: 4}
+    provenance: {source: 'GPUNeighborSearch', criterion: 'knn', neighborCount: 4}
   });
   expect(knn.outputWeights.status?.requiredCount).toBe(total);
   expect(knn.outputWeights.status?.invalidCount).toBe(invalid);

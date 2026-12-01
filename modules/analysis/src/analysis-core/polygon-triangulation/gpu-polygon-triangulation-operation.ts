@@ -4,7 +4,7 @@
 
 import {GPUContributorOperation} from '../operations/gpu-contributor-operation';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../kernels/construction-snapshot';
 import {
@@ -43,8 +43,8 @@ export type PolygonTriangulationOperationProps = Pick<
 /** @internal Capture one shape/port contract for both operation implementations. */
 export function snapshotPolygonTriangulationOperationProps(
   props: PolygonTriangulationOperationProps
-): PolygonTriangulationOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'spatialContext',
     'maximumWork',
@@ -65,7 +65,7 @@ export function snapshotPolygonTriangulationOperationProps(
     ...(snapshot.spatialContext
       ? {spatialContext: snapshotConstructionSpatialContext(snapshot.spatialContext)}
       : {}),
-    output: snapshotConstructionFields(snapshot.output, [
+    output: captureConstructionFields(snapshot.output, [
       'indices',
       'valid',
       'triangleCount',
@@ -82,8 +82,8 @@ export function snapshotPolygonTriangulationOperationProps(
  * empty polygon slots are supported. The pure CPU function also accepts zero-length outputs.
  */
 export class GPUPolygonTriangulationOperation extends GPUContributorOperation {
-  constructor(props: PolygonTriangulationOperationProps) {
-    props = snapshotPolygonTriangulationOperationProps(props);
+  constructor(inputProps: PolygonTriangulationOperationProps) {
+    const props = snapshotPolygonTriangulationOperationProps(inputProps);
     const id = props.id ?? 'polygon-triangulation';
     validatePolygonTriangulationWorkLimits(id, props);
     const {output, polygonCount, indexCapacity} = props;
@@ -120,10 +120,10 @@ export class GPUPolygonTriangulationOperation extends GPUContributorOperation {
           largePolygonMethod: props.largePolygonMethod,
           monotoneMinimumVertices: props.monotoneMinimumVertices,
           monotoneMaximumVertices: props.monotoneMaximumVertices,
-          positions: getView<'float32x2'>('positions'),
-          featureOffsets: getView<'uint32'>('featureOffsets'),
-          polygonOffsets: getView<'uint32'>('polygonOffsets'),
-          ringOffsets: getView<'uint32'>('ringOffsets'),
+          positions: getView('positions', 'float32x2'),
+          featureOffsets: getView('featureOffsets', 'uint32'),
+          polygonOffsets: getView('polygonOffsets', 'uint32'),
+          ringOffsets: getView('ringOffsets', 'uint32'),
           output: {
             indices: getView<'uint32'>('indices'),
             valid: getView<'uint32'>('valid'),

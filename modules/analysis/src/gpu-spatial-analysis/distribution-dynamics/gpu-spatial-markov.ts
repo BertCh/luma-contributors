@@ -48,7 +48,7 @@ import {validateMarkovClassBreakScratch} from './markov-binding-preflight';
 import {validateSpatialOutputViews} from '../spatial-clustering/spatial-output-validation';
 import {getGPUSpatialWeightsLossViews} from '../spatial-weights/gpu-chunked-spatial-weights';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPU_TRANSITION_HOMOGENEITY_LENGTH} from './gpu-transition-diagnostics';
 
 /** Caller-owned outputs of {@link GPUSpatialMarkov}. */
@@ -118,6 +118,49 @@ export type GPUSpatialMarkovProps = {
   output: GPUSpatialMarkovOutput;
 };
 
+function snapshotSpatialMarkovProps(inputProps: GPUSpatialMarkovProps) {
+  const construction = captureConstructionFields(inputProps, [
+    'id',
+    'values',
+    'classes',
+    'classCount',
+    'weights',
+    'periodCount',
+    'periodLag',
+    'normalize',
+    'maximumLagClassCount',
+    'lagParameters',
+    'lagMethods',
+    'lagIntervalClosure',
+    'mask',
+    'minimumTransitions',
+    'output'
+  ]);
+  const output = captureConstructionFields(construction.output, [
+    'counts',
+    'probabilities',
+    'rowTotals',
+    'ignored',
+    'lagBreaks',
+    'lagClassCount',
+    'lagValues',
+    'lagClasses',
+    'homogeneity',
+    'steadyStates',
+    'stateSparsity',
+    'status'
+  ]);
+  return {
+    ...construction,
+    weights: snapshotWeightsPort(construction.weights),
+    lagMethods: construction.lagMethods ? [...construction.lagMethods] : undefined,
+    output: {
+      ...output,
+      status: output.status ? captureConstructionFields(output.status, ['converged']) : undefined
+    }
+  };
+}
+
 /**
  * Spatial Markov (Rey 2001, giddy `Spatial_Markov`): transition counts of a variable's classes
  * conditioned on the class of the spatial lag at the start of each transition.
@@ -159,51 +202,12 @@ export class GPUSpatialMarkov implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialMarkovProps;
+  readonly props: ReturnType<typeof snapshotSpatialMarkovProps>;
   /** Rows per period. */
   readonly rowCount: number;
 
-  constructor(props: GPUSpatialMarkovProps) {
-    const construction = snapshotConstructionFields(props, [
-      'id',
-      'values',
-      'classes',
-      'classCount',
-      'weights',
-      'periodCount',
-      'periodLag',
-      'normalize',
-      'maximumLagClassCount',
-      'lagParameters',
-      'lagMethods',
-      'lagIntervalClosure',
-      'mask',
-      'minimumTransitions',
-      'output'
-    ]);
-    const output = snapshotConstructionFields(construction.output, [
-      'counts',
-      'probabilities',
-      'rowTotals',
-      'ignored',
-      'lagBreaks',
-      'lagClassCount',
-      'lagValues',
-      'lagClasses',
-      'homogeneity',
-      'steadyStates',
-      'stateSparsity',
-      'status'
-    ]);
-    props = {
-      ...construction,
-      weights: snapshotWeightsPort(construction.weights),
-      lagMethods: construction.lagMethods ? [...construction.lagMethods] : undefined,
-      output: {
-        ...output,
-        status: output.status ? snapshotConstructionFields(output.status, ['converged']) : undefined
-      }
-    };
+  constructor(inputProps: GPUSpatialMarkovProps) {
+    const props = snapshotSpatialMarkovProps(inputProps);
     const id = props.id ?? 'spatial-markov';
     this.id = id;
     this.props = props;

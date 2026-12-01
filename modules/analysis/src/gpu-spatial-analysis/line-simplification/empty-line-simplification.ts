@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import type {GPUGraphPrimitive, GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
+import type {
+  GPUGraphPrimitive,
+  GPUGraphVectorFormat,
+  GPUCommandGraph,
+  GraphDataView
+} from '@luma.gl/graph/gpu-core';
 import {
   GPU_PLANAR_OR_GREAT_CIRCLE_SPATIAL_CONTEXT_SUPPORT,
   resolveGPUSpatialContext
@@ -28,7 +33,7 @@ import {LINE_SIMPLIFICATION_STATUS_FIELDS} from './line-simplification-snapshot'
 /** Publishes empty-work results for zero vertex rows or zero lines. */
 export function createEmptyLineSimplification(
   props: LineSimplificationOperationProps,
-  getView: (port: string) => GraphDataView
+  getView: (port: string, format?: GPUGraphVectorFormat) => GraphDataView
 ): GPUGraphPrimitive {
   const id = props.id ?? 'line-simplification';
   const method = props.method ?? 'douglas-peucker';
@@ -82,9 +87,9 @@ export function createEmptyLineSimplification(
     metric !== 'time-ratio' || props.computeImportance === false || props.timestamps !== undefined,
     'metric time-ratio requires timestamps'
   );
-  const positions = getView('positions');
-  const offsets = getView('lineOffsets');
-  const importance = getView('importance');
+  const positions = getView('positions', 'float32x2');
+  const offsets = getView('lineOffsets', 'uint32');
+  const importance = getView('importance', 'float32');
   validateSinglePackedView(positions, ['float32x2'], `${id} positions`);
   validateSinglePackedView(offsets, ['uint32'], `${id} lineOffsets`);
   validateSinglePackedView(importance, ['float32'], `${id} importance`);
@@ -101,7 +106,7 @@ export function createEmptyLineSimplification(
   const inputs: GraphDataView[] = [positions, offsets];
   if (props.computeImportance === false) inputs.push(importance);
   if (props.timestamps !== undefined) {
-    const timestamps = getView('timestamps');
+    const timestamps = getView('timestamps', 'float32');
     validateSinglePackedView(timestamps, ['float32'], `${id} timestamps`);
     validateRequirement(
       id,
@@ -111,7 +116,7 @@ export function createEmptyLineSimplification(
     inputs.push(timestamps);
   }
   if (props.parameters !== undefined) {
-    const parameters = getView('parameters');
+    const parameters = getView('parameters', 'float32');
     validateSinglePackedView(parameters, ['float32'], `${id} parameters`);
     validateRequirement(
       id,

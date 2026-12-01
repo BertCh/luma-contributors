@@ -40,7 +40,7 @@ function makeRaycast(rayCount = 3, rowCount = 2, pairCount = 8) {
       rowCount,
       parameters: view('grid-parameters', 'float32', GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH),
       cellOffsets: view('offsets', 'uint32', 9),
-      pairRows: view('pairs', 'uint32', pairCount),
+      sceneRows: view('pairs', 'uint32', pairCount),
       status: {
         count: view('count', 'uint32', 1),
         requiredCount: view('required', 'uint32', 1),
@@ -335,21 +335,21 @@ it('checks inactive view ownership and format without requiring storage binding 
   expect(() =>
     new GPUSplatRaycast({
       ...props,
-      rayGrid: {...props.rayGrid, pairRows: oversized}
+      rayGrid: {...props.rayGrid, sceneRows: oversized}
     }).getCommandNodes(graph)
   ).not.toThrow();
   const foreign = makeRaycast(0);
   expect(() =>
     new GPUSplatRaycast({
       ...props,
-      rayGrid: {...props.rayGrid, pairRows: foreign.props.rayGrid.pairRows}
+      rayGrid: {...props.rayGrid, sceneRows: foreign.props.rayGrid.sceneRows}
     }).getCommandNodes(graph)
   ).toThrow('views must belong to the target graph');
   expect(
     () =>
       new GPUSplatRaycast({
         ...props,
-        rayGrid: {...props.rayGrid, pairRows: view('wrong-inactive-pairs', 'float32', 1)}
+        rayGrid: {...props.rayGrid, sceneRows: view('wrong-inactive-pairs', 'float32', 1)}
       } as unknown as GPUSplatRaycastProps)
-  ).toThrow(/pairRows.*uint32/);
+  ).toThrow(/sceneRows.*uint32/);
 });

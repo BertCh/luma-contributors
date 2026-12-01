@@ -172,7 +172,7 @@ it('unit-sphere S2 fp64 preserves valid/invalid statuses and agrees with the bin
         createContributor: getView =>
           new GPUS2CellMeasures({
             precision: 'double-single',
-            cells: getView<'uint32x2'>('cells'),
+            cells: getView('cells', 'uint32x2'),
             output: {
               measures: getView<'float32x2'>('measures'),
               status: getView<'uint32'>('status')

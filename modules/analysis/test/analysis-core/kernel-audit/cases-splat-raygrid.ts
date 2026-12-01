@@ -52,7 +52,7 @@ export function createSplatRayGridAuditProps(
     },
     output: {
       cellOffsets: view('uint32', columns * rows * layers + 1),
-      pairRows: view('uint32', pairCapacity),
+      sceneRows: view('uint32', pairCapacity),
       status: {
         count: view('uint32', 1),
         requiredCount: view('uint32', 1),

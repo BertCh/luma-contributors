@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {VertexFormat} from '@luma.gl/core';
 import {
   registerRecipeContributor,
@@ -42,18 +42,31 @@ import type {GPURecipeStatusPort} from '../../analysis-core/contracts/index';
 import {getGPUSpatialWeightsCapacityPlan} from '../spatial-weights/spatial-weights';
 import type {GPUSpatialWeights, GPUSpatialWeightsOutput} from '../spatial-weights/index';
 
+const RECIPE_GEOMETRY_FIELDS = [
+  'kind',
+  'positions',
+  'lineOffsets',
+  'featureOffsets',
+  'polygonOffsets',
+  'ringOffsets'
+] as const;
+type RecipeGeometryFields = {kind: string; positions: unknown} & Partial<
+  Record<(typeof RECIPE_GEOMETRY_FIELDS)[number], unknown>
+>;
+type RecipeGeometrySnapshot<Geometry> = Geometry extends RecipeGeometryFields
+  ? {
+      readonly [Field in keyof Geometry as Field extends (typeof RECIPE_GEOMETRY_FIELDS)[number]
+        ? Field
+        : never]: Geometry[Field];
+    }
+  : never;
+
 /** Capture row-based recipe geometry without evaluating unused caller identifiers. @internal */
-export function snapshotRecipeGeometryRows<Geometry extends {kind: string}>(
+export function snapshotRecipeGeometryRows<Geometry extends RecipeGeometryFields>(
   geometry: Geometry
-): Geometry {
-  return snapshotConstructionFields(geometry, [
-    'kind',
-    'positions',
-    'lineOffsets',
-    'featureOffsets',
-    'polygonOffsets',
-    'ringOffsets'
-  ] as readonly (keyof Geometry)[]);
+): RecipeGeometrySnapshot<Geometry>;
+export function snapshotRecipeGeometryRows(geometry: RecipeGeometryFields) {
+  return captureConstructionFields(geometry, RECIPE_GEOMETRY_FIELDS);
 }
 
 /** Packed reducer keys with join destinations preserving the ordinary point chunk layout. @internal */
@@ -151,7 +164,6 @@ export function resolveRecipeDestinations<Outputs extends object>(
   id: string,
   props: {output?: Outputs}
 ): Outputs | undefined {
-  validateRequirement(id, !('outputs' in props), 'outputs was removed; use output');
   // Published CJS and ESM views have different constructors. Inspect their own data fields
   // without evaluating a destination map's unrelated accessors during discrimination.
   const isResource = (value: object): boolean => {

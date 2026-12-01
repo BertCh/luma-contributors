@@ -53,9 +53,9 @@ export class GPUConditionalGaussianSimulationOperation extends GPUContributorOpe
         status: {value: props.output.status, format: 'uint32', length: props.replicateCount}
       },
       createContributor: getView => {
-        const positions = getView<'float32x2'>('positions');
-        const observations = getView<'float32x4'>('observations');
-        const queries = getView<'float32x2'>('queries');
+        const positions = getView('positions', 'float32x2');
+        const observations = getView('observations', 'float32x4');
+        const queries = getView('queries', 'float32x2');
         validateRequirement(
           id,
           positions.length === props.observationCount,

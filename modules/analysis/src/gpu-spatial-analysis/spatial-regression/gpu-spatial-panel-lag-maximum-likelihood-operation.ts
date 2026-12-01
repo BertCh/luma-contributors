@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPUSpatialPanelLagMaximumLikelihood,
   snapshotPanelLagWeights,
@@ -55,8 +55,8 @@ export type SpatialPanelLagMaximumLikelihoodOperationProps = Pick<
 /** Copies compile-time settings and port maps; graph values are still read on every run. @internal */
 export function snapshotSpatialPanelLagOperationProps(
   props: SpatialPanelLagMaximumLikelihoodOperationProps
-): SpatialPanelLagMaximumLikelihoodOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'fitMode',
     'entityCount',
@@ -76,7 +76,7 @@ export function snapshotSpatialPanelLagOperationProps(
   return Object.freeze({
     ...snapshot,
     weights: snapshotPanelLagWeights(snapshot.weights),
-    output: snapshotConstructionFields(snapshot.output, [
+    output: captureConstructionFields(snapshot.output, [
       'coefficients',
       'covariance',
       'summary',
@@ -85,7 +85,7 @@ export function snapshotSpatialPanelLagOperationProps(
       'residuals'
     ]),
     hausman: snapshot.hausman
-      ? snapshotConstructionFields(snapshot.hausman, ['tests', 'status'])
+      ? captureConstructionFields(snapshot.hausman, ['tests', 'status'])
       : undefined
   });
 }
@@ -96,8 +96,8 @@ export function snapshotSpatialPanelLagOperationProps(
  * contributor validation; graph value contents remain per-frame inputs.
  */
 export class GPUSpatialPanelLagMaximumLikelihoodOperation extends GPUContributorOperation {
-  constructor(props: SpatialPanelLagMaximumLikelihoodOperationProps) {
-    props = snapshotSpatialPanelLagOperationProps(props);
+  constructor(inputProps: SpatialPanelLagMaximumLikelihoodOperationProps) {
+    const props = snapshotSpatialPanelLagOperationProps(inputProps);
     const id = props.id ?? 'spatial-panel-lag-maximum-likelihood';
     const rowCount = props.entityCount * props.periodCount;
     super({
@@ -143,21 +143,21 @@ export class GPUSpatialPanelLagMaximumLikelihoodOperation extends GPUContributor
           ...props,
           id,
           eigenvalues:
-            props.eigenvalues !== undefined ? getView<'float32'>('eigenvalues') : undefined,
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
+            props.eigenvalues !== undefined ? getView('eigenvalues', 'float32') : undefined,
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
           weights: {
             ...props.weights,
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             distances:
-              props.weights.distances !== undefined ? getView<'float32'>('distances') : undefined,
+              props.weights.distances !== undefined ? getView('distances', 'float32') : undefined,
             status: props.weights.status
               ? Object.fromEntries(
                   Object.entries(props.weights.status)
                     .filter(([, value]) => value !== undefined)
-                    .map(([field]) => [field, getView<'uint32'>(`weightsStatus_${field}`)])
+                    .map(([field]) => [field, getView(`weightsStatus_${field}`, 'uint32')])
                 )
               : undefined
           },

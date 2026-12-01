@@ -42,7 +42,7 @@ import {
 import {createCellRollup} from './gpu-cell-rollup';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -85,6 +85,22 @@ export type GPUCellPyramidProps = Omit<
   output: GPUCellPyramidOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'family',
+  'spatialContext',
+  'positions',
+  'cells',
+  'wordOrder',
+  'values',
+  'mask',
+  'sumScale',
+  'scratchMode',
+  'scratchTileSize',
+  'resolutions',
+  'output'
+] as const satisfies readonly (keyof GPUCellPyramidProps)[];
+
 /**
  * Builds a zoom pyramid of cell tables: aggregates rows once at the finest level, then rolls each
  * level up into the next coarser one without re-reading the rows. Accepts chunked input rows
@@ -117,28 +133,14 @@ export class GPUCellPyramid implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUCellPyramidProps;
+  readonly props: Readonly<Pick<GPUCellPyramidProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
   /** Resolved spatial context of the input rows, see {@link GPUCellAggregation}. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPUCellPyramidProps) {
-    const fields = snapshotConstructionFields(props, [
-      'id',
-      'family',
-      'spatialContext',
-      'positions',
-      'cells',
-      'wordOrder',
-      'values',
-      'mask',
-      'sumScale',
-      'scratchMode',
-      'scratchTileSize',
-      'resolutions',
-      'output'
-    ]);
-    const outputFields = snapshotConstructionFields(fields.output, ['levels', 'levelCounts']);
-    props = Object.freeze({
+  constructor(inputProps: GPUCellPyramidProps) {
+    const fields = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const outputFields = captureConstructionFields(fields.output, ['levels', 'levelCounts']);
+    const props = Object.freeze({
       ...fields,
       resolutions: Object.freeze([...fields.resolutions]),
       output: Object.freeze({

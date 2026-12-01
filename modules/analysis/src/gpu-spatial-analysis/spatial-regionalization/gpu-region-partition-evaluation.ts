@@ -41,7 +41,7 @@ import {
   validateRegionalizationWeightsCompleteness
 } from './adjacency-loss-suppression';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGPUStatusPort} from '../../analysis-core/contracts/index';
 import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
 import {REGIONAL_MOMENT_WGSL} from './regional-moment-wgsl';
@@ -232,10 +232,10 @@ export class GPURegionPartitionEvaluation implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPURegionPartitionEvaluationProps;
+  readonly props: Readonly<GPURegionPartitionEvaluationProps>;
 
   constructor(props: GPURegionPartitionEvaluationProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'values',
       'columnCount',
@@ -248,7 +248,7 @@ export class GPURegionPartitionEvaluation implements GPUCommandNodeProducer {
     props = Object.freeze({
       ...captured,
       weights: captured.weights ? snapshotWeightsPort(captured.weights) : undefined,
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'summary',
         'regionSizes',
         'regionWithinSumOfSquares',

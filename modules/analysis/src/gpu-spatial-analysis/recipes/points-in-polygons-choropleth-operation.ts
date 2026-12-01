@@ -3,7 +3,7 @@
 
 import {resolveChoroplethOptions} from './choropleth-options';
 import {snapshotRecipeGeometryRows} from './recipe-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFieldSubset} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   validateCapacity,
@@ -58,7 +58,7 @@ export function createPointsInPolygonsChoroplethOperation(
     }
     return port;
   });
-  const output = snapshotConstructionFields(requestedOutput, [
+  const output = captureConstructionFieldSubset(requestedOutput, [
     ...outputPorts,
     ...CHOROPLETH_OUTPUT_PORTS.filter(port => !outputPorts.includes(port))
   ]);
@@ -116,7 +116,7 @@ export function createPointsInPolygonsChoroplethOperation(
           id,
           points: resolvePointJoinGeometry(id, 'points', points, getView),
           polygons: {...polygonGeometry, candidateCapacity, leafCapacity, boundaryRule},
-          values: values ? getView<'float32'>('values') : undefined,
+          values: values ? getView('values', 'float32') : undefined,
           statistic,
           backend,
           output: {

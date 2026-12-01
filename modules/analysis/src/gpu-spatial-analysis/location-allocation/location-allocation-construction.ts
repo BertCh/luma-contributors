@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPULocationAllocationProps} from './gpu-location-allocation';
 import type {GPUBoundedFacilityAllocationProps} from './gpu-bounded-facility-allocation';
 import type {LocationAllocationOperationProps} from './gpu-location-allocation-operation';
 
 /** @internal Snapshot metadata while retaining graph view identity and per-frame buffer contents. */
-export function snapshotLocationAllocationProps(
-  props: GPULocationAllocationProps
-): GPULocationAllocationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotLocationAllocationProps(props: GPULocationAllocationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'costs',
     'sparseCosts',
@@ -29,14 +26,14 @@ export function snapshotLocationAllocationProps(
     ...snapshot,
     ...(snapshot.sparseCosts
       ? {
-          sparseCosts: snapshotConstructionFields(snapshot.sparseCosts, [
+          sparseCosts: captureConstructionFields(snapshot.sparseCosts, [
             'offsets',
             'facilities',
             'costs'
           ])
         }
       : {}),
-    output: snapshotConstructionFields(snapshot.output, [
+    output: captureConstructionFields(snapshot.output, [
       'selectedFacilities',
       'assignments',
       'assignedCosts',
@@ -47,10 +44,8 @@ export function snapshotLocationAllocationProps(
 }
 
 /** @internal The operation factory and CPU closure must capture the same construction snapshot. */
-export function snapshotLocationAllocationOperationProps(
-  props: LocationAllocationOperationProps
-): LocationAllocationOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotLocationAllocationOperationProps(props: LocationAllocationOperationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'demandCount',
     'facilityCount',
@@ -69,14 +64,14 @@ export function snapshotLocationAllocationOperationProps(
     ...snapshot,
     ...(snapshot.sparseCosts
       ? {
-          sparseCosts: snapshotConstructionFields(snapshot.sparseCosts, [
+          sparseCosts: captureConstructionFields(snapshot.sparseCosts, [
             'offsets',
             'facilities',
             'costs'
           ])
         }
       : {}),
-    output: snapshotConstructionFields(snapshot.output, [
+    output: captureConstructionFields(snapshot.output, [
       'selectedFacilities',
       'assignments',
       'assignedCosts',
@@ -87,10 +82,8 @@ export function snapshotLocationAllocationOperationProps(
 }
 
 /** @internal Capture bounded solver dimensions, objective and output bindings. */
-export function snapshotBoundedFacilityProps(
-  props: GPUBoundedFacilityAllocationProps
-): GPUBoundedFacilityAllocationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotBoundedFacilityProps(props: GPUBoundedFacilityAllocationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'operation',
     'facilityCount',
@@ -102,25 +95,20 @@ export function snapshotBoundedFacilityProps(
     'capacities',
     'output'
   ]);
-  validateRequirement(
-    snapshot.id ?? 'bounded-facility-allocation',
-    !('complete' in snapshot.output),
-    'output.complete was removed; use output.ports.status.complete'
-  );
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'selectedFacilities',
     'assignments',
     'objective',
     'status',
     'ports'
   ]);
-  const ports = output.ports && snapshotConstructionFields(output.ports, ['status']);
+  const ports = output.ports && captureConstructionFields(output.ports, ['status']);
   return Object.freeze({
     ...snapshot,
     output: Object.freeze({
       ...output,
       ...(ports && {
-        ports: Object.freeze({status: snapshotConstructionFields(ports.status, ['complete'])})
+        ports: Object.freeze({status: captureConstructionFields(ports.status, ['complete'])})
       })
     })
   });

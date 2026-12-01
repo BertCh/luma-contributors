@@ -315,7 +315,7 @@ it('uploads packed depth ties in the same order as a real frame', async () => {
       tileSize: 1,
       lowPassVariance: 0
     });
-    expect([...fixtureFrame.reference.pairRows]).toEqual([1, 0]);
+    expect([...fixtureFrame.reference.sceneRows]).toEqual([1, 0]);
     const coverage = [frame.port, fixtureFrame.port].map((port, index) => {
       const views = makeCoverageViews(fixture, 1);
       fixture.graph.add(
@@ -329,7 +329,7 @@ it('uploads packed depth ties in the same order as a real frame', async () => {
       return views;
     });
     await fixture.run();
-    expect(await readIntegers(fixtureFrame.pairRows.buffer, 4)).toEqual([0, 1]);
+    expect(await readIntegers(fixtureFrame.sceneRows.buffer, 4)).toEqual([0, 1]);
     for (const [index, views] of coverage.entries()) {
       expect(await readFloats(views.opacity.buffer, 12), `frame ${index} uses row zero`).toEqual([
         0.25
@@ -424,7 +424,7 @@ it.each([
     expect(packedCamera.slice(20, 22)).toEqual([Math.fround(near), Math.fround(far)]);
     expect(await readIntegers(frameCount)).toEqual([1]);
     expect(await readIntegers(uploaded.count.buffer)).toEqual([1]);
-    expect(await readIntegers(uploaded.pairRows.buffer, 4)).toEqual([0]);
+    expect(await readIntegers(uploaded.sceneRows.buffer, 4)).toEqual([0]);
     expect(real.slice(0, 3)).toEqual([0.5, 0.5, depth]);
     expect((await readFloats(uploaded.records.buffer, 16)).slice(0, 3)).toEqual(real.slice(0, 3));
     expect(unprojectSplatPositionOnCPU(camera, [real[0], real[1]], real[2])).toEqual([

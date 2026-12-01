@@ -2,7 +2,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {expect, it} from 'vitest';
-import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGraph,
+  GPUGraphCompiler
+} from '@luma.gl/graph/gpu-core';
 import {
   createPointInPolygonJoinOperation,
   type PointInPolygonJoinOperationProps
@@ -13,10 +18,7 @@ import {
   type BufferSelectionOperationProps
 } from '../../../src/gpu-spatial-analysis/spatial-join/gpu-buffer-selection-operation';
 import {createCPUBufferSelectionOperation} from '../../../src/gpu-spatial-analysis/spatial-join/cpu-buffer-selection-operation';
-import {
-  GPU_CONTRIBUTOR_OPERATION_LOWERING,
-  type GPUContributorOperation
-} from '../../../src/analysis-core/operations/gpu-contributor-operation';
+import type {GPUContributorOperation} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {GPUPointInPolygonJoin} from '../../../src/gpu-spatial-analysis/spatial-join/gpu-point-in-polygon-join';
 
@@ -109,25 +111,30 @@ it('checks each geometry format at the named graph port before lowering the cont
     polygons: {format: 'uint32', length: 3},
     rings: {format: 'uint32', length: 3},
     sourceIds: {format: 'uint32', length: 2}
-  };
+  } as const;
   for (const {value, port, format} of [
     {value: 'points', port: 'pointspositions', format: 'float32x2'},
     {value: 'rings', port: 'polygonsringOffsets', format: 'uint32'},
     {value: 'sourceIds', port: 'polygonssourceIds', format: 'uint32'}
   ] as const) {
-    const context = {
-      resolveVector: (name: keyof typeof inputs) => ({
-        data: [name === value ? {...inputs[name], format: 'float32'} : inputs[name]]
-      }),
-      lower: () => {}
-    } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1];
-    expect(() => GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context)).toThrow(
-      `port "${port}" (graph value "${value}") must have format ${format}, not float32`
-    );
+    const device = createNullWebGPUDevice();
+    const graph = new GPUGraph();
+    for (const [name, shape] of Object.entries(inputs)) {
+      graph.vector(name, name === value ? 'float32' : shape.format, shape.length);
+    }
+    graph.add(operation);
+    try {
+      expect(() => new GPUGraphCompiler(device).compile(graph)).toThrow(
+        `port "${port}" (graph value "${value}") must have format ${format}, not float32`
+      );
+    } finally {
+      operation.destroy();
+      device.destroy();
+    }
   }
 });
 
-it('captures the same point-in-polygon output map it checks for retired keys', () => {
+it('captures the point-in-polygon output map once', () => {
   const input = pipProps();
   let operationReads = 0;
   const operation = createPointInPolygonJoinOperation({
@@ -179,12 +186,6 @@ it('UGE-01 named GPU wiring and CPU outputs distinguish polygon rows, IDs, assig
     polygonMembershipCounts: [1, 1]
   }))
     expect(Array.from(result[port] as Uint32Array)).toEqual(expected);
-  const legacy = {...input, output: {...input.output, featureCounts: 'counts'}};
-  for (const factory of [createPointInPolygonJoinOperation, createCPUPointInPolygonJoinOperation]) {
-    expect(() => factory(legacy)).toThrow(
-      /featureCounts.*polygonAssignmentCounts.*polygonMembershipCounts/
-    );
-  }
   const empty = pipProps();
   empty.points = {kind: 'points', positions: descriptor('points', 0)};
   empty.polygons = {
@@ -279,8 +280,6 @@ for (const factory of [createBufferSelectionOperation, createCPUBufferSelectionO
     const operation = factory(input as ReturnType<typeof selectionProps>);
     expect(reads).toEqual({radius: 1, value: 1, length: 1});
     expect(operation.inputs['distance']).toBe('radius');
-    const legacy = {...selectionProps(), distance: descriptor('radius', 1)};
-    expect(() => factory(legacy)).toThrow(/distance.*radius/);
     if ('createContributor' in operation) {
       expect(() =>
         resolve(operation, {

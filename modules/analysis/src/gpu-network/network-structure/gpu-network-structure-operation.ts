@@ -80,19 +80,19 @@ export class GPUNetworkStructureOperation extends GPUContributorOperation {
               }
             : undefined,
           topology: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
             weights:
-              props.topology.weights === undefined ? undefined : getView<'float32'>('weights'),
+              props.topology.weights === undefined ? undefined : getView('weights', 'float32'),
             nodePositions:
               props.topology.nodePositions === undefined
                 ? undefined
-                : getView<'float32x2'>('nodePositions')
+                : getView('nodePositions', 'float32x2')
           },
           reverseEdgeSlots:
             props.reverseEdgeSlots === undefined
               ? undefined
-              : getView<'uint32'>('reverseEdgeSlots'),
+              : getView('reverseEdgeSlots', 'uint32'),
           output: {
             strongComponents:
               props.output.strongComponents === undefined

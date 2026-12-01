@@ -333,11 +333,13 @@ export type GPUSpatialAnalysisStatusKind =
   | 'requiredCount'
   | 'overflow'
   | 'candidateOverflow'
+  | 'inputIncomplete'
   | 'weightsOverflow'
   | 'neighborOverflow'
   | 'excludedLocationCount'
   | 'uncertainCount'
   | 'invalidCount'
+  | 'ineligibleCount'
   | 'invalidInput'
   | 'converged'
   | 'iterationLimitReached'
@@ -364,6 +366,7 @@ export type GPUSpatialAnalysisStatusKind =
   | 'maskedCount'
   | 'nonfiniteDepthCount'
   | 'nonfinitePixelCount'
+  | 'precisionCullCount'
   | 'stationOverflow'
   | 'validCount'
   | 'visibleCount';
@@ -378,7 +381,11 @@ export const GLOBAL_PERMUTATION_STATUS = [
   'invalidInput'
 ] as const satisfies readonly GPUSpatialAnalysisStatusKind[];
 
-export const LOCAL_PERMUTATION_STATUS = [...GLOBAL_PERMUTATION_STATUS, 'neighborOverflow'] as const;
+export const LOCAL_PERMUTATION_STATUS = [
+  ...GLOBAL_PERMUTATION_STATUS,
+  'neighborOverflow',
+  'ineligibleCount'
+] as const satisfies readonly GPUSpatialAnalysisStatusKind[];
 
 /** All-entry family membership, including identities when export names overlap. */
 export type GPUAnalysisCapability = GPUSpatialAnalysisCapability &

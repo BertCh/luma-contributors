@@ -7,7 +7,7 @@ import {
   POINT_CLOUD_NORM_COMPARISON_WGSL,
   POINT_CLOUD_NORM_FP64_MODULE
 } from './pointcloud-norm-comparison-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPU_NEIGHBORHOOD_RADIUS_PARAMETER_WORD,
   GPU_NEIGHBORHOOD_STATUS_INCOMPLETE_SUPPORT,
@@ -70,7 +70,9 @@ export {
 export const GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH = 9;
 
 export type GPUPointCloudNeighborhoodsSettings = {
+  /** Inclusive Euclidean search radius in local point-cloud units, with a finite nonzero float32 square. */
   radius: number;
+  /** Certified complete extent in the local point-cloud frame, with omission disabling the boundary check. */
   supportBounds?: GPUPointCloudNeighborhoodsProps['supportBounds'];
 };
 
@@ -180,6 +182,56 @@ export function decodeGPUPointCloudNeighborhoodsStatus(
   };
 }
 
+const CONSTRUCTION_FIELDS = [
+  'gridParameters',
+  'parameters',
+  'id',
+  'positions',
+  'queryRows',
+  'supportBounds',
+  'radius',
+  'capacity',
+  'strategy',
+  'grid',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudNeighborhoodsProps)[];
+const OUTPUT_FIELDS = [
+  'indices',
+  'squaredDistances',
+  'counts',
+  'status'
+] as const satisfies readonly (keyof GPUPointCloudNeighborhoodsProps['output'])[];
+
+const GRID_FIELDS = [
+  'origin',
+  'cellSize',
+  'dimensions'
+] as const satisfies readonly (keyof NonNullable<GPUPointCloudNeighborhoodsProps['grid']>)[];
+const SUPPORT_BOUNDS_FIELDS = ['minimum', 'maximum'] as const satisfies readonly (keyof NonNullable<
+  GPUPointCloudNeighborhoodsProps['supportBounds']
+>)[];
+
+type GPUPointCloudNeighborhoodsSnapshot = Readonly<
+  Pick<
+    GPUPointCloudNeighborhoodsProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'capacity' | 'grid' | 'supportBounds'>
+  > & {
+    grid?: Readonly<
+      Pick<NonNullable<GPUPointCloudNeighborhoodsProps['grid']>, (typeof GRID_FIELDS)[number]>
+    >;
+    supportBounds?: Readonly<
+      Pick<
+        NonNullable<GPUPointCloudNeighborhoodsProps['supportBounds']>,
+        (typeof SUPPORT_BOUNDS_FIELDS)[number]
+      >
+    >;
+    output: Readonly<
+      Pick<GPUPointCloudNeighborhoodsProps['output'], (typeof OUTPUT_FIELDS)[number]>
+    >;
+    capacity: number;
+  }
+>;
+
 /**
  * Exact 3D neighborhoods with observable truncation. Per-frame: parameters (radius/supportBounds)
  * and input/gridParameters contents. Compile-time: grid dimensions, capacity, strategy and view shapes.
@@ -190,30 +242,17 @@ export function decodeGPUPointCloudNeighborhoodsStatus(
  */
 export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUPointCloudNeighborhoodsProps & {capacity: number};
+  readonly props: GPUPointCloudNeighborhoodsSnapshot;
   private readonly neighbors?: GPUNeighborhoodResult;
 
-  constructor(props: GPUPointCloudNeighborhoodsProps) {
-    props = snapshotConstructionFields(props, [
-      'gridParameters',
-      'parameters',
-      'id',
-      'positions',
-      'queryRows',
-      'supportBounds',
-      'radius',
-      'capacity',
-      'strategy',
-      'grid',
-      'output'
-    ]);
-    const grid =
-      props.grid && snapshotConstructionFields(props.grid, ['origin', 'cellSize', 'dimensions']);
+  constructor(inputProps: GPUPointCloudNeighborhoodsProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const grid = captured.grid && captureConstructionFields(captured.grid, GRID_FIELDS);
     const supportBounds =
-      props.supportBounds &&
-      snapshotConstructionFields(props.supportBounds, ['minimum', 'maximum']);
-    props = Object.freeze({
-      ...props,
+      captured.supportBounds &&
+      captureConstructionFields(captured.supportBounds, SUPPORT_BOUNDS_FIELDS);
+    const props = Object.freeze({
+      ...captured,
       ...(grid && {
         grid: Object.freeze({
           ...grid,
@@ -227,13 +266,8 @@ export class GPUPointCloudNeighborhoods implements GPUCommandNodeProducer {
           maximum: Object.freeze([...supportBounds.maximum] as const)
         })
       }),
-      ...(props.output && {
-        output: snapshotConstructionFields(props.output, [
-          'indices',
-          'squaredDistances',
-          'counts',
-          'status'
-        ])
+      ...(captured.output && {
+        output: captureConstructionFields(captured.output, OUTPUT_FIELDS)
       })
     });
     this.id = props.id ?? 'gpu-pointcloud-neighborhoods';

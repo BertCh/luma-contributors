@@ -65,7 +65,7 @@ import {
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateRegressionAllocations} from './spatial-likelihood-allocations';
 import {validateRegressionOutputDispatches} from './regression-output-dispatches';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createOrdinaryLeastSquaresDesign,
@@ -249,7 +249,7 @@ export class GPUOrdinaryLeastSquares implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUOrdinaryLeastSquaresProps;
+  readonly props: Readonly<GPUOrdinaryLeastSquaresProps>;
   /** Number of rows. */
   readonly rowCount: number;
   /** Rows reduced by one accumulation invocation. */
@@ -272,7 +272,7 @@ export class GPUOrdinaryLeastSquares implements GPUCommandNodeProducer {
     const captured = new GPUOrdinaryLeastSquares(props).props;
     const capturedTable = {
       matched: joinedTable.matched,
-      status: snapshotConstructionFields(joinedTable.status, ['complete', 'candidateOverflow'])
+      status: captureConstructionFields(joinedTable.status, ['complete', 'candidateOverflow'])
     };
     validateCapacity(
       captured.id ?? 'ordinary-least-squares',
@@ -343,7 +343,7 @@ export class GPUOrdinaryLeastSquares implements GPUCommandNodeProducer {
   }
 
   constructor(props: GPUOrdinaryLeastSquaresInputProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'predictors',
       'response',
@@ -353,7 +353,7 @@ export class GPUOrdinaryLeastSquares implements GPUCommandNodeProducer {
       'tileRowCount',
       'output'
     ]);
-    const outputSnapshot = snapshotConstructionFields(captured.output, [
+    const outputSnapshot = captureConstructionFields(captured.output, [
       'status',
       'coefficients',
       'standardErrors',
@@ -367,7 +367,7 @@ export class GPUOrdinaryLeastSquares implements GPUCommandNodeProducer {
       ...captured,
       output: Object.freeze({
         ...outputSnapshot,
-        status: snapshotConstructionFields(outputSnapshot.status, ['code'])
+        status: captureConstructionFields(outputSnapshot.status, ['code'])
       })
     });
     this.id = props.id ?? 'ordinary-least-squares';

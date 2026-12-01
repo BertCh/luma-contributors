@@ -18,7 +18,7 @@ import type {
   GPUBoundedResultStatusPort,
   GPUStatusScalar
 } from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -52,7 +52,7 @@ import {
   type GPUSplatFramePort,
   snapshotSplatFrameStatus,
   snapshotSplatInputStatus,
-  validateSplatFramePort
+  validateSplatFramePortSnapshot
 } from './splat-frame-port';
 import {
   GPU_SPLAT_DEFAULT_FIRST_SURFACE_OPACITY,
@@ -412,7 +412,7 @@ export type GPUSplatElevationProfileProps = GPUSplatElevationProfileSettings &
  * A live orthographic camera without the packed nadir axes yields code 2 for finite stations.
  * Every run writes all station outputs, with zero-filled inactive rows. `status.validCount`
  * counts code-0 rows even if a producer reported loss. `status.candidateOverflow` combines frame
- * loss, any over-cap tile and station-producer loss. Request `status.stationOverflow` to identify
+ * pair capacity and projection precision loss, any over-cap tile and station-producer loss. Request `status.stationOverflow` to identify
  * station-side loss separately. A station count above capacity also sets those flags.
  *
  * Join outputs with the host helper's `distances` by row. Between valid stations with distinct
@@ -446,8 +446,8 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
   private readonly boundViews: Readonly<Record<string, GraphDataView | undefined>>;
 
   /** Validates and snapshots shapes and bindings without reading GPU contents. */
-  constructor(props: GPUSplatElevationProfileProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatElevationProfileProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'frame',
       'scene',
@@ -468,7 +468,7 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
     const id = props.id ?? IDENTIFIER;
     this.id = id;
     validateRequirement(id, props.frame != null, 'frame must be given');
-    const frame = snapshotConstructionFields(props.frame, [
+    const frame = captureConstructionFields(props.frame, [
       'cameraKind',
       'cameraParameters',
       'width',
@@ -477,7 +477,7 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
       'rowCount',
       'records',
       'tileOffsets',
-      'pairRows',
+      'sceneRows',
       'status'
     ]);
     validateRequirement(
@@ -493,11 +493,11 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
       GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT,
       'GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT'
     );
-    this.frame = {
+    const frameSnapshot = {
       ...frame,
       status: snapshotSplatFrameStatus(id, frame.status)
     };
-    validateSplatFramePort(id, this.frame);
+    this.frame = validateSplatFramePortSnapshot(id, frameSnapshot).frame;
     this.spatialContext = resolveGPUSpatialContext(id, props.spatialContext, {
       coordinateSpaces: ['planar'],
       metrics: ['native'],
@@ -559,7 +559,7 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
       splatDepth === 'ray-maximum' &&
       stationCount > 0 &&
       frame.rowCount > 0 &&
-      frame.pairRows.length > 0
+      frame.sceneRows.length > 0
         ? scene
         : undefined;
 
@@ -602,9 +602,9 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
     });
 
     validateRequirement(id, props.output != null, 'output must be given');
-    const output = snapshotConstructionFields(props.output, OUTPUT_FIELDS);
+    const output = captureConstructionFields(props.output, OUTPUT_FIELDS);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(output.status, STATUS_FIELDS);
+    const status = captureConstructionFields(output.status, STATUS_FIELDS);
     this.output = {...output, status};
     for (const [name, view, format, length] of [
       ['elevations', output.elevations, 'float32', stationCount],
@@ -639,7 +639,7 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
       'frame.cameraParameters': frame.cameraParameters,
       'frame.records': frame.records,
       'frame.tileOffsets': frame.tileOffsets,
-      'frame.pairRows': frame.pairRows,
+      'frame.sceneRows': frame.sceneRows,
       ...Object.fromEntries(
         Object.entries(this.frame.status).map(([name, view]) => [`frame.status.${name}`, view])
       )
@@ -677,18 +677,19 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
       outputBuffers.set(buffer, name);
     }
     this.views = [...Object.values(inputs), ...Object.values(writable)];
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
     this.boundViews = {
       stationCount: this.stationCount,
       'stationStatus.overflow': stationStatus.overflow,
       'stationStatus.candidateOverflow': stationStatus.candidateOverflow,
       'stationStatus.complete': stationStatus.complete,
       'frame.status.overflow': this.frame.status.overflow,
+      'frame.status.precisionCullCount': this.frame.status.precisionCullCount,
       'output.status.validCount': status.validCount,
       'output.status.candidateOverflow': status.candidateOverflow,
       'output.status.stationOverflow': status.stationOverflow,
       'frame.tileOffsets':
-        hasCandidates && (stationCount > 0 || frame.pairRows.length > maximumTileSplats)
+        hasCandidates && (stationCount > 0 || frame.sceneRows.length > maximumTileSplats)
           ? frame.tileOffsets
           : undefined,
       ...(stationCount > 0 && {
@@ -698,7 +699,7 @@ export class GPUSplatElevationProfile implements GPUCommandNodeProducer {
         gridBounds: this.gridBounds,
         'frame.cameraParameters': frame.cameraParameters,
         'frame.records': hasCandidates ? frame.records : undefined,
-        'frame.pairRows': hasCandidates ? frame.pairRows : undefined,
+        'frame.sceneRows': hasCandidates ? frame.sceneRows : undefined,
         'scene.scales': this.scene?.scales,
         'scene.rotations': this.scene?.rotations
       })

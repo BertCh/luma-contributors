@@ -43,10 +43,6 @@ it('OUT-11 accepts a pair-table output and rejects a missing status.count at con
         /^pair-gather output\.status\.count is required$/
       );
     }
-    const mixedOutput = {...output, rowCount: count};
-    expect(() => construct(mixedOutput)).toThrow(
-      /^pair-gather output\.rowCount was removed; use output\.status\.count$/
-    );
   } finally {
     device.destroy();
   }

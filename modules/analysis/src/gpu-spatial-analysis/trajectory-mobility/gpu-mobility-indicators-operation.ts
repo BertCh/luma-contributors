@@ -16,7 +16,7 @@ import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-u
 import {resolveGyrationCenter} from './gyration-center';
 import {
   snapshotConstructionSpatialContext,
-  snapshotConstructionFields
+  captureConstructionFields
 } from '../../analysis-core/kernels/construction-snapshot';
 
 /** Graph-value names and explicit input lengths shared by both operation classes. */
@@ -64,10 +64,8 @@ export type MobilityIndicatorsOperationProps = Pick<
 };
 
 /** @internal Capture settings and nested maps shared by both operation forms. */
-export function snapshotMobilityIndicatorsOperationProps(
-  props: MobilityIndicatorsOperationProps
-): MobilityIndicatorsOperationProps {
-  props = snapshotConstructionFields(props, [
+export function snapshotMobilityIndicatorsOperationProps(input: MobilityIndicatorsOperationProps) {
+  const props = captureConstructionFields(input, [
     'id',
     'spatialContext',
     'trackCount',
@@ -82,7 +80,7 @@ export function snapshotMobilityIndicatorsOperationProps(
     'triplegs',
     'output'
   ]);
-  const stays = snapshotConstructionFields(props.staypoints, [
+  const stays = captureConstructionFields(props.staypoints, [
     'tracks',
     'centroids',
     'startRows',
@@ -92,14 +90,14 @@ export function snapshotMobilityIndicatorsOperationProps(
   ]);
   const legs =
     props.triplegs &&
-    snapshotConstructionFields(props.triplegs, [
+    captureConstructionFields(props.triplegs, [
       'tracks',
       'startRows',
       'endRows',
       'status',
       'staypointFinishRows'
     ]);
-  const output = snapshotConstructionFields(props.output, [
+  const output = captureConstructionFields(props.output, [
     'radiusOfGyration',
     'jumpLengths',
     'waitingTimes',
@@ -118,7 +116,7 @@ export function snapshotMobilityIndicatorsOperationProps(
       : undefined,
     staypoints: {
       ...stays,
-      status: snapshotConstructionFields(stays.status, [
+      status: captureConstructionFields(stays.status, [
         'count',
         'overflow',
         'candidateOverflow',
@@ -127,20 +125,24 @@ export function snapshotMobilityIndicatorsOperationProps(
     },
     triplegs: legs && {
       ...legs,
-      status: snapshotConstructionFields(legs.status, ['count', 'overflow', 'candidateOverflow'])
+      status: captureConstructionFields(legs.status, ['count', 'overflow', 'candidateOverflow'])
     },
+    // The tuple selects every indicator, preserving the input’s at-least-one guarantee.
     output: {
       ...output,
       status:
         output.status &&
-        snapshotConstructionFields(output.status, ['candidateOverflow', 'excludedLocationCount'])
-    }
-  };
+        captureConstructionFields(output.status, ['candidateOverflow', 'excludedLocationCount'])
+    } as RequireTrajectoryOutput<
+      typeof output,
+      Exclude<keyof MobilityIndicatorsOperationProps['output'], 'status'>
+    >
+  } as const;
 }
 
 export class GPUMobilityIndicatorsOperation extends GPUContributorOperation {
-  constructor(props: MobilityIndicatorsOperationProps) {
-    props = snapshotMobilityIndicatorsOperationProps(props);
+  constructor(input: MobilityIndicatorsOperationProps) {
+    const props = snapshotMobilityIndicatorsOperationProps(input);
     const id = props.id ?? 'mobility-indicators';
     resolveGyrationCenter(id, props.gyrationCenter, props.spatialContext);
     const outputs: Record<string, GPUContributorOperationOutput> = {};
@@ -222,50 +224,50 @@ export class GPUMobilityIndicatorsOperation extends GPUContributorOperation {
           maximumEntropySequenceRows: props.maximumEntropySequenceRows,
           timestamps:
             props.timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
           staypoints: {
-            tracks: getView<'uint32'>('stayTracks'),
-            centroids: getView<'float32x2'>('centroids'),
-            startRows: getView<'uint32'>('stayStartRows'),
-            durations: getView<'float32'>('durations'),
+            tracks: getView('stayTracks', 'uint32'),
+            centroids: getView('centroids', 'float32x2'),
+            startRows: getView('stayStartRows', 'uint32'),
+            durations: getView('durations', 'float32'),
             locationIds:
               props.staypoints.locationIds !== undefined
-                ? getView<'uint32'>('locationIds')
+                ? getView('locationIds', 'uint32')
                 : undefined,
             status: {
-              count: getView<'uint32'>('stayCount'),
+              count: getView('stayCount', 'uint32'),
               locationIterationLimitReached:
                 props.staypoints.status.locationIterationLimitReached !== undefined
-                  ? getView<'uint32'>('locationIterationLimitReached')
+                  ? getView('locationIterationLimitReached', 'uint32')
                   : undefined,
               overflow:
                 props.staypoints.status.overflow !== undefined
-                  ? getView<'uint32'>('stayOverflow')
+                  ? getView('stayOverflow', 'uint32')
                   : undefined,
               candidateOverflow:
                 props.staypoints.status.candidateOverflow !== undefined
-                  ? getView<'uint32'>('stayCandidateOverflow')
+                  ? getView('stayCandidateOverflow', 'uint32')
                   : undefined
             }
           },
           triplegs: props.triplegs
             ? {
-                tracks: getView<'uint32'>('triplegTracks'),
-                startRows: getView<'uint32'>('triplegStartRows'),
-                endRows: getView<'uint32'>('triplegEndRows'),
+                tracks: getView('triplegTracks', 'uint32'),
+                startRows: getView('triplegStartRows', 'uint32'),
+                endRows: getView('triplegEndRows', 'uint32'),
                 status: {
-                  count: getView<'uint32'>('triplegCount'),
+                  count: getView('triplegCount', 'uint32'),
                   overflow:
                     props.triplegs.status.overflow !== undefined
-                      ? getView<'uint32'>('triplegOverflow')
+                      ? getView('triplegOverflow', 'uint32')
                       : undefined,
                   candidateOverflow:
                     props.triplegs.status.candidateOverflow !== undefined
-                      ? getView<'uint32'>('triplegCandidateOverflow')
+                      ? getView('triplegCandidateOverflow', 'uint32')
                       : undefined
                 },
-                staypointFinishRows: getView<'uint32'>('stayFinishRows')
+                staypointFinishRows: getView('stayFinishRows', 'uint32')
               }
             : undefined,
           output: {

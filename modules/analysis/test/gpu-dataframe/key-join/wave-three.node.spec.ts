@@ -2,33 +2,12 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {GPUValueCube} from '../../../src/dataframe-analysis/value-cube/gpu-value-cube';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
-
-it('UDF-14 rejects legacy mode props from untyped inputs', () => {
-  const device = createNullWebGPUDevice();
-  const graph = new GPUCommandGraph(device);
-  const keys = createTransientView(graph, 'keys', 'uint32', 2);
-  const props = {leftKeys: keys, rightKeys: keys, output: {}};
-  try {
-    for (const legacyProp of ['kind', 'how']) {
-      const message = new RegExp(`${legacyProp} was removed.*compactMatchedLeftRows`);
-      expect(() => new GPUKeyLookup({...props, [legacyProp]: 'left'})).toThrow(message);
-      const virtualProps = new Proxy(props, {
-        get: (target, property) =>
-          property === legacyProp ? 'inner' : Reflect.get(target, property)
-      });
-      expect(legacyProp in virtualProps).toBe(false);
-      expect(() => new GPUKeyLookup(virtualProps)).toThrow(message);
-    }
-  } finally {
-    device.destroy();
-  }
-});
 
 it('CMP-03 validates unsigned unmatched fills', () => {
   const device = createNullWebGPUDevice();
@@ -201,18 +180,6 @@ it('DEP snapshots nested loss status and rejects the flat loss port', () => {
     const producer = new GPUKeyLookup(props);
     aggregate.status.sumOverflow = view('uint32', 1);
     expect(producer.props.aggregates![0].status?.sumOverflow).toBe(sumOverflow);
-    const legacyAggregate = {...aggregate, status: undefined, sumOverflow};
-    expect(() => new GPUKeyLookup({...props, aggregates: [legacyAggregate]})).toThrow(
-      /sumOverflow was removed.*status\.sumOverflow/
-    );
-    const virtualAggregate = new Proxy(aggregate, {
-      get: (target, property) =>
-        property === 'sumOverflow' ? sumOverflow : Reflect.get(target, property)
-    });
-    expect('sumOverflow' in virtualAggregate).toBe(false);
-    expect(() => new GPUKeyLookup({...props, aggregates: [virtualAggregate]})).toThrow(
-      /sumOverflow was removed.*status\.sumOverflow/
-    );
     expect(
       () => new GPUKeyLookup({...props, aggregates: [{...aggregate, sums: undefined}]})
     ).toThrow(/requires sums/);

@@ -126,7 +126,7 @@ function addFrame(
       records: fixture.view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE))
         .view,
       tileOffsets: fixture.view('uint32', new Uint32Array(tileCount + 1)).view,
-      pairRows: fixture.view('uint32', new Uint32Array(pairCapacity ?? rowCount * tileCount)).view,
+      sceneRows: fixture.view('uint32', new Uint32Array(pairCapacity ?? rowCount * tileCount)).view,
       status: {
         count: fixture.view('uint32', new Uint32Array(1)).view,
         requiredCount: fixture.view('uint32', new Uint32Array(1)).view,

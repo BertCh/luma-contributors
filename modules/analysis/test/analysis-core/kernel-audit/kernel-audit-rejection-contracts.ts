@@ -3175,11 +3175,11 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'gpu-splat-density'
     }
   },
-  'GPUSplatDensity literal k one above the neighbor capacity': {
+  'GPUSplatDensity literal neighborCount one above the neighbor capacity': {
     phase: 'construction',
     validation: {
       code: 'INTEGER_RANGE',
-      path: 'k',
+      path: 'neighborCount',
       received: 3,
       expected: {minimum: 1, maximum: 2, source: 'neighbors.capacity'},
       id: 'gpu-splat-density',
@@ -3363,7 +3363,7 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
     phase: 'construction',
     validation: {
       code: 'INTEGER_RANGE',
-      path: 'output.pairRows.length',
+      path: 'output.sceneRows.length',
       received: 33554433,
       expected: {minimum: 0, maximum: 33554432, source: 'GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT'},
       id: 'gpu-splat-frame',
@@ -3775,11 +3775,11 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       contributor: 'gpu-splat-outlier-detection'
     }
   },
-  'GPUSplatOutlierDetection literal k one above nearest 64': {
+  'GPUSplatOutlierDetection literal neighborCount one above nearest 64': {
     phase: 'construction',
     validation: {
       code: 'INTEGER_RANGE',
-      path: 'k',
+      path: 'neighborCount',
       received: 65,
       expected: {minimum: 1, maximum: 64, source: 'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY'},
       id: 'gpu-splat-outlier-detection',
@@ -4025,7 +4025,7 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
     phase: 'construction',
     validation: {
       code: 'INTEGER_RANGE',
-      path: 'output.pairRows.length',
+      path: 'output.sceneRows.length',
       received: 33554433,
       expected: {minimum: 0, maximum: 33554432, source: 'GPU_SPLAT_RAY_GRID_MAXIMUM_PAIR_COUNT'},
       id: 'gpu-splat-ray-grid',

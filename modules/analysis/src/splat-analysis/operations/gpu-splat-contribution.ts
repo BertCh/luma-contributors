@@ -14,7 +14,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUCandidateStatusPort, GPUStatusScalar} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   FIXED_POINT_MAXIMUM_TERM_COUNT,
   getFixedPointMagnitudeUnitExponent
@@ -35,7 +35,7 @@ import {getSplatContributionNodes} from './splat-contribution-nodes';
 import {GPU_SPLAT_FRAME_MAXIMUM_ROW_COUNT} from './splat-frame-nodes';
 import {
   snapshotSplatFrameStatus,
-  validateSplatFramePort,
+  validateSplatFramePortSnapshot,
   type GPUSplatFramePort
 } from './splat-frame-port';
 import {
@@ -165,7 +165,7 @@ export type GPUSplatContributionProps = GPUSplatContributionSettings & {
  * a finishing pass. Masked and invalid rows write zeros. With complete candidates, mask is one
  * when the published sum and maximum meet their respective thresholds, inclusively. An eligible
  * unseen row has three zero metrics and meets only zero thresholds. status.candidateOverflow is
- * one if any input frame reports overflow (including projection precision loss) or any tile
+ * one if any input frame reports pair capacity loss or precision culls, or any tile
  * exceeds maximumTileSplats. In that case metrics are partial and the mask conservatively keeps
  * every unmasked valid row. status.keptCount tallies the mask. GPUSplatFrame can report an invalid
  * input row count.
@@ -191,8 +191,8 @@ export class GPUSplatContribution implements GPUCommandNodeProducer {
   private readonly bindingViews: Readonly<Record<string, GraphDataView | undefined>>;
 
   /** Validates and snapshots the scene, batch, parameters and outputs. */
-  constructor(props: GPUSplatContributionProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatContributionProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'frame',
       'scene',
@@ -274,7 +274,7 @@ export class GPUSplatContribution implements GPUCommandNodeProducer {
     let compositeNodes = 0;
     this.frames = [props.frame, ...additional].map((port, index) => {
       validateRequirement(id, port != null, `frames[${index}] must be given`);
-      const fields = snapshotConstructionFields(port, [
+      const fields = captureConstructionFields(port, [
         'cameraKind',
         'width',
         'height',
@@ -283,26 +283,25 @@ export class GPUSplatContribution implements GPUCommandNodeProducer {
         'cameraParameters',
         'records',
         'tileOffsets',
-        'pairRows',
+        'sceneRows',
         'status'
       ]);
       validateRequirement(id, fields.status != null, `frames[${index}].status must be given`);
       const status = snapshotSplatFrameStatus(id, fields.status);
-      const frame = {...fields, status};
-      validateSplatFramePort(id, frame);
+      const {frame} = validateSplatFramePortSnapshot(id, {...fields, status});
       validateRequirement(
         id,
         frame.rowCount === rowCount,
         `frames[${index}].rowCount must match scene row count (${rowCount})`
       );
       pixels += frame.width * frame.height;
-      const hasCandidates = rowCount > 0 && frame.pairRows.length > 0;
+      const hasCandidates = rowCount > 0 && frame.sceneRows.length > 0;
       compositeNodes +=
         1 +
         Number(hasCandidates) +
-        Number(hasCandidates && frame.pairRows.length > this.maximumTileSplats);
+        Number(hasCandidates && frame.sceneRows.length > this.maximumTileSplats);
       const prefix = `frames[${index}]`;
-      for (const name of ['cameraParameters', 'records', 'tileOffsets', 'pairRows'] as const) {
+      for (const name of ['cameraParameters', 'records', 'tileOffsets', 'sceneRows'] as const) {
         inputs[`${prefix}.${name}`] = frame[name];
         if (hasCandidates && name !== 'cameraParameters') {
           bindingViews[`${prefix}.${name}`] = frame[name];
@@ -311,7 +310,8 @@ export class GPUSplatContribution implements GPUCommandNodeProducer {
       for (const [name, view] of Object.entries(status)) {
         inputs[`${prefix}.status.${name}`] = view;
       }
-      bindingViews[`${prefix}.status.overflow`] = status.overflow;
+      bindingViews[`${prefix}.status.overflow`] = frame.status.overflow;
+      bindingViews[`${prefix}.status.precisionCullCount`] = frame.status.precisionCullCount;
       return frame;
     });
     validateCapacity(
@@ -338,7 +338,7 @@ export class GPUSplatContribution implements GPUCommandNodeProducer {
     }
 
     validateRequirement(id, props.output != null, 'output must be given');
-    const output = snapshotConstructionFields(props.output, [
+    const output = captureConstructionFields(props.output, [
       'weights',
       'pixelCounts',
       'maximumWeights',
@@ -346,7 +346,7 @@ export class GPUSplatContribution implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(output.status, STATUS_FIELDS);
+    const status = captureConstructionFields(output.status, STATUS_FIELDS);
     const outputs: Record<string, GraphDataView> = {};
     for (const [name, format] of OUTPUT_FIELDS) {
       const view = output[name];

@@ -5,9 +5,7 @@
 import type {
   GPUGraphPrimitive,
   GPUGraphVectorFormat,
-  GPUOperation,
   GPUOperationContract,
-  GPUOperationLowering,
   GraphDataView,
   GraphVectorView
 } from '@luma.gl/graph/gpu-core';
@@ -29,20 +27,6 @@ const CONTRIBUTOR_OPERATION_FORMATS = new Set<GPUGraphVectorFormat>([
   'uint32x3',
   'uint32x4'
 ]);
-
-/**
- * Compatibility key for {@link GPU_CONTRIBUTOR_OPERATION_LOWERING}.
- *
- * Ordinary graph compilation uses the built-in `command-operation` key. To trace contributor
- * operations, instrument `createContributor` or inspect the compiler's lowering report by
- * operation ID.
- */
-export const GPU_CONTRIBUTOR_OPERATION_TYPE = 'analysis-contributor';
-
-// Symbol.for shares the versioned direct-lowering protocol across import/require copies.
-const CONTRIBUTOR_OPERATION_BRAND = Symbol.for(
-  '@luma-contributors/analysis/GPUContributorOperation/v1'
-);
 
 /** One logical graph value a contributor operation writes. Contributor outputs are caller-sized. */
 export type GPUContributorOperationOutput = {
@@ -80,19 +64,32 @@ type OperationOutputLookup<Outputs, Port extends string> = Outputs extends unkno
     : never
   : never;
 
+// Distribute over keys and check the whole output map, including every branch of a union.
+// JavaScript enumerates numeric own keys as strings.
+type OperationOutputPort<Outputs, Key extends keyof Outputs = keyof Outputs> = Key extends
+  | string
+  | number
+  ? [Outputs] extends [Record<Key, GPUContributorOperationOutput>]
+    ? `${Key}`
+    : never
+  : never;
+
 /**
  * Returns the single chunk of one port in its existing layout. `port` is a key of
  * {@link GPUContributorOperationProps.inputs} or {@link GPUContributorOperationProps.outputs}.
- * Pass a format or readonly format tuple to check the resolved view and infer its format. Outputs
- * are always checked against their declaration. The legacy one-argument input form is unchecked.
+ * Input reads require a format or readonly format tuple. The supplied formats check the resolved
+ * view and infer its type. Only output reads can omit the format, using their declared descriptor.
+ * Named maps admit one-argument keys required in every branch. For an index signature, including
+ * a template pattern, lowering checks that the resolved port is an own output of the actual map.
  */
-export type GPUContributorOperationViewGetter = {
+export type GPUContributorOperationViewGetter<OutputPort extends string = string> = {
   <Format extends GPUGraphVectorFormat>(port: string, format: Format): GraphDataView<Format>;
   <Format extends GPUGraphVectorFormat>(
     port: string,
     formats: readonly Format[]
   ): GraphDataView<Format>;
-  <Format extends GPUGraphVectorFormat>(port: string): GraphDataView<Format>;
+  /** Resolves an output port and checks its format against the declared descriptor. */
+  <Format extends GPUGraphVectorFormat>(port: OutputPort): GraphDataView<Format>;
 };
 
 /** Properties of {@link GPUContributorOperation}. */
@@ -114,7 +111,9 @@ export type GPUContributorOperationProps<
    */
   emptyOutputPorts?: readonly string[];
   /** Builds the contributor from the views the graph resolved for the ports. */
-  createContributor(getView: GPUContributorOperationViewGetter): GPUGraphPrimitive;
+  createContributor: (
+    getView: GPUContributorOperationViewGetter<OperationOutputPort<Outputs>>
+  ) => GPUGraphPrimitive;
 };
 
 /**
@@ -193,7 +192,6 @@ export class GPUContributorOperation<
     Record<string, GPUContributorOperationOutput>
   >
 > extends GPUCommandOperation {
-  readonly [CONTRIBUTOR_OPERATION_BRAND] = true;
   readonly inputs: Readonly<Record<string, string>>;
   readonly outputs: Readonly<Record<string, Readonly<GPUContributorOperationOutput>>>;
   private readonly contributorFactory: GPUContributorOperationProps['createContributor'];
@@ -232,7 +230,7 @@ export class GPUContributorOperation<
       ports: {...inputs, ...outputNames},
       contract: createContributorContract(inputs, outputs),
       createNodes: ({resolveVector}) =>
-        this.createContributor(createContributorViewGetter(this, port => resolveVector(port)))
+        this.createContributor(createContributorViewGetter(this, resolveVector))
     });
     this.inputs = inputs;
     this.outputs = outputs;
@@ -307,10 +305,7 @@ function createContributorContract(
 
 function createContributorViewGetter(
   operation: Pick<GPUContributorOperation, 'id' | 'inputs' | 'outputs'>,
-  resolveVector: <Format extends GPUGraphVectorFormat>(
-    port: string,
-    value: string
-  ) => GraphVectorView<Format>
+  resolveVector: <Format extends GPUGraphVectorFormat>(port: string) => GraphVectorView<Format>
 ): GPUContributorOperationViewGetter {
   return <Format extends GPUGraphVectorFormat>(
     port: string,
@@ -319,7 +314,12 @@ function createContributorViewGetter(
     const output = Object.hasOwn(operation.outputs, port) ? operation.outputs[port] : undefined;
     const value = Object.hasOwn(operation.inputs, port) ? operation.inputs[port] : output?.value;
     validateRequirement(operation.id, value !== undefined, `has no port "${port}"`);
-    const chunks = resolveVector<Format>(port, value).data;
+    validateRequirement(
+      operation.id,
+      formats !== undefined || output !== undefined,
+      `input port "${port}" needs a format`
+    );
+    const chunks = resolveVector<Format>(port).data;
     validateRequirement(
       operation.id,
       chunks.length === 1,
@@ -342,70 +342,3 @@ function createContributorViewGetter(
     return view;
   };
 }
-
-type ContributorLoweringTarget = GPUOperation &
-  Pick<
-    GPUContributorOperation,
-    typeof CONTRIBUTOR_OPERATION_BRAND | 'inputs' | 'outputs' | 'createContributor' | 'destroy'
-  >;
-
-/** Checks the versioned identity and the legacy callback's protocol across module conditions. */
-function isContributorOperation(operation: GPUOperation): operation is ContributorLoweringTarget {
-  const candidate = operation as Partial<ContributorLoweringTarget>;
-  if (
-    candidate[CONTRIBUTOR_OPERATION_BRAND] !== true ||
-    (operation.type !== 'command-operation' && operation.type !== GPU_CONTRIBUTOR_OPERATION_TYPE) ||
-    typeof candidate.id !== 'string' ||
-    typeof candidate.createContributor !== 'function' ||
-    typeof candidate.destroy !== 'function' ||
-    !candidate.inputs ||
-    typeof candidate.inputs !== 'object' ||
-    Array.isArray(candidate.inputs) ||
-    !candidate.outputs ||
-    typeof candidate.outputs !== 'object' ||
-    Array.isArray(candidate.outputs)
-  ) {
-    return false;
-  }
-  if (
-    !Object.values(candidate.inputs).every(value => typeof value === 'string' && value.length > 0)
-  ) {
-    return false;
-  }
-  return Object.values(candidate.outputs).every(
-    output =>
-      output !== null &&
-      typeof output === 'object' &&
-      typeof output.value === 'string' &&
-      output.value.length > 0 &&
-      CONTRIBUTOR_OPERATION_FORMATS.has(output.format) &&
-      Number.isInteger(output.length) &&
-      output.length >= 0 &&
-      output.length <= 0xffffffff
-  );
-}
-
-/**
- * Compatibility registration and direct lowering callback for {@link GPUContributorOperation}.
- * Ordinary graph compilation already lowers these operations through the built-in command-operation
- * lowerer. Existing `lowerings` arrays may still include this registration.
- */
-export const GPU_CONTRIBUTOR_OPERATION_LOWERING: GPUOperationLowering = {
-  type: GPU_CONTRIBUTOR_OPERATION_TYPE,
-  lower(operation, context) {
-    if (!isContributorOperation(operation)) {
-      throw new Error(`${operation.id} is not a GPUContributorOperation`);
-    }
-    validateOperationGraphNames(
-      operation.id,
-      operation.inputs,
-      Object.fromEntries(
-        Object.entries(operation.outputs).map(([port, output]) => [port, output.value])
-      )
-    );
-    const getView = createContributorViewGetter(operation, (_port, value) =>
-      context.resolveVector(value)
-    );
-    context.lower(operation.createContributor(getView));
-  }
-};

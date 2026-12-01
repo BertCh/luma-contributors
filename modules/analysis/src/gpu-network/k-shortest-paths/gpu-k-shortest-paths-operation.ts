@@ -78,16 +78,16 @@ export class GPUKShortestPathsOperation extends GPUContributorOperation {
           candidateCapacity,
           maximumIterations,
           topology: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             nodePositions:
               props.topology.nodePositions === undefined
                 ? undefined
-                : getView<'float32x2'>('nodePositions')
+                : getView('nodePositions', 'float32x2')
           },
-          sources: getView<'uint32'>('sources'),
-          targets: getView<'uint32'>('targets'),
+          sources: getView('sources', 'uint32'),
+          targets: getView('targets', 'uint32'),
           output: {
             vertices: getView<'uint32'>('vertices'),
             edges: getView<'uint32'>('edges'),

@@ -59,10 +59,6 @@ it('NUM-03 decodes Mantel words and byte subviews and rejects truncated layouts'
 
 it('NUM-03 decodes the usable count below a fixed Mantel request', () => {
   const metadata = getGPUSpaceTimeInferenceMetadata('mantel', {seed: 0, permutationCount: 19}, 19);
-  const legacyCountDefinition = {permutationCountDefinition: 'usable-correlations'};
-  expect(() =>
-    decodeGPUSpaceTimeInferenceMetadata({...metadata, ...legacyCountDefinition}, 19, 16)
-  ).toThrow(/permutationCountDefinition was removed.*inferenceCountDefinition/);
   expect(decodeGPUSpaceTimeInferenceMetadata(metadata, 19, 16)).toMatchObject({
     available: true,
     permutationCount: 19,

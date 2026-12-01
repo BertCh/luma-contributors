@@ -326,7 +326,13 @@ it('weights construction snapshots copy every metadata layer while preserving op
     const graph = new GPUCommandGraph(device);
     for (let index = 0; index < 8; index++) {
       const view = createTransientView(graph, `snapshot-${index}`, 'uint32', 1);
-      const provenance = {source: 'oracle', criterion: 'knn', k: 2, radius: index + 1, order: 1};
+      const provenance = {
+        source: 'oracle',
+        criterion: 'knn',
+        neighborCount: 2,
+        radius: index + 1,
+        order: 1
+      };
       const port = {
         offsets: view,
         neighbors: view,
@@ -335,8 +341,10 @@ it('weights construction snapshots copy every metadata layer while preserving op
         information: {rowCount: 8, transform: 'raw', symmetric: false, provenance}
       };
       const captured = snapshotWeightsPort(port);
+      provenance.neighborCount = 99;
       provenance.radius = 99;
       port.status.overflow = createTransientView(graph, `replacement-${index}`, 'uint32', 1);
+      expect(captured.information.provenance.neighborCount).toBe(2);
       expect(captured.information.provenance.radius).toBe(index + 1);
       expect(captured.status.overflow).toBe(view);
       expect(captured.neighbors).toBe(view);

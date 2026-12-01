@@ -6,7 +6,7 @@ import {
   validateRasterStorageBindings,
   getRasterIterationSlotByteLength
 } from './raster-grid/raster-storage-preflight';
-import {snapshotConstructionFields} from '../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../analysis-core/kernels/construction-snapshot';
 import {
   snapshotRasterGrid,
   snapshotRasterWalkingModel
@@ -188,6 +188,38 @@ export type GPURasterWalkingCostProps = {
   };
 };
 
+function snapshotRasterWalkingCostProps(inputProps: GPURasterWalkingCostProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'grid',
+    'elevation',
+    'friction',
+    'sources',
+    'parameters',
+    'cellSizeMode',
+    'model',
+    'maximumIterations',
+    'output'
+  ]);
+  const output = captureConstructionFields(captured.output, ['costs', 'validity', 'status']);
+  return Object.freeze({
+    ...captured,
+    grid: snapshotRasterGrid(captured.grid),
+    model: snapshotRasterWalkingModel(captured.model),
+    elevation: Object.freeze(snapshotRasterBand(captured.elevation)),
+    friction: Object.freeze(snapshotRasterBand(captured.friction)),
+    output: Object.freeze({
+      ...output,
+      status: captureConstructionFields(output.status, [
+        'converged',
+        'iterationLimitReached',
+        'iterationCount',
+        'invalidCount'
+      ])
+    })
+  });
+}
+
 /**
  * Directed 8-connected least-cost movement. Elevations and ground step lengths must use the same
  * linear unit (meters for Tobler seconds): with the default `cellSizeMode: 'uniform'` the affine
@@ -213,41 +245,13 @@ export type GPURasterWalkingCostProps = {
  */
 export class GPURasterWalkingCost implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPURasterWalkingCostProps;
+  readonly props: ReturnType<typeof snapshotRasterWalkingCostProps>;
   /** Command nodes `getCommandNodes` returns, at most; checked against the node budget. */
   readonly estimatedCommandNodeCount: number;
-  constructor(props: GPURasterWalkingCostProps) {
+  constructor(inputProps: GPURasterWalkingCostProps) {
     // Validate before the model snapshot can select a default representation.
-    validateWalkingCostSettings(props.id ?? 'raster-walking-cost', {model: props.model});
-    props = snapshotConstructionFields(props, [
-      'id',
-      'grid',
-      'elevation',
-      'friction',
-      'sources',
-      'parameters',
-      'cellSizeMode',
-      'model',
-      'maximumIterations',
-      'output'
-    ]);
-    const output = snapshotConstructionFields(props.output, ['costs', 'validity', 'status']);
-    props = Object.freeze({
-      ...props,
-      grid: snapshotRasterGrid(props.grid),
-      model: snapshotRasterWalkingModel(props.model),
-      elevation: Object.freeze(snapshotRasterBand(props.elevation)) as GPURasterBand,
-      friction: Object.freeze(snapshotRasterBand(props.friction)) as GPURasterBand,
-      output: Object.freeze({
-        ...output,
-        status: snapshotConstructionFields(output.status, [
-          'converged',
-          'iterationLimitReached',
-          'iterationCount',
-          'invalidCount'
-        ])
-      })
-    });
+    validateWalkingCostSettings(inputProps.id ?? 'raster-walking-cost', {model: inputProps.model});
+    const props = snapshotRasterWalkingCostProps(inputProps);
     this.id = props.id ?? 'raster-walking-cost';
     this.props = props;
     const {id} = this;

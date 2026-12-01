@@ -4,7 +4,7 @@
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationUint32Rows
@@ -68,9 +68,9 @@ function compareRoutePrefixes(first: RoutePrefix, second: RoutePrefix): number {
  */
 export function computeAlternativeRoutesOnCPU(
   input: CPUAlternativeRoutesInput,
-  options: CPUAlternativeRoutesOptions
+  originalOptions: CPUAlternativeRoutesOptions
 ): CPUAlternativeRoutesResult {
-  options = snapshotConstructionFields(options, [
+  const options = captureConstructionFields(originalOptions, [
     'routeCount',
     'maximumExpansions',
     'maximumFrontierSize'
@@ -183,7 +183,7 @@ export class CPUAlternativeRoutesOperation extends GPUCPUOperation {
   constructor(props: AlternativeRoutesOperationProps) {
     props = snapshotAlternativeRoutesOperationProps(props);
     const id = props.id ?? 'alternative-routes';
-    const options = snapshotConstructionFields(props, [
+    const options = captureConstructionFields(props, [
       'routeCount',
       'maximumExpansions',
       'maximumFrontierSize'

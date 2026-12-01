@@ -67,7 +67,7 @@ import {
 } from './generalized-gwr-limits';
 import {getCholeskyWGSL} from './spatial-regression-solve';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -238,9 +238,11 @@ export class GPUGeneralizedGeographicallyWeightedRegression implements GPUComman
   readonly estimatedCommandNodeCount: number;
   /** Sphere radius of great-circle distances, or null for planar distances. */
   readonly sphereRadius: number | null;
-  readonly props: Omit<GPUGeneralizedGeographicallyWeightedRegressionProps, 'indexGridSize'> & {
-    indexGridSize?: readonly [number, number];
-  };
+  readonly props: Readonly<
+    Omit<ReturnType<typeof snapshotGeneralizedProps>, 'indexGridSize'> & {
+      indexGridSize?: readonly [number, number];
+    }
+  >;
   private readonly fittedScale: 'response' | 'link';
 
   constructor(inputProps: GPUGeneralizedGeographicallyWeightedRegressionProps);
@@ -1273,7 +1275,7 @@ ${neighborhoodWGSL}`;
 function snapshotGeneralizedProps(
   input: GPUGeneralizedGeographicallyWeightedRegressionProps
 ): GPUGeneralizedGeographicallyWeightedRegressionProps {
-  const props = snapshotConstructionFields(input, [
+  const props = captureConstructionFields(input, [
     'id',
     'family',
     'spatialContext',
@@ -1296,31 +1298,31 @@ function snapshotGeneralizedProps(
     'inference',
     'output'
   ]);
-  const output = snapshotConstructionFields(props.output, ['coefficients', 'fitted', 'status']);
+  const output = captureConstructionFields(props.output, ['coefficients', 'fitted', 'status']);
   const selectionInput = props.bandwidthSelection;
   const method = selectionInput?.method;
+  const commonFields = ['criterion', 'output', 'status'] as const;
+  type Selection = NonNullable<typeof selectionInput>;
+  type GoldenSection = Extract<Selection, {method: 'golden-section'}>;
   const selection =
     selectionInput &&
-    (Object.freeze({
-      ...snapshotConstructionFields(selectionInput, ['criterion', 'output', 'status']),
-      method,
-      // Narrow by the method already captured above; reading it again could invoke a getter.
-      ...(method === 'golden-section'
-        ? snapshotConstructionFields(
-            selectionInput as Extract<
-              NonNullable<typeof selectionInput>,
-              {method: 'golden-section'}
-            >,
-            ['parameters', 'maximumIterations']
-          )
-        : snapshotConstructionFields(
-            selectionInput as Exclude<
-              NonNullable<typeof selectionInput>,
-              {method: 'golden-section'}
-            >,
-            ['bandwidths']
-          ))
-    }) as typeof props.bandwidthSelection);
+    (method === 'golden-section'
+      ? Object.freeze({
+          // The saved discriminant narrows the source without rereading its getter.
+          ...captureConstructionFields(selectionInput as GoldenSection, commonFields),
+          method,
+          ...captureConstructionFields(selectionInput as GoldenSection, [
+            'parameters',
+            'maximumIterations'
+          ])
+        })
+      : Object.freeze({
+          ...captureConstructionFields(selectionInput, commonFields),
+          method,
+          ...captureConstructionFields(selectionInput as Exclude<Selection, GoldenSection>, [
+            'bandwidths'
+          ])
+        }));
   return Object.freeze({
     ...props,
     spatialContext:
@@ -1329,10 +1331,10 @@ function snapshotGeneralizedProps(
       props.indexGridSize && (Object.freeze([...props.indexGridSize]) as readonly [number, number]),
     inference:
       props.inference &&
-      snapshotConstructionFields(props.inference, ['standardErrors', 'influence']),
+      captureConstructionFields(props.inference, ['standardErrors', 'influence']),
     output: Object.freeze({
       ...output,
-      status: snapshotConstructionFields(output.status, ['codes', 'iterationCount'])
+      status: captureConstructionFields(output.status, ['codes', 'iterationCount'])
     }),
     bandwidthSelection:
       selection &&
@@ -1341,7 +1343,7 @@ function snapshotGeneralizedProps(
         ...(selection.method !== 'golden-section' && selection.bandwidths
           ? {bandwidths: Object.freeze([...selection.bandwidths])}
           : {}),
-        output: snapshotConstructionFields(selection.output, [
+        output: captureConstructionFields(selection.output, [
           'scores',
           'bandwidth',
           'status',
@@ -1349,13 +1351,13 @@ function snapshotGeneralizedProps(
         ]),
         status:
           selection.status &&
-          snapshotConstructionFields(selection.status, [
+          captureConstructionFields(selection.status, [
             'iterationCount',
             'converged',
             'iterationLimitReached'
           ])
       })
-  }) as GPUGeneralizedGeographicallyWeightedRegressionProps;
+  });
 }
 
 function getOutputColumns(output: GPUGeneralizedGeographicallyWeightedRegressionProps['output']) {

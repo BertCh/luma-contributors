@@ -9,7 +9,7 @@ import {expect, it} from 'vitest';
 import {GPUTimeWindowFilter} from '../../src/dataframe-analysis/time-window-filter/gpu-time-window-filter';
 import {getGPUTimeWindowFilterParameterValues} from '../../src/dataframe-analysis/time-window-filter/time-window-parameters';
 import {GPUValueCube} from '../../src/dataframe-analysis/value-cube/gpu-value-cube';
-import {GPUKeyLookup} from '../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {GPUColumnProfile} from '../../src/dataframe-analysis/column-profile/gpu-column-profile';
 import {
   GPU_COLUMN_PROFILE_STATISTIC,

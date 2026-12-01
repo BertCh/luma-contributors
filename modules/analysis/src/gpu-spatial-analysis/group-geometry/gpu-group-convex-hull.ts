@@ -6,7 +6,7 @@ import type {Device} from '@luma.gl/core';
 import {validateGeometryAuxiliaryOutput} from './geometry-output-destinations';
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -199,6 +199,51 @@ export type GPUGroupConvexHullProps = {
   output: GPUGroupConvexHullOutput;
 };
 
+function snapshotGroupConvexHullProps(inputProps: GPUGroupConvexHullProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'positions',
+    'labels',
+    'labelsComplete',
+    'groupCount',
+    'noiseLabel',
+    'maximumVerticesPerGroup',
+    'vertexCapacity',
+    'prefilterLevels',
+    'extremePointFilter',
+    'output'
+  ]);
+  const capturedOutput = captureConstructionFields(captured.output, [
+    'labelsComplete',
+    'precisionLimited',
+    'vertexIndices',
+    'vertexPositions',
+    'offsets',
+    'counts',
+    'sizes',
+    'status'
+  ]);
+  return Object.freeze({
+    ...captured,
+    ...(captured.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
+      : {}),
+    output: Object.freeze({
+      ...capturedOutput,
+      ...(capturedOutput.status
+        ? {
+            status: captureConstructionFields(capturedOutput.status, [
+              'overflow',
+              'groupOverflow',
+              'vertexOverflow'
+            ])
+          }
+        : {})
+    })
+  });
+}
+
 /**
  * Convex hull of every label group by Andrew's monotone chain, with an exact orientation
  * predicate. It outlines clusters, hot regions and trajectory footprints.
@@ -266,7 +311,7 @@ export class GPUGroupConvexHull implements GPUCommandNodeProducer {
   /** Solver provenance independent of hull/medoid limits; absent means categorical labels. */
   readonly partitionProvenance: Readonly<{labelsComplete?: GraphDataView<'uint32'>}>;
   /** Validated properties. */
-  readonly props: GPUGroupConvexHullProps;
+  readonly props: ReturnType<typeof snapshotGroupConvexHullProps>;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of groups. */
@@ -276,49 +321,8 @@ export class GPUGroupConvexHull implements GPUCommandNodeProducer {
   /** Resolved {@link GPUGroupConvexHullProps.extremePointFilter}. */
   readonly extremePointFilter: boolean;
 
-  constructor(props: GPUGroupConvexHullProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'positions',
-      'labels',
-      'labelsComplete',
-      'groupCount',
-      'noiseLabel',
-      'maximumVerticesPerGroup',
-      'vertexCapacity',
-      'prefilterLevels',
-      'extremePointFilter',
-      'output'
-    ]);
-    const capturedOutput = snapshotConstructionFields(captured.output, [
-      'labelsComplete',
-      'precisionLimited',
-      'vertexIndices',
-      'vertexPositions',
-      'offsets',
-      'counts',
-      'sizes',
-      'status'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      ...(captured.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
-        : {}),
-      output: Object.freeze({
-        ...capturedOutput,
-        ...(capturedOutput.status
-          ? {
-              status: snapshotConstructionFields(capturedOutput.status, [
-                'overflow',
-                'groupOverflow',
-                'vertexOverflow'
-              ])
-            }
-          : {})
-      })
-    });
+  constructor(inputProps: GPUGroupConvexHullProps) {
+    const props = snapshotGroupConvexHullProps(inputProps);
     this.id = props.id ?? 'group-convex-hull';
     this.props = props;
     this.partitionProvenance = captureGeometryPartitionProvenance(

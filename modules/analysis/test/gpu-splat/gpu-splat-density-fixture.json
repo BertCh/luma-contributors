@@ -383,7 +383,7 @@
   ],
   "radius": 1.25,
   "capacity": 10,
-  "k": 3,
+  "neighborCount": 3,
   "minimumAlpha": 0.125,
   "expected": {
     "fieldDensities": [

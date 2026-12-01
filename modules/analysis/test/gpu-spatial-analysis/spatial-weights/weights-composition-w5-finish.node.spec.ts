@@ -55,22 +55,26 @@ function createStatus(setup: Setup, kind: 'complete-only' | 'both-flags-clear') 
   };
 }
 
-/** Writes the certificate 1 -> 0 -> 1 and reads the consumer's loss word after each run. */
+/** Reads all three status words as the input certificate fails and recovers. */
 function readRecovery(
   setup: Setup,
   complete: GraphDataView<'uint32'>,
   nodes: Parameters<typeof executeCommandNodesOnCPU>[0],
-  loss: GraphDataView<'uint32'>
-): number[] {
+  status: NonNullable<GPUSpatialWeights['status']>,
+  inputIncomplete: GraphDataView<'uint32'>
+): number[][] {
   return [1, 0, 1].map(value => {
     setup.memory.write(complete, Uint32Array.of(value));
     executeCommandNodesOnCPU(nodes, setup.memory);
-    return setup.memory.readUint32(loss)[0];
+    return [
+      status.candidateOverflow ? setup.memory.readUint32(status.candidateOverflow)[0] : 0,
+      setup.memory.readUint32(status.complete!)[0],
+      setup.memory.readUint32(inputIncomplete)[0]
+    ];
   });
 }
 
-// CPL-03: the shared snapshot keeps status.complete, identity-preserving transforms pass it on,
-// and a completeness-aware consumer inverts it on every submission.
+// Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
 it.each([
   'complete-only',
   'both-flags-clear'
@@ -83,22 +87,28 @@ it.each([
       weights: {...createPair(setup), status},
       output: setup.view('float32', 2)
     });
-    expect(transform.outputWeights.status?.complete === complete).toBe(true);
+    expect(transform.outputWeights.status?.complete === complete).toBe(kind === 'complete-only');
     const output = setup.output(2, 4);
+    const inputIncomplete = setup.view('uint32', 1);
     const union = new GPUSpatialWeightsAlgebra({
       operation: 'union',
       left: transform.outputWeights,
       right: transform.outputWeights,
-      output
+      output: {...output, status: {...output.status, inputIncomplete}}
     });
     const nodes = [
       ...transform.getCommandNodes(setup.graph),
       ...union.getCommandNodes(setup.graph)
     ];
     // Row standardization of one slot per row gives [1, 1]; the union of W with itself is W.
+    // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
     expect(
-      readRecovery(setup, complete, nodes, union.outputWeights.status!.candidateOverflow!)
-    ).toEqual([0, 1, 0]);
+      readRecovery(setup, complete, nodes, union.outputWeights.status!, inputIncomplete)
+    ).toEqual([
+      [0, 1, 0],
+      [0, 0, 1],
+      [0, 1, 0]
+    ]);
     expect(Array.from(setup.memory.readFloat32(output.weights, 2))).toEqual([1, 1]);
   } finally {
     setup.device.destroy();
@@ -133,20 +143,30 @@ it.each([
       level === 'root'
         ? transform.outputWeights.status
         : transform.outputWeights.chunks[0].weights.status;
-    expect(published?.complete === complete).toBe(true);
+    expect(published?.complete === complete).toBe(level === 'chunk' || kind === 'complete-only');
+    expect(transform.outputWeights.status?.complete).toBeDefined();
+    const inputIncomplete = setup.view('uint32', 1);
     const union = new GPUChunkedSpatialWeightsAlgebra({
       operation: 'union',
       left: transform.outputWeights,
       right: transform.outputWeights,
-      output: {chunks: [{rowStart: 0, rowCount: 2, weights: setup.output(2, 4)}]}
+      output: {
+        status: {inputIncomplete},
+        chunks: [{rowStart: 0, rowCount: 2, weights: setup.output(2, 4)}]
+      }
     });
     const nodes = [
       ...transform.getCommandNodes(setup.graph),
       ...union.getCommandNodes(setup.graph)
     ];
+    // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
     expect(
-      readRecovery(setup, complete, nodes, union.outputWeights.status!.candidateOverflow!)
-    ).toEqual([0, 1, 0]);
+      readRecovery(setup, complete, nodes, union.outputWeights.status!, inputIncomplete)
+    ).toEqual([
+      [0, 1, 0],
+      [0, 0, 1],
+      [0, 1, 0]
+    ]);
   } finally {
     setup.device.destroy();
   }
@@ -163,20 +183,27 @@ it.each([
       weights: {...createPair(setup), status},
       output: setup.weights(2, 2)
     });
-    expect(transpose.outputWeights.status?.complete === complete).toBe(true);
+    expect(transpose.outputWeights.status?.complete === complete).toBe(kind === 'complete-only');
+    const output = setup.output(2, 4);
+    const inputIncomplete = setup.view('uint32', 1);
     const union = new GPUSpatialWeightsAlgebra({
       operation: 'union',
       left: transpose.outputWeights,
       right: transpose.outputWeights,
-      output: setup.output(2, 4)
+      output: {...output, status: {...output.status, inputIncomplete}}
     });
     const nodes = [
       ...transpose.getCommandNodes(setup.graph),
       ...union.getCommandNodes(setup.graph)
     ];
+    // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
     expect(
-      readRecovery(setup, complete, nodes, union.outputWeights.status!.candidateOverflow!)
-    ).toEqual([0, 1, 0]);
+      readRecovery(setup, complete, nodes, union.outputWeights.status!, inputIncomplete)
+    ).toEqual([
+      [0, 1, 0],
+      [0, 0, 1],
+      [0, 1, 0]
+    ]);
   } finally {
     setup.device.destroy();
   }
@@ -191,6 +218,7 @@ it.each([
   const setup = createReviewSetup();
   try {
     const {complete, status} = createStatus(setup, 'complete-only');
+    const inputIncomplete = setup.view('uint32', 1);
     const transpose = new GPUChunkedSpatialWeightsTranspose({
       weights: {
         rowCount: 2,
@@ -205,8 +233,9 @@ it.each([
       },
       output:
         layout === 'packed'
-          ? setup.weights(2, 2)
+          ? {...setup.weights(2, 2), status: {inputIncomplete}}
           : {
+              status: {inputIncomplete},
               chunks: [
                 {
                   rowStart: 0,
@@ -222,26 +251,17 @@ it.each([
     const nodes = transpose.getCommandNodes(setup.graph);
     const published = transpose.outputWeights.status!;
     if (layout === 'packed' && level === 'root') {
-      // Packed output forwards the matrix certificate itself; a consumer inverts it.
-      expect(published.complete === complete).toBe(true);
-      const union = new GPUSpatialWeightsAlgebra({
-        operation: 'union',
-        left: transpose.outputWeights as never,
-        right: transpose.outputWeights as never,
-        output: setup.output(2, 4)
-      });
-      expect(
-        readRecovery(
-          setup,
-          complete,
-          [...nodes, ...union.getCommandNodes(setup.graph)],
-          union.outputWeights.status!.candidateOverflow!
-        )
-      ).toEqual([0, 1, 0]);
+      expect(published.complete).toBe(complete);
     } else {
-      // Otherwise the transpose folds complete == 0 into its own candidateOverflow aggregate.
-      expect(readRecovery(setup, complete, nodes, published.candidateOverflow!)).toEqual([0, 1, 0]);
+      expect(published.complete).not.toBe(complete);
+      expect(published.candidateOverflow).toBeDefined();
     }
+    // Maintainer decision of 2026-12-01 (item 6) reverses CPL-03: candidateOverflow is capacity only.
+    expect(readRecovery(setup, complete, nodes, published, inputIncomplete)).toEqual([
+      [0, 1, 0],
+      [0, 0, 1],
+      [0, 1, 0]
+    ]);
   } finally {
     setup.device.destroy();
   }
@@ -465,7 +485,7 @@ it.each([
   const setup = createReviewSetup();
   try {
     const provenance = (criterion: string | undefined | 'absent') =>
-      criterion === 'absent' ? {source: 'review'} : {source: 'review', criterion, k: 1};
+      criterion === 'absent' ? {source: 'review'} : {source: 'review', criterion, neighborCount: 1};
     const information = (criterion: string | undefined | 'absent') => ({
       rowCount: 1,
       transform: 'raw' as const,

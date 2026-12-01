@@ -213,10 +213,6 @@ it('S1 reports the exact expanded product beyond Number.MAX_SAFE_INTEGER', () =>
 it('NAM-07 rejects unknown modes and resolves one captured spatial context mode', () => {
   const graph = new GPUCommandGraph(device);
   const props = createProps(graph, [1]);
-  for (const coordinateSystem of ['longitude-latitude', 'unrelated-token']) {
-    const legacyProps = {...props, coordinateSystem};
-    expect(() => new GPUPointBuffer(legacyProps)).toThrow(/coordinateSystem.*spatialContext/);
-  }
   for (const mode of ['planar', 'geographic'] as const) {
     const spatialContext =
       mode === 'planar'

@@ -4,7 +4,7 @@
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {computeBudgetedNetworkDistances} from './network-budgeted-search';
 import {
   validateNetworkCostMatrixIterations,
@@ -63,11 +63,11 @@ export type CPUNetworkCostMatrixResult = {
  */
 export function computeNetworkCostMatrixOnCPU(
   input: CPUNetworkCostMatrixInput,
-  options: CPUNetworkCostMatrixOptions
+  originalOptions: CPUNetworkCostMatrixOptions
 ): CPUNetworkCostMatrixResult {
   const id = 'computeNetworkCostMatrixOnCPU';
   const costPrecision = resolveNetworkRoutingCostPrecision(id, input.costPrecision);
-  options = snapshotConstructionFields(options, [
+  const options = captureConstructionFields(originalOptions, [
     'rowCount',
     'startsPerRow',
     'maximumIterations',

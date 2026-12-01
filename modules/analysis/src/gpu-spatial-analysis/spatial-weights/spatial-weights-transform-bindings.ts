@@ -5,7 +5,9 @@ import type {GPUSpatialWeightsTransformProps} from './gpu-spatial-weights-transf
 
 /** Only caller views bound by the selected route; ownership still checks the full descriptor. @internal */
 export function getSpatialWeightsTransformBindingViews(
-  props: Pick<GPUSpatialWeightsTransformProps, 'weights' | 'operation' | 'output' | 'bandwidth'>
+  props: Pick<GPUSpatialWeightsTransformProps, 'weights' | 'operation' | 'bandwidth'> & {
+    output?: Extract<GPUSpatialWeightsTransformProps['output'], {buffer: unknown}>;
+  }
 ) {
   const {weights, operation, output, bandwidth} = props;
   return {

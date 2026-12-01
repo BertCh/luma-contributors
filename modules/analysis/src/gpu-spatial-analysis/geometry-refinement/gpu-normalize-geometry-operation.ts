@@ -41,9 +41,9 @@ export class GPUNormalizeGeometryOperation extends GPUContributorOperation {
         new GPUNormalizeGeometry({
           id: props.id,
           maximumNestingDepth: props.maximumNestingDepth,
-          positions: getView<'float32x2'>('positions'),
-          nodes: getView<'uint32x4'>('nodes'),
-          children: getView<'uint32'>('children'),
+          positions: getView('positions', 'float32x2'),
+          nodes: getView('nodes', 'uint32x4'),
+          children: getView('children', 'uint32'),
           output: {
             positions: getView<'float32x2'>('positionsOutput'),
             children: getView<'uint32'>('childrenOutput'),

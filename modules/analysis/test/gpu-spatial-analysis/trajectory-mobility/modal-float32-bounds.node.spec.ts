@@ -51,17 +51,13 @@ it('exposes unknown supplied mode policy and no fictitious prediction', () => {
     expect(Array.from(result.predictedModes)).toEqual([0xffffffff]);
   }
 });
-it('accepts the canonical float32 option and rejects the removed spelling', () => {
+it('accepts the float32 speed bounds', () => {
   const options = {
     modeCount: 3,
     metric: 'count' as const,
     modeSpeedUpperBoundsFloat32: [15 / 3.6, 100 / 3.6, Infinity]
   };
   expect(Array.from(computeModalSplitOnCPU(input, options).modalSplit)).toEqual([0, 1, 0]);
-  const retired = {...options, modeSpeedBreaks: options.modeSpeedUpperBoundsFloat32};
-  expect(() => computeModalSplitOnCPU(input, retired)).toThrow(
-    /modeSpeedBreaks was removed.*modeSpeedUpperBoundsFloat32/
-  );
   expect(() =>
     computeModalSplitOnCPU(input, {...options, unknownModePolicy: 'unrecognized' as never})
   ).toThrow(/last-bin or exclude/);

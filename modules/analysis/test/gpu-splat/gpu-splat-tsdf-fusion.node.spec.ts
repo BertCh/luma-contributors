@@ -13,6 +13,7 @@ import {
   GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS,
   GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS,
   GPU_SPLAT_TSDF_FUSION_PARAMETER_LENGTH,
+  GPUSplatCoverage,
   GPUSplatDepth,
   GPUSplatFrame,
   GPUSplatTSDFFusion,
@@ -260,14 +261,23 @@ it('preflights the weighted path against the device storage binding limit', () =
 
 it('validates independent upstream status maps and stages their combined gate', () => {
   makeFixture((graph, props) => {
+    const depthPrecision = createTransientView(graph, 'depth-precision', 'uint32', 1);
+    const weightPrecision = createTransientView(graph, 'weight-precision', 'uint32', 1);
     expect(
-      () => new GPUSplatTSDFFusion({...props, depthStatus: {candidateOverflow: props.validity}})
+      () =>
+        new GPUSplatTSDFFusion({
+          ...props,
+          depthStatus: {candidateOverflow: props.validity, precisionCullCount: depthPrecision}
+        })
     ).toThrow('gpu-splat-tsdf-fusion depthStatus.candidateOverflow must have 1 rows');
     expect(
       () =>
         new GPUSplatTSDFFusion({
           ...props,
-          depthStatus: {candidateOverflow: props.output.status.count}
+          depthStatus: {
+            candidateOverflow: props.output.status.count,
+            precisionCullCount: depthPrecision
+          }
         })
     ).toThrow(
       'gpu-splat-tsdf-fusion outputs must not share buffers with inputs: output.status.count conflicts with depthStatus.candidateOverflow'
@@ -275,14 +285,18 @@ it('validates independent upstream status maps and stages their combined gate', 
     const fusion = new GPUSplatTSDFFusion({
       ...props,
       depthStatus: {
-        candidateOverflow: createTransientView(graph, 'depth-candidate-overflow', 'uint32', 1)
+        candidateOverflow: createTransientView(graph, 'depth-candidate-overflow', 'uint32', 1),
+        precisionCullCount: depthPrecision
       },
-      weightStatus: {complete: createTransientView(graph, 'weights-complete', 'uint32', 1)},
+      weightStatus: {
+        complete: createTransientView(graph, 'weights-complete', 'uint32', 1),
+        precisionCullCount: weightPrecision
+      },
       pixelWeights: createTransientView(graph, 'pixel-weights', 'float32', 4)
     });
     const nodes = fusion.getCommandNodes(graph);
-    expect(fusion.estimatedCommandNodeCount).toBe(10);
-    expect(nodes).toHaveLength(10);
+    expect(fusion.estimatedCommandNodeCount).toBe(11);
+    expect(nodes).toHaveLength(11);
     const sources = getParsedKernelSources(nodes);
     const [gate] = sources.getConfigurations('gpu-splat-tsdf-fusion-observation-status');
     expect(gate.source).toContain(
@@ -341,10 +355,12 @@ it('reads upstream loss and inactive tallies once and validates them on the orig
       );
     const inactive = createCopyOnlyStatus(graph, 'inactive');
     const overflow = createTransientView(graph, 'raw-overflow', 'uint32', 1);
+    const precisionCullCount = createTransientView(graph, 'raw-precision', 'uint32', 1);
     let lossReads = 0;
     let diagnosticReads = 0;
     const depthStatus = Object.defineProperty(
       {
+        precisionCullCount,
         get overflow() {
           lossReads++;
           return overflow;
@@ -369,13 +385,13 @@ it('reads upstream loss and inactive tallies once and validates them on the orig
     expect(() => new GPUSplatTSDFFusion({...props, depthStatus: unsupported})).toThrow(
       'gpu-splat-tsdf-fusion depthStatus.approximation is unsupported'
     );
-    const wrongLength = {overflow, invalidCount: props.validity};
+    const wrongLength = {overflow, precisionCullCount, invalidCount: props.validity};
     expect(() => new GPUSplatTSDFFusion({...props, depthStatus: wrongLength})).toThrow(
       'gpu-splat-tsdf-fusion depthStatus.invalidCount must have 1 rows'
     );
     const foreignGraph = new GPUCommandGraph(graph.device);
     const foreign = createCopyOnlyStatus(foreignGraph, 'foreign');
-    const foreignStatus = {overflow, invalidCount: foreign};
+    const foreignStatus = {overflow, precisionCullCount, invalidCount: foreign};
     const foreignFusion = new GPUSplatTSDFFusion({
       ...props,
       depthStatus: foreignStatus
@@ -388,11 +404,21 @@ it('reads upstream loss and inactive tallies once and validates them on the orig
 
 it('refuses to overwrite an upstream Fusion nonfinite-depth tally passed with its weights', () => {
   makeFixture((graph, props) => {
-    graph.add(new GPUSplatTSDFFusion({...props, id: 'upstream-fusion'}));
+    const status = {
+      ...props.output.status,
+      precisionCullCount: createTransientView(graph, 'upstream-precision', 'uint32', 1)
+    };
+    graph.add(
+      new GPUSplatTSDFFusion({
+        ...props,
+        id: 'upstream-fusion',
+        output: {...props.output, status}
+      })
+    );
     const downstream = {
       ...props,
       pixelWeights: props.output.weights,
-      weightStatus: props.output.status,
+      weightStatus: status,
       output: {
         distances: createTransientView(graph, 'downstream-distances', 'float32', 1),
         weights: createTransientView(graph, 'downstream-weights', 'float32', 1),
@@ -422,6 +448,7 @@ it('reads a status map shared by depth and weights once and binds the first view
     const setOverflow = createTransientView(graph, 'set-overflow', 'uint32', 1);
     let reads = 0;
     const sharedStatus = {
+      precisionCullCount: createTransientView(graph, 'shared-precision', 'uint32', 1),
       get overflow() {
         return reads++ === 0 ? clearOverflow : setOverflow;
       }
@@ -442,7 +469,7 @@ it('reads a status map shared by depth and weights once and binds the first view
   }, 1);
 });
 
-it('rejects a separate raw certificate beside a real typed Depth port', () => {
+it('requires the readable depth and coverage precision counts when given their status maps', () => {
   makeFixture((graph, props) => {
     const frame = new GPUSplatFrame({
       cameraKind: 'orthographic',
@@ -469,7 +496,7 @@ it('rejects a separate raw certificate beside a real typed Depth port', () => {
           GPU_SPLAT_FRAME_RECORD_STRIDE
         ),
         tileOffsets: createTransientView(graph, 'tile-offsets', 'uint32', 2),
-        pairRows: createTransientView(graph, 'pair-rows', 'uint32', 1),
+        sceneRows: createTransientView(graph, 'scene-rows', 'uint32', 1),
         status: {
           count: createTransientView(graph, 'pair-count', 'uint32', 1),
           requiredCount: createTransientView(graph, 'required-pair-count', 'uint32', 1),
@@ -477,13 +504,16 @@ it('rejects a separate raw certificate beside a real typed Depth port', () => {
         }
       }
     });
-    const depth = new GPUSplatDepth({
-      frame: frame.port,
-      output: {
-        expected: {depth: props.depth, validity: props.validity},
-        status: {candidateOverflow: createTransientView(graph, 'depth-overflow', 'uint32', 1)}
-      }
-    });
+    const depthOutput = {
+      expected: {depth: props.depth, validity: props.validity},
+      status: {candidateOverflow: createTransientView(graph, 'depth-overflow', 'uint32', 1)}
+    };
+    const depth = new GPUSplatDepth({frame: frame.port, output: depthOutput});
+    const coverageOutput = {
+      opacity: createTransientView(graph, 'opacity', 'float32', 1),
+      status: {candidateOverflow: createTransientView(graph, 'coverage-overflow', 'uint32', 1)}
+    };
+    const coverage = new GPUSplatCoverage({frame: frame.port, output: coverageOutput});
     const typed = {
       depthRaster: depth.port.expected,
       grid: props.grid,
@@ -492,6 +522,40 @@ it('rejects a separate raw certificate beside a real typed Depth port', () => {
       output: props.output
     };
     expect(() => new GPUSplatTSDFFusion(typed)).not.toThrow();
+    expect(
+      () =>
+        new GPUSplatTSDFFusion({
+          ...typed,
+          // @ts-expect-error A typed depth port must carry the readable precision count.
+          depthRaster: {...depth.port.expected, status: depthOutput.status}
+        })
+    ).toThrow('gpu-splat-tsdf-fusion depthRaster.status.precisionCullCount must be given');
+    expect(
+      () =>
+        // @ts-expect-error A supplied raw status map must carry the readable precision count.
+        new GPUSplatTSDFFusion({...props, depthStatus: depthOutput.status})
+    ).toThrow('gpu-splat-tsdf-fusion depthStatus.precisionCullCount must be given');
+    expect(
+      () =>
+        new GPUSplatTSDFFusion({
+          ...typed,
+          pixelWeights: coverageOutput.opacity,
+          // @ts-expect-error Coverage caller destinations can omit the graph-owned precision count.
+          weightStatus: coverageOutput.status
+        })
+    ).toThrow('gpu-splat-tsdf-fusion weightStatus.precisionCullCount must be given');
+    const fusion = new GPUSplatTSDFFusion({
+      ...typed,
+      pixelWeights: coverageOutput.opacity,
+      weightStatus: coverage.status
+    });
+    const gate = fusion
+      .getCommandNodes(graph)
+      .find(node => node.id === 'gpu-splat-tsdf-fusion-projection-precision');
+    expect(gate?.resources).toContainEqual({
+      buffer: coverage.status.precisionCullCount,
+      usage: 'storage-read'
+    });
     const conflicting = {
       ...typed,
       depthStatus: {complete: createTransientView(graph, 'raw-complete', 'uint32', 1)}
@@ -544,5 +608,63 @@ it('writes the camera-space origin before the voxel dispatch reads and adds its 
     );
     expect(integrateSource.source).toContain('let cameraOrigin = readFusionVector(30u);');
     expect(integrateSource.source).toContain('var cameraCentre = cameraOrigin + cameraOffset;');
+  });
+});
+
+it('gates fusion on depth and weight precision without marking capacity loss', () => {
+  makeFixture((graph, props) => {
+    const scalar = (id: string, length = 1) => createTransientView(graph, id, 'uint32', length);
+    const depthPrecision = scalar('depth-precision');
+    const weightPrecision = scalar('weight-precision');
+    const precision = scalar('fusion-precision');
+    const inputs = {
+      ...props,
+      depthStatus: {precisionCullCount: depthPrecision},
+      weightStatus: {precisionCullCount: weightPrecision},
+      pixelWeights: createTransientView(
+        graph,
+        'pixel-weights',
+        'float32',
+        props.width * props.height
+      )
+    };
+    expect(
+      () =>
+        new GPUSplatTSDFFusion({
+          ...inputs,
+          depthStatus: {precisionCullCount: scalar('wide-input', 2)}
+        })
+    ).toThrow(/depthStatus\.precisionCullCount must have 1 rows/);
+    expect(
+      () =>
+        new GPUSplatTSDFFusion({
+          ...inputs,
+          output: {
+            ...props.output,
+            status: {...props.output.status, precisionCullCount: scalar('wide-output', 2)}
+          }
+        })
+    ).toThrow(/output\.status\.precisionCullCount must have 1 rows/);
+    const fusion = new GPUSplatTSDFFusion({
+      ...inputs,
+      output: {...props.output, status: {...props.output.status, precisionCullCount: precision}}
+    });
+    const nodes = fusion.getCommandNodes(graph);
+    expect(nodes).toHaveLength(fusion.estimatedCommandNodeCount);
+    const sources = getParsedKernelSources(nodes).configurations;
+    const capacity = sources.find(({id}) => id.endsWith('-observation-status'));
+    expect(capacity?.source).toContain('let capacityLoss = false;');
+    const precisionGate = sources.find(({id}) => id.endsWith('-projection-precision'));
+    expect(precisionGate?.source).toMatch(
+      /if \(total != 0u\) \{ preparedParameters\[.*\] = 1\.0; \}/
+    );
+    expect(precisionGate?.source).toContain(
+      'total += min(upstreamPrecisionCount1[upstreamPrecisionCount1Offset], 0xffffffffu - total);'
+    );
+    expect(precisionGate?.source).toContain(
+      'precisionCullCount[precisionCullCountOffset] = total;'
+    );
+    for (const {source, constants} of sources)
+      expect(auditWGSLModule(source, constants)).toEqual([]);
   });
 });

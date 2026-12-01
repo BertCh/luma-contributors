@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {snapshotProbitRegressionProps} from './probit-regression-construction';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUProbitRegression, type GPUProbitRegressionProps} from './gpu-probit-regression';
 import {resolveProbitConvergenceTolerance} from './probit-convergence';
@@ -77,27 +78,7 @@ export type ProbitRegressionOperationProps = Pick<
  */
 export class GPUProbitRegressionOperation extends GPUContributorOperation {
   constructor(props: ProbitRegressionOperationProps) {
-    props = {
-      ...props,
-      output: {...props.output},
-      spatialDiagnostics: props.spatialDiagnostics
-        ? {
-            ...props.spatialDiagnostics,
-            weights: {
-              ...props.spatialDiagnostics.weights,
-              status: {...props.spatialDiagnostics.weights.status}
-            },
-            output: {...props.spatialDiagnostics.output}
-          }
-        : undefined,
-      spatialLag: props.spatialLag
-        ? {
-            ...props.spatialLag,
-            weights: {...props.spatialLag.weights, status: {...props.spatialLag.weights.status}},
-            output: {...props.spatialLag.output}
-          }
-        : undefined
-    };
+    props = snapshotProbitRegressionProps(props, 'named');
     const id = props.id ?? 'probit-regression';
     resolveProbitConvergenceTolerance(id, props.tolerance);
     // Optional names are tested against undefined, not for truthiness, so that an explicitly
@@ -189,19 +170,19 @@ export class GPUProbitRegressionOperation extends GPUContributorOperation {
         new GPUProbitRegression({
           ...props,
           id,
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
-          mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
+          mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
           spatialDiagnostics: diagnostics
             ? {
                 weights: {
-                  offsets: getView<'uint32'>('offsets'),
-                  neighbors: getView<'uint32'>('neighbors'),
-                  weights: getView<'float32'>('weights'),
+                  offsets: getView('offsets', 'uint32'),
+                  neighbors: getView('neighbors', 'uint32'),
+                  weights: getView('weights', 'float32'),
                   status: Object.fromEntries(
                     Object.keys(diagnosticStatuses).map(name => [
                       name,
-                      getView<'uint32'>(`diagnosticWeight${name}`)
+                      getView(`diagnosticWeight${name}`, 'uint32')
                     ])
                   )
                 },
@@ -214,13 +195,13 @@ export class GPUProbitRegressionOperation extends GPUContributorOperation {
           spatialLag: spatialLag
             ? {
                 weights: {
-                  offsets: getView<'uint32'>('lagOffsets'),
-                  neighbors: getView<'uint32'>('lagNeighbors'),
-                  weights: getView<'float32'>('lagWeights'),
+                  offsets: getView('lagOffsets', 'uint32'),
+                  neighbors: getView('lagNeighbors', 'uint32'),
+                  weights: getView('lagWeights', 'float32'),
                   status: Object.fromEntries(
                     Object.keys(lagStatuses).map(name => [
                       name,
-                      getView<'uint32'>(`lagWeight${name}`)
+                      getView(`lagWeight${name}`, 'uint32')
                     ])
                   )
                 },

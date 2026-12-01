@@ -4,7 +4,6 @@
 import type {Device} from '@luma.gl/core';
 import {GPUGraph, gpuGraph, type GPUGraphOperation} from '@luma.gl/graph/gpu-core';
 import {CPUVector} from '@luma.gl/graph/gpu-data';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../src/analysis-core/operations/gpu-contributor-operation';
 import {
   makeCPUVector,
   getCPUVectorRows,
@@ -24,8 +23,7 @@ export async function runPreparedCoverageRecovery(
   graph.add(operation);
   const compiled = graph.compile(device, {
     outputs,
-    outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const])),
-    lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+    outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const]))
   });
   try {
     const results = [];

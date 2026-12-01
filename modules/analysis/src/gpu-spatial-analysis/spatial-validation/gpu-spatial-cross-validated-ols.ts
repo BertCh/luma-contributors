@@ -5,7 +5,7 @@
 import {getOrdinaryLeastSquaresAllocationLengths} from '../spatial-regression/gpu-ordinary-least-squares';
 import {ROUNDED_DIFFERENCE_WGSL} from '../spatial-regression/rounded-difference-wgsl';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -37,6 +37,7 @@ import {
   GPUSpatialCrossValidation,
   type GPUSpatialCrossValidationProps
 } from './gpu-spatial-cross-validation';
+import {captureSpatialValidationDesign} from './spatial-validation-design';
 
 export type GPUSpatialCrossValidatedOLSProps = {
   id?: string;
@@ -69,8 +70,8 @@ export type GPUSpatialCrossValidatedOLSProps = {
  */
 export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
   readonly id: string;
-  constructor(readonly props: GPUSpatialCrossValidatedOLSProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(readonly props: Readonly<GPUSpatialCrossValidatedOLSProps>) {
+    const captured = captureConstructionFields(props, [
       'id',
       'folds',
       'predictors',
@@ -78,7 +79,7 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
       'response',
       'output'
     ]);
-    const capturedFolds = snapshotConstructionFields(captured.folds, [
+    const capturedFolds = captureConstructionFields(captured.folds, [
       'spatialContext',
       'positions',
       'blocks',
@@ -91,7 +92,7 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
     ]);
     this.props = Object.freeze({
       ...captured,
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'coefficients',
         'predictions',
         'fitStatus',
@@ -105,7 +106,7 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
           : {}),
         ...(capturedFolds.design
           ? {
-              design: snapshotConstructionFields(capturedFolds.design, [
+              design: captureSpatialValidationDesign(capturedFolds.design, [
                 'mode',
                 'diagnostics',
                 'features',
@@ -118,10 +119,10 @@ export class GPUSpatialCrossValidatedOLS implements GPUCommandNodeProducer {
                 'candidates',
                 'candidateCount',
                 'maximumFoldFraction'
-              ] as never[])
+              ])
             }
           : {}),
-        output: snapshotConstructionFields(capturedFolds.output, [
+        output: captureConstructionFields(capturedFolds.output, [
           'folds',
           'training',
           'testing',

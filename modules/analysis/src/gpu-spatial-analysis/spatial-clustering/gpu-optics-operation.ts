@@ -4,9 +4,9 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUOPTICS, OPTICS_NAMED_STATUS_FIELDS, type GPUOPTICSProps} from './gpu-optics';
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
+import type {GPUTemporalAxis} from '../../analysis-core/contracts/temporal-context';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 
@@ -36,9 +36,17 @@ export type OPTICSOperationProps = Omit<GPUOPTICSProps, 'positions' | 'times' | 
   };
 };
 
+function captureOPTICSOperationAxis(axis: GPUTemporalAxis & {step?: unknown}) {
+  // Capture step for both variants to retain its presence and read order, even on irregular axes.
+  const fields = captureConstructionFields(axis, ['kind', 'step']);
+  return fields as
+    | Readonly<Pick<Extract<GPUTemporalAxis, {kind: 'regular'}>, keyof typeof fields>>
+    | Readonly<Pick<{kind: 'irregular'; step?: unknown}, keyof typeof fields>>;
+}
+
 /** @internal Retains the operation's construction fields across deferred execution/lowering. */
-export function snapshotOPTICSOperationProps(props: OPTICSOperationProps): OPTICSOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotOPTICSOperationProps(props: OPTICSOperationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'positions',
     'times',
@@ -60,12 +68,7 @@ export function snapshotOPTICSOperationProps(props: OPTICSOperationProps): OPTIC
     'orderingMethod',
     'neighborCapacity'
   ]);
-  validateRequirement(
-    snapshot.id ?? 'optics',
-    !('status' in snapshot.output),
-    'output.status was removed; use output.ports.status for iterationCount, converged and invalidCount'
-  );
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'ordering',
     'coreDistances',
     'reachability',
@@ -75,36 +78,37 @@ export function snapshotOPTICSOperationProps(props: OPTICSOperationProps): OPTIC
     'clusterSummary',
     'ports'
   ]);
-  const ports = output.ports && snapshotConstructionFields(output.ports, ['status']);
+  const ports = output.ports && captureConstructionFields(output.ports, ['status']);
   const temporal =
     snapshot.temporalContext &&
-    snapshotConstructionFields(snapshot.temporalContext, [
+    captureConstructionFields(snapshot.temporalContext, [
       'unit',
       'epoch',
       'encoding',
       'timeZone',
       'axis'
     ]);
-  const axis =
-    temporal &&
-    snapshotConstructionFields(temporal.axis, ['kind', 'step'] as (keyof typeof temporal.axis)[]);
+  const axis = temporal && captureOPTICSOperationAxis(temporal.axis);
   return Object.freeze({
     ...snapshot,
     ...(snapshot.spatialContext
       ? {spatialContext: snapshotConstructionSpatialContext(snapshot.spatialContext)}
       : {}),
-    ...(temporal
+    ...(temporal && axis
       ? {
           temporalContext: Object.freeze({
             ...temporal,
             axis: Object.freeze({
               ...axis,
-              ...(axis && 'step' in axis && typeof axis.step === 'object'
+              ...('step' in axis && typeof axis.step === 'object'
                 ? {
-                    step: snapshotConstructionFields(axis.step, ['calendarUnit', 'interval'])
+                    step: captureConstructionFields(
+                      axis.step as {calendarUnit?: unknown; interval?: unknown},
+                      ['calendarUnit', 'interval']
+                    )
                   }
                 : {})
-            }) as typeof temporal.axis
+            }) as typeof axis
           })
         }
       : {}),
@@ -113,7 +117,7 @@ export function snapshotOPTICSOperationProps(props: OPTICSOperationProps): OPTIC
       ...(ports
         ? {
             ports: Object.freeze({
-              status: snapshotConstructionFields(ports.status, [
+              status: captureConstructionFields(ports.status, [
                 'candidateOverflow',
                 ...OPTICS_NAMED_STATUS_FIELDS
               ])
@@ -126,8 +130,8 @@ export function snapshotOPTICSOperationProps(props: OPTICSOperationProps): OPTIC
 
 /** OPTICS contributor operation. */
 export class GPUOPTICSOperation extends GPUContributorOperation {
-  constructor(props: OPTICSOperationProps) {
-    props = snapshotOPTICSOperationProps(props);
+  constructor(inputProps: OPTICSOperationProps) {
+    const props = snapshotOPTICSOperationProps(inputProps);
     const id = props.id ?? 'optics';
     const {output} = props;
     const length = props.rowCount;
@@ -172,8 +176,8 @@ export class GPUOPTICSOperation extends GPUContributorOperation {
         new GPUOPTICS({
           ...props,
           id,
-          positions: getView<'float32x2'>('positions'),
-          times: props.times ? getView<'float32'>('times') : undefined,
+          positions: getView('positions', 'float32x2'),
+          times: props.times ? getView('times', 'float32') : undefined,
           output: {
             ordering: getView<'uint32'>('ordering'),
             coreDistances: getView<'float32'>('coreDistances'),

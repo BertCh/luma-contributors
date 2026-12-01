@@ -79,11 +79,6 @@ export function getGPUDBSCANParameterValues(
   const id = 'GPUDBSCAN';
   validateRequirement(
     id,
-    !('minimumPoints' in settings),
-    'use minimumSamples instead of minimumPoints'
-  );
-  validateRequirement(
-    id,
     target.length >= GPU_DBSCAN_PARAMETER_LENGTH,
     `target must hold ${GPU_DBSCAN_PARAMETER_LENGTH} elements`
   );

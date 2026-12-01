@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Copies projection JSON through ordinary field reads, including transparent proxy objects. */
 function snapshotRegionProjectionValue(
@@ -31,7 +31,7 @@ function snapshotRegionProjectionValue(
 
 /** Captures region-grid metadata without cloning any graph view or GPU resource. */
 export function snapshotRasterRegionGrid(input: GPURasterMetadata): GPURasterMetadata {
-  const grid = snapshotConstructionFields(input, [
+  const grid = captureConstructionFields(input, [
     'width',
     'height',
     'affine',
@@ -42,7 +42,7 @@ export function snapshotRasterRegionGrid(input: GPURasterMetadata): GPURasterMet
   ]);
   const coordinateReferenceSystem =
     grid.coordinateReferenceSystem &&
-    snapshotConstructionFields(grid.coordinateReferenceSystem, [
+    captureConstructionFields(grid.coordinateReferenceSystem, [
       'authority',
       'wellKnownText',
       'projectionJson'

@@ -13,7 +13,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -74,7 +74,7 @@ const CRITERIA_FIELDS = [
 ] as const;
 const SETTINGS_FIELDS = [
   'minimumNeighbors',
-  'k',
+  'neighborCount',
   'multiplier',
   'minimumFieldDensity',
   'maximumScale',
@@ -107,7 +107,7 @@ export type GPUSplatOutlierDetectionSettings = {
   /** Minimum eligible radius count for ISOLATED. Defaults to 1. */
   minimumNeighbors?: number;
   /** How many usable retained neighbors to average. Defaults to 4. */
-  k?: number;
+  neighborCount?: number;
   /** Nonnegative population standard-deviation multiplier. Defaults to 2. */
   multiplier?: number;
   /** Minimum field of the other Gaussians. Defaults to 0.01. */
@@ -123,7 +123,7 @@ export type GPUSplatOutlierDetectionSettings = {
 };
 
 /**
- * Packs eight per-frame float32 words in this order: minimumNeighbors, k, multiplier,
+ * Packs eight per-frame float32 words in this order: minimumNeighbors, neighborCount, multiplier,
  * minimumFieldDensity, maximumScale, scaleMultiplier, minimumOpacity and minimumAxisRatio.
  * Use the returned array to initialize or update an optional GPUParameterBuffer.
  */
@@ -148,7 +148,7 @@ function packOverlapParameters(id: string, minimumOverlap = 0.01): Float32Array 
 function packParameters(id: string, settings: GPUSplatOutlierDetectionSettings): Float32Array {
   const {
     minimumNeighbors = 1,
-    k = 4,
+    neighborCount = 4,
     multiplier = 2,
     minimumFieldDensity = 0.01,
     maximumScale = MAXIMUM_FLOAT32,
@@ -166,8 +166,8 @@ function packParameters(id: string, settings: GPUSplatOutlierDetectionSettings):
   );
   validateCapacity(
     id,
-    'k',
-    k,
+    'neighborCount',
+    neighborCount,
     1,
     GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY,
     'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY'
@@ -180,7 +180,7 @@ function packParameters(id: string, settings: GPUSplatOutlierDetectionSettings):
   validateFiniteNumber(id, 'minimumAxisRatio', minimumAxisRatio, 0, 1);
   return new Float32Array([
     minimumNeighbors,
-    k,
+    neighborCount,
     multiplier,
     minimumFieldDensity,
     maximumScale,
@@ -245,7 +245,7 @@ export type GPUSplatOutlierDetectionProps = GPUSplatOutlierDetectionSettings & {
  * Identifies Gaussian reconstruction debris in a local Cartesian scene using float32 evidence.
  * ISOLATED checks the eligible radius count. SPARSE checks `m > mean(m) + multiplier * stddev(m)`,
  * where `m` averages the distance (square root of the listed squared distance) to the first
- * `k` usable neighbors, or all usable ones if there are fewer. Global moments include every
+ * `neighborCount` usable neighbors, or all usable ones if there are fewer. Global moments include every
  * valid unmasked row with an available mean and use population standard deviation.
  * UNSUPPORTED checks `sum_j opacity_j * exp(-0.5 * (mu_i - mu_j)^T Sigma_j^-1 (mu_i - mu_j))`
  * over other retained Gaussians, or uses a supplied field. OVERSIZED compares the largest scale
@@ -261,7 +261,7 @@ export type GPUSplatOutlierDetectionProps = GPUSplatOutlierDetectionSettings & {
  * optional views exist), and neighbors.capacity.
  * Up to GPU_SPLAT_OUTLIER_DETECTION_MAXIMUM_ROWS = 524288 rows fit the widest accepted packed
  * list column in 128 MiB. GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY = 64 bounds each row's list walk,
- * and k stays within 1 through 64. The eight-word parameter view uses
+ * and neighborCount stays within 1 through 64. The eight-word parameter view uses
  * GPU_SPLAT_OUTLIER_DETECTION_PARAMETER_LENGTH. Device storage-binding limits also apply.
  *
  * Masked and invalid queries get zero reasons, mask and score. Only unmasked rows failing
@@ -269,7 +269,7 @@ export type GPUSplatOutlierDetectionProps = GPUSplatOutlierDetectionSettings & {
  * nothing. Truncation sets rowStatus bit 1. Invalid queries or incomplete coverage from the
  * neighbor producer set bit 2 and suppress list-dependent decisions for that query. Either loss
  * sets candidateOverflow. With truncation, ISOLATED uses the upper bound from eligible retained
- * entries plus omitted entries, distance decisions require k usable retained neighbors, and
+ * entries plus omitted entries, distance decisions require neighborCount usable retained neighbors, and
  * UNSUPPORTED and NO_OVERLAP are suppressed. Invalid or incomplete density fields also
  * suppress UNSUPPORTED and report unusable evidence, as do negative or nonfinite supplied
  * field values. SPARSE scores can still rank available means when some are missing due to
@@ -296,7 +296,7 @@ export class GPUSplatOutlierDetection implements GPUCommandNodeProducer {
 
   /** Snapshots the view maps and validates their packed shapes and buffer separation. */
   constructor(props: GPUSplatOutlierDetectionProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'scene',
       'spatialContext',
@@ -331,7 +331,7 @@ export class GPUSplatOutlierDetection implements GPUCommandNodeProducer {
       GPU_SPLAT_OUTLIER_DETECTION_MAXIMUM_ROWS,
       'GPU_SPLAT_OUTLIER_DETECTION_MAXIMUM_ROWS'
     );
-    const criteria = snapshotConstructionFields(fields.criteria, CRITERIA_FIELDS);
+    const criteria = captureConstructionFields(fields.criteria, CRITERIA_FIELDS);
     for (const name of CRITERIA_FIELDS) {
       validateRequirement(
         id,
@@ -350,8 +350,8 @@ export class GPUSplatOutlierDetection implements GPUCommandNodeProducer {
       'density must be a field port supplied without fieldDensities'
     );
     const density =
-      fields.density && snapshotConstructionFields(fields.density, ['fieldDensities', 'rowStatus']);
-    const outputFields = snapshotConstructionFields(fields.output, [
+      fields.density && captureConstructionFields(fields.density, ['fieldDensities', 'rowStatus']);
+    const outputFields = captureConstructionFields(fields.output, [
       'reasons',
       'mask',
       'scores',
@@ -359,7 +359,7 @@ export class GPUSplatOutlierDetection implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSplatWritableStatus(id, outputFields.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(outputFields.status, STATUS_FIELDS);
+    const status = captureConstructionFields(outputFields.status, STATUS_FIELDS);
     const output = Object.freeze({...outputFields, status});
     this.configuration = Object.freeze({...fields, scene, neighbors, criteria, density, output});
     const {parameters, fieldDensities, maximumOverlaps, overlapParameters} = fields;

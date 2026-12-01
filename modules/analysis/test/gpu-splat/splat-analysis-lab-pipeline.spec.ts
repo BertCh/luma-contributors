@@ -380,10 +380,20 @@ it.each(GROUPS)('runs the %s lens group on the small mountain', async group => {
         });
         if (raster.candidateOverflow !== viewshedStatus['candidateOverflow'])
           throw new Error('The viewshed display must consume the same loss status as its query.');
+        // Maintainer decision of 2026-12-01 (item 7): projection culls have a separate count.
+        const observerFrameStatus = pipeline.status['observer-frame'];
+        const [requiredCount] = await readUintView(pipeline, observerFrameStatus['requiredCount']);
+        expect(await readUintView(pipeline, observerFrameStatus['overflow'])).toEqual([
+          Number(requiredCount > pipeline.capacities['observer-frame'])
+        ]);
+        const [precisionCullCount] = await readUintView(
+          pipeline,
+          observerFrameStatus['precisionCullCount']
+        );
         expect(
-          await readUintView(pipeline, pipeline.status['observer-frame']['overflow']),
+          precisionCullCount,
           'grazing foothill projections report precision loss'
-        ).toEqual([1]);
+        ).toBeGreaterThan(0);
         expect(
           await readUintView(pipeline, raster.candidateOverflow),
           'a viewshed with candidate loss is rendered unresolved'

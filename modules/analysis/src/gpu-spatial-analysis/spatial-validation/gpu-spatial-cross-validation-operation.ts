@@ -83,9 +83,9 @@ export class GPUSpatialCrossValidationOperation extends GPUContributorOperation 
         return new GPUSpatialCrossValidation({
           id: props.id,
           spatialContext: props.spatialContext,
-          positions: getView<'float32x2'>('positions'),
-          blocks: getView<'uint32'>('blocks'),
-          mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
+          positions: getView('positions', 'float32x2'),
+          blocks: getView('blocks', 'uint32'),
+          mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
           foldCount,
           seed: props.seed,
           bufferDistance: props.bufferDistance,
@@ -94,20 +94,20 @@ export class GPUSpatialCrossValidationOperation extends GPUContributorOperation 
             : design.mode === 'groups'
               ? {...design, diagnostics}
               : design.mode === 'environmental'
-                ? {...design, diagnostics, features: getView<'float32'>('features')}
+                ? {...design, diagnostics, features: getView('features', 'float32')}
                 : design.mode === 'nndm'
                   ? {
                       ...design,
                       diagnostics,
-                      predictionPositions: getView<'float32x2'>('predictionPositions')
+                      predictionPositions: getView('predictionPositions', 'float32x2')
                     }
                   : {
                       ...design,
                       diagnostics,
-                      predictionPositions: getView<'float32x2'>('predictionPositions'),
+                      predictionPositions: getView('predictionPositions', 'float32x2'),
                       candidates:
                         design.candidates !== undefined
-                          ? getView<'uint32'>('candidates')
+                          ? getView('candidates', 'uint32')
                           : undefined
                     },
           output: {

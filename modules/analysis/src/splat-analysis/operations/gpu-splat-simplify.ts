@@ -17,7 +17,7 @@ import type {
   GPUStatusScalar
 } from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -218,6 +218,18 @@ function packParameters(
   ]);
 }
 
+const OUTPUT_NAMES = [
+  'positions',
+  'scales',
+  'rotations',
+  'opacities',
+  'colors',
+  'semanticIds',
+  'mask',
+  'sourceCounts',
+  'rowStatus',
+  'outputRows'
+] as const satisfies readonly (keyof GPUSplatSimplifyOutput)[];
 const OUTPUT_FORMATS = {
   positions: ['float32x3'],
   scales: ['float32x3'],
@@ -229,8 +241,7 @@ const OUTPUT_FORMATS = {
   sourceCounts: ['uint32'],
   rowStatus: ['uint32'],
   outputRows: ['uint32']
-} as const;
-const OUTPUT_NAMES = Object.keys(OUTPUT_FORMATS) as (keyof typeof OUTPUT_FORMATS)[];
+} as const satisfies Record<(typeof OUTPUT_NAMES)[number], readonly string[]>;
 const STATUS_NAMES = [
   'count',
   'requiredCount',
@@ -340,7 +351,7 @@ export class GPUSplatSimplify implements GPUCommandNodeProducer {
       outputCapacity,
       spatialContext,
       maximumRowsPerGroup = GPU_SPLAT_SIMPLIFY_DEFAULT_ROWS_PER_GROUP
-    } = snapshotConstructionFields(props, [
+    } = captureConstructionFields(props, [
       'id',
       'scene',
       'key',
@@ -379,10 +390,12 @@ export class GPUSplatSimplify implements GPUCommandNodeProducer {
       }
       this.groupStatus = status as GPUSplatSimplifyGroupStatus;
     }
-    const {voxel, colorLevels, normalLevels, semanticClass} = snapshotConstructionFields(
-      key ?? {},
-      ['voxel', 'colorLevels', 'normalLevels', 'semanticClass']
-    );
+    const {voxel, colorLevels, normalLevels, semanticClass} = captureConstructionFields(key ?? {}, [
+      'voxel',
+      'colorLevels',
+      'normalLevels',
+      'semanticClass'
+    ]);
     validateRequirement(
       id,
       groupIds != null ||
@@ -488,9 +501,9 @@ export class GPUSplatSimplify implements GPUCommandNodeProducer {
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
 
     validateRequirement(id, output != null, 'output must be given');
-    const fields = snapshotConstructionFields(output, [...OUTPUT_NAMES, 'status']);
+    const fields = captureConstructionFields(output, [...OUTPUT_NAMES, 'status']);
     validateSplatWritableStatus(id, fields.status, STATUS_NAMES);
-    const status = snapshotConstructionFields(fields.status, STATUS_NAMES);
+    const status = captureConstructionFields(fields.status, STATUS_NAMES);
     const outputs: Record<string, GraphDataView> = {};
     for (const name of OUTPUT_NAMES) {
       const view = fields[name];

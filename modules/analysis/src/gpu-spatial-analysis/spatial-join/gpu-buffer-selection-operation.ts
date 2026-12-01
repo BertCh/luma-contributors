@@ -11,7 +11,7 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUBufferSelection} from './gpu-buffer-selection';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {FeatureJoinGeometryValues, FeatureJoinValue} from './feature-join-operation';
 import {
   snapshotPointJoinGeometry,
@@ -53,10 +53,9 @@ export function resolveBufferSelectionRadiusDescriptor(
   id: string,
   input: Pick<BufferSelectionOperationProps, 'radius'>
 ): FeatureJoinValue {
-  validateRequirement(id, !('distance' in input), 'distance was removed; use radius');
   const radius = input.radius;
   validateRequirement(id, Boolean(radius), 'radius descriptor is required');
-  const result = snapshotConstructionFields(radius, ['value', 'length']);
+  const result = captureConstructionFields(radius, ['value', 'length']);
   validateRequirement(
     id,
     result.length === 1,
@@ -91,8 +90,8 @@ export function createBufferSelectionOperation(
     originalFeatures.kind === 'segments'
       ? Object.freeze({
           kind: 'segments' as const,
-          starts: snapshotConstructionFields(originalFeatures.starts, ['value', 'length']),
-          ends: snapshotConstructionFields(originalFeatures.ends, ['value', 'length'])
+          starts: captureConstructionFields(originalFeatures.starts, ['value', 'length']),
+          ends: captureConstructionFields(originalFeatures.ends, ['value', 'length'])
         })
       : snapshotPointJoinGeometry(id, originalFeatures);
   validateRequirement(
@@ -117,7 +116,7 @@ export function createBufferSelectionOperation(
   if (leafCapacity !== undefined) validatePowerOfTwo(id, 'leafCapacity', leafCapacity);
   const queryCount = getPointJoinFeatureCount(points);
   validateCapacity(id, 'point feature count', queryCount);
-  const output = snapshotConstructionFields(input.output, [
+  const output = captureConstructionFields(input.output, [
     'outputMask',
     'distances',
     'nearestFeatureRows',
@@ -169,7 +168,7 @@ export function createBufferSelectionOperation(
                 ends: resolveSegmentEndpoint(id, 'featureEnds', features.ends, getView)
               }
             : resolvePointJoinGeometry(id, 'features', features, getView),
-        radius: getView<'float32'>('distance'),
+        radius: getView('distance', 'float32'),
         candidateCapacity,
         leafCapacity,
         spatialSort: false,

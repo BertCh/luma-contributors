@@ -57,7 +57,7 @@ export class GPUBrownianBridgeUtilizationOperation extends GPUContributorOperati
         }
       },
       createContributor: getView => {
-        const positions = getView<'float32x2'>('positions');
+        const positions = getView('positions', 'float32x2');
         validateRequirement(
           id,
           positions.length === props.rowCount,
@@ -73,12 +73,12 @@ export class GPUBrownianBridgeUtilizationOperation extends GPUContributorOperati
           positions,
           timestamps:
             props.timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
-          motionVariances: getView<'float32'>('motionVariances'),
-          locationErrors: getView<'float32'>('locationErrors'),
-          parameters: getView<'float32'>('parameters'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
+          motionVariances: getView('motionVariances', 'float32'),
+          locationErrors: getView('locationErrors', 'float32'),
+          parameters: getView('parameters', 'float32'),
           output: {density: getView<'float32'>('density')}
         });
       }

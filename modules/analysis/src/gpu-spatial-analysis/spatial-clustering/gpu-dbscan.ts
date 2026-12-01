@@ -26,7 +26,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateSpatialOutputViews} from './spatial-output-validation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getKeyGroupNodes, getKeyPairSortNodes} from '../spatial-weights/key-pair-grouping';
 import {
   createSpatialClusteringBorderNode,
@@ -218,6 +218,52 @@ export type GPUDBSCANProps = {
   denseBoxShortcut?: boolean;
 };
 
+function captureDBSCANProps(inputProps: GPUDBSCANProps) {
+  const snapshot = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'positions',
+    'times',
+    'temporalContext',
+    'parameters',
+    'gridSize',
+    'sourceIds',
+    'output',
+    'sumOrder',
+    'denseBoxShortcut'
+  ]);
+  const output = captureConstructionFields(snapshot.output, [
+    'labels',
+    'rootRows',
+    'coreFlags',
+    'clusterCount',
+    'clusters',
+    'clusterSizes',
+    'clusterCentroids'
+  ]);
+  const clusters = output.clusters && captureConstructionFields(output.clusters, ['ids', 'status']);
+  return Object.freeze({
+    ...snapshot,
+    gridSize: Object.freeze([...snapshot.gridSize]) as readonly [number, number],
+    output: Object.freeze({
+      ...output,
+      ...(clusters
+        ? {
+            clusters: Object.freeze({
+              ...clusters,
+              status: captureConstructionFields(clusters.status, [
+                'count',
+                'requiredCount',
+                'overflow',
+                'candidateOverflow'
+              ])
+            })
+          }
+        : {})
+    })
+  });
+}
+
 /**
  * GPU DBSCAN density clustering of two-dimensional planar points.
  *
@@ -263,7 +309,7 @@ export class GPUDBSCAN implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUDBSCANProps;
+  readonly props: ReturnType<typeof captureDBSCANProps>;
   /** Resolved spatial context (native planar when none was given). */
   readonly spatialContext: GPUSpatialContext;
   /** Resolved context of `times` (ST-DBSCAN), else undefined. */
@@ -271,56 +317,8 @@ export class GPUDBSCAN implements GPUCommandNodeProducer {
   /** Sphere radius in the epsilon unit for a great-circle context, else undefined (planar). */
   readonly geographicRadius?: number;
 
-  constructor(props: GPUDBSCANProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'positions',
-      'times',
-      'temporalContext',
-      'parameters',
-      'gridSize',
-      'sourceIds',
-      'output',
-      'sumOrder',
-      'denseBoxShortcut'
-    ]);
-    validateRequirement(
-      props.id ?? 'spatial-clustering',
-      !('drawInstanceCount' in props.output),
-      'output.drawInstanceCount was removed; bind the draw instance-count view as output.clusters.status.count'
-    );
-    const output = snapshotConstructionFields(props.output, [
-      'labels',
-      'rootRows',
-      'coreFlags',
-      'clusterCount',
-      'clusters',
-      'clusterSizes',
-      'clusterCentroids'
-    ]);
-    const clusters =
-      output.clusters && snapshotConstructionFields(output.clusters, ['ids', 'status']);
-    props = Object.freeze({
-      ...props,
-      gridSize: Object.freeze([...props.gridSize]) as readonly [number, number],
-      output: Object.freeze({
-        ...output,
-        ...(clusters
-          ? {
-              clusters: Object.freeze({
-                ...clusters,
-                status: snapshotConstructionFields(clusters.status, [
-                  'count',
-                  'requiredCount',
-                  'overflow',
-                  'candidateOverflow'
-                ])
-              })
-            }
-          : {})
-      })
-    });
+  constructor(inputProps: GPUDBSCANProps) {
+    const props = captureDBSCANProps(inputProps);
     this.id = props.id ?? 'spatial-clustering';
     this.props = props;
     const id = this.id;

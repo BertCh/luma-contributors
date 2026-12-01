@@ -78,7 +78,6 @@ export function getSplatFrameNodes<Parameters>(
     'uint32',
     rowCount
   );
-  const projectionLoss = createTransientView(graph, `${id}-projection-loss`, 'uint32', 1);
   const invalidRows = status.invalidCount
     ? createTransientView(graph, `${id}-invalid-rows`, 'uint32', rowCount)
     : undefined;
@@ -100,12 +99,12 @@ export function getSplatFrameNodes<Parameters>(
       total: status.requiredCount
     }),
     ...new GPUReduction({
-      id: `${id}-any-projection-loss`,
-      operation: 'max',
+      id: `${id}-precision-culls`,
+      operation: 'sum',
       input: projectionLossRows,
-      output: projectionLoss
+      output: status.precisionCullCount
     }).getCommandNodes(graph),
-    createFrameStatusNode(graph, props, projectionLoss)
+    createFrameStatusNode(graph, props)
   ];
   if (status.invalidCount && invalidRows) {
     nodes.push(
@@ -265,10 +264,9 @@ ${SPLAT_FRAME_ENDPOINT_WGSL}`,
 
 function createFrameStatusNode<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  {id, frame}: FrameNodeProps,
-  projectionLoss?: GraphDataView<'uint32'>
+  {id, frame}: FrameNodeProps
 ): GPUCommandNode<Parameters> {
-  const {status, rowCount, pairRows} = frame;
+  const {status, rowCount, sceneRows} = frame;
   const empty = rowCount === 0;
   return createWGSLKernelNode(graph, {
     id: `${id}-status`,
@@ -278,22 +276,25 @@ function createFrameStatusNode<Parameters>(
       getWGSLKernelBinding('count', status.count, 'read_write'),
       getWGSLKernelBinding('requiredCount', status.requiredCount, empty ? 'read_write' : 'read'),
       getWGSLKernelBinding('overflow', status.overflow, 'read_write'),
-      ...(projectionLoss ? [getWGSLKernelBinding('projectionLoss', projectionLoss)] : []),
+      ...(empty
+        ? [getWGSLKernelBinding('precisionCullCount', status.precisionCullCount, 'read_write')]
+        : []),
       ...(empty && status.invalidCount
         ? [getWGSLKernelBinding('invalidCount', status.invalidCount, 'read_write')]
         : [])
     ],
     invocationCount: 1,
     declarations: empty ? '' : 'override FRAME_PAIR_CAPACITY: u32;',
-    constants: empty ? {} : {FRAME_PAIR_CAPACITY: pairRows.length},
+    constants: empty ? {} : {FRAME_PAIR_CAPACITY: sceneRows.length},
     body: empty
       ? `count[countOffset] = 0u;
   requiredCount[requiredCountOffset] = 0u;
   overflow[overflowOffset] = 0u;
+  precisionCullCount[precisionCullCountOffset] = 0u;
   ${status.invalidCount ? 'invalidCount[invalidCountOffset] = 0u;' : ''}`
       : `let required = requiredCount[requiredCountOffset];
   count[countOffset] = min(required, FRAME_PAIR_CAPACITY);
-  overflow[overflowOffset] = select(0u, 1u, required > FRAME_PAIR_CAPACITY || projectionLoss[projectionLossOffset] != 0u);`
+  overflow[overflowOffset] = select(0u, 1u, required > FRAME_PAIR_CAPACITY);`
   });
 }
 
@@ -375,12 +376,12 @@ override FRAME_TILE_COUNT: u32;`,
         getWGSLKernelBinding('count', frame.status.count),
         getWGSLKernelBinding('sortedIndices', sorted.sortedIndices),
         getWGSLKernelBinding('sourceRows', sourceRows),
-        getWGSLKernelBinding('pairRows', frame.pairRows, 'read_write')
+        getWGSLKernelBinding('sceneRows', frame.sceneRows, 'read_write')
       ],
       invocationCount: workingPairCount,
       body: `if (index < count[countOffset]) {
     let sourceIndex = sortedIndices[sortedIndicesOffset + index];
-    pairRows[pairRowsOffset + index] = sourceRows[sourceRowsOffset + sourceIndex];
+    sceneRows[sceneRowsOffset + index] = sourceRows[sourceRowsOffset + sourceIndex];
   }`
     }),
     createSortedSegmentOffsetsNode(graph, {

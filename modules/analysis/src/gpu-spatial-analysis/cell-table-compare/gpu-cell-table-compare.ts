@@ -45,7 +45,7 @@ import {
   ORDERED_KEY_WGSL,
   validateSumScale
 } from '../../analysis-core/kernels/cell-key-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 const OPERATION = 'GPUCellTableCompare';
 /** Two-word row addressing and the sum of both input cardinalities must fit uint32. */
@@ -137,6 +137,37 @@ export type GPUCellTableCompareProps = {
   output: GPUCellTableCompareOutput;
 };
 
+function snapshotCellTableCompareProps(inputProps: GPUCellTableCompareProps) {
+  const fields = captureConstructionFields(inputProps, [
+    'id',
+    'before',
+    'after',
+    'measure',
+    'sumScale',
+    'zScore',
+    'output'
+  ]);
+  const outputFields = captureConstructionFields(fields.output, [
+    'cells',
+    'presence',
+    'mask',
+    'before',
+    'after',
+    'delta',
+    'ratio',
+    'percentChange',
+    'zScore',
+    'status'
+  ]);
+  const before = snapshotCellTable(fields.before);
+  return Object.freeze({
+    ...fields,
+    before,
+    after: fields.after === fields.before ? before : snapshotCellTable(fields.after),
+    output: Object.freeze({...outputFields, status: snapshotCellTableStatus(outputFields.status)})
+  });
+}
+
 /**
  * Outer-join diff of two sorted cell tables (period-over-period or A-versus-B compare maps).
  *
@@ -166,7 +197,7 @@ export class GPUCellTableCompare implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUCellTableCompareProps;
+  readonly props: ReturnType<typeof snapshotCellTableCompareProps>;
   /** Compared column. */
   readonly measure: GPUCellTableCompareMeasure;
   /** Fixed-point scale of the sums. */
@@ -175,35 +206,8 @@ export class GPUCellTableCompare implements GPUCommandNodeProducer {
   readonly zScoreKind: GPUCellTableCompareZScore;
   private readonly stageMeasures: boolean;
 
-  constructor(props: GPUCellTableCompareProps) {
-    const fields = snapshotConstructionFields(props, [
-      'id',
-      'before',
-      'after',
-      'measure',
-      'sumScale',
-      'zScore',
-      'output'
-    ]);
-    const outputFields = snapshotConstructionFields(fields.output, [
-      'cells',
-      'presence',
-      'mask',
-      'before',
-      'after',
-      'delta',
-      'ratio',
-      'percentChange',
-      'zScore',
-      'status'
-    ]);
-    const before = snapshotCellTable(fields.before);
-    props = Object.freeze({
-      ...fields,
-      before,
-      after: fields.after === fields.before ? before : snapshotCellTable(fields.after),
-      output: Object.freeze({...outputFields, status: snapshotCellTableStatus(outputFields.status)})
-    });
+  constructor(inputProps: GPUCellTableCompareProps) {
+    const props = snapshotCellTableCompareProps(inputProps);
     this.id = props.id ?? 'cell-table-compare';
     this.props = props;
     const id = this.id;

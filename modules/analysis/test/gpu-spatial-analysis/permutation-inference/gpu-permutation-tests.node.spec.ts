@@ -236,6 +236,11 @@ it('both tests validate permutation counts and describe their inference', () => 
   });
   expect(metadata.testedRowsDefinition).toMatch(/1 to 8 positive-weight neighbors/);
   expect(metadata.testedRowsDefinition).toMatch(/excluded/);
+  expect(metadata.testedRowsDefinition).toContain('enough distinct other rows');
+  const joinCount = new GPULocalPermutationTest({...local.props, statistic: 'localJoinCount'});
+  expect(
+    joinCount.getInferenceMetadata({seed: 5, permutationCount: 49}).testedRowsDefinition
+  ).toContain('a positive observed join count');
 
   const global = new GPUGlobalPermutationTest({
     ...common,

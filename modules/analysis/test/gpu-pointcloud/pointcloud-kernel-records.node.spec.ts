@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';
 import {
   recordWGSLKernelNodes,
@@ -9,7 +9,10 @@ import {
 } from '../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {createGraphChunkGroupKernelNode} from '../../src/analysis-core/kernels/graph-chunk-groups';
 import {createClassificationKernelNode} from '../../src/dataframe-analysis/column-classification/classification-kernel-node';
-import {getPointCloudRuntimeKernelNodes} from '../../src/pointcloud-analysis/operations/pointcloud-chunk-kernel-nodes';
+import {
+  getPointCloudChunkKernelNodes,
+  getPointCloudRuntimeKernelNodes
+} from '../../src/pointcloud-analysis/operations/pointcloud-chunk-kernel-nodes';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
@@ -59,3 +62,61 @@ for (const factory of ['point-cloud', 'shared-rows', 'classification-collective'
     expect(record!.constants).toEqual(compiled.constants);
   });
 }
+
+it.each([
+  'direct',
+  'runtime'
+] as const)('%s point-cloud chunk factory generates and records the same captured author text', route => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    const body = 'writeResult(index, pointValue());';
+    const declarations = 'fn pointValue() -> u32 { return 1u; }';
+    const getBody = vi.fn(() => 'writeResult(index, 2u);').mockReturnValueOnce(body);
+    const getDeclarations = vi.fn(() => '').mockReturnValueOnce(declarations);
+    const rows = [0, 1].map(chunkIndex => ({
+      chunkIndex,
+      rowBase: chunkIndex,
+      length: 1,
+      views: {result: createTransientView(graph, `result-${chunkIndex}`, 'uint32', 1)}
+    }));
+    class AuthorText {
+      get body() {
+        return getBody();
+      }
+      get declarations() {
+        return getDeclarations();
+      }
+    }
+    const props = Object.assign(new AuthorText(), {
+      id: 'point-cloud-author-text',
+      length: 2,
+      inputs: {},
+      outputs:
+        route === 'direct'
+          ? rows[0].views
+          : {result: createTransientView(graph, 'runtime-result', 'uint32', 2)},
+      plan: {totalLength: 2, nonemptyChunkCount: 2, chunks: rows}
+    });
+    const nodes =
+      route === 'direct'
+        ? getPointCloudChunkKernelNodes(graph, props)
+        : getPointCloudRuntimeKernelNodes(graph, props);
+    expect(getBody).toHaveBeenCalledOnce();
+    expect(getDeclarations).toHaveBeenCalledOnce();
+    const compute = nodes.filter(node => node.type === 'compute');
+    expect(compute).toHaveLength(route === 'direct' ? 2 : 1);
+    for (const node of compute) {
+      expect(node.kernel?.source).toContain(body);
+      expect(node.kernel?.source).toContain(declarations);
+      expect(getWGSLKernelNodeRecord(graph, node.id)).toMatchObject({
+        source: node.kernel?.source,
+        body,
+        declarations
+      });
+    }
+  } finally {
+    device.destroy();
+  }
+});

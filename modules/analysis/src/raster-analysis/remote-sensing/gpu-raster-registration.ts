@@ -4,7 +4,7 @@
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {validateRasterGrid} from '../raster-band-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterRegionGrid} from './raster-region-snapshot';
 import {
   getMaskedRegistrationNodes,
@@ -138,7 +138,7 @@ export class GPURasterRegistration implements GPUCommandNodeProducer {
   readonly id: string;
   constructor(readonly props: GPURasterRegistrationProps) {
     // Capture declared fields through ordinary reads, including inherited output getters.
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'grid',
       'reference',
@@ -156,14 +156,14 @@ export class GPURasterRegistration implements GPUCommandNodeProducer {
     ]);
     const output =
       captured.output &&
-      snapshotConstructionFields(captured.output, [
+      captureConstructionFields(captured.output, [
         'shift',
         'peak',
         'status',
         'secondPeakRatio',
         'overlap'
       ]);
-    props = {
+    const snapshot = {
       ...captured,
       ...(captured.grid ? {grid: snapshotRasterRegionGrid(captured.grid)} : {}),
       ...(captured.maximumShift
@@ -171,8 +171,8 @@ export class GPURasterRegistration implements GPUCommandNodeProducer {
         : {}),
       output
     };
-    this.props = props;
-    this.id = props.id ?? 'raster-registration';
+    this.props = snapshot;
+    this.id = snapshot.id ?? 'raster-registration';
     const identity = {id: this.id, contributor: 'GPURasterRegistration'};
     const descriptors = {
       reference: {required: true, viewType: 'data', formats: ['float32']},
@@ -186,46 +186,49 @@ export class GPURasterRegistration implements GPUCommandNodeProducer {
       'output.overlap': {required: false, viewType: 'data', formats: ['uint32']}
     } as const;
     const ports: Record<keyof typeof descriptors, GraphDataView | undefined> = {
-      reference: props.reference,
-      moving: props.moving,
-      referenceMask: props.referenceMask,
-      movingMask: props.movingMask,
-      'output.shift': props.output?.shift,
-      'output.peak': props.output?.peak,
-      'output.status': props.output?.status,
-      'output.secondPeakRatio': props.output?.secondPeakRatio,
-      'output.overlap': props.output?.overlap
+      reference: snapshot.reference,
+      moving: snapshot.moving,
+      referenceMask: snapshot.referenceMask,
+      movingMask: snapshot.movingMask,
+      'output.shift': snapshot.output?.shift,
+      'output.peak': snapshot.output?.peak,
+      'output.status': snapshot.output?.status,
+      'output.secondPeakRatio': snapshot.output?.secondPeakRatio,
+      'output.overlap': snapshot.output?.overlap
     };
     validateGraphPorts(identity, ports, descriptors);
     for (const [name, descriptor] of Object.entries(descriptors)) {
       const view = ports[name as keyof typeof descriptors];
       if (view) validateSinglePackedView(view, descriptor.formats, identity, name);
     }
-    validateRasterGrid(this.id, props.grid);
+    validateRasterGrid(this.id, snapshot.grid);
     validateRequirement(
       this.id,
-      ['periodic', 'masked-linear'].includes(props.mode ?? 'periodic'),
+      ['periodic', 'masked-linear'].includes(snapshot.mode ?? 'periodic'),
       "mode must be 'periodic' or 'masked-linear'"
     );
-    if (props.mode === 'masked-linear') {
-      validateMaskedRegistrationProps(props, this.id);
+    if (snapshot.mode === 'masked-linear') {
+      validateMaskedRegistrationProps(snapshot, this.id);
       return;
     }
     validateRequirement(
       this.id,
-      !props.referenceMask && !props.movingMask && !props.maximumShift && !props.output.overlap,
+      !snapshot.referenceMask &&
+        !snapshot.movingMask &&
+        !snapshot.maximumShift &&
+        !snapshot.output.overlap,
       "referenceMask, movingMask, maximumShift and output.overlap require mode 'masked-linear'"
     );
     validateRequirement(
       this.id,
-      props.minimumOverlapFraction === undefined &&
-        props.minimumOverlapCount === undefined &&
-        props.minimumCorrelation === undefined,
+      snapshot.minimumOverlapFraction === undefined &&
+        snapshot.minimumOverlapCount === undefined &&
+        snapshot.minimumCorrelation === undefined,
       "minimumOverlapFraction, minimumOverlapCount and minimumCorrelation require mode 'masked-linear'"
     );
     for (const [name, dimension] of [
-      ['grid.width', props.grid.width],
-      ['grid.height', props.grid.height]
+      ['grid.width', snapshot.grid.width],
+      ['grid.height', snapshot.grid.height]
     ] as const) {
       validatePowerOfTwo(
         this.id,
@@ -238,30 +241,30 @@ export class GPURasterRegistration implements GPUCommandNodeProducer {
     validateCapacity(
       this.id,
       'upsampleFactor',
-      props.upsampleFactor ?? 20,
+      snapshot.upsampleFactor ?? 20,
       1,
       MAXIMUM_REGISTRATION_UPSAMPLE_FACTOR
     );
-    const ambiguityTolerance = props.ambiguityTolerance ?? 1e-4;
+    const ambiguityTolerance = snapshot.ambiguityTolerance ?? 1e-4;
     validateRequirement(
       this.id,
       Number.isFinite(ambiguityTolerance) && ambiguityTolerance >= 0 && ambiguityTolerance < 1,
       'ambiguityTolerance must be a finite number in [0, 1)'
     );
-    const cellCount = props.grid.width * props.grid.height;
+    const cellCount = snapshot.grid.width * snapshot.grid.height;
     validateRequirement(
       this.id,
-      props.reference.length >= cellCount && props.moving.length >= cellCount,
+      snapshot.reference.length >= cellCount && snapshot.moving.length >= cellCount,
       'reference and moving must hold at least grid.width times grid.height values'
     );
     for (const view of [
-      props.reference,
-      props.moving,
-      ...Object.values(props.output).filter(view => view !== undefined)
+      snapshot.reference,
+      snapshot.moving,
+      ...Object.values(snapshot.output).filter(view => view !== undefined)
     ]) {
       validateRequirement(this.id, view.length > 0, 'input and output views must not be empty');
     }
-    validateRegistrationWritableViews(props, this.id);
+    validateRegistrationWritableViews(snapshot, this.id);
   }
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>

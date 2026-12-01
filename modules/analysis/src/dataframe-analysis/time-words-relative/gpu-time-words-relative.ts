@@ -4,6 +4,7 @@
 
 import {
   captureDataframeConstructorProps,
+  type DataframeConstructorSnapshot,
   type DataframePropKeys
 } from '../calendar-buckets/dataframe-constructor-contracts';
 
@@ -81,6 +82,21 @@ export type GPUTimeWordsRelativeProps<
   output: GPUTimeWordsRelativeRowView<'float32', Rows>;
 };
 
+const TIME_WORDS_RELATIVE_FIELDS = [
+  'id',
+  'timestamps',
+  'mask',
+  'temporalContext',
+  'origin',
+  'output'
+] as const satisfies readonly (keyof GPUTimeWordsRelativeProps<GraphDataView | GraphVectorView>)[];
+
+type GPUTimeWordsRelativeSnapshot<
+  Props extends GPUTimeWordsRelativeProps<GraphDataView | GraphVectorView>
+> = DataframeConstructorSnapshot<
+  Pick<Props, Extract<keyof Props, (typeof TIME_WORDS_RELATIVE_FIELDS)[number]>>
+>;
+
 /**
  * Turns Int64 word times into `float32` ticks after an origin on the GPU, so they can feed
  * contributors that read relative times (`GPUKnoxTest`, `GPUMantelTest`, `GPUSpaceTimeVariogram`,
@@ -112,7 +128,7 @@ export class GPUTimeWordsRelative<
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: Props & GPUTimeWordsRelativeProps<Props['timestamps']>;
+  readonly props: GPUTimeWordsRelativeSnapshot<Props>;
   /** Number of rows. */
   readonly rowCount: number;
   /** Context of `output`: the input's with `encoding: 'float32-relative'` and `epoch: origin`. */
@@ -133,16 +149,14 @@ export class GPUTimeWordsRelative<
         never
       >
   ) {
-    const props = captureDataframeConstructorProps(input.id ?? 'time-words-relative', input, [
-      'id',
-      'timestamps',
-      'mask',
-      'temporalContext',
-      'origin',
-      'output'
-    ]);
+    const declaredInput: Props = input;
+    const props = captureDataframeConstructorProps<Props, typeof TIME_WORDS_RELATIVE_FIELDS>(
+      input.id ?? 'time-words-relative',
+      declaredInput,
+      TIME_WORDS_RELATIVE_FIELDS
+    );
     this.id = props.id ?? 'time-words-relative';
-    this.props = props as Props & GPUTimeWordsRelativeProps<Props['timestamps']>;
+    this.props = props;
     const id = this.id;
     const {timestamps, output, origin, mask} = props;
     const inputContext = resolveGPUTemporalContext(

@@ -85,14 +85,14 @@ export class GPULocationAllocationGraphOperation extends GPUContributorOperation
       },
       createContributor: getView => {
         const id = props.id ?? 'location-allocation';
-        const costs = props.costs === undefined ? undefined : getView<'float32'>('costs');
+        const costs = props.costs === undefined ? undefined : getView('costs', 'float32');
         const sparseCosts =
           props.sparseCosts === undefined
             ? undefined
             : {
-                offsets: getView<'uint32'>('sparseOffsets'),
-                facilities: getView<'uint32'>('sparseFacilities'),
-                costs: getView<'float32'>('sparseCosts')
+                offsets: getView('sparseOffsets', 'uint32'),
+                facilities: getView('sparseFacilities', 'uint32'),
+                costs: getView('sparseCosts', 'float32')
               };
         if (costs)
           validateRequirement(
@@ -115,14 +115,14 @@ export class GPULocationAllocationGraphOperation extends GPUContributorOperation
           costs,
           sparseCosts,
           demandWeights:
-            props.demandWeights === undefined ? undefined : getView<'float32'>('demandWeights'),
+            props.demandWeights === undefined ? undefined : getView('demandWeights', 'float32'),
           coverageDistance:
             props.coverageDistance === undefined
               ? undefined
-              : getView<'float32'>('coverageDistance'),
+              : getView('coverageDistance', 'float32'),
           costsComplete:
-            props.costsComplete === undefined ? undefined : getView<'uint32'>('costsComplete'),
-          costLimit: props.costLimit === undefined ? undefined : getView<'float32'>('costLimit'),
+            props.costsComplete === undefined ? undefined : getView('costsComplete', 'uint32'),
+          costLimit: props.costLimit === undefined ? undefined : getView('costLimit', 'float32'),
           output: {
             selectedFacilities: getView<'uint32'>('selectedFacilities'),
             assignments: getView<'uint32'>('assignments'),

@@ -72,7 +72,7 @@ export function addBridgeFrameWithPairCapacity(
     output: {
       records: bridgeFloat(fixture, rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE).view,
       tileOffsets: bridgeUint(fixture, tileCount + 1).view,
-      pairRows: bridgeUint(fixture, pairCapacity ?? rowCount * tileCount).view,
+      sceneRows: bridgeUint(fixture, pairCapacity ?? rowCount * tileCount).view,
       status: {
         count: bridgeUint(fixture).view,
         requiredCount: bridgeUint(fixture).view,

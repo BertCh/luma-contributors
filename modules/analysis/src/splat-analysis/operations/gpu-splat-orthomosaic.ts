@@ -9,7 +9,7 @@ import type {
   GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCandidateStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCommandNodeBudget,
   validateGraphOutputsDisjointFromInputs,
@@ -148,8 +148,8 @@ export class GPUSplatOrthomosaic implements GPUCommandNodeProducer {
   private readonly unboundBaseColors?: GPUSplatScene['colors'];
 
   /** Validates and snapshots the views and compile-time settings. */
-  constructor(props: GPUSplatOrthomosaicProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatOrthomosaicProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'frame',
       'scene',
@@ -175,14 +175,14 @@ export class GPUSplatOrthomosaic implements GPUCommandNodeProducer {
     validateViewLength(id, 'scene.colors', baseColors, frame.rowCount);
 
     validateRequirement(id, props.output != null, 'output must be given');
-    const {colors, packedColors, validity, status} = snapshotConstructionFields(props.output, [
+    const {colors, packedColors, validity, status} = captureConstructionFields(props.output, [
       'colors',
       'packedColors',
       'validity',
       'status'
     ]);
     validateSplatWritableStatus(id, status, STATUS_FIELDS);
-    const {candidateOverflow} = snapshotConstructionFields(status, STATUS_FIELDS);
+    const {candidateOverflow} = captureConstructionFields(status, STATUS_FIELDS);
     validateSinglePackedView(colors, ['float32x4'], `${id} output.colors`);
     validateSinglePackedView(validity, ['uint32'], `${id} output.validity`);
     if (packedColors !== undefined) {
@@ -223,7 +223,7 @@ export class GPUSplatOrthomosaic implements GPUCommandNodeProducer {
       },
       {'scene.colors': baseColors}
     );
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows?.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows?.length > 0;
     if (!hasCandidates) this.unboundBaseColors = baseColors;
     const useSrgb = Boolean(packedColors) && transfer === 'srgb';
     this.plan = prepareSplatComposite({

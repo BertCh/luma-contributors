@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
 import {getRasterGridCorners} from '../spatial-interpolation/spatial-interpolation-parameters';
 import type {
@@ -272,6 +272,34 @@ export type GPULineDensityProps = GPULineGeometryFields & {
   output: GPULineDensityOutput;
 };
 
+function snapshotLineDensityProps(inputProps: GPULineDensityProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'positions',
+    'lineOffsets',
+    'spatialContext',
+    'columns',
+    'rows',
+    'recordCapacity',
+    'parameters',
+    'outputRowOrder',
+    'outputColumnOrder',
+    'output'
+  ]);
+  const output = captureConstructionFields(captured.output, ['lengths', 'densities', 'status']);
+  return Object.freeze({
+    ...captured,
+    output: Object.freeze({
+      ...output,
+      status: captureConstructionFields(output.status, [
+        'overflow',
+        'requiredCount',
+        'antimeridianUncertainCount'
+      ])
+    })
+  });
+}
+
 /**
  * Line length per grid cell, and that length divided by the cell area (QGIS "Sum line lengths"
  * per grid cell, PostGIS `ST_Length(ST_Intersection(line, cell))` summed). This is not the QGIS or
@@ -313,7 +341,7 @@ export class GPULineDensity implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPULineDensityProps;
+  readonly props: ReturnType<typeof snapshotLineDensityProps>;
   /** Canonical coordinate and metric contract. */
   readonly spatialContext: GPUSpatialContext;
   /** Number of grid cells. */
@@ -327,32 +355,8 @@ export class GPULineDensity implements GPUCommandNodeProducer {
   /** Resolved piece capacity. */
   readonly recordCapacity: number;
 
-  constructor(props: GPULineDensityProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'positions',
-      'lineOffsets',
-      'spatialContext',
-      'columns',
-      'rows',
-      'recordCapacity',
-      'parameters',
-      'outputRowOrder',
-      'outputColumnOrder',
-      'output'
-    ]);
-    const output = snapshotConstructionFields(captured.output, ['lengths', 'densities', 'status']);
-    props = Object.freeze({
-      ...captured,
-      output: Object.freeze({
-        ...output,
-        status: snapshotConstructionFields(output.status, [
-          'overflow',
-          'requiredCount',
-          'antimeridianUncertainCount'
-        ])
-      })
-    });
+  constructor(inputProps: GPULineDensityProps) {
+    const props = snapshotLineDensityProps(inputProps);
     validateRequirement(
       props.id ?? 'line-density',
       props.outputRowOrder === undefined ||

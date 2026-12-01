@@ -93,8 +93,8 @@ export class GPUGeodesicPairsOperation extends GPUContributorOperation {
         new GPUGeodesicPairs({
           id: props.id,
           spatialContext: props.spatialContext,
-          origins: getView<'float32x2'>('origins'),
-          targets: getView<'float32x2'>('targets'),
+          origins: getView('origins', 'float32x2'),
+          targets: getView('targets', 'float32x2'),
           maximumIterations: props.maximumIterations,
           output: {
             distances:

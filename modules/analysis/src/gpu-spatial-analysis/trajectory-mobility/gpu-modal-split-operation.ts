@@ -4,10 +4,10 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUModalSplit, type GPUModalSplitProps} from './gpu-modal-split';
-import {resolveModalSpeedOptions, validateModalSpeedOptionName} from './modal-split-options';
+import {resolveModalSpeedOptions} from './modal-split-options';
 import {
   snapshotConstructionSpatialContext,
-  snapshotConstructionFields
+  captureConstructionFields
 } from '../../analysis-core/kernels/construction-snapshot';
 
 /**
@@ -38,10 +38,8 @@ export type ModalSplitOperationProps = Pick<
   );
 
 /** @internal Capture compile-time settings and nested port maps for both operation forms. */
-export function snapshotModalSplitOperationProps(
-  input: ModalSplitOperationProps
-): ModalSplitOperationProps {
-  const props = snapshotConstructionFields(input, [
+export function snapshotModalSplitOperationProps(input: ModalSplitOperationProps) {
+  const props = captureConstructionFields(input, [
     'id',
     'metric',
     'modeCount',
@@ -60,8 +58,7 @@ export function snapshotModalSplitOperationProps(
     'unknownModePolicy',
     'output'
   ]);
-  validateModalSpeedOptionName(props.id ?? 'modal-split', input);
-  const triplegs = snapshotConstructionFields(props.triplegs, [
+  const triplegs = captureConstructionFields(props.triplegs, [
     'tracks',
     'startRows',
     'endRows',
@@ -74,28 +71,24 @@ export function snapshotModalSplitOperationProps(
       : undefined,
     triplegs: {
       ...triplegs,
-      status: snapshotConstructionFields(triplegs.status, [
-        'count',
-        'overflow',
-        'candidateOverflow'
-      ])
+      status: captureConstructionFields(triplegs.status, ['count', 'overflow', 'candidateOverflow'])
     },
-    output: snapshotConstructionFields(props.output, ['modalSplit', 'predictedModes'])
+    output: captureConstructionFields(props.output, ['modalSplit', 'predictedModes'])
   };
   const bounds = resolveModalSpeedOptions(props.id ?? 'modal-split', props);
   return bounds
-    ? {...captured, modes: undefined, modeSpeedUpperBoundsFloat32: bounds}
-    : {
+    ? ({...captured, modes: undefined, modeSpeedUpperBoundsFloat32: bounds} as const)
+    : ({
         ...captured,
         modes: props.modes!,
         modeSpeedUpperBoundsFloat32: undefined
-      };
+      } as const);
 }
 
 /** GPU modal aggregation operation. */
 export class GPUModalSplitOperation extends GPUContributorOperation {
-  constructor(props: ModalSplitOperationProps) {
-    props = snapshotModalSplitOperationProps(props);
+  constructor(input: ModalSplitOperationProps) {
+    const props = snapshotModalSplitOperationProps(input);
     const id = props.id ?? 'modal-split';
     const predictedModes = props.output.predictedModes;
     super({
@@ -144,31 +137,31 @@ export class GPUModalSplitOperation extends GPUContributorOperation {
           modeCount: props.modeCount,
           modeSpeedUpperBoundsFloat32: props.modeSpeedUpperBoundsFloat32,
           unknownModePolicy: props.unknownModePolicy,
-          positions: getView<'float32x2'>('positions'),
+          positions: getView('positions', 'float32x2'),
           timestamps:
             props.timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
           triplegs: {
-            tracks: getView<'uint32'>('triplegTracks'),
-            startRows: getView<'uint32'>('triplegStartRows'),
-            endRows: getView<'uint32'>('triplegEndRows'),
+            tracks: getView('triplegTracks', 'uint32'),
+            startRows: getView('triplegStartRows', 'uint32'),
+            endRows: getView('triplegEndRows', 'uint32'),
             status: {
-              count: getView<'uint32'>('triplegCount'),
+              count: getView('triplegCount', 'uint32'),
               overflow:
                 props.triplegs.status.overflow !== undefined
-                  ? getView<'uint32'>('triplegOverflow')
+                  ? getView('triplegOverflow', 'uint32')
                   : undefined,
               candidateOverflow:
                 props.triplegs.status.candidateOverflow !== undefined
-                  ? getView<'uint32'>('triplegCandidateOverflow')
+                  ? getView('triplegCandidateOverflow', 'uint32')
                   : undefined
             }
           },
           modes:
             !props.modeSpeedUpperBoundsFloat32 && props.modes !== undefined
-              ? getView<'uint32'>('modes')
+              ? getView('modes', 'uint32')
               : undefined,
           output: {
             modalSplit: getView<'float32'>('modalSplit'),

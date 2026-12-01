@@ -152,9 +152,9 @@ it('rejects named cap departures, bad formats and lengths, and buffer aliases', 
       {spatialContext: {coordinateSpace: 'longitude-latitude', metric: 'great-circle'}},
       /^gpu-splat-density.*longitude-latitude/
     );
-    expect(() => new GPUSplatDensity({...props, parameters: undefined, radius: 1, k: 7})).toThrow(
-      /^gpu-splat-density k must be an integer in \[1, 6\]/
-    );
+    expect(
+      () => new GPUSplatDensity({...props, parameters: undefined, radius: 1, neighborCount: 7})
+    ).toThrow(/^gpu-splat-density neighborCount must be an integer in \[1, 6\]/);
   } finally {
     device.destroy();
   }
@@ -189,7 +189,7 @@ it('packs valid settings and rejects invalid radius, threshold, and rank', () =>
       getGPUSplatDensityParameterValues(
         {
           radius: 2,
-          k: 4,
+          neighborCount: 4,
           includeSelf: true,
           minimumAlpha: 0.25
         },
@@ -204,7 +204,12 @@ it('packs valid settings and rejects invalid radius, threshold, and rank', () =>
     0
   ]);
   expect(
-    Array.from(getGPUSplatDensityParameterValues({radius: 'neighbors', k: 2, includeSelf: true}, 6))
+    Array.from(
+      getGPUSplatDensityParameterValues(
+        {radius: 'neighbors', neighborCount: 2, includeSelf: true},
+        6
+      )
+    )
   ).toEqual([0, 2, Math.fround(1 / 255), 1]);
   for (const radius of [0, 2 ** -76, 2 ** 64]) {
     expect(() => getGPUSplatDensityParameterValues({radius}, 6)).toThrow(
@@ -214,8 +219,8 @@ it('packs valid settings and rejects invalid radius, threshold, and rank', () =>
   expect(() => getGPUSplatDensityParameterValues({radius: 1, minimumAlpha: 2}, 6)).toThrow(
     /^gpu-splat-density minimumAlpha must be a finite number in \[0, 1\]/
   );
-  expect(() => getGPUSplatDensityParameterValues({radius: 1, k: 1.5}, 6)).toThrow(
-    /^gpu-splat-density k must be an integer in \[1, 6\]/
+  expect(() => getGPUSplatDensityParameterValues({radius: 1, neighborCount: 1.5}, 6)).toThrow(
+    /^gpu-splat-density neighborCount must be an integer in \[1, 6\]/
   );
 });
 
@@ -317,7 +322,7 @@ it('snapshots nested ports and literal settings and audits both shader routes', 
       id: 'literal-density',
       parameters: undefined,
       radius: 2.125,
-      k: 4,
+      neighborCount: 4,
       neighbors: {...props.neighbors, squaredDistances: undefined},
       output: {...props.output, kthDistances: undefined, kthDensities: undefined}
     };

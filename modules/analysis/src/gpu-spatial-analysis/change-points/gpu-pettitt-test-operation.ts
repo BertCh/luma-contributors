@@ -39,7 +39,7 @@ export class GPUPettittTestOperation extends GPUContributorOperation {
         new GPUPettittTest({
           ...props,
           id,
-          values: getView<'float32'>('values'),
+          values: getView('values', 'float32'),
           output: {
             statistic: getView<'uint32'>('statistic'),
             changeSlice: getView<'uint32'>('changeSlice'),

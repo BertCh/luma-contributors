@@ -4,7 +4,7 @@
 
 import type {Device} from '@luma.gl/core';
 import {snapshotRegressionWeights} from './regression-weights-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUSolverStatusPort} from '../../analysis-core/contracts/index';
 import {
   createTransientView,
@@ -226,7 +226,7 @@ export class GPUSpatialRegressionDiagnostics implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialRegressionDiagnosticsProps;
+  readonly props: Readonly<GPUSpatialRegressionDiagnosticsProps>;
   /** Number of rows. */
   readonly rowCount: number;
   /** Rows reduced by one accumulation invocation. */
@@ -237,7 +237,7 @@ export class GPUSpatialRegressionDiagnostics implements GPUCommandNodeProducer {
   readonly estimatedCommandNodeCount: number;
 
   constructor(props: GPUSpatialRegressionDiagnosticsProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'weights',
       'predictors',
@@ -250,7 +250,7 @@ export class GPUSpatialRegressionDiagnostics implements GPUCommandNodeProducer {
       'output'
     ]);
     const weights = snapshotRegressionWeights(captured.weights);
-    const capturedOutput = snapshotConstructionFields(captured.output, [
+    const capturedOutput = captureConstructionFields(captured.output, [
       'tests',
       'summary',
       'status'
@@ -260,7 +260,7 @@ export class GPUSpatialRegressionDiagnostics implements GPUCommandNodeProducer {
       weights,
       output: Object.freeze({
         ...capturedOutput,
-        status: snapshotConstructionFields(capturedOutput.status, ['code'])
+        status: captureConstructionFields(capturedOutput.status, ['code'])
       })
     });
     const id = props.id ?? 'spatial-regression-diagnostics';

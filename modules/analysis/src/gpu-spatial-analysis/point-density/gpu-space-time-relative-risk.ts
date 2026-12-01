@@ -33,7 +33,10 @@ import {
   validateDensityWritableViews
 } from './density-point-passes';
 
-import {snapshotDensityConstructionProps} from './density-construction-snapshot';
+import {
+  snapshotDensityConstructionProps,
+  type DensityConstructionSnapshot
+} from './density-construction-snapshot';
 
 const OPERATION = 'GPUSpaceTimeRelativeRisk';
 
@@ -107,6 +110,38 @@ export type GPUSpaceTimeRelativeRiskProps = {
   output: GPUSpaceTimeRelativeRiskOutput;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'casePositions',
+  'caseTimes',
+  'caseWeights',
+  'controlPositions',
+  'controlTimes',
+  'controlWeights',
+  'grid',
+  'id',
+  'indexBounds',
+  'indexGridSize',
+  'output',
+  'parameters',
+  'scale',
+  'sliceCount',
+  'spatialContext',
+  'spatialEdgeCorrection',
+  'spatialKernel',
+  'temporalContext',
+  'temporalEdgeCorrection',
+  'temporalKernel'
+] as const;
+const CONSTRUCTION_OUTPUT_FIELDS = ['values', 'caseDensity', 'controlDensity', 'status'] as const;
+const CONSTRUCTION_STATUS_FIELDS = ['caseInvalidCount', 'controlInvalidCount'] as const;
+
+type SpaceTimeRelativeRiskConstructionSnapshot = DensityConstructionSnapshot<
+  GPUSpaceTimeRelativeRiskProps,
+  (typeof CONSTRUCTION_FIELDS)[number],
+  (typeof CONSTRUCTION_OUTPUT_FIELDS)[number],
+  (typeof CONSTRUCTION_STATUS_FIELDS)[number]
+>;
+
 /**
  * Space-time relative risk with time-varying controls (sparr 2.3-16 `spattemp.risk`, Fernando and
  * Hazelton 2014): `rho(u, t) = f(u, t) / g(u, t)` where `f` and `g` are the case and control
@@ -125,37 +160,16 @@ export class GPUSpaceTimeRelativeRisk implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpaceTimeRelativeRiskProps;
+  readonly props: SpaceTimeRelativeRiskConstructionSnapshot;
   /** Resolved scale. */
   readonly scale: 'log' | 'ratio';
 
-  constructor(props: GPUSpaceTimeRelativeRiskProps) {
-    props = snapshotDensityConstructionProps(
-      props,
-      [
-        'casePositions',
-        'caseTimes',
-        'caseWeights',
-        'controlPositions',
-        'controlTimes',
-        'controlWeights',
-        'grid',
-        'id',
-        'indexBounds',
-        'indexGridSize',
-        'output',
-        'parameters',
-        'scale',
-        'sliceCount',
-        'spatialContext',
-        'spatialEdgeCorrection',
-        'spatialKernel',
-        'temporalContext',
-        'temporalEdgeCorrection',
-        'temporalKernel'
-      ],
-      ['values', 'caseDensity', 'controlDensity', 'status'],
-      ['caseInvalidCount', 'controlInvalidCount']
+  constructor(inputProps: GPUSpaceTimeRelativeRiskProps) {
+    const props = snapshotDensityConstructionProps(
+      inputProps,
+      CONSTRUCTION_FIELDS,
+      CONSTRUCTION_OUTPUT_FIELDS,
+      CONSTRUCTION_STATUS_FIELDS
     );
     this.id = props.id ?? 'space-time-relative-risk';
     this.props = props;

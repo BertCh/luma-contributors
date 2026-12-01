@@ -3,6 +3,14 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateSpatialStatisticsBindings} from './spatial-statistics-bindings';
+import {
+  createForwardedWeightsCompleteNodes,
+  createForwardedWeightsCompleteView,
+  createWeightsInputIncompleteNodes,
+  getWeightsInputIncompleteDestination,
+  getWeightsLossSources,
+  type GPUWeightsInputStatus
+} from './spatial-weights-loss';
 import {getSpatialWeightsTransformBindingViews} from './spatial-weights-transform-bindings';
 import {resolveKernelShapeName} from '../shared/kernel-shape-name';
 import {
@@ -166,8 +174,11 @@ export type GPUSpatialWeightsTransformProps = {
    * byte range for in-place execution; distinct ranges in that buffer are refused except for
    * `'kernel'`, which reads only distances and never binds the old weights. Use a graph
    * view with its own buffer when `weights` is also read by other nodes in the same graph.
+   * Supply the destination as `output.weights` to also request `output.status.inputIncomplete`.
    */
-  output?: GraphDataView<'float32'>;
+  output?:
+    | GraphDataView<'float32'>
+    | {weights?: GraphDataView<'float32'>; status?: GPUWeightsInputStatus};
   /**
    * Total of the `'double'` transform: `'one'` (default) scales by `1 / S0` so all weights sum to
    * 1, as the libpysal `W.transform = 'D'` formula; `'rows'` scales by `n / S0` so they sum to the
@@ -274,7 +285,8 @@ function getTransformOutputInformation(
  * `'unknown'`, notably `row`, which makes a symmetric pattern asymmetric unless all rows have
  * equal sums), and the input `status` is carried over.
  * Downstream weights algebra combines those views into its own status.
- * `candidateOverflow` also reports an inherited failed certificate (decision of 2026-11-20); read `complete` to tell the two apart.
+ * `candidateOverflow` reports capacity loss only. A failed input certificate clears
+ * `outputWeights.status.complete` and sets optional `output.status.inputIncomplete`.
  * Row sums run in slot order and results are deterministic. `row`, `binary` and `kernel` work in
  * place or to `output`; chain two transforms (for example `kernel` then `row`) by adding two
  * instances in order.
@@ -284,12 +296,14 @@ export class GPUSpatialWeightsTransform implements GPUCommandNodeProducer {
   readonly id: string;
   /** Validated properties. */
   readonly props: GPUSpatialWeightsTransformProps;
+  private readonly transformOutput?: GraphDataView<'float32'>;
+  private readonly inputIncomplete?: GraphDataView<'uint32'>;
   /** The transformed weights (`output` or in place) with `information` and `status` attached. */
   readonly outputWeights: GPUSpatialWeights;
   private readonly bandwidthValues?: Float32Array;
 
-  constructor(props: GPUSpatialWeightsTransformProps) {
-    props = snapshotWeightsFields(props, [
+  constructor(rawProps: GPUSpatialWeightsTransformProps) {
+    const captured = snapshotWeightsFields(rawProps, [
       'id',
       'operation',
       'weights',
@@ -299,16 +313,23 @@ export class GPUSpatialWeightsTransform implements GPUCommandNodeProducer {
       'bandwidth',
       'spatialContext'
     ]);
-    props = Object.freeze({
-      ...props,
-      weights: snapshotWeightsPort(props.weights),
-      ...(props.spatialContext
-        ? {spatialContext: snapshotWeightsSpatialContext(props.spatialContext)}
+    const rawOutput = captured.output;
+    const destination =
+      rawOutput && !('buffer' in rawOutput)
+        ? snapshotWeightsFields(rawOutput, ['weights', 'status'])
+        : undefined;
+    const normalized = Object.freeze({
+      ...captured,
+      output: rawOutput && 'buffer' in rawOutput ? rawOutput : destination?.weights,
+      weights: snapshotWeightsPort(captured.weights),
+      ...(captured.spatialContext
+        ? {spatialContext: snapshotWeightsSpatialContext(captured.spatialContext)}
         : {})
     });
+    const props = normalized;
     const id = props.id ?? 'spatial-weights-transform';
     this.id = id;
-    this.props = props;
+    this.transformOutput = props.output;
     if (props.kernel !== undefined) {
       resolveKernelShapeName(id, props.kernel, SPATIAL_WEIGHTS_KERNEL_SHAPES);
     }
@@ -352,7 +373,7 @@ export class GPUSpatialWeightsTransform implements GPUCommandNodeProducer {
             props.output.byteOffset === props.weights.weights.byteOffset,
           'output in the source buffer must use the same byte range; use the exact source view or a separate buffer'
         );
-        if (!this.isInPlace()) {
+        if (props.output.buffer !== props.weights.weights.buffer) {
           validateGraphOutputsDisjointFromInputs(
             id,
             {output: props.output},
@@ -394,18 +415,56 @@ export class GPUSpatialWeightsTransform implements GPUCommandNodeProducer {
     if (props.doubleSum !== undefined && !['one', 'rows'].includes(props.doubleSum)) {
       throw new Error(`${id} doubleSum must be 'one' or 'rows'`);
     }
-    if (props.operation === 'average-reciprocal' && this.isInPlace()) {
+    if (
+      props.operation === 'average-reciprocal' &&
+      (!props.output ||
+        (props.output.buffer === props.weights.weights.buffer &&
+          props.output.byteOffset === props.weights.weights.byteOffset))
+    ) {
       throw new Error(`${id} 'average-reciprocal' needs a separate output`);
     }
-    this.outputWeights = describeGPUSpatialWeights(
+    const sources = getWeightsLossSources([props.weights], id, true);
+    this.inputIncomplete = getWeightsInputIncompleteDestination(id, destination?.status, [
+      props.weights.offsets,
+      props.weights.neighbors,
+      props.weights.weights,
+      props.weights.distances,
+      (props.weights as GPUSpatialWeights & {neighborCounts?: GraphDataView<'uint32'>})
+        .neighborCounts,
+      ...Object.values(props.weights.status ?? {}),
+      props.output,
+      typeof props.bandwidth === 'object' ? props.bandwidth : undefined
+    ]);
+    this.props = destination
+      ? Object.freeze({
+          ...props,
+          output: Object.freeze({
+            weights: props.output,
+            ...(destination.status
+              ? {status: Object.freeze({inputIncomplete: this.inputIncomplete})}
+              : {})
+          })
+        })
+      : props;
+    const complete = createForwardedWeightsCompleteView(
+      id,
+      props.weights.offsets,
+      sources,
+      props.weights.status?.complete
+    );
+    const described = describeGPUSpatialWeights(
       {...props.weights, weights: props.output ?? props.weights.weights},
       {information: getTransformOutputInformation(props), status: props.weights.status}
     );
+    this.outputWeights = complete
+      ? {...described, status: {...described.status, complete}}
+      : described;
   }
 
   /** Returns whether the transform writes `weights.weights` itself. */
   isInPlace(): boolean {
-    const {output, weights} = this.props;
+    const {weights} = this.props;
+    const output = this.transformOutput;
     return (
       !output ||
       (output.buffer === weights.weights.buffer &&
@@ -418,10 +477,28 @@ export class GPUSpatialWeightsTransform implements GPUCommandNodeProducer {
   getCommandNodes<Parameters>(
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
+    const {id, props, inputIncomplete} = this;
+    const sources = getWeightsLossSources([props.weights], id, true);
+    validateGraphViewsBelongToGraph(id, graph, [inputIncomplete]);
+    const statusNodes = [
+      ...createForwardedWeightsCompleteNodes(
+        graph,
+        id,
+        sources,
+        this.outputWeights.status?.complete
+      ),
+      ...createWeightsInputIncompleteNodes(graph, id, sources.complete, inputIncomplete)
+    ];
+    return [...this.getTransformNodes(graph), ...statusNodes];
+  }
+
+  private getTransformNodes<Parameters>(
+    graph: GPUCommandGraph<Parameters>
+  ): readonly GPUCommandNode<Parameters>[] {
     validateSpatialStatisticsBindings(
       graph,
       this.id,
-      getSpatialWeightsTransformBindingViews(this.props),
+      getSpatialWeightsTransformBindingViews({...this.props, output: this.transformOutput}),
       {
         'row scratch':
           this.props.operation === 'double' || this.props.operation === 'variance'
@@ -437,7 +514,7 @@ export class GPUSpatialWeightsTransform implements GPUCommandNodeProducer {
       weights.weights,
       weights.distances,
       ...Object.values(weights.status ?? {}),
-      props.output,
+      this.transformOutput,
       typeof props.bandwidth === 'object' ? props.bandwidth : undefined
     ]);
     const rows = weights.offsets.length - 1;
@@ -460,7 +537,7 @@ export class GPUSpatialWeightsTransform implements GPUCommandNodeProducer {
             {name: 'source', view: weights.weights, type: 'f32' as const, access: 'read' as const},
             {
               name: 'values',
-              view: props.output!,
+              view: this.transformOutput!,
               type: 'f32' as const,
               access: 'read_write' as const
             }
@@ -634,7 +711,7 @@ export class GPUSpatialWeightsTransform implements GPUCommandNodeProducer {
         },
         {
           name: 'values',
-          view: props.output ?? weights.weights,
+          view: this.transformOutput ?? weights.weights,
           type: 'f32' as const,
           access: 'read_write' as const
         },

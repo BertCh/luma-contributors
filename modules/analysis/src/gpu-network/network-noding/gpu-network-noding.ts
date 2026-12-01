@@ -46,7 +46,7 @@ import {
 } from '../network-workgroup-counters';
 import {IS_FINITE_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotLineFeatureGeometry} from '../../analysis-core/contracts/line-feature-provenance';
@@ -230,7 +230,7 @@ export class GPUNetworkNoding implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNetworkNodingProps;
+  readonly props: ReturnType<typeof snapshotNetworkNodingProps>;
   private readonly lineSplit: GPULineSplit;
   private readonly splitCandidateOverflow?: GraphDataView<'uint32'>;
   /** Node capacity. */
@@ -245,93 +245,14 @@ export class GPUNetworkNoding implements GPUCommandNodeProducer {
     return this.props.output;
   }
 
-  constructor(props: GPUNetworkNodingProps) {
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'lines',
-      'intersectionCapacity',
-      'tolerance',
-      'spatialSort',
-      'leafCapacity',
-      'output'
-    ]);
-    const outputSnapshot = snapshotConstructionFields(snapshot.output, [
-      'pieces',
-      'nodes',
-      'edges',
-      'topology',
-      'status'
-    ]);
-    const pieceSnapshot = snapshotConstructionFields(outputSnapshot.pieces, [
-      'geometry',
-      'sourceFeatureIds',
-      'sourcePartRows',
-      'sourceFeatureRows',
-      'vertexSourceEdges',
-      'status'
-    ]);
-    const nodeSnapshot = snapshotConstructionFields(outputSnapshot.nodes, ['positions', 'status']);
-    props = Object.freeze({
-      ...snapshot,
-      spatialContext:
-        snapshot.spatialContext && snapshotConstructionSpatialContext(snapshot.spatialContext),
-      lines: snapshotLineFeatureGeometry(snapshot.id ?? 'network-noding', snapshot.lines),
-      output: Object.freeze({
-        ...outputSnapshot,
-        pieces: Object.freeze({
-          ...pieceSnapshot,
-          // Capture unsupported inherited fields too, so refusals see a defined view
-          // exactly once and explicitly undefined optional fields remain harmless.
-          geometry: snapshotConstructionFields(
-            pieceSnapshot.geometry as GPULineSplitPieces['geometry'],
-            ['kind', 'positions', 'lineOffsets', 'featureOffsets', 'sourceIds']
-          ),
-          status: snapshotConstructionFields(pieceSnapshot.status as GPULineSplitPieces['status'], [
-            'count',
-            'requiredCount',
-            'overflow',
-            'candidateOverflow',
-            'vertexCount',
-            'requiredVertexCount',
-            'complete',
-            'unresolvedCount',
-            'approximation',
-            'converged',
-            'invalidCount',
-            'iterationCount',
-            'iterationLimitReached',
-            'requiredRingCount',
-            'ringCount',
-            'uncertainCount'
-          ])
-        }),
-        nodes: Object.freeze({
-          ...nodeSnapshot,
-          status: snapshotConstructionFields(nodeSnapshot.status, ['count', 'requiredCount'])
-        }),
-        edges: snapshotConstructionFields(outputSnapshot.edges, [
-          'fromNodes',
-          'toNodes',
-          'lengths'
-        ]),
-        topology: snapshotConstructionFields(outputSnapshot.topology, [
-          'offsets',
-          'neighbors',
-          'weights',
-          'edgeIds'
-        ]),
-        status:
-          outputSnapshot.status &&
-          snapshotConstructionFields(outputSnapshot.status, ['uncertainCount', 'overflow'])
-      })
-    }) as GPUNetworkNodingProps;
+  constructor(originalProps: GPUNetworkNodingProps) {
+    const props = snapshotNetworkNodingProps(originalProps);
     this.id = props.id ?? 'network-noding';
     this.props = props;
     const {id} = this;
     validateRequirement(
       id,
-      (props.output.pieces.geometry as GPULineSplitPieces['geometry']).sourceIds === undefined,
+      props.output.pieces.geometry.sourceIds === undefined,
       'output.pieces.geometry.sourceIds is input identity metadata, not a written piece output; use output.pieces.sourceFeatureIds for caller identities and sourcePartRows for input line rows'
     );
     const unsupportedStatus = (
@@ -347,9 +268,7 @@ export class GPUNetworkNoding implements GPUCommandNodeProducer {
         'ringCount',
         'uncertainCount'
       ] as const
-    ).find(
-      name => (props.output.pieces.status as GPULineSplitPieces['status'])[name] !== undefined
-    );
+    ).find(name => props.output.pieces.status[name] !== undefined);
     validateRequirement(
       id,
       unsupportedStatus === undefined,
@@ -947,4 +866,83 @@ const LAST: u32 = ${endpointCount - 1}u;`,
     );
     return nodes;
   }
+}
+
+function snapshotNetworkNodingProps(originalProps: GPUNetworkNodingProps) {
+  const snapshot = captureConstructionFields(originalProps, [
+    'id',
+    'spatialContext',
+    'lines',
+    'intersectionCapacity',
+    'tolerance',
+    'spatialSort',
+    'leafCapacity',
+    'output'
+  ]);
+  const outputSnapshot = captureConstructionFields(snapshot.output, [
+    'pieces',
+    'nodes',
+    'edges',
+    'topology',
+    'status'
+  ]);
+  const pieceSnapshot = captureConstructionFields(outputSnapshot.pieces, [
+    'geometry',
+    'sourceFeatureIds',
+    'sourcePartRows',
+    'sourceFeatureRows',
+    'vertexSourceEdges',
+    'status'
+  ]);
+  const nodeSnapshot = captureConstructionFields(outputSnapshot.nodes, ['positions', 'status']);
+  return Object.freeze({
+    ...snapshot,
+    spatialContext:
+      snapshot.spatialContext && snapshotConstructionSpatialContext(snapshot.spatialContext),
+    lines: snapshotLineFeatureGeometry(snapshot.id ?? 'network-noding', snapshot.lines),
+    output: Object.freeze({
+      ...outputSnapshot,
+      pieces: Object.freeze({
+        ...pieceSnapshot,
+        // Capture unsupported inherited fields too, so refusals see a defined view
+        // exactly once and explicitly undefined optional fields remain harmless.
+        geometry: captureConstructionFields(
+          pieceSnapshot.geometry as GPULineSplitPieces['geometry'],
+          ['kind', 'positions', 'lineOffsets', 'featureOffsets', 'sourceIds']
+        ),
+        status: captureConstructionFields(pieceSnapshot.status as GPULineSplitPieces['status'], [
+          'count',
+          'requiredCount',
+          'overflow',
+          'candidateOverflow',
+          'vertexCount',
+          'requiredVertexCount',
+          'complete',
+          'unresolvedCount',
+          'approximation',
+          'converged',
+          'invalidCount',
+          'iterationCount',
+          'iterationLimitReached',
+          'requiredRingCount',
+          'ringCount',
+          'uncertainCount'
+        ])
+      }),
+      nodes: Object.freeze({
+        ...nodeSnapshot,
+        status: captureConstructionFields(nodeSnapshot.status, ['count', 'requiredCount'])
+      }),
+      edges: captureConstructionFields(outputSnapshot.edges, ['fromNodes', 'toNodes', 'lengths']),
+      topology: captureConstructionFields(outputSnapshot.topology, [
+        'offsets',
+        'neighbors',
+        'weights',
+        'edgeIds'
+      ]),
+      status:
+        outputSnapshot.status &&
+        captureConstructionFields(outputSnapshot.status, ['uncertainCount', 'overflow'])
+    })
+  });
 }

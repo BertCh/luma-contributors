@@ -322,7 +322,7 @@ function createMeshEmitNode<Parameters>(
 ): GPUCommandNode<Parameters> {
   const {id, extractionCellCount, capacity, orientation, meshCases, trianglePrefix, output} = props;
   const kernel = getMeshInputKernel<Parameters>(props);
-  const {normals, sourceCells} = output;
+  const {normals, extractionCellIndices} = output;
   const increasing = orientation === 'increasing';
   return createWGSLKernelNode(graph, {
     ...kernel,
@@ -335,7 +335,9 @@ function createMeshEmitNode<Parameters>(
       getWGSLKernelBinding('trianglePrefix', trianglePrefix),
       getWGSLKernelBinding('positions', output.positions, 'read_write'),
       ...(normals ? [getWGSLKernelBinding('normals', normals, 'read_write')] : []),
-      ...(sourceCells ? [getWGSLKernelBinding('sourceCells', sourceCells, 'read_write')] : [])
+      ...(extractionCellIndices
+        ? [getWGSLKernelBinding('extractionCellIndices', extractionCellIndices, 'read_write')]
+        : [])
     ],
     constants: {...kernel.constants, TRIANGLE_CAPACITY: capacity},
     declarations: /* wgsl */ `
@@ -434,7 +436,7 @@ for (var triangle = 0u; triangle < ${MAXIMUM_TRIANGLES_PER_CUBE}u; triangle++) {
   writeMeshVertex(firstVertex, first, cell${normals ? ', faceNormal' : ''});
   writeMeshVertex(firstVertex + 1u, second, cell${normals ? ', faceNormal' : ''});
   writeMeshVertex(firstVertex + 2u, third, cell${normals ? ', faceNormal' : ''});
-  ${sourceCells ? 'sourceCells[sourceCellsOffset + outputTriangle] = index;' : ''}
+  ${extractionCellIndices ? 'extractionCellIndices[extractionCellIndicesOffset + outputTriangle] = index;' : ''}
 }
 `
   });
@@ -457,6 +459,7 @@ function getMeshStatusNodes<Parameters>(
         candidateOverflow,
         approximation,
         unresolvedCount,
+        precisionCullCount,
         complete
       }
     },
@@ -535,6 +538,23 @@ overflow[overflowOffset] = select(0u, 1u, required > TRIANGLE_CAPACITY);
       })
     );
   }
+  const fieldPrecisionCount = fieldStatus?.precisionCullCount;
+  const precisionBinding =
+    fieldPrecisionCount && getWGSLKernelBinding('fieldPrecisionCullCount', fieldPrecisionCount);
+  if (precisionCullCount) {
+    nodes.push(
+      createWGSLKernelNode(graph, {
+        id: `${id}-projection-precision`,
+        operation: OPERATION,
+        invocationCount: 1,
+        bindings: [
+          ...(precisionBinding ? [precisionBinding] : []),
+          getWGSLKernelBinding('precisionCullCount', precisionCullCount, 'read_write')
+        ],
+        body: `precisionCullCount[precisionCullCountOffset] = ${precisionBinding ? getValue(precisionBinding) : '0u'};`
+      })
+    );
+  }
   if (!complete) return nodes;
 
   const fieldComplete =
@@ -544,6 +564,7 @@ overflow[overflowOffset] = select(0u, 1u, required > TRIANGLE_CAPACITY);
   const incomplete = [
     ...capacityLoss,
     ...(unresolvedBinding ? [`${getValue(unresolvedBinding)} != 0u`] : []),
+    ...(precisionBinding ? [`${getValue(precisionBinding)} != 0u`] : []),
     ...(fieldComplete ? [`${getValue(fieldComplete)} == 0u`] : []),
     ...(trianglePrefix
       ? ['trianglePrefix[trianglePrefixOffset + LAST_CELL] > TRIANGLE_CAPACITY']
@@ -557,6 +578,7 @@ overflow[overflowOffset] = select(0u, 1u, required > TRIANGLE_CAPACITY);
         ...candidateBindings,
         ...(unresolvedBinding ? [unresolvedBinding] : []),
         ...(fieldComplete ? [fieldComplete] : []),
+        ...(precisionBinding ? [precisionBinding] : []),
         ...(trianglePrefix ? [getWGSLKernelBinding('trianglePrefix', trianglePrefix)] : []),
         ...(liveSettings ? [getWGSLKernelBinding('settings', liveSettings)] : []),
         getWGSLKernelBinding('complete', complete, 'read_write')

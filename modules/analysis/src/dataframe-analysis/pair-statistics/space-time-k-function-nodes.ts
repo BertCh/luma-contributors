@@ -10,7 +10,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {Device} from '@luma.gl/core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getStorageBindingElementLimit,
   validateMaximumCount,
@@ -117,7 +117,7 @@ export function getGPUSpaceTimeKFunctionParameterValues(
   settings: GPUSpaceTimeKFunctionSettings,
   target: Float32Array = new Float32Array(GPU_SPACE_TIME_K_FUNCTION_PARAMETER_LENGTH)
 ): Float32Array {
-  const captured = snapshotConstructionFields(settings, [
+  const captured = captureConstructionFields(settings, [
     'bounds',
     'timeWindow',
     'maximumDistance',

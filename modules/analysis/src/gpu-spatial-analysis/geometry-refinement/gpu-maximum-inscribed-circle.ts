@@ -9,7 +9,7 @@ import {
 import {getRefinementEmptyNodes} from './refinement-empty-nodes';
 import {CLOSEST_SEGMENT_POINT_WGSL, getCirclePublicationNodes} from './circle-publication';
 import {snapshotRefinementSpatialContext} from './refinement-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {validateOutlineOutputPasses} from '../outline-geometry/validate-outline-output-passes';
 import {validateRefinementScratchByteLengths} from './refinement-storage-validation';
@@ -80,21 +80,21 @@ export type GPUMaximumInscribedCircleProps = GPUPolygonGeometryFields & {
  */
 export class GPUMaximumInscribedCircle implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUMaximumInscribedCircleProps;
+  readonly props;
   readonly spatialContext: GPUSpatialContext;
   readonly cellCapacity: number;
   readonly maximumIterations: number;
 
-  constructor(props: GPUMaximumInscribedCircleProps) {
-    this.id = props.id ?? 'maximum-inscribed-circle';
-    props = {
-      ...props,
-      ...(props.spatialContext
-        ? {spatialContext: snapshotRefinementSpatialContext(props.spatialContext)}
+  constructor(input: GPUMaximumInscribedCircleProps) {
+    this.id = input.id ?? 'maximum-inscribed-circle';
+    const props = {
+      ...input,
+      ...(input.spatialContext
+        ? {spatialContext: snapshotRefinementSpatialContext(input.spatialContext)}
         : {}),
       // Capture the six documented ports by name, including inherited getters; a spread
       // copies only own enumerable fields and would silently drop a requested destination.
-      output: snapshotConstructionFields(props.output, [
+      output: captureConstructionFields(input.output, [
         'circles',
         'witnesses',
         'status',

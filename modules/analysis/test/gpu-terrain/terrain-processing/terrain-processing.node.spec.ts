@@ -510,7 +510,7 @@ it('breach rejects an excessive step graph before creating command nodes', () =>
   ).toThrow(/breach-budget.*estimated command node count.*32768/);
 });
 
-it('hierarchy requires three one-row status views and rejects the legacy output shape', () => {
+it('hierarchy requires three one-row status views', () => {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
@@ -545,14 +545,6 @@ it('hierarchy requires three one-row status views and rejects the legacy output 
           output: {...props.output, status: view('uint32', 3)}
         })
     ).toThrow(/^hierarchy-status output\.status.*output\.status\.count.*requiredCount.*overflow/);
-    expect(
-      () =>
-        new GPUTerrainDepressionHierarchy({
-          ...props,
-          // @ts-expect-error The former optional status map has been removed.
-          output: {...props.output, ports: {status: {overflow: view('uint32')}}}
-        })
-    ).toThrow(/^hierarchy-status output\.ports.*output\.status\.count.*requiredCount.*overflow/);
     for (const port of ['count', 'requiredCount', 'overflow'] as const) {
       expect(
         () =>

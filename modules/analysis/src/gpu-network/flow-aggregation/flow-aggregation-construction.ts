@@ -1,14 +1,12 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
-import type {GPUFlowAggregationProps} from './gpu-flow-aggregation';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import type {GPUFlowAggregationProps, GPUFlowAggregationZones} from './gpu-flow-aggregation';
 
 /** Capture nested zone literals and port selections; graph view contents remain live. @internal */
-export function snapshotFlowAggregationConstructionProps(
-  props: GPUFlowAggregationProps
-): GPUFlowAggregationProps {
-  const snapshot = snapshotConstructionFields(props, [
+export function snapshotFlowAggregationConstructionProps(props: GPUFlowAggregationProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'zones',
     'origins',
@@ -26,20 +24,35 @@ export function snapshotFlowAggregationConstructionProps(
   ]);
   // Read the discriminant once, then only the active variant's fields. Inactive fields may
   // be getters that cannot be evaluated for this mode. Unknown kinds reach normal validation.
-  const {kind} = snapshotConstructionFields(snapshot.zones, ['kind']);
-  const fields =
+  const {kind} = captureConstructionFields(snapshot.zones, ['kind']);
+  // The recorded kind identifies the variant without reading the caller's getter again.
+  const zones =
     kind === 'ids'
-      ? ['zoneCount']
+      ? Object.freeze({
+          ...captureConstructionFields(
+            snapshot.zones as Extract<GPUFlowAggregationZones, {kind: 'ids'}>,
+            ['zoneCount']
+          ),
+          kind
+        })
       : kind === 'grid'
-        ? ['bounds', 'gridSize', 'activeGridSize']
+        ? Object.freeze({
+            ...captureConstructionFields(
+              snapshot.zones as Extract<GPUFlowAggregationZones, {kind: 'grid'}>,
+              ['bounds', 'gridSize', 'activeGridSize']
+            ),
+            kind
+          })
         : kind === 'hexagon'
-          ? ['bounds', 'gridSize', 'activeGridSize', 'radius']
-          : [];
-  const zones = Object.freeze({
-    ...snapshotConstructionFields(snapshot.zones, fields as (keyof typeof snapshot.zones)[]),
-    kind
-  }) as GPUFlowAggregationProps['zones'];
-  const output = snapshotConstructionFields(snapshot.output, [
+          ? Object.freeze({
+              ...captureConstructionFields(
+                snapshot.zones as Extract<GPUFlowAggregationZones, {kind: 'hexagon'}>,
+                ['bounds', 'gridSize', 'activeGridSize', 'radius']
+              ),
+              kind
+            })
+          : Object.freeze({...captureConstructionFields(snapshot.zones, []), kind});
+  const output = captureConstructionFields(snapshot.output, [
     'ids',
     'status',
     'flowOriginZoneIds',
@@ -68,7 +81,7 @@ export function snapshotFlowAggregationConstructionProps(
           }),
     ...(snapshot.timeWindow
       ? {
-          timeWindow: snapshotConstructionFields(snapshot.timeWindow, [
+          timeWindow: captureConstructionFields(snapshot.timeWindow, [
             'timestamps',
             'timestampsLow',
             'window'
@@ -77,7 +90,7 @@ export function snapshotFlowAggregationConstructionProps(
       : {}),
     output: Object.freeze({
       ...output,
-      status: snapshotConstructionFields(output.status, [
+      status: captureConstructionFields(output.status, [
         'count',
         'requiredCount',
         'overflow',

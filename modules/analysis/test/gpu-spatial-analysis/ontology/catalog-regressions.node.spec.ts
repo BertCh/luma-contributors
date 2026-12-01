@@ -5,12 +5,19 @@ import {expect, it, vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {ModuleKind, ScriptTarget, transpileModule} from 'typescript';
-import {createTransientView, GPUCommandGraph, GPUGather, GPUMask} from '@luma.gl/graph/gpu-core';
+import {
+  createTransientView,
+  GPUCommandGraph,
+  GPUGather,
+  GPUGraph,
+  GPUGraphCompiler,
+  GPUMask
+} from '@luma.gl/graph/gpu-core';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources
 } from '../../utils/gpu-contributor-test-utils';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {
   computeClassBreaksOnCPU,
   CPUClassBreaksOperation
@@ -62,7 +69,6 @@ import {
   GPUClassBreaksOperation,
   type ClassBreaksOperationProps
 } from '../../../src/dataframe-analysis/column-classification/gpu-class-breaks-operation';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {getOrderedFloat32Key} from '../../../src/dataframe-analysis/column-classification/column-classification-shared';
 import {OPERATOR_ANNOTATIONS} from '../../../src/gpu-spatial-analysis/ontology/all-entry-points/operator-annotations';
 import {
@@ -584,7 +590,7 @@ function createReviewCPURows(chunks: Float32Array[]) {
 it('admits fitted and custom empty CPU operations but rejects empty GPU lowering (B1)', () => {
   const device = createNullWebGPUDevice();
   try {
-    const graph = new GPUCommandGraph(device);
+    const compiler = new GPUGraphCompiler(device);
     for (const method of ['equal-interval', 'custom'] as const) {
       const props = getReviewOperationProps({rowCount: 0, methods: [method]});
       const parameters = getGPUClassBreaksParameterValues(
@@ -603,12 +609,15 @@ it('admits fitted and custom empty CPU operations but rejects empty GPU lowering
       expect(Array.from(result['classCount'])).toEqual([method === 'custom' ? 2 : 0]);
       expect(Array.from(result['classCounts'])).toEqual([0, 0]);
       const operation = new GPUClassBreaksOperation(props);
-      const empty = createTransientView(graph, `empty-${method}`, 'float32', 0);
-      expect(() =>
-        GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, {
-          resolveVector: () => ({data: [empty]})
-        } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1])
-      ).toThrow(/values.length.*at least one row/);
+      const graph = new GPUGraph();
+      graph.vector('values', 'float32', {length: 0, chunkLengths: [0]});
+      graph.vector('parameters', 'float32', parameters.length);
+      graph.add(operation);
+      try {
+        expect(() => compiler.compile(graph)).toThrow(/values.length.*at least one row/);
+      } finally {
+        operation.destroy();
+      }
     }
   } finally {
     device.destroy();
@@ -688,16 +697,16 @@ it('checks CPU execution and GPU lowering admission for two input chunks (B3)', 
   expect(Array.from(fallback.breaks)).not.toEqual([2, 11.5, 19]);
   const device = createNullWebGPUDevice();
   try {
-    const graph = new GPUCommandGraph(device);
-    const views = chunks.map((chunk, index) =>
-      createTransientView(graph, `review-chunk-${index}`, 'float32', chunk.length)
-    );
-    const gpu = new GPUClassBreaksOperation(getReviewOperationProps());
-    expect(() =>
-      GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(gpu, {
-        resolveVector: () => ({data: views})
-      } as unknown as Parameters<typeof GPU_CONTRIBUTOR_OPERATION_LOWERING.lower>[1])
-    ).toThrow(/exactly one chunk, not 2/);
+    const graph = new GPUGraph();
+    graph.vector('values', 'float32', {length: 4, chunkLengths: chunks.map(chunk => chunk.length)});
+    graph.vector('parameters', 'float32', parameters.length);
+    const operation = new GPUClassBreaksOperation(getReviewOperationProps());
+    graph.add(operation);
+    try {
+      expect(() => new GPUGraphCompiler(device).compile(graph)).toThrow(/exactly one chunk, not 2/);
+    } finally {
+      operation.destroy();
+    }
   } finally {
     device.destroy();
   }

@@ -419,7 +419,7 @@ it('agrees with Frame and Selection on a masked zero scale across replay', async
         output: {
           records: fixture.view('float32', new Float32Array(GPU_SPLAT_FRAME_RECORD_STRIDE)).view,
           tileOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-          pairRows: fixture.view('uint32', new Uint32Array(1)).view,
+          sceneRows: fixture.view('uint32', new Uint32Array(1)).view,
           status: {
             count: frameCount.view,
             requiredCount: fixture.view('uint32', new Uint32Array(1)).view,

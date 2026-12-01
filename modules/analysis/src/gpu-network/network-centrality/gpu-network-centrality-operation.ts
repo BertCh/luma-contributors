@@ -93,7 +93,7 @@ export class GPUNetworkCentralityOperation extends GPUContributorOperation {
       outputs,
       createContributor: getView => {
         if (props.reverseTopology && props.reverseEdgeCount !== undefined) {
-          const actual = getView<'uint32'>('reverseTopology.neighbors').length;
+          const actual = getView('reverseTopology.neighbors', 'uint32').length;
           validateRequirement(
             props.id ?? 'network-centrality',
             actual === props.reverseEdgeCount,
@@ -103,27 +103,27 @@ export class GPUNetworkCentralityOperation extends GPUContributorOperation {
         return new GPUNetworkCentrality({
           ...props,
           topology: {
-            offsets: getView<'uint32'>('topology.offsets'),
-            neighbors: getView<'uint32'>('topology.neighbors'),
-            weights: getView<'float32'>('topology.weights'),
+            offsets: getView('topology.offsets', 'uint32'),
+            neighbors: getView('topology.neighbors', 'uint32'),
+            weights: getView('topology.weights', 'float32'),
             nodePositions:
               props.topology.nodePositions !== undefined
-                ? getView<'float32x2'>('topology.nodePositions')
+                ? getView('topology.nodePositions', 'float32x2')
                 : undefined
           },
           reverseTopology: props.reverseTopology
             ? {
-                offsets: getView<'uint32'>('reverseTopology.offsets'),
-                neighbors: getView<'uint32'>('reverseTopology.neighbors'),
-                weights: getView<'float32'>('reverseTopology.weights'),
+                offsets: getView('reverseTopology.offsets', 'uint32'),
+                neighbors: getView('reverseTopology.neighbors', 'uint32'),
+                weights: getView('reverseTopology.weights', 'float32'),
                 nodePositions:
                   props.reverseTopology.nodePositions !== undefined
-                    ? getView<'float32x2'>('reverseTopology.nodePositions')
+                    ? getView('reverseTopology.nodePositions', 'float32x2')
                     : undefined
               }
             : undefined,
-          pivotNodes: getView<'uint32'>('pivotNodes'),
-          costLimit: props.costLimit === undefined ? undefined : getView<'float32'>('costLimit'),
+          pivotNodes: getView('pivotNodes', 'uint32'),
+          costLimit: props.costLimit === undefined ? undefined : getView('costLimit', 'float32'),
           output: {
             betweenness:
               props.output.betweenness !== undefined

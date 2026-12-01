@@ -7,11 +7,9 @@ import type {
   GPURasterMetadata,
   GPURasterScalarFormat
 } from '@luma.gl/graph/gpu-raster';
-import {
-  validateOperationGraphNames,
-  type GPUContributorOperationViewGetter
-} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getCPUOperationFloat32Rows,
   getCPUOperationInt32Rows,
@@ -69,7 +67,7 @@ export type CPURasterOperationBand = Omit<
 
 /** Capture declared metadata and logical port names, including inherited getters. @internal */
 export function snapshotRasterOperationBand(input: RasterOperationBand): RasterOperationBand {
-  const captured = snapshotConstructionFields(input, [
+  const captured = captureConstructionFields(input, [
     'id',
     'format',
     'storage',
@@ -80,7 +78,7 @@ export function snapshotRasterOperationBand(input: RasterOperationBand): RasterO
   ]);
   return Object.freeze({
     ...captured,
-    storage: snapshotConstructionFields(captured.storage, ['kind', 'values'])
+    storage: captureConstructionFields(captured.storage, ['kind', 'values'])
   });
 }
 
@@ -104,7 +102,10 @@ export function validateRasterOperationOutputNames(
 /** Resolves the input band's ports without changing calibration or nodata metadata. @internal */
 export function resolveRasterOperationBand(
   input: RasterOperationBand,
-  getView: GPUContributorOperationViewGetter
+  getView: <Format extends GPURasterScalarFormat>(
+    port: 'values' | 'validity',
+    format: Format
+  ) => GraphDataView<Format>
 ): GPURasterBufferBand {
   return {
     id: input.id,
@@ -112,8 +113,8 @@ export function resolveRasterOperationBand(
     scale: input.scale,
     offset: input.offset,
     noDataValue: input.noDataValue,
-    storage: {kind: 'buffer', values: getView('values')},
-    validity: input.validity !== undefined ? getView<'uint32'>('validity') : undefined
+    storage: {kind: 'buffer', values: getView('values', input.format)},
+    validity: input.validity !== undefined ? getView('validity', 'uint32') : undefined
   } as GPURasterBufferBand;
 }
 

@@ -8,7 +8,7 @@ import {
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUTrackSimilarity, type GPUTrackSimilarityProps} from './gpu-track-similarity';
 import {validateMultipartTrackMeasures} from './multipart-track-layout';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Graph-value properties shared by the GPU and CPU track similarity operations. */
 export type TrackSimilarityOperationProps = Omit<
@@ -32,8 +32,8 @@ export type TrackSimilarityOperationProps = Omit<
  * runs when the graph resolves its views. CPUTrackSimilarityOperation is the uncapped CPU twin.
  */
 export class GPUTrackSimilarityOperation extends GPUContributorOperation {
-  constructor(props: TrackSimilarityOperationProps) {
-    props = snapshotTrackSimilarityOperationProps(props);
+  constructor(input: TrackSimilarityOperationProps) {
+    const props = snapshotTrackSimilarityOperationProps(input);
     validateMultipartTrackMeasures(
       props.id ?? 'track-similarity',
       Boolean(props.linesA.featureOffsets || props.linesB?.featureOffsets),
@@ -75,26 +75,26 @@ export class GPUTrackSimilarityOperation extends GPUContributorOperation {
           ...props,
           linesA: {
             kind: 'lines',
-            positions: getView<'float32x2'>('positionsA'),
-            lineOffsets: getView<'uint32'>('offsetsA'),
-            ...(props.linesA.featureOffsets ? {featureOffsets: getView<'uint32'>('featuresA')} : {})
+            positions: getView('positionsA', 'float32x2'),
+            lineOffsets: getView('offsetsA', 'uint32'),
+            ...(props.linesA.featureOffsets ? {featureOffsets: getView('featuresA', 'uint32')} : {})
           },
           linesB: props.linesB
             ? {
                 kind: 'lines',
-                positions: getView<'float32x2'>('positionsB'),
-                lineOffsets: getView<'uint32'>('offsetsB'),
+                positions: getView('positionsB', 'float32x2'),
+                lineOffsets: getView('offsetsB', 'uint32'),
                 ...(props.linesB.featureOffsets
-                  ? {featureOffsets: getView<'uint32'>('featuresB')}
+                  ? {featureOffsets: getView('featuresB', 'uint32')}
                   : {})
               }
             : undefined,
-          pairA: getView<'uint32'>('pairA'),
-          pairB: getView<'uint32'>('pairB'),
+          pairA: getView('pairA', 'uint32'),
+          pairB: getView('pairB', 'uint32'),
           activePairCount:
-            props.activePairCount === undefined ? undefined : getView<'uint32'>('activePairCount'),
+            props.activePairCount === undefined ? undefined : getView('activePairCount', 'uint32'),
           frechetEpsilon:
-            props.frechetEpsilon === undefined ? undefined : getView<'float32'>('frechetEpsilon'),
+            props.frechetEpsilon === undefined ? undefined : getView('frechetEpsilon', 'float32'),
           output: Object.fromEntries(Object.keys(outputs).map(port => [port, getView(port)]))
         })
     });
@@ -102,19 +102,39 @@ export class GPUTrackSimilarityOperation extends GPUContributorOperation {
 }
 
 /** @internal Shared descriptor snapshot for both operation forms. */
-export function snapshotTrackSimilarityOperationProps(
-  props: TrackSimilarityOperationProps
-): TrackSimilarityOperationProps {
+export function snapshotTrackSimilarityOperationProps(props: TrackSimilarityOperationProps) {
+  // Preserve the order and values of owned enumerable fields. Inherited and non-enumerable
+  // construction fields fall through to the original receiver without re-reading owned getters.
+  const ownFields = {...props};
+  const enumerableFields: object = ownFields;
+  const constructionFields = captureConstructionFields(
+    new Proxy(ownFields, {
+      get: (own, key) => Reflect.get(Object.hasOwn(own, key) ? own : props, key),
+      has: (own, key) => Object.hasOwn(own, key) || Reflect.has(props, key)
+    }),
+    [
+      'id',
+      'spatialContext',
+      'pairA',
+      'pairB',
+      'pairCount',
+      'activePairCount',
+      'densify',
+      'maximumFrechetVertexCount',
+      'frechetEpsilon',
+      'dynamicTimeWarpingBandRadius',
+      'editDistanceTolerance',
+      'lcssTolerance',
+      'lcssBandRadius'
+    ]
+  );
   return Object.freeze({
-    ...props,
-    linesA: snapshotConstructionFields(props.linesA, [
-      'positions',
-      'lineOffsets',
-      'featureOffsets'
-    ]),
+    ...enumerableFields,
+    ...constructionFields,
+    linesA: captureConstructionFields(props.linesA, ['positions', 'lineOffsets', 'featureOffsets']),
     linesB:
       props.linesB &&
-      snapshotConstructionFields(props.linesB, ['positions', 'lineOffsets', 'featureOffsets']),
+      captureConstructionFields(props.linesB, ['positions', 'lineOffsets', 'featureOffsets']),
     output: Object.freeze({...props.output}),
     editDistanceGapPoint:
       props.editDistanceGapPoint &&

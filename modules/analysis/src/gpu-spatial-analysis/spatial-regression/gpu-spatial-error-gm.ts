@@ -237,6 +237,28 @@ export type GPUSpatialErrorGMProps = {
   output: GPUSpatialErrorGMOutput;
 };
 
+function snapshotSpatialErrorGMProps(inputProps: GPUSpatialErrorGMProps) {
+  return snapshotRegressionConstructionProps(
+    inputProps,
+    [
+      'id',
+      'weights',
+      'predictors',
+      'response',
+      'predictorCount',
+      'estimator',
+      'traceMode',
+      'traceProbeCount',
+      'traceParameters',
+      'tileRowCount',
+      'output'
+    ],
+    ['table', 'summary', 'residuals', 'status'],
+    'spatial-error-gm',
+    ['code'] as const
+  );
+}
+
 /**
  * Generalized-moments estimator of the spatial error model `y = X b + u`, `u = lambda W u + e`.
  *
@@ -304,7 +326,7 @@ export class GPUSpatialErrorGM implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialErrorGMProps;
+  readonly props: ReturnType<typeof snapshotSpatialErrorGMProps>;
   /** Number of rows. */
   readonly rowCount: number;
   /** Rows reduced by one accumulation invocation. */
@@ -316,26 +338,8 @@ export class GPUSpatialErrorGM implements GPUCommandNodeProducer {
   /** Resolved estimator. */
   readonly estimator: GPUSpatialErrorGMEstimator;
 
-  constructor(props: GPUSpatialErrorGMProps) {
-    props = snapshotRegressionConstructionProps(
-      props,
-      [
-        'id',
-        'weights',
-        'predictors',
-        'response',
-        'predictorCount',
-        'estimator',
-        'traceMode',
-        'traceProbeCount',
-        'traceParameters',
-        'tileRowCount',
-        'output'
-      ],
-      ['table', 'summary', 'residuals', 'status'],
-      'spatial-error-gm',
-      ['code']
-    );
+  constructor(inputProps: GPUSpatialErrorGMProps) {
+    const props = snapshotSpatialErrorGMProps(inputProps);
     const id = props.id ?? 'spatial-error-gm';
     this.id = id;
     this.props = props;

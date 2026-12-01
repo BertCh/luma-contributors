@@ -11,7 +11,7 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUMantelTest, type GPUMantelTransform} from './gpu-mantel-test';
 import {GPU_SPACE_TIME_SUMMARY_LENGTH} from './space-time-parameters';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUTemporalContext} from '../../analysis-core/contracts/temporal-context';
 import {snapshotSpaceTimeTemporalContext} from './space-time-construction';
 import {resolveGPUSpaceTimeTemporalContext} from './space-time-bands';
@@ -26,7 +26,7 @@ export type MantelTestOperationProps = {
     neighbors: string;
     weights: string;
     distances: string;
-    status?: {overflow?: string; candidateOverflow?: string};
+    status?: {overflow?: string; candidateOverflow?: string; complete?: never};
   };
   times: string;
   /** Metadata of the live float32-relative times, captured at construction. */
@@ -45,10 +45,8 @@ export type MantelTestOperationProps = {
 };
 
 /** Capture the schema and optional port presence once for both operation forms. @internal */
-export function snapshotMantelOperationProps(
-  props: MantelTestOperationProps
-): MantelTestOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotMantelOperationProps(props: MantelTestOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'rowCount',
     'pairs',
@@ -72,23 +70,30 @@ export function snapshotMantelOperationProps(
     Boolean(captured.output && typeof captured.output === 'object'),
     `output must be a port map; received ${String(captured.output)}`
   );
-  const pairs = snapshotConstructionFields(captured.pairs, [
+  const pairs = captureConstructionFields(captured.pairs, [
     'offsets',
     'neighbors',
     'weights',
     'distances',
     'status'
   ]);
+  const status =
+    pairs.status &&
+    captureConstructionFields(pairs.status, ['overflow', 'candidateOverflow', 'complete']);
+  validateRequirement(
+    id,
+    status?.complete === undefined,
+    'pairs.status.complete requires a completeness-aware consumer'
+  );
   return Object.freeze({
     ...captured,
     temporalContext:
       captured.temporalContext && snapshotSpaceTimeTemporalContext(captured.temporalContext),
     pairs: Object.freeze({
       ...pairs,
-      status:
-        pairs.status && snapshotConstructionFields(pairs.status, ['overflow', 'candidateOverflow'])
+      status
     }),
-    output: snapshotConstructionFields(captured.output, [
+    output: captureConstructionFields(captured.output, [
       'statistics',
       'summary',
       'permutationCount',
@@ -96,10 +101,10 @@ export function snapshotMantelOperationProps(
     ]),
     distanceTransform:
       captured.distanceTransform &&
-      snapshotConstructionFields(captured.distanceTransform, ['constant', 'power']),
+      captureConstructionFields(captured.distanceTransform, ['constant', 'power']),
     timeTransform:
       captured.timeTransform &&
-      snapshotConstructionFields(captured.timeTransform, ['constant', 'power'])
+      captureConstructionFields(captured.timeTransform, ['constant', 'power'])
   });
 }
 
@@ -188,30 +193,30 @@ export class GPUMantelTestOperation extends GPUContributorOperation {
       },
       createContributor: getView => {
         const id = props.id ?? 'mantel-test';
-        const times = getView<'float32'>('times');
-        const offsets = getView<'uint32'>('offsets');
+        const times = getView('times', 'float32');
+        const offsets = getView('offsets', 'uint32');
         validateViewLength(id, 'times (rowCount)', times, props.rowCount);
         validateViewLength(id, 'pairs.offsets (rowCount + 1)', offsets, props.rowCount + 1);
         return new GPUMantelTest({
           ...props,
           pairs: {
             offsets,
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
-            distances: getView<'float32'>('distances'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
+            distances: getView('distances', 'float32'),
             status: {
               overflow:
                 props.pairs.status?.overflow !== undefined
-                  ? getView<'uint32'>('pairsOverflow')
+                  ? getView('pairsOverflow', 'uint32')
                   : undefined,
               candidateOverflow:
                 props.pairs.status?.candidateOverflow !== undefined
-                  ? getView<'uint32'>('pairsCandidateOverflow')
+                  ? getView('pairsCandidateOverflow', 'uint32')
                   : undefined
             }
           },
           times,
-          parameters: getView<'uint32'>('parameters'),
+          parameters: getView('parameters', 'uint32'),
           output: {
             statistics: getView<'float32'>('statistics'),
             summary: getView<'float32'>('summary'),

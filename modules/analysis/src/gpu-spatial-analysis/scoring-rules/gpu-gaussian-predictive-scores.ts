@@ -15,7 +15,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {Kernel} from '@luma.gl/graph';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   resolveGaussianPredictiveScoreOptions,
   type GaussianPredictiveScoreOptions
@@ -108,15 +108,15 @@ export class GPUGaussianPredictiveScores<
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUGaussianPredictiveScoresProps<Rows>;
+  readonly props;
   /** Upper bound including the chunk parameter upload. */
   readonly estimatedCommandNodeCount: number;
   private readonly chunkPlan: GraphChunkDispatchPlan;
   private readonly chunked: boolean;
   private readonly scoreOptions: ReturnType<typeof resolveGaussianPredictiveScoreOptions>;
 
-  constructor(props: GPUGaussianPredictiveScoresProps<Rows>) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUGaussianPredictiveScoresProps<Rows>) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'means',
       'variances',
@@ -131,9 +131,9 @@ export class GPUGaussianPredictiveScores<
       captured.output != null && typeof captured.output === 'object',
       'output.crps is required; supply an output map with one float32 row per mean'
     );
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'crps',
         'logScore',
         'brierScore',

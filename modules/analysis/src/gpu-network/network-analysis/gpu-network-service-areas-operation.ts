@@ -7,7 +7,7 @@ import {
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUNetworkServiceAreas} from './gpu-network-service-areas';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   resolveNetworkRoutingCostPrecision,
   type CPUNetworkRoutingCostPrecision
@@ -44,8 +44,8 @@ export type NetworkServiceAreasOperationProps = {
 /** Captures graph bindings and phase budgets once for both operation backends. @internal */
 export function snapshotNetworkServiceAreasOperationProps(
   props: NetworkServiceAreasOperationProps
-): NetworkServiceAreasOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'nodeCount',
     'facilityCapacity',
@@ -62,7 +62,7 @@ export function snapshotNetworkServiceAreasOperationProps(
     'maximumTieIterations',
     'output'
   ]);
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'assignments',
     'costs',
     'predecessors',
@@ -72,7 +72,7 @@ export function snapshotNetworkServiceAreasOperationProps(
   ]);
   return Object.freeze({
     ...snapshot,
-    topology: snapshotConstructionFields(snapshot.topology, [
+    topology: captureConstructionFields(snapshot.topology, [
       'offsets',
       'neighbors',
       'weights',
@@ -83,7 +83,7 @@ export function snapshotNetworkServiceAreasOperationProps(
       status:
         output.status === undefined
           ? undefined
-          : snapshotConstructionFields(output.status, ['converged', 'iterationLimitReached'])
+          : captureConstructionFields(output.status, ['converged', 'iterationLimitReached'])
     })
   });
 }
@@ -133,26 +133,26 @@ export class GPUNetworkServiceAreasOperation extends GPUContributorOperation {
         new GPUNetworkServiceAreas({
           id: props.id,
           topology: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             nodePositions:
               props.topology.nodePositions === undefined
                 ? undefined
-                : getView<'float32x2'>('nodePositions')
+                : getView('nodePositions', 'float32x2')
           },
-          facilities: getView<'uint32'>('facilities'),
+          facilities: getView('facilities', 'uint32'),
           facilityCosts:
-            props.facilityCosts === undefined ? undefined : getView<'float32'>('facilityCosts'),
+            props.facilityCosts === undefined ? undefined : getView('facilityCosts', 'float32'),
           facilityCount:
             typeof props.facilityCount === 'string'
-              ? getView<'uint32'>('facilityCount')
+              ? getView('facilityCount', 'uint32')
               : props.facilityCount,
-          costLimit: props.costLimit === undefined ? undefined : getView<'float32'>('costLimit'),
+          costLimit: props.costLimit === undefined ? undefined : getView('costLimit', 'float32'),
           activeIterations:
             props.activeIterations === undefined
               ? undefined
-              : getView<'uint32'>('activeIterations'),
+              : getView('activeIterations', 'uint32'),
           maximumIterations: props.maximumIterations,
           maximumLabelIterations: props.maximumLabelIterations,
           maximumTieIterations: props.maximumTieIterations,

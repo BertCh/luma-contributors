@@ -129,7 +129,7 @@ it('publishes resolvable CPU twins and covers every public CPU operation class',
   const publicEntries: Record<string, Record<string, unknown>> = {
     ...ENTRY_POINTS,
     '@luma-contributors/analysis': analysis,
-    '@luma-contributors/analysis/gpu-spatial-analysis/ontology': ontology
+    '@luma-contributors/analysis/catalog': ontology
   };
   const operations = new Set<unknown>();
   for (const operator of getGPUAnalysisOperatorCatalog()) {

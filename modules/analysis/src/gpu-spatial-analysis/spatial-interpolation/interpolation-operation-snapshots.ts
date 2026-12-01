@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotInterpolationConstructionProps} from './interpolation-construction-snapshot';
 import type {VecchiaLogLikelihoodOperationProps} from './gpu-vecchia-log-likelihood-operation';
 import type {VecchiaFisherScoringOperationProps} from './gpu-vecchia-fisher-scoring-operation';
@@ -62,11 +61,6 @@ export function snapshotVecchiaSpaceTimeLogLikelihoodOperationProps(
 export function snapshotConditionalGaussianSimulationOperationProps(
   props: ConditionalGaussianSimulationOperationProps
 ): ConditionalGaussianSimulationOperationProps {
-  validateRequirement(
-    props.id ?? 'conditional-gaussian-simulation',
-    !('reusePreparation' in props),
-    'reusePreparation was removed from the operation form; use GPUConditionalGaussianSimulation'
-  );
   return snapshotInterpolationConstructionProps(
     props,
     [

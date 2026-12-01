@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUMultipleTestingMethod} from '../../analysis-core/contracts/inference';
 import {
   validateFiniteNumber,
@@ -191,10 +191,8 @@ export type GPUEmergingHotSpotsSettings = {
 };
 
 /** Captures every accepted setting once, including inherited descriptors. @internal */
-export function snapshotEmergingHotSpotSettings(
-  settings: GPUEmergingHotSpotsSettings
-): GPUEmergingHotSpotsSettings {
-  return snapshotConstructionFields(settings, [
+export function snapshotEmergingHotSpotSettings(settings: GPUEmergingHotSpotsSettings) {
+  return captureConstructionFields(settings, [
     'radius',
     'temporalWindow',
     'confidenceLevel',

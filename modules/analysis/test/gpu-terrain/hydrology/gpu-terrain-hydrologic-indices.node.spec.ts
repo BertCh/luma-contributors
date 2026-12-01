@@ -78,21 +78,6 @@ it('GPUTerrainHydrologicIndices prefixes node ids', () => {
   device.destroy();
 });
 
-it('GPUTerrainHydrologicIndices rejects the untyped slope output', () => {
-  const {device, graph, create} = createFixture();
-  try {
-    const output = {
-      slope: createTransientView(graph, 'old-output', 'float32', 30),
-      wetnessIndex: createTransientView(graph, 'wetness-output', 'float32', 30)
-    };
-    expect(() => create({id: 'indices', output})).toThrow(
-      /^indices output\.slope was removed; use output\.descentTangent/
-    );
-  } finally {
-    device.destroy();
-  }
-});
-
 it('GPUTerrainHydrologicIndices keeps the validated descent tangent destination', () => {
   const {device, graph, create} = createFixture();
   try {

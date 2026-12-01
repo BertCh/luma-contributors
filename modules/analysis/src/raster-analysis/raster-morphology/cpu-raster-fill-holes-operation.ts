@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRasterOperationArray} from '../raster-grid/raster-operation-band';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {getCPUOperationUint32Rows} from '../../analysis-core/operations/cpu-operation-rows';
@@ -92,8 +92,8 @@ export function computeRasterFillHolesOnCPU(
 
 /** CPU boundary flood with the same distance budget and verification count as the GPU. */
 export class CPURasterFillHolesOperation extends GPUCPUOperation {
-  constructor(props: RasterFillHolesOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: RasterFillHolesOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -101,19 +101,19 @@ export class CPURasterFillHolesOperation extends GPUCPUOperation {
       'maximumIterations',
       'output'
     ]);
-    const output = snapshotConstructionFields(props.output, ['values', 'status']);
-    props = {
-      ...props,
+    const output = captureConstructionFields(captured.output, ['values', 'status']);
+    const normalized = {
+      ...captured,
       output: Object.freeze({
         ...output,
-        status: snapshotConstructionFields(output.status, [
+        status: captureConstructionFields(output.status, [
           'converged',
           'iterationCount',
           'iterationLimitReached'
         ])
       })
     };
-    props = captureRasterMorphologyOperationProps(props);
+    const props = captureRasterMorphologyOperationProps(normalized);
     const id = props.id ?? 'raster-fill-holes';
     validateRasterMorphologyOptions(id, props);
     validateOperationGraphNames(

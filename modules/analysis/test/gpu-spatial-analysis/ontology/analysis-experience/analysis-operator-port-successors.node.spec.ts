@@ -25,13 +25,15 @@ describe('getGPUAnalysisPortSuccessors', () => {
     const candidates = getAuditedCandidates('GPUSplatTSDFFusion');
     const fieldStatus = {
       name: 'fieldStatus',
-      quantity: 'fusion capacity loss and completeness for the current submission',
+      quantity:
+        'fusion capacity loss, projection precision and completeness for the current submission',
       producerPortName: 'output.status'
     };
     const conditions = [
-      'Forward fusion output.status.candidateOverflow and output.status.complete to mesh ' +
-        'fieldStatus.candidateOverflow and fieldStatus.complete, respectively.',
-      'Allocate mesh output.status.candidateOverflow and output.status.complete.',
+      'Allocate fusion output.status.precisionCullCount.',
+      'Forward fusion output.status.candidateOverflow, output.status.precisionCullCount and ' +
+        'output.status.complete to the matching mesh fieldStatus fields.',
+      'Allocate mesh output.status.candidateOverflow, output.status.precisionCullCount and output.status.complete.',
       "Set mesh orientation to 'increasing' for TSDF winding and normals.",
       'Check each fusion submission separately when accumulating a volume.'
     ];
@@ -71,7 +73,7 @@ describe('getGPUAnalysisPortSuccessors', () => {
           {name: 'grid'},
           {name: 'truncation'},
           {name: 'maximumWeight'},
-          {name: 'weightStatus', producerPortName: 'output.status'}
+          {name: 'weightStatus', producerPortName: 'status'}
         ],
         unresolvedConditions: [
           'Align the opacity raster with the depthRaster camera and pixel grid.'

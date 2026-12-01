@@ -281,6 +281,7 @@ it('refuses Fusion output aliasing the nonfinite count of an upstream Fusion', (
           nonfiniteDepthCount: view('uint32', 1),
           candidateOverflow: view('uint32', 1),
           invalidParameters: view('uint32', 1),
+          precisionCullCount: view('uint32', 1),
           complete: view('uint32', 1)
         }
       }
@@ -322,11 +323,12 @@ function makePort(graph: GPUCommandGraph, rowCount = 2): GPUSplatFramePort {
       rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE
     ),
     tileOffsets: createTransientView(graph, 'offsets', 'uint32', 5),
-    pairRows: createTransientView(graph, 'pairs', 'uint32', rowCount * 4),
+    sceneRows: createTransientView(graph, 'pairs', 'uint32', rowCount * 4),
     status: {
       count: createTransientView(graph, 'count', 'uint32', 1),
       requiredCount: createTransientView(graph, 'required-count', 'uint32', 1),
-      overflow: createTransientView(graph, 'overflow', 'uint32', 1)
+      overflow: createTransientView(graph, 'overflow', 'uint32', 1),
+      precisionCullCount: createTransientView(graph, 'precision-culls', 'uint32', 1)
     }
   };
 }
@@ -418,4 +420,23 @@ it.each([
       `probe frame.status.${name} is unsupported`
     );
   }
+});
+
+it('snapshots present projection evidence and validates its packed uint32 shape', () => {
+  const graph = new GPUCommandGraph(device);
+  const frame = makePort(graph, 0);
+  const precisionCullCount = createTransientView(graph, 'projection-precision', 'uint32', 1);
+  const {count, requiredCount, overflow} = frame.status;
+  const status = Object.assign(Object.create({precisionCullCount}), {
+    count,
+    requiredCount,
+    overflow
+  });
+  expect(snapshotSplatFrameStatus('probe', status).precisionCullCount).toBe(precisionCullCount);
+  expect(() =>
+    snapshotSplatFrameStatus('probe', {
+      ...frame.status,
+      precisionCullCount: createTransientView(graph, 'wide-precision', 'uint32', 2)
+    })
+  ).toThrow('probe frame.status.precisionCullCount must have 1 rows');
 });

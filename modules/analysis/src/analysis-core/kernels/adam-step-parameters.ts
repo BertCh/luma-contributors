@@ -7,12 +7,17 @@ import {validateFiniteNumber, validateRequirement} from './gpu-contributor-utils
 /** learningRate, beta1, beta2, epsilon, tolerance, skipZeroGradient. */
 export const GPU_ADAM_STEP_PARAMETER_LENGTH = 6;
 export type GPUAdamStepSettings = {
+  /** Positive multiplier on the bias-corrected weight update, defaulting to 0.001. */
   learningRate?: number;
+  /** First-moment decay coefficient in [0, 1), defaulting to 0.9. */
   beta1?: number;
+  /** Second-moment decay coefficient in [0, 1), defaulting to 0.999. */
   beta2?: number;
+  /** Stabilizer added to the square-root denominator, at least 1e-30 and defaulting to 1e-8. */
   epsilon?: number;
   /** Relative loss plateau threshold; zero disables early convergence. */
   tolerance?: number;
+  /** True to skip weight and moment updates for exactly zero gradients, defaulting to false. */
   skipZeroGradient?: boolean;
 };
 

@@ -38,7 +38,7 @@ export class GPUS2CapCoveringOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUS2CapCovering({
           ...props,
-          caps: getView<'float32x4'>('caps'),
+          caps: getView('caps', 'float32x4'),
           output: {
             cells: getView<'uint32x2'>('cells'),
             counts: getView<'uint32x2'>('counts'),

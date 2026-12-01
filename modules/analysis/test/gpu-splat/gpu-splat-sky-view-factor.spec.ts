@@ -416,7 +416,7 @@ it('rejects collapsed and overflowing live ray intervals and recovers on replay'
       ).view,
       output: {
         cellOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-        pairRows: fixture.view('uint32', new Uint32Array()).view,
+        sceneRows: fixture.view('uint32', new Uint32Array()).view,
         status: {
           count: scalar(),
           requiredCount: scalar(),
@@ -701,7 +701,7 @@ it('publishes the same float32 transmission as Raycast for a single sky sample',
       ).view,
       output: {
         cellOffsets: fixture.view('uint32', new Uint32Array(2)).view,
-        pairRows: fixture.view('uint32', new Uint32Array(2)).view,
+        sceneRows: fixture.view('uint32', new Uint32Array(2)).view,
         status: {
           count: scalar(),
           requiredCount: scalar(),

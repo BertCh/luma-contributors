@@ -18,7 +18,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {createScanCarryNode} from '../../analysis-core/kernels/scan-total';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -153,7 +153,7 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSegmentIntersectionProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Whether the contributor intersects `left` with itself. */
@@ -169,15 +169,15 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
   /** Whether segments are Morton sorted before the BVH build. */
   readonly spatialSort: boolean;
 
-  constructor(props: GPUSegmentIntersectionProps) {
-    const contextProps = snapshotConstructionFields(props, ['id', 'spatialContext']);
+  constructor(inputProps: GPUSegmentIntersectionProps) {
+    const contextProps = captureConstructionFields(inputProps, ['id', 'spatialContext']);
     this.id = contextProps.id ?? 'segment-intersection';
     const spatialContext =
       contextProps.spatialContext &&
       snapshotConstructionSpatialContext(contextProps.spatialContext);
     // Reject unsupported coordinates before evaluating geometry or output getters.
     this.spatialContext = resolveGPUSpatialContext(this.id, spatialContext);
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(inputProps, [
       'left',
       'right',
       'sameFeatureOnly',
@@ -187,7 +187,7 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
     ]);
     const left = snapshotJoinGeometry(snapshot.left);
     const right = snapshot.right && snapshotJoinGeometry(snapshot.right);
-    const output = snapshotConstructionFields(snapshot.output, [
+    const output = captureConstructionFields(snapshot.output, [
       'pairs',
       'status',
       'kinds',
@@ -198,7 +198,7 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
       'leftRings',
       'rightRings'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...contextProps,
       ...snapshot,
       spatialContext,
@@ -258,8 +258,8 @@ export class GPUSegmentIntersection implements GPUCommandNodeProducer {
     const {pairs} = props.output;
     validateRequirement(
       id,
-      Boolean(pairs.leftRows && pairs.rightRows) && !('leftIds' in pairs) && !('rightIds' in pairs),
-      'pairs.leftRows and pairs.rightRows are required; leftIds and rightIds are unsupported application-ID names'
+      Boolean(pairs.leftRows && pairs.rightRows),
+      'pairs.leftRows and pairs.rightRows are required'
     );
     validateRequirement(
       id,

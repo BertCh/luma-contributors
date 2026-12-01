@@ -678,15 +678,17 @@ export type GPUComputationCapture = {
 
 /**
  * Geometry of a captured buffer in the element's own space. Coordinates are `components: 2`
- * (x, y or lon, lat) per vertex; paths and polygons index their vertices through an offsets capture
- * (one start per path, plus a final end); polygons are drawn as single closed rings.
+ * (x, y or lon, lat) per vertex. Lines and single-ring polygons index vertices through an offsets
+ * capture with one start per row plus a final end offset. Single-ring polygons draw every row as
+ * one closed, filled ring; the capture stores no shell-to-hole relationship, so a hole ring that a
+ * producer captures as its own row is drawn as a separate filled ring.
  */
 export type GPUComputationCaptureGeometry =
   | {
-      kind: 'points' | 'lines' | 'polygons';
+      kind: 'points' | 'lines' | 'single-ring-polygons';
       /** `geographic` = lon/lat degrees; `projected` = planar units; `unknown` is stated, never guessed. */
       coordinateModel: 'geographic' | 'projected' | 'unknown';
-      /** Capture id or name holding path start offsets, for lines and polygons. */
+      /** Capture id or name holding start offsets for lines and single-ring polygons. */
       offsetsCapture?: string;
       /**
        * Key space of path/polygon rows, distinct from the coordinate capture's vertex keys.

@@ -14,7 +14,7 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -30,7 +30,8 @@ import {
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUSplatCameraKind} from './splat-camera';
 import {
-  validateSplatFramePortViews,
+  createSplatPrecisionCullCountView,
+  validateSplatFrameOutputViews,
   validateSplatFrameTileLayout,
   type GPUSplatFrameOutput,
   type GPUSplatFramePort,
@@ -57,7 +58,14 @@ import {
 } from './splat-scene';
 
 const FRAME_IDENTIFIER = 'gpu-splat-frame';
-const STATUS_FIELDS = ['count', 'requiredCount', 'overflow', 'invalidCount'] as const;
+const STATUS_FIELDS = [
+  'count',
+  'requiredCount',
+  'overflow',
+  'invalidCount',
+  'precisionCullCount'
+] as const;
+
 /** Starting budget matching the default in the splat showcase. */
 const FRAME_STARTING_PAIRS_PER_ROW = 16;
 
@@ -110,6 +118,8 @@ export type GPUSplatFrameCapacityPlanOptions = {
   pairCapacity?: number;
   /** Include the optional invalid-row status word in the output sizes. Defaults to false. */
   invalidCount?: boolean;
+  /** Include a caller-owned precisionCullCount destination rather than graph-owned storage. */
+  precisionCullCount?: boolean;
   /** Set to true when passing a parameters view to the frame. Defaults to literal settings. */
   callerParameters?: boolean;
 };
@@ -124,8 +134,8 @@ export type GPUSplatFrameCapacityPlan = GPUCapacityPlan & {
   workingPairCount: number;
   recordsByteLength: number;
   tileOffsetsByteLength: number;
-  pairRowsByteLength: number;
-  /** Sum of the three required status words and the optional invalid-row word. */
+  sceneRowsByteLength: number;
+  /** Bytes for count, requiredCount, overflow and selected optional destinations. */
   statusByteLength: number;
   /** Bytes per uint32 pair scratch column at `workingPairCount`. */
   pairScratchColumnByteLength: number;
@@ -179,7 +189,7 @@ export function getGPUSplatFrameCapacityPlan(
   } = options;
   validateCapacity(
     id,
-    'output.pairRows.length',
+    'output.sceneRows.length',
     capacity,
     0,
     GPU_SPLAT_FRAME_MAXIMUM_PAIR_COUNT,
@@ -191,8 +201,10 @@ export function getGPUSplatFrameCapacityPlan(
   const recordsByteLength =
     rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE * Float32Array.BYTES_PER_ELEMENT;
   const tileOffsetsByteLength = (layout.tileCount + 1) * wordByteLength;
-  const pairRowsByteLength = capacity * wordByteLength;
-  const statusByteLength = (STATUS_FIELDS.length - Number(!options.invalidCount)) * wordByteLength;
+  const sceneRowsByteLength = capacity * wordByteLength;
+  const statusByteLength =
+    (3 + Number(Boolean(options.invalidCount)) + Number(Boolean(options.precisionCullCount))) *
+    wordByteLength;
   const pairScratchColumnByteLength = workingPairCount * wordByteLength;
   const rowRectangleScratchByteLength = rowCount * SPLAT_FRAME_RECTANGLE_BYTE_LENGTH;
   // Row counts, row offsets and projection-loss flags, plus optional invalid-row flags.
@@ -202,14 +214,15 @@ export function getGPUSplatFrameCapacityPlan(
     ? 0
     : GPU_SPLAT_FRAME_PARAMETER_LENGTH * Float32Array.BYTES_PER_ELEMENT;
   // Pair scratch has two key columns, an index column and a source-row column.
+  const precisionStatusScratchBytes = options.precisionCullCount ? 0 : wordByteLength;
   const estimatedPeakTransientBytes =
-    rowCount === 0
+    precisionStatusScratchBytes +
+    (rowCount === 0
       ? 0
       : 4 * pairScratchColumnByteLength +
         rowRectangleScratchByteLength +
         rowScratchByteLength +
-        wordByteLength + // Projection-loss scalar.
-        settingsByteLength;
+        settingsByteLength);
   return {
     layout,
     capacity,
@@ -220,10 +233,10 @@ export function getGPUSplatFrameCapacityPlan(
     workingPairCount,
     recordsByteLength,
     tileOffsetsByteLength,
-    pairRowsByteLength,
+    sceneRowsByteLength,
     statusByteLength,
     estimatedOutputBytes:
-      recordsByteLength + tileOffsetsByteLength + pairRowsByteLength + statusByteLength,
+      recordsByteLength + tileOffsetsByteLength + sceneRowsByteLength + statusByteLength,
     estimatedPeakTransientBytes,
     pairScratchColumnByteLength,
     rowRectangleScratchByteLength
@@ -248,7 +261,7 @@ export type GPUSplatFrameProps = GPUSplatFrameSettings & {
   parameters?: GraphDataView<'float32'>;
   /** Compile-time declaration of local Cartesian scene coordinates. */
   spatialContext?: GPUSpatialContext;
-  /** Caller-owned views, with pair capacity given by `pairRows.length`. */
+  /** Caller-owned views, with pair capacity given by `sceneRows.length`. */
   output: GPUSplatFrameOutput;
   /** Compile-time command ID prefix. */
   id?: string;
@@ -284,7 +297,9 @@ export type GPUSplatFrameProps = GPUSplatFrameSettings & {
  *
  * All status words are rewritten each run. `count` is the written pair count;
  * `requiredCount` is the unclamped requirement, saturated at 4,294,967,295 when necessary;
- * `overflow` is 1 when capacity drops pairs or precision culling may omit contributions.
+ * `overflow` is 1 when pair capacity drops pairs. `precisionCullCount` counts unmasked rows
+ * culled for projection precision. The frame port always exposes this count and uses graph-owned
+ * storage when the caller omits the destination.
  * The requirement includes representable projections only. When capacity is insufficient, the kept prefix is
  * selected in ascending scene row, then row-major tile order within each row. Kept pairs
  * are sorted by tile, ascending signed depth and ascending scene row for depth ties.
@@ -300,8 +315,8 @@ export type GPUSplatFrameProps = GPUSplatFrameSettings & {
  * nonpositive or differs from the factor-derived precision determinant by more than 0.001
  * relative. Tile and pixel consumers treat this as zero radius. The marker describes
  * projection precision independently of the scene-invalid count. Frame consumers propagate the
- * overflow signal for possible loss. Perspective uses the full off-axis Jacobian. This frame
- * operates in a local Cartesian scene frame. Recenter distant scenes with `GPUSplatTransform`
+ * pair capacity and projection precision signals for possible loss. Perspective uses the full
+ * off-axis Jacobian. This frame operates in a local Cartesian scene frame. Recenter distant scenes with `GPUSplatTransform`
  * for float32 precision. It accepts single packed views and produces geometric support lists.
  * Pixel compositing, file decoding and scene streaming are outside its scope.
  */
@@ -319,8 +334,8 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
   private readonly literalSettings?: Float32Array;
 
   /** Validates the packed scene and all caller-owned views without reading their contents. */
-  constructor(props: GPUSplatFrameProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatFrameProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'scene',
       'cameraKind',
@@ -346,16 +361,16 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
     });
 
     validateRequirement(id, Boolean(props.output), 'output must be given');
-    const output = snapshotConstructionFields(props.output, [
+    const output = captureConstructionFields(props.output, [
       'records',
       'tileOffsets',
-      'pairRows',
+      'sceneRows',
       'status'
     ]);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(output.status, STATUS_FIELDS);
+    const status = captureConstructionFields(output.status, STATUS_FIELDS);
     const tileSize = props.tileSize ?? GPU_SPLAT_DEFAULT_TILE_SIZE;
-    this.frame = Object.freeze({
+    const frame = {
       ...output,
       status,
       cameraKind: props.cameraKind,
@@ -364,20 +379,21 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
       height: props.height,
       tileSize,
       rowCount
-    });
+    };
     this.capacityPlan = getGPUSplatFrameCapacityPlan(
       {
         rowCount,
-        width: this.frame.width,
-        height: this.frame.height,
+        width: frame.width,
+        height: frame.height,
         tileSize,
-        pairCapacity: output.pairRows?.length,
+        pairCapacity: output.sceneRows?.length,
         invalidCount: status.invalidCount !== undefined,
+        precisionCullCount: status.precisionCullCount !== undefined,
         callerParameters: props.parameters !== undefined
       },
       id
     );
-    validateSplatFramePortViews(id, this.frame, this.capacityPlan.layout);
+    validateSplatFrameOutputViews(id, frame, this.capacityPlan.layout);
     this.parameters = props.parameters;
     if (this.parameters !== undefined) {
       validateSinglePackedView(this.parameters, ['float32'], `${id} parameters`);
@@ -386,7 +402,7 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
       this.literalSettings = getGPUSplatFrameParameterValues(props, id);
     }
 
-    const outputs = this.getOutputViews();
+    const outputs = this.getOutputViews(frame);
     validateGraphOutputsDisjointFromInputs(id, outputs, {
       'scene.positions': this.scene.positions,
       'scene.scales': this.scene.scales,
@@ -422,6 +438,14 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
           FRAME_REDUCTION_NODE_ALLOWANCE * (status.invalidCount ? 2 : 1) +
           (this.capacityPlan.workingPairCount > 0 ? 2 + 2 * FRAME_SORT_NODE_ALLOWANCE : 0);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    this.frame = Object.freeze({
+      ...frame,
+      status: Object.freeze({
+        ...status,
+        precisionCullCount:
+          status.precisionCullCount ?? createSplatPrecisionCullCountView(id, status.overflow)
+      })
+    });
   }
 
   /** Output views and their frozen frame shape, passed directly to frame consumers. */
@@ -441,7 +465,7 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
       id,
       'pair scratch',
       pairScratchColumnByteLength,
-      'reduce output.pairRows.length'
+      'reduce output.sceneRows.length'
     );
     validateGPUStorageBindingByteLength(
       graph.device,
@@ -461,7 +485,7 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
     };
     const {
       'output.records': records,
-      'output.pairRows': pairRows,
+      'output.sceneRows': sceneRows,
       ...alwaysBound
     } = this.getOutputViews();
     const projectsRows = frame.rowCount > 0;
@@ -469,11 +493,11 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
       scene.colors,
       scene.semanticIds,
       ...(projectsRows ? [] : [...Object.values(inputs), records]),
-      workingPairCount > 0 ? undefined : pairRows
+      workingPairCount > 0 ? undefined : sceneRows
     ]);
     validateGraphChunkBindingRanges(graph, id, {
       ...(projectsRows ? {...inputs, 'output.records': records} : {}),
-      'output.pairRows': workingPairCount > 0 ? pairRows : undefined,
+      'output.sceneRows': workingPairCount > 0 ? sceneRows : undefined,
       ...alwaysBound
     });
     return getSplatFrameNodes(graph, {
@@ -487,15 +511,17 @@ export class GPUSplatFrame implements GPUCommandNodeProducer {
     });
   }
 
-  private getOutputViews() {
-    const {records, pairRows, tileOffsets, status} = this.frame;
+  private getOutputViews(
+    {records, sceneRows, tileOffsets, status}: GPUSplatFrameOutput = this.frame
+  ) {
     return {
       'output.records': records,
       'output.tileOffsets': tileOffsets,
-      'output.pairRows': pairRows,
+      'output.sceneRows': sceneRows,
       'output.status.count': status.count,
       'output.status.requiredCount': status.requiredCount,
       'output.status.overflow': status.overflow,
+      'output.status.precisionCullCount': status.precisionCullCount,
       'output.status.invalidCount': status.invalidCount
     };
   }

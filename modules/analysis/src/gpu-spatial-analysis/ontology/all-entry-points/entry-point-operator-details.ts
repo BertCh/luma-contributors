@@ -1870,7 +1870,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-coverage.spec.ts`,
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
-    status: ['candidateOverflow'],
+    status: ['candidateOverflow', 'precisionCullCount'],
     readback: 'none'
   },
   GPUSplatCrossSection: {
@@ -1899,7 +1899,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-depth.spec.ts`,
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
-    status: ['candidateOverflow', 'invalidCount'],
+    status: ['candidateOverflow', 'invalidCount', 'precisionCullCount'],
     readback: 'none'
   },
   GPUSplatDepthToPointCloud: {
@@ -1939,7 +1939,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-frame.spec.ts`,
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
-    status: ['count', 'invalidCount', 'overflow', 'requiredCount'],
+    status: ['count', 'invalidCount', 'overflow', 'precisionCullCount', 'requiredCount'],
     readback: 'none'
   },
   GPUSplatNormals: {
@@ -2100,7 +2100,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
   GPUSplatToMesh: {
     package: SPLAT_PACKAGE,
     summary:
-      'Extracts capacity-bounded oriented isosurface triangles from a scalar voxel field. Reports field capacity loss, approximation, unresolved work, and extraction completeness separately.',
+      'Extracts capacity-bounded oriented isosurface triangles from a scalar voxel field. Reports field capacity loss, projection precision culls, approximation, unresolved work, and extraction completeness separately.',
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-to-mesh.spec.ts`,
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
@@ -2110,6 +2110,7 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
       'complete',
       'count',
       'overflow',
+      'precisionCullCount',
       'requiredCount',
       'unresolvedCount'
     ],
@@ -2150,7 +2151,14 @@ export const ENTRY_POINT_OPERATOR_DETAILS: Readonly<Record<string, EntryPointOpe
     tests: `${SPLAT_TEST_DIRECTORY}/gpu-splat-tsdf-fusion.spec.ts`,
     documentation: SPLAT_DOCUMENTATION,
     dimensionality: '3d',
-    status: ['candidateOverflow', 'complete', 'count', 'invalidParameters', 'nonfiniteDepthCount'],
+    status: [
+      'candidateOverflow',
+      'complete',
+      'count',
+      'invalidParameters',
+      'nonfiniteDepthCount',
+      'precisionCullCount'
+    ],
     readback: 'none'
   },
   GPUSplatViewshed: {

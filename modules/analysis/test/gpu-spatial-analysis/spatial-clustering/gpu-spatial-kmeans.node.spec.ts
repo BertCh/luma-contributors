@@ -36,8 +36,6 @@ it('GPUSpatialKMeans validates props and declares nodes', () => {
     output: {labels: view('uint32', 20), centers: view('float32x2', 3)}
   });
   const base = make();
-  const oldProps = {...base, k: 3};
-  expect(() => new GPUSpatialKMeans(oldProps)).toThrow('kmeans: k was renamed; use clusterCount');
   const lambert = {
     coordinateSpace: 'planar',
     metric: 'native',

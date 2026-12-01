@@ -4,7 +4,7 @@
 
 import {getWGSLFloatLiteral} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {GPURaster, type GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNode, GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
@@ -220,6 +220,61 @@ export const GPU_POINT_CLOUD_COVERAGE_ANY_POINT = 1;
 /** `GPUPointCloudSurfaces` coverage bit: the cell holds at least one point of the ground class. */
 export const GPU_POINT_CLOUD_COVERAGE_GROUND = 2;
 
+const CONSTRUCTION_FIELDS = [
+  'gridParameters',
+  'parameters',
+  'id',
+  'positions',
+  'classifications',
+  'groundClass',
+  'grid',
+  'elevationRaster',
+  'output'
+] as const satisfies readonly (keyof GPUPointCloudSurfacesProps)[];
+const OUTPUT_FIELDS = [
+  'terrain',
+  'surface',
+  'canopy',
+  'coverage'
+] as const satisfies readonly (keyof GPUPointCloudSurfacesProps['output'])[];
+
+const GRID_FIELDS = [
+  'origin',
+  'cellSize',
+  'width',
+  'height',
+  'rowDirection'
+] as const satisfies readonly (keyof PointCloudRasterGrid)[];
+const ELEVATION_RASTER_FIELDS = [
+  'coverageValidity',
+  'bandId',
+  'verticalDatum'
+] as const satisfies readonly (keyof NonNullable<GPUPointCloudSurfacesProps['elevationRaster']>)[];
+const COVERAGE_VALIDITY_FIELDS = ['id', 'output'] as const satisfies readonly (keyof NonNullable<
+  GPUPointCloudSurfacesProps['elevationRaster']
+>['coverageValidity'])[];
+type ElevationRasterSnapshot = Readonly<
+  Pick<
+    NonNullable<GPUPointCloudSurfacesProps['elevationRaster']>,
+    Exclude<(typeof ELEVATION_RASTER_FIELDS)[number], 'coverageValidity'>
+  > & {
+    coverageValidity: Readonly<
+      Pick<GPUPointCloudCoverageValidity['props'], (typeof COVERAGE_VALIDITY_FIELDS)[number]>
+    >;
+  }
+>;
+
+type GPUPointCloudSurfacesSnapshot = Readonly<
+  Pick<
+    GPUPointCloudSurfacesProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'grid' | 'elevationRaster'>
+  > & {
+    grid: Readonly<Pick<PointCloudRasterGrid, (typeof GRID_FIELDS)[number]>>;
+    elevationRaster?: ElevationRasterSnapshot;
+    output: Readonly<Pick<GPUPointCloudSurfacesProps['output'], (typeof OUTPUT_FIELDS)[number]>>;
+  }
+>;
+
 /**
  * Explicit cell-min DTM and cell-max DSM, with no interpolation or implicit datum conversion.
  * Total width * height <= GPU_POINT_CLOUD_MAXIMUM_GRID_CELLS = 4,294,967,294 cells; each axis
@@ -229,6 +284,7 @@ export const GPU_POINT_CLOUD_COVERAGE_GROUND = 2;
  * Without parameters, groundClass retains its constructor-time behavior.
  */
 export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
+  readonly props: GPUPointCloudSurfacesSnapshot;
   readonly id: string;
   private readonly coverageValidity?: GPUPointCloudCoverageValidity;
   private readonly elevationRaster?: GPUElevationRaster<{
@@ -236,49 +292,25 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
     coverage: GraphDataView<'uint32'>;
   }>;
 
-  constructor(readonly props: GPUPointCloudSurfacesProps) {
-    props = snapshotConstructionFields(props, [
-      'gridParameters',
-      'parameters',
-      'id',
-      'positions',
-      'classifications',
-      'groundClass',
-      'grid',
-      'elevationRaster',
-      'output'
-    ]);
-    this.id = props.id ?? 'gpu-pointcloud-surfaces';
+  constructor(inputProps: GPUPointCloudSurfacesProps) {
+    this.props = inputProps;
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    this.id = captured.id ?? 'gpu-pointcloud-surfaces';
     validateRequirement(
       this.id,
-      props.output !== undefined && props.output !== null,
+      captured.output !== undefined && captured.output !== null,
       'output must be given'
     );
-    const grid = snapshotConstructionFields(props.grid, [
-      'origin',
-      'cellSize',
-      'width',
-      'height',
-      'rowDirection'
-    ]);
+    const grid = captureConstructionFields(captured.grid, GRID_FIELDS);
     validatePointCloudGrid(grid, this.id);
-    const output = snapshotConstructionFields(props.output, [
-      'terrain',
-      'surface',
-      'canopy',
-      'coverage'
-    ]);
-    const elevationRaster = props.elevationRaster
-      ? snapshotConstructionFields(props.elevationRaster, [
-          'coverageValidity',
-          'bandId',
-          'verticalDatum'
-        ])
+    const output = captureConstructionFields(captured.output, OUTPUT_FIELDS);
+    const elevationRaster = captured.elevationRaster
+      ? captureConstructionFields(captured.elevationRaster, ELEVATION_RASTER_FIELDS)
       : undefined;
     if (elevationRaster) {
       validateRequirement(
         this.id,
-        !props.gridParameters,
+        !captured.gridParameters,
         'elevationRaster requires a fixed grid without gridParameters'
       );
       validateRequirement(
@@ -286,18 +318,18 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
         elevationRaster.coverageValidity != null,
         'elevationRaster.coverageValidity must be given'
       );
-      const coverageValidity = snapshotConstructionFields(elevationRaster.coverageValidity, [
-        'id',
-        'output'
-      ]);
+      const coverageValidity = captureConstructionFields(
+        elevationRaster.coverageValidity,
+        COVERAGE_VALIDITY_FIELDS
+      );
       this.coverageValidity = new GPUPointCloudCoverageValidity({
         ...coverageValidity,
         id: coverageValidity.id ?? `${this.id}-coverage-validity`,
         coverage: output.coverage
       });
     }
-    this.props = props = Object.freeze({
-      ...props,
+    const props = Object.freeze({
+      ...captured,
       grid: Object.freeze({
         ...grid,
         origin: Object.freeze([grid.origin[0], grid.origin[1]] as const)
@@ -306,15 +338,16 @@ export class GPUPointCloudSurfaces implements GPUCommandNodeProducer {
         ? {
             elevationRaster: Object.freeze({
               ...elevationRaster,
-              coverageValidity: snapshotConstructionFields(this.coverageValidity.props, [
-                'id',
-                'output'
-              ])
+              coverageValidity: captureConstructionFields(
+                this.coverageValidity.props,
+                COVERAGE_VALIDITY_FIELDS
+              )
             })
           }
         : {}),
       output
     });
+    this.props = props;
     validatePointCloudGridParameters(this.id, props.gridParameters);
     for (const [name, view, format] of [
       ['positions', props.positions, 'float32x3'],

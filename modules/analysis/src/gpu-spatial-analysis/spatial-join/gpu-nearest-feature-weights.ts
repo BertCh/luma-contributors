@@ -47,7 +47,7 @@ import {GPU_SPATIAL_JOIN_NO_FEATURE} from './spatial-join-types';
 import {validateStatusScalars} from './spatial-join-geometry';
 import {validateDisjointOutputs} from './spatial-join-passes';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {
@@ -174,7 +174,7 @@ export class GPUNearestFeatureWeights implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNearestFeatureWeightsProps;
+  readonly props;
   /** Number of rows (queries). */
   readonly rows: number;
   /** Resolved neighbors kept per row. */
@@ -188,9 +188,9 @@ export class GPUNearestFeatureWeights implements GPUCommandNodeProducer {
     status?: Pick<NonNullable<GPUSpatialWeights['status']>, 'overflow' | 'candidateOverflow'>;
   };
 
-  constructor(props: GPUNearestFeatureWeightsProps) {
-    const hasLegacyNeighborCount = 'k' in props;
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUNearestFeatureWeightsProps) {
+    const suppliedProps: GPUNearestFeatureWeightsProps & {neighborIds?: unknown} = inputProps;
+    const captured = captureConstructionFields(suppliedProps, [
       'id',
       'spatialContext',
       'neighborRows',
@@ -206,22 +206,17 @@ export class GPUNearestFeatureWeights implements GPUCommandNodeProducer {
       'power',
       'distanceFloor',
       'output'
-    ] as readonly (keyof GPUNearestFeatureWeightsProps)[]);
-    const id = props.id ?? 'nearest-feature-weights';
-    validateRequirement(
-      {id, contributor: 'GPUNearestFeatureWeights', messagePrefix: `${id}:`},
-      !hasLegacyNeighborCount,
-      'k was renamed; use neighborCount'
-    );
-    const {slotCapacity} = props;
+    ]);
+    const id = captured.id ?? 'nearest-feature-weights';
+    const {slotCapacity} = captured;
     validateCapacity(id, 'slotCapacity', slotCapacity, 1, MAXIMUM_SLOTS);
-    const output = snapshotJoinWeights(props.output);
+    const output = snapshotJoinWeights(captured.output);
     validateRequirement(
       id,
       Boolean(output.status?.overflow),
       'output.status.overflow is required because this adapter publishes final CSR capacity loss; provide one uint32 overflow destination'
     );
-    const outputStatus = output.status as GPUSpatialWeightsOutput['status'];
+    const outputStatus = output.status;
     for (const [name, destination] of Object.entries(outputStatus)) {
       validateRequirement(
         id,
@@ -229,15 +224,15 @@ export class GPUNearestFeatureWeights implements GPUCommandNodeProducer {
         `output.status.${name} is unsupported because this adapter publishes only overflow and candidateOverflow; omit ${name} and use those completeness flags`
       );
     }
-    props = Object.freeze({
-      ...props,
+    const props = Object.freeze({
+      ...captured,
       slotCapacity,
-      ...(props.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(props.spatialContext)}
+      ...(captured.spatialContext
+        ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
         : {}),
-      ...(props.neighborStatus
+      ...(captured.neighborStatus
         ? {
-            neighborStatus: snapshotConstructionFields(props.neighborStatus, [
+            neighborStatus: captureConstructionFields(captured.neighborStatus, [
               'overflow',
               'candidateOverflow'
             ])
@@ -246,11 +241,7 @@ export class GPUNearestFeatureWeights implements GPUCommandNodeProducer {
       output
     });
     this.id = id;
-    validateRequirement(
-      id,
-      Boolean(props.neighborRows) && !('neighborIds' in props),
-      'neighborRows is required and neighborIds is unsupported; supply feature rows, not application IDs'
-    );
+    validateRequirement(id, Boolean(props.neighborRows), 'neighborRows is required');
     this.props = props;
     this.spatialContext = resolveGPUSpatialContext(
       id,
@@ -328,7 +319,7 @@ export class GPUNearestFeatureWeights implements GPUCommandNodeProducer {
         transform: weightType === 'binary' ? 'binary' : 'raw',
         symmetric: 'unknown',
         hasSelfWeights: !props.excludeSelf,
-        provenance: {source: OPERATION, criterion: 'knn', k: this.neighborCount}
+        provenance: {source: OPERATION, criterion: 'knn', neighborCount: this.neighborCount}
       }
     });
     const {status} = props.output;

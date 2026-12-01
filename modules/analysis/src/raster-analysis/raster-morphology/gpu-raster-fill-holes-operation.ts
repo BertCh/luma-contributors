@@ -54,7 +54,7 @@ export class GPURasterFillHolesOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPURasterFillHoles({
           ...props,
-          input: getView<'uint32'>('input'),
+          input: getView('input', 'uint32'),
           output: {
             values: getView<'uint32'>('values'),
             status: {

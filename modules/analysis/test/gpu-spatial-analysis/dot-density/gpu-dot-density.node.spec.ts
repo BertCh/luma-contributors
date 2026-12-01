@@ -21,14 +21,10 @@ import {createPolygonColumns, SCENE_FEATURES} from './dot-density-scene';
 
 let serial = 0;
 
-it('NAM-04 packs signed asymmetric maskPlacement and rejects maskExtent', () => {
+it('NAM-04 packs signed asymmetric maskPlacement', () => {
   const maskPlacement = {origin: [100, 220] as const, cellSize: [10, -5] as const};
   const values = getGPUDotDensityParameterValues({seed: 7, maskPlacement});
   expect(Array.from(new Float32Array(values.buffer).slice(2, 6))).toEqual([100, 220, 10, -5]);
-  const legacySettings = {seed: 7, maskPlacement, maskExtent: [100, 220, 10, -5]};
-  expect(() => getGPUDotDensityParameterValues(legacySettings)).toThrow(
-    /maskExtent.*maskPlacement/
-  );
 });
 
 it('leaves the parameter destination intact when mask placement is incomplete', () => {
@@ -65,10 +61,6 @@ it('OUT-13 exposes slotStarts as the same writer on both polygon samplers', () =
       output: randomOutput
     }).getCommandNodes(graph)
   ).not.toThrow();
-  const legacyOutput = {...output, slotOffsets: output.slotStarts};
-  expect(() => new GPUDotDensity({...props, output: legacyOutput})).toThrow(
-    /slotOffsets.*slotStarts/
-  );
   // Two requests of two dots at capacity three: starts are pre-clamp and have no terminal.
   const slotStarts = [0, 2];
   const slotCounts = [2, 2];

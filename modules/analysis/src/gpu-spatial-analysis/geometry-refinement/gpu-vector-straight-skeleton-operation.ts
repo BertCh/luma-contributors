@@ -80,10 +80,10 @@ export class GPUVectorStraightSkeletonOperation extends GPUContributorOperation 
       createContributor: getView =>
         new GPUVectorStraightSkeleton({
           ...props,
-          positions: getView<'float32x2'>('positions'),
-          ringOffsets: getView<'uint32'>('ringOffsets'),
-          polygonOffsets: getView<'uint32'>('polygonOffsets'),
-          featureOffsets: getView<'uint32'>('featureOffsets'),
+          positions: getView('positions', 'float32x2'),
+          ringOffsets: getView('ringOffsets', 'uint32'),
+          polygonOffsets: getView('polygonOffsets', 'uint32'),
+          featureOffsets: getView('featureOffsets', 'uint32'),
           output: {
             segments: getView<'float32x4'>('segments'),
             sourceEdges: getView<'uint32x2'>('sourceEdges'),

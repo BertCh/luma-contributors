@@ -22,7 +22,7 @@ import {
 import {COLUMN_ORDERED_KEY_WGSL} from './column-classification-shared';
 import {COLOR_SCALE_WGSL} from './color-scale-wgsl';
 import {GPU_BIVARIATE_CLASSIFICATION_PARAMETER_LENGTH} from './bivariate-classification-parameters';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   type ClassificationRows,
@@ -102,6 +102,28 @@ export type GPUBivariateClassificationProps<
   output: GPUBivariateClassificationOutput<Rows>;
 };
 
+function captureBivariateClassificationProps<Rows extends ClassificationRows<'float32'>>(
+  inputProps: GPUBivariateClassificationProps<Rows>
+) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'valuesX',
+    'valuesY',
+    'mask',
+    'breaksX',
+    'breaksY',
+    'palette',
+    'alphaValues',
+    'parameters',
+    'maximumClassCount',
+    'output'
+  ]);
+  return Object.freeze({
+    ...captured,
+    output: captureConstructionFields(captured.output, ['classIds', 'colors', 'classCounts'])
+  });
+}
+
 /**
  * Classifies two columns into an `n x n` bivariate class grid and colours each row from a
  * bivariate palette, optionally fading by a third variable (value-by-alpha).
@@ -131,28 +153,12 @@ export class GPUBivariateClassification<
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUBivariateClassificationProps<Rows>;
+  readonly props: ReturnType<typeof captureBivariateClassificationProps<Rows>>;
   /** Upper bound for chunk dispatches, including the single counts reset. */
   readonly estimatedCommandNodeCount: number;
 
   constructor(inputProps: GPUBivariateClassificationProps<Rows>) {
-    const captured = snapshotConstructionFields(inputProps, [
-      'id',
-      'valuesX',
-      'valuesY',
-      'mask',
-      'breaksX',
-      'breaksY',
-      'palette',
-      'alphaValues',
-      'parameters',
-      'maximumClassCount',
-      'output'
-    ]);
-    const props = Object.freeze({
-      ...captured,
-      output: snapshotConstructionFields(captured.output, ['classIds', 'colors', 'classCounts'])
-    });
+    const props = captureBivariateClassificationProps(inputProps);
     this.id = props.id ?? 'bivariate-classification';
     this.props = props;
     const id = this.id;

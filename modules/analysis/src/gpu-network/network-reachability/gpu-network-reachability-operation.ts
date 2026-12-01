@@ -103,26 +103,26 @@ export class GPUNetworkReachabilityOperation extends GPUContributorOperation {
         new GPUNetworkReachability({
           id: props.id,
           topology: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             nodePositions:
               props.topology.nodePositions === undefined
                 ? undefined
-                : getView<'float32x2'>('nodePositions')
+                : getView('nodePositions', 'float32x2')
           },
-          startNodes: getView<'uint32'>('startNodes'),
-          startCosts: props.startCosts === undefined ? undefined : getView<'float32'>('startCosts'),
+          startNodes: getView('startNodes', 'uint32'),
+          startCosts: props.startCosts === undefined ? undefined : getView('startCosts', 'float32'),
           startCount:
             typeof props.startCount === 'string'
-              ? getView<'uint32'>('startCount')
+              ? getView('startCount', 'uint32')
               : props.startCount,
           activeIterations:
             props.activeIterations === undefined
               ? undefined
-              : getView<'uint32'>('activeIterations'),
-          costLimit: props.costLimit === undefined ? undefined : getView<'float32'>('costLimit'),
-          costBreaks: props.costBreaks === undefined ? undefined : getView<'float32'>('costBreaks'),
+              : getView('activeIterations', 'uint32'),
+          costLimit: props.costLimit === undefined ? undefined : getView('costLimit', 'float32'),
+          costBreaks: props.costBreaks === undefined ? undefined : getView('costBreaks', 'float32'),
           laneCount: props.laneCount,
           maximumIterations: props.maximumIterations,
           localIterations: props.localIterations,

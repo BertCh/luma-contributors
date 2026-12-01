@@ -25,7 +25,7 @@ import type {
   GPUCandidateStatusPort,
   GPUInvalidStatusPort
 } from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -76,7 +76,7 @@ const MAXIMUM_REDUCTION_NODES = 4;
 
 /** Largest scene, keeping each 64-slot neighbor binding at or below 128 MiB. */
 export const GPU_SPLAT_DENSITY_MAXIMUM_ROWS = 524288;
-/** Float32 words for radius, k, minimumAlpha and the includeSelf switch, in that order. */
+/** Float32 words for radius, neighborCount, minimumAlpha and the includeSelf switch, in that order. */
 export const GPU_SPLAT_DENSITY_PARAMETER_LENGTH = 4;
 
 /** Bits in each density row's status word. A zero word indicates no reported issue. */
@@ -87,7 +87,7 @@ export const GPU_SPLAT_DENSITY_FLAGS = Object.freeze({
   MASKED: 2,
   /** The geometric neighbor count exceeds the retained list capacity. */
   TRUNCATED: 4,
-  /** Fewer than k usable neighbors are retained. Both kth outputs are zero. */
+  /** Fewer than neighborCount usable neighbors are retained. Both kth outputs are zero. */
   KTH_MISSING: 8,
   /** The kth neighbor and query have the same coordinates. Both kth outputs are zero. */
   KTH_ZERO_DISTANCE: 16,
@@ -105,7 +105,7 @@ export type GPUSplatDensitySettings = {
   /** Radius in scene units. Pass the same radius used to build the neighbor lists. */
   radius: number;
   /** One-based rank in the usable retained list, from 1 to capacity. Defaults to 1. */
-  k?: number;
+  neighborCount?: number;
   /** A neighbor counts toward support when its field term is at least this value in [0, 1].
    * Defaults to 1 / 255. */
   minimumAlpha?: number;
@@ -113,7 +113,7 @@ export type GPUSplatDensitySettings = {
   includeSelf?: boolean;
 };
 
-/** Packs density settings for a GPUParameterBuffer, validating k against the neighbor capacity.
+/** Packs density settings for a GPUParameterBuffer, validating neighborCount against the neighbor capacity.
  * Use `radius: 'neighbors'` when passing a producer's `outputNeighbors` to density. The reserved
  * radius word is zero and the producer's radius is used on every execution.
  */
@@ -137,17 +137,17 @@ export function getGPUSplatDensityParameterValues(
 function packDensityParameters(
   id: string,
   {
-    k = 1,
+    neighborCount = 1,
     minimumAlpha = GPU_SPLAT_DEFAULT_MINIMUM_ALPHA,
     includeSelf = false
   }: Omit<GPUSplatDensitySettings, 'radius'>,
   capacity: number,
   encodedRadius: number
 ): Float32Array {
-  validateCapacity(id, 'k', k, 1, capacity, 'neighbors.capacity');
+  validateCapacity(id, 'neighborCount', neighborCount, 1, capacity, 'neighbors.capacity');
   validateFiniteNumber(id, 'minimumAlpha', minimumAlpha, 0, 1);
   validateRequirement(id, typeof includeSelf === 'boolean', 'includeSelf must be a boolean');
-  return new Float32Array([encodedRadius, k, minimumAlpha, Number(includeSelf)]);
+  return new Float32Array([encodedRadius, neighborCount, minimumAlpha, Number(includeSelf)]);
 }
 
 function getDensityRadius(id: string, radius: number): number {
@@ -193,8 +193,8 @@ export type GPUSplatDensityOutput = GPUSplatDensityPort & {
   supportCounts: GraphDataView<'uint32'>;
   /** Optional kth usable neighbor distance. Zero for missing, coincident or unresolved neighbors. */
   kthDistances?: GraphDataView<'float32'>;
-  /** Optional k divided by the sphere volume at kth distance. Zero for missing or coincident
-   * or unresolved neighbors. */
+  /** Optional kth-neighbor density, computed as k divided by the sphere volume at kth distance.
+   * Zero for missing, coincident or unresolved neighbors. */
   kthDensities?: GraphDataView<'float32'>;
   /** candidateOverflow is one for any truncated list or reported incomplete neighborhood.
    * invalidCount counts unmasked invalid query Gaussians. */
@@ -246,19 +246,19 @@ export type GPUSplatDensityProps = {
  * first. When passing a producer's `outputNeighbors`, its radius takes precedence over density
  * settings, including on replay. Masked and invalid neighbors make no field, support or kth contribution.
  *
- * Per-frame: contents of the scene and neighbor views, and radius, k, minimumAlpha and
+ * Per-frame: contents of the scene and neighbor views, and radius, neighborCount, minimumAlpha and
  * includeSelf in parameters. Compile-time: id, spatialContext, port shapes, optional views,
  * neighbors.capacity, and fixed initial settings when parameters is absent. Both routes
  * supply the same parameter words to the shader. All views are single and packed. Outputs
  * use separate buffers disjoint from inputs.
  * GPU_SPLAT_DENSITY_MAXIMUM_ROWS (524288) keeps each maximum-capacity neighbor binding within
  * 128 MiB. GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY (64) bounds each invocation's list walk.
- * GPU_SPLAT_DENSITY_PARAMETER_LENGTH (4) fixes the packed parameter layout. k is an integer
+ * GPU_SPLAT_DENSITY_PARAMETER_LENGTH (4) fixes the packed parameter layout. neighborCount is an integer
  * in [1, neighbors.capacity], minimumAlpha is in [0, 1], and radius must be positive with a
  * finite nonzero float32 square.
  *
  * Every output is rewritten on each run. Masked or invalid queries and invalid runtime settings
- * produce zeros and their row flags. Fewer than k usable retained neighbors sets KTH_MISSING and
+ * produce zeros and their row flags. Fewer than neighborCount usable retained neighbors sets KTH_MISSING and
  * fills both kth outputs with zero. Coincident centres set KTH_ZERO_DISTANCE. A zero stored
  * square between distinct centres is recovered from the positions, or sets KTH_DISTANCE_UNRESOLVED
  * and leaves both kth outputs zero if the recomputed distance is outside the positive normal
@@ -294,7 +294,7 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
 
   /** Snapshots and validates the scene, neighbor and result layouts. */
   constructor(props: GPUSplatDensityProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'spatialContext',
       'scene',
@@ -302,7 +302,7 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
       'output',
       'parameters',
       'radius',
-      'k',
+      'neighborCount',
       'minimumAlpha',
       'includeSelf'
     ]);
@@ -324,11 +324,11 @@ export class GPUSplatDensity implements GPUCommandNodeProducer {
     );
     this.rowCount = validateSplatScene(id, this.scene);
     validateRequirement(id, fields.output != null, 'output must be given');
-    const output = snapshotConstructionFields(fields.output, [...RESULT_FIELDS, 'status']);
+    const output = captureConstructionFields(fields.output, [...RESULT_FIELDS, 'status']);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
     this.output = Object.freeze({
       ...output,
-      status: Object.freeze(snapshotConstructionFields(output.status, STATUS_FIELDS))
+      status: Object.freeze(captureConstructionFields(output.status, STATUS_FIELDS))
     });
     this.useKth = Boolean(output.kthDistances || output.kthDensities);
     this.neighbors = snapshotSplatNeighborsPort(id, fields.neighbors, this.rowCount, {

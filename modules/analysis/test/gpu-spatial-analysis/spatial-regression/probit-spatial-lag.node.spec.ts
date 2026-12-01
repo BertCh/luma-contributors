@@ -7,6 +7,11 @@ import {
   computeProbitRegressionOnCPU,
   CPUProbitRegressionOperation
 } from '../../../src/gpu-spatial-analysis/spatial-regression/cpu-probit-regression-operation';
+import {GPUProbitRegression} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-probit-regression';
+import {
+  getWGSLKernelNodeRecord,
+  recordWGSLKernelNodes
+} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
 import {GPUProbitRegressionOperation} from '../../../src/gpu-spatial-analysis/spatial-regression/gpu-probit-regression-operation';
 import {GPU_PROBIT_SPATIAL_LAG_STATUS} from '../../../src/gpu-spatial-analysis/spatial-regression/probit-spatial-lag-nodes';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
@@ -32,7 +37,10 @@ function getProbitCallbackInputs(operation: CPUProbitRegressionOperation, oracle
     offsets: input.spatialLag.weights.offsets,
     neighbors: input.spatialLag.weights.neighbors,
     weights: input.spatialLag.weights.weights,
-    weightFlag: Uint32Array.of(1)
+    weightFlag: Uint32Array.of(1),
+    candidateOverflow: Uint32Array.of(0),
+    complete: Uint32Array.of(0),
+    passingCertificate: Uint32Array.of(1)
   };
   return Object.fromEntries(
     Object.entries(operation.inputs).map(([port, name]): [string, GPUCPUVector] => {
@@ -384,4 +392,202 @@ it('validates optional port sizes and snapshots operation props', () => {
         }
       })
   ).toThrow();
+});
+
+it('registers and lowers Probit certificate-only failure in both named routes and the direct GPU contributor', async () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    recordWGSLKernelNodes(graph);
+    let namedLagReads = 0;
+    let namedDiagnosticReads = 0;
+    const props = {
+      ...PROBIT_SPATIAL_LAG_PROPS,
+      spatialLag: {
+        ...PROBIT_SPATIAL_LAG_PROPS.spatialLag!,
+        weights: {
+          ...PROBIT_SPATIAL_LAG_PROPS.spatialLag!.weights,
+          status: {
+            __proto__: {
+              get complete() {
+                return ++namedLagReads % 2 ? 'complete' : 'wrong';
+              }
+            },
+            candidateOverflow: 'candidateOverflow'
+          }
+        }
+      },
+      spatialDiagnostics: {
+        ...PROBIT_SPATIAL_LAG_PROPS.spatialDiagnostics!,
+        weights: {
+          ...PROBIT_SPATIAL_LAG_PROPS.spatialDiagnostics!.weights,
+          status: Object.defineProperty({candidateOverflow: 'candidateOverflow'}, 'complete', {
+            get() {
+              return ++namedDiagnosticReads % 2 ? 'complete' : 'wrong';
+            }
+          })
+        }
+      }
+    };
+    const cpu = new CPUProbitRegressionOperation(props);
+    expect(cpu.inputs).toMatchObject({
+      lagWeightcomplete: 'complete',
+      diagnosticWeightcomplete: 'complete'
+    });
+    const result = await cpu.execute({inputs: getProbitCallbackInputs(cpu)});
+    expect(Array.from(result['status'] as Uint32Array)).toEqual([0]);
+    expect(Array.from(result['lagStatus'] as Uint32Array)).toEqual([
+      GPU_PROBIT_SPATIAL_LAG_STATUS.INVALID_WEIGHTS
+    ]);
+    expect(Array.from(result['diagnosticStatus'] as Uint32Array)).toEqual([2]);
+    expect([namedLagReads, namedDiagnosticReads]).toEqual([1, 1]);
+    namedLagReads = 0;
+    namedDiagnosticReads = 0;
+
+    const gpu = new GPUProbitRegressionOperation({...props, maximumIterations: 1});
+    expect(gpu.inputs).toMatchObject({
+      lagWeightcomplete: 'complete',
+      diagnosticWeightcomplete: 'complete'
+    });
+    const input = getProbitCallbackInputs(cpu);
+    const views = Object.fromEntries(
+      Object.entries({...input, ...gpu.outputs}).map(([port, {format, length}]) => [
+        port,
+        createTransientView(graph, port, format, length)
+      ])
+    );
+    const contributor = gpu.createContributor(port => views[port] as never) as GPUProbitRegression;
+    expect(contributor.props.spatialLag?.weights.status?.complete).toBe(views['lagWeightcomplete']);
+    expect(contributor.props.spatialDiagnostics?.weights.status?.complete).toBe(
+      views['diagnosticWeightcomplete']
+    );
+    expect([namedLagReads, namedDiagnosticReads]).toEqual([1, 1]);
+
+    let directLagReads = 0;
+    let directDiagnosticReads = 0;
+    const lag = contributor.props.spatialLag!;
+    const diagnostics = contributor.props.spatialDiagnostics!;
+    const directLagStatus = {
+      __proto__: {
+        get complete() {
+          directLagReads++;
+          return lag.weights.status!.complete;
+        }
+      },
+      candidateOverflow: lag.weights.status!.candidateOverflow
+    };
+    const direct = new GPUProbitRegression({
+      ...contributor.props,
+      spatialLag: {
+        ...lag,
+        weights: {...lag.weights, status: directLagStatus}
+      },
+      spatialDiagnostics: {
+        ...diagnostics,
+        weights: {
+          ...diagnostics.weights,
+          status: Object.defineProperty(
+            {candidateOverflow: diagnostics.weights.status!.candidateOverflow},
+            'complete',
+            {
+              get() {
+                directDiagnosticReads++;
+                return diagnostics.weights.status!.complete;
+              }
+            }
+          )
+        }
+      }
+    });
+    const nodes = direct.getCommandNodes(graph);
+    for (const port of ['lagWeightcomplete', 'diagnosticWeightcomplete']) {
+      expect(
+        nodes.some(node =>
+          getWGSLKernelNodeRecord(graph, node.id)?.bindings.some(
+            binding => binding.view === views[port]
+          )
+        ),
+        port
+      ).toBe(true);
+    }
+    expect([directLagReads, directDiagnosticReads]).toEqual([1, 1]);
+  } finally {
+    device.destroy();
+  }
+});
+
+it.each([
+  'weights port',
+  'status map'
+] as const)('uses one certificate across both named Probit branches sharing a %s', async shared => {
+  let reads = 0;
+  const status = {
+    get complete() {
+      return ++reads === 1 ? 'complete' : 'passingCertificate';
+    }
+  };
+  const weights = {...PROBIT_SPATIAL_LAG_PROPS.spatialDiagnostics!.weights, status};
+  const props = {
+    ...PROBIT_SPATIAL_LAG_PROPS,
+    spatialDiagnostics: {...PROBIT_SPATIAL_LAG_PROPS.spatialDiagnostics!, weights},
+    spatialLag: {
+      ...PROBIT_SPATIAL_LAG_PROPS.spatialLag!,
+      weights: shared === 'weights port' ? weights : {...weights}
+    }
+  };
+  const gpu = new GPUProbitRegressionOperation(props);
+  expect(gpu.inputs).toMatchObject({
+    diagnosticWeightcomplete: 'complete',
+    lagWeightcomplete: 'complete'
+  });
+  expect(reads).toBe(1);
+
+  reads = 0;
+  const cpu = new CPUProbitRegressionOperation(props);
+  const result = await cpu.execute({inputs: getProbitCallbackInputs(cpu)});
+  expect(result['diagnosticStatus']).toEqual(Uint32Array.of(2));
+  expect(result['lagStatus']).toEqual(
+    Uint32Array.of(GPU_PROBIT_SPATIAL_LAG_STATUS.INVALID_WEIGHTS)
+  );
+  expect((result['lagCoefficients'] as Float32Array).every(Number.isNaN)).toBe(true);
+  expect(reads).toBe(1);
+});
+
+it.each([
+  'inherited',
+  'non-enumerable'
+] as const)('direct CPU Probit captures a shared %s failed certificate and validates its shape', kind => {
+  const input = getProbitSpatialLagInput(fixture);
+  let reads = 0;
+  let certificate = Uint32Array.of(0);
+  const status = {candidateOverflow: Uint32Array.of(0)};
+  const getter = {
+    get complete() {
+      reads++;
+      return certificate;
+    }
+  };
+  if (kind === 'inherited') Object.setPrototypeOf(status, getter);
+  else
+    Object.defineProperty(status, 'complete', {
+      ...Object.getOwnPropertyDescriptor(getter, 'complete'),
+      enumerable: false
+    });
+  const weights = {...input.spatialLag.weights, status};
+  const shared = {...input, spatialDiagnostics: {weights}, spatialLag: {weights}};
+  const options = {predictorCount: PROBIT_SPATIAL_LAG_PROPS.predictorCount};
+  const result = computeProbitRegressionOnCPU(shared, options);
+  expect(reads).toBe(1);
+  expect(result.status).toEqual(Uint32Array.of(0));
+  expect(result.spatialDiagnostics?.status).toEqual(Uint32Array.of(2));
+  expect(result.spatialLag?.status).toEqual(
+    Uint32Array.of(GPU_PROBIT_SPATIAL_LAG_STATUS.INVALID_WEIGHTS)
+  );
+  expect(result.spatialLag?.coefficients.every(Number.isNaN)).toBe(true);
+
+  certificate = new Uint32Array(2);
+  expect(() => computeProbitRegressionOnCPU(shared, options)).toThrow(
+    /spatialDiagnostics.weights.status.complete must hold one value/
+  );
+  expect(reads).toBe(2);
 });

@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUTrajectoryThinningOutput} from './gpu-trajectory-thinning';
 import type {TrajectoryThinningOperationProps} from './gpu-trajectory-thinning-operation';
 
-/** @internal Capture declared destinations and reject retired keys on the original map. */
-export function snapshotThinningOutput<
-  Output extends GPUTrajectoryThinningOutput | TrajectoryThinningOperationProps['output']
->(id: string, input: Output): Output {
-  validateRequirement(id, !('rowIds' in input), 'output.rowIds was removed; use output.sourceRows');
-  validateRequirement(
-    id,
-    !('validity' in input),
-    'output.validity was removed; use output.sourceSelectionMask'
-  );
-  const output = snapshotConstructionFields(input, [
+const THINNING_STATUS_FIELDS = ['count', 'overflow', 'requiredCount', 'candidateOverflow'] as const;
+type ThinningStatusField = (typeof THINNING_STATUS_FIELDS)[number];
+type ThinningOutput = GPUTrajectoryThinningOutput | TrajectoryThinningOperationProps['output'];
+
+/** @internal Capture declared destinations and status fields. */
+// Typed callers provide a complete status. Older untyped callers can reach the empty fallback and
+// still receive the existing constructor diagnostics in the direct and named forms.
+export function snapshotThinningOutput<Output extends ThinningOutput>(
+  id: string,
+  input: Output
+): Pick<
+  Output,
+  'sourceRows' | 'sourceSelectionMask' | 'trackOffsets' | 'positions' | 'timestamps'
+> & {
+  status: Readonly<Pick<Output['status'], ThinningStatusField>>;
+};
+export function snapshotThinningOutput<Output extends ThinningOutput>(id: string, input: Output) {
+  const output = captureConstructionFields(input, [
     'sourceRows',
     'sourceSelectionMask',
     'trackOffsets',
@@ -25,13 +32,12 @@ export function snapshotThinningOutput<
   ]);
   validateRequirement(id, output.sourceRows !== undefined, 'output.sourceRows is required');
   const {status} = output;
+  const emptyStatus: Partial<Record<ThinningStatusField, never>> = {};
   return {
     ...output,
-    status: snapshotConstructionFields(status ?? ({} as typeof status), [
-      'count',
-      'overflow',
-      'requiredCount',
-      'candidateOverflow'
-    ])
+    status:
+      status == null
+        ? captureConstructionFields(emptyStatus, THINNING_STATUS_FIELDS)
+        : captureConstructionFields(status, THINNING_STATUS_FIELDS)
   };
 }

@@ -3,7 +3,7 @@
 
 import {expect, it} from 'vitest';
 import {GraphDataView} from '@luma.gl/graph/gpu-core';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {createKernelAuditContext} from './kernel-audit-context';
 import {expectJoinedFloatAggregates, expectNearestTieResult} from './consumer-audit-expectations';
 import {

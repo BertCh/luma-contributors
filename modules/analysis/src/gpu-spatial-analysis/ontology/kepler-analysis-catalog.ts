@@ -32,7 +32,7 @@ const KEPLER_CAPABILITY_DEFINITIONS: readonly CatalogCapabilityDefinition[] = [
     outputBound: 'source-sized',
     operators: ['GPUQuantileLISA'],
     limitation:
-      'Up to 64 variables with one selected class each; empty intersections stay empty; lower-inclusive boundaries, islands and missing observations retain explicit labels. Requires an explicit greater, two-sided or geoda-legacy alternative. Inclusive tails return 1 on all ties; only geoda-legacy uses the anti-conservative strict-complement pseudo p-value. No implicit multiple-testing correction.',
+      'Up to 64 variables with one selected class each. Empty intersections stay empty, and islands and missing observations retain explicit labels. The complete word certifies every eligible row in a nonempty analysis. The ineligibleCount word counts design exclusions such as nonmembers and zero observed joins. Requires an explicit greater, two-sided or geoda-legacy alternative. Inclusive tails return 1 on all ties. The geoda-legacy tail uses the anti-conservative strict-complement pseudo p-value. No implicit multiple-testing correction.',
     evidence: {
       representativeSourceRows: 8,
       transientMemory: 'linear-source',

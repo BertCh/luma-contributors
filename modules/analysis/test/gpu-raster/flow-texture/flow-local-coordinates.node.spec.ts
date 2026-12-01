@@ -190,46 +190,12 @@ it('OUT-09 repeats the terminal offset through every unused CSR row', () => {
   expect(Array.from(result.lineOffsets)).toEqual([0, 5, 5, 5, 5]);
 });
 
-it('NAM-04 rejects each retired placement prop and preserves signed placement words', async () => {
-  const {getGPULineIntegralConvolutionParameterValues} = await import(
-    '../../../src/raster-analysis/flow-texture/line-integral-convolution-parameters'
-  );
+it('NAM-04 preserves signed placement words', () => {
   const fieldPlacement = {origin: [100, 220], cellSize: [10, -10]} as const;
-  const gridPlacement = {origin: [100, 200], cellSize: [10, 10]} as const;
   const times = {startTime: 0, timeStep: 0.25, sliceStartTime: 0, sliceEndTime: 1};
   expect(Array.from(getGPULagrangianFlowMapParameterValues({...times, fieldPlacement}))).toEqual([
     100, 220, 10, -10, 0, 0.25, 0, 1
   ]);
-  const retiredField = {fieldPlacement, fieldExtent: [100, 220, 10, -10]};
-  for (const pack of [
-    () => getGPULagrangianFlowMapParameterValues({...times, ...retiredField}),
-    () => getGPUParticleAdvectionParameterValues({...retiredField, timeStep: 1}, [2, 2]),
-    () =>
-      getGPULineIntegralConvolutionParameterValues({
-        ...retiredField,
-        outputPlacement: fieldPlacement
-      }),
-    () => getGPUStreamlinesParameterValues({...retiredField, gridPlacement, stepLength: 1})
-  ]) {
-    expect(pack).toThrow(/fieldExtent.*removed.*use fieldPlacement/);
-  }
-  const retiredGrid = {
-    fieldPlacement,
-    gridPlacement,
-    gridExtent: [100, 200, 10, 10],
-    stepLength: 1
-  };
-  expect(() => getGPUStreamlinesParameterValues(retiredGrid)).toThrow(
-    /gridExtent.*removed.*use gridPlacement/
-  );
-  const retiredOutput = {
-    fieldPlacement,
-    outputPlacement: fieldPlacement,
-    outputExtent: [100, 220, 10, -10]
-  };
-  expect(() => getGPULineIntegralConvolutionParameterValues(retiredOutput)).toThrow(
-    /outputExtent.*removed.*use outputPlacement/
-  );
 });
 
 it('DEF-15 uint32 packers accept zero arguments with byte-identical defaults', async () => {

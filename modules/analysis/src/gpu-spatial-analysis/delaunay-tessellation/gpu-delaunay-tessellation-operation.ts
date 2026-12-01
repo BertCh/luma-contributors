@@ -91,9 +91,9 @@ export class GPUDelaunayTessellationOperation extends GPUContributorOperation {
         new GPUDelaunayTessellation({
           id: props.id,
           spatialContext: props.spatialContext,
-          positions: getView<'float32x2'>('positions'),
+          positions: getView('positions', 'float32x2'),
           groups: props.groups
-            ? {ids: getView<'uint32'>('groupIds'), count: props.groups.count}
+            ? {ids: getView('groupIds', 'uint32'), count: props.groups.count}
             : undefined,
           output: {
             triangles: getView<'uint32x3'>('triangles'),

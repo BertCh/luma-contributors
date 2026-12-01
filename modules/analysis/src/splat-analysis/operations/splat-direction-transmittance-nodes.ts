@@ -11,7 +11,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {ADDITION_ROUNDING_ERROR_WGSL} from '../../analysis-core/kernels/addition-rounding-error-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -173,7 +173,7 @@ export function getSplatDirectionParameterExpression(
 
 /** Snapshots product bindings, checks construction limits, and prepares shared unordered traversal. @internal */
 export function prepareSplatDirectionTransmittance(props: SplatDirectionTransmittanceProps) {
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(props, [
     'id',
     'operation',
     'scene',
@@ -253,7 +253,7 @@ export function prepareSplatDirectionTransmittance(props: SplatDirectionTransmit
   const outputs = Object.fromEntries(
     Object.entries(captured.outputs).map(([name, output]) => [
       name,
-      snapshotConstructionFields(output, ['view', 'stride'])
+      captureConstructionFields(output, ['view', 'stride'])
     ])
   );
   validateRequirement(
@@ -366,7 +366,7 @@ writeDirectionSamples(index, vec4f(segmentTransmittance, sampleWeight, incidence
     ...ray.scene,
     gridParameters: ray.rayGrid.parameters,
     gridOffsets: ray.rayGrid.cellOffsets,
-    gridPairs: ray.rayGrid.pairRows,
+    sceneRows: ray.rayGrid.sceneRows,
     ...Object.fromEntries(
       Object.entries(ray.rayGrid.status).map(([name, view]) => [`rayGrid.status.${name}`, view])
     )
@@ -478,7 +478,7 @@ export function getSplatDirectionTransmittanceNodes<Parameters>(
     ...(pairCount && ray.hasCandidates
       ? {
           'rayGrid.cellOffsets': ray.rayGrid.cellOffsets,
-          'rayGrid.pairRows': ray.rayGrid.pairRows,
+          'rayGrid.sceneRows': ray.rayGrid.sceneRows,
           'rayGrid.status.count': gridStatus.count
         }
       : {}),

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRegressionOutputDispatches} from './regression-output-dispatches';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRegressionWeights} from './regression-weights-snapshot';
 import {
   getRegressionCompletenessViews,
@@ -124,8 +124,8 @@ export class GPUInstrumentalVariablesCovariance implements GPUCommandNodeProduce
   readonly id: string;
   /** Includes a conservative allowance for the published radix sort and per-column gathers. */
   readonly estimatedCommandNodeCount: number;
-  constructor(readonly props: GPUInstrumentalVariablesCovarianceProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(readonly props: Readonly<GPUInstrumentalVariablesCovarianceProps>) {
+    const captured = captureConstructionFields(props, [
       'id',
       'design',
       'coefficientCount',
@@ -138,9 +138,9 @@ export class GPUInstrumentalVariablesCovariance implements GPUCommandNodeProduce
       'kernel',
       'output'
     ]);
-    const output = snapshotConstructionFields(captured.output, ['covariance', 'status']);
+    const output = captureConstructionFields(captured.output, ['covariance', 'status']);
     this.id = captured.id ?? 'instrumental-variables-covariance';
-    const statusPort = output.status && snapshotConstructionFields(output.status, ['code']);
+    const statusPort = output.status && captureConstructionFields(output.status, ['code']);
     validateRequirement(this.id, Boolean(statusPort?.code), 'output.status.code is required');
     props = Object.freeze({
       ...captured,

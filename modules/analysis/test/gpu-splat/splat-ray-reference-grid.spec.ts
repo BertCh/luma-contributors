@@ -112,7 +112,7 @@ it('publishes a valid tile depth where an equally supported grid and raycast hav
       output: {
         records: fixture.view('float32', new Float32Array(GPU_SPLAT_FRAME_RECORD_STRIDE)).view,
         tileOffsets: frameOffsets.view,
-        pairRows: frameRows.view,
+        sceneRows: frameRows.view,
         status: {count: scalar().view, requiredCount: scalar().view, overflow: frameOverflow.view}
       }
     });
@@ -131,7 +131,7 @@ it('publishes a valid tile depth where an equally supported grid and raycast hav
       ).view,
       output: {
         cellOffsets: gridOffsets.view,
-        pairRows: gridRows.view,
+        sceneRows: gridRows.view,
         status: {
           count: scalar().view,
           requiredCount: scalar().view,

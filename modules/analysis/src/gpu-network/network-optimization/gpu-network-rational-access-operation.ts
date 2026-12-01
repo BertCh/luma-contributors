@@ -81,13 +81,13 @@ export class GPUNetworkRationalAccessOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPUNetworkRationalAccess({
           ...props,
-          costs: getView<'float32'>('costs'),
+          costs: getView('costs', 'float32'),
           costsComplete:
-            props.costsComplete !== undefined ? getView<'uint32'>('costsComplete') : undefined,
-          costLimit: props.costLimit !== undefined ? getView<'float32'>('costLimit') : undefined,
-          demand: getView<'float32'>('demand'),
-          supply: getView<'float32'>('supply'),
-          parameters: getView<'float32'>('parameters'),
+            props.costsComplete !== undefined ? getView('costsComplete', 'uint32') : undefined,
+          costLimit: props.costLimit !== undefined ? getView('costLimit', 'float32') : undefined,
+          demand: getView('demand', 'float32'),
+          supply: getView('supply', 'float32'),
+          parameters: getView('parameters', 'float32'),
           output: {
             assignments: getView<'float32'>('assignments'),
             scores: getView<'float32'>('scores'),

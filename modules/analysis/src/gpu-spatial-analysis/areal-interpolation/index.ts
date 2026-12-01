@@ -18,10 +18,10 @@ export type {
 export {
   GPUPycnophylacticInterpolation,
   GPU_PYCNOPHYLACTIC_MAXIMUM_ITERATIONS
-} from './gpu-pycnophylactic';
+} from './gpu-pycnophylactic-interpolation';
 export type {
   GPUPycnophylacticInterpolationKernel,
   GPUPycnophylacticInterpolationOutput,
   GPUPycnophylacticInterpolationProps
-} from './gpu-pycnophylactic';
+} from './gpu-pycnophylactic-interpolation';
 export {getSphericalRasterCellArea} from '../../analysis-core/kernels/spherical-cell-area';

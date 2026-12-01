@@ -8,7 +8,7 @@ import {
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import {
   captureConstructionFields,
-  snapshotConstructionFields
+  captureConstructionFieldSubset
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {snapshotRasterGrid} from '../../raster-analysis/raster-grid/raster-construction-snapshot';
@@ -79,7 +79,7 @@ export function captureTerrainStreamOrderOperationProps(props: TerrainStreamOrde
     grid: snapshotRasterGrid(captured.grid),
     output: {
       streamOrder: output.streamOrder,
-      status: status && snapshotConstructionFields(status, statusPorts)
+      status: status && captureConstructionFieldSubset(status, statusPorts)
     }
   };
 }
@@ -108,8 +108,8 @@ export class GPUTerrainStreamOrderOperation extends GPUContributorOperation {
         new GPUTerrainStreamOrder({
           ...captured,
           id,
-          flowDirections: getView<'uint32'>('flowDirections'),
-          streams: getView<'uint32'>('streams'),
+          flowDirections: getView('flowDirections', 'uint32'),
+          streams: getView('streams', 'uint32'),
           output: {
             streamOrder: getView<'uint32'>('streamOrder'),
             status: {

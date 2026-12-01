@@ -40,8 +40,8 @@ export class GPURasterMedoidCompositeOperation extends GPUContributorOperation {
         new GPURasterMedoidComposite({
           ...props,
           id,
-          values: getView<'float32'>('values'),
-          mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
+          values: getView('values', 'float32'),
+          mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
           output: {
             composite: getView<'float32'>('composite'),
             sliceIndex: getView<'uint32'>('sliceIndex'),

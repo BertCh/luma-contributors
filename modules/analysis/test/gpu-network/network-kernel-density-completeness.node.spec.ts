@@ -16,7 +16,7 @@ import {
   executeCommandNodesOnCPU
 } from '../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 
-it('Decision 26 rejects both legacy KDE output spellings with migration paths', () => {
+it('Decision 26 requires a named KDE status map', () => {
   const device = createNullWebGPUDevice();
   const graph = new GPUCommandGraph(device);
   const view = <Format extends 'float32' | 'uint32'>(name: string, format: Format) =>
@@ -34,17 +34,6 @@ it('Decision 26 rejects both legacy KDE output spellings with migration paths', 
     validity: view('validity', 'uint32')
   };
   try {
-    expect(
-      () =>
-        new GPUNetworkKernelDensity({
-          ...props,
-          output: {
-            ...output,
-            // @ts-expect-error Named status ports belong directly under output.status.
-            ports: {status: {invalidCount: view('invalid-count', 'uint32')}}
-          }
-        })
-    ).toThrow(/^density-migration .*use output\.status\.invalidCount/);
     expect(
       () =>
         new GPUNetworkKernelDensity({

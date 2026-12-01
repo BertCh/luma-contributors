@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateOperationGraphNames,
@@ -32,7 +35,7 @@ const KNOWN_STATUS_OUTPUTS = [
 function snapshotRoutingStatus(
   id: string,
   status: NetworkOptimizationStatusValues
-): NetworkOptimizationStatusValues {
+): Readonly<NetworkOptimizationStatusValues> {
   const enumerableKeys = Object.keys(status);
   for (const key of Reflect.ownKeys(status)) {
     validateRequirement(
@@ -41,39 +44,39 @@ function snapshotRoutingStatus(
       `output.status.${String(key)} must be a supported field (${KNOWN_STATUS_OUTPUTS.join(', ')})`
     );
   }
-  return snapshotConstructionFields(status, [
-    ...(enumerableKeys as (keyof NetworkOptimizationStatusValues)[]),
+  const statusFields: Readonly<Record<string, string | undefined>> = status;
+  return captureConstructionFieldSubset(statusFields, [
+    ...enumerableKeys,
     ...KNOWN_STATUS_OUTPUTS.filter(port => !enumerableKeys.includes(port))
   ]);
 }
 
 /** Construction-time props and the selected graph ports. @internal */
-export type NetworkTimeRoutingOperationPorts = Readonly<{
-  /** Construction-time copy of the caller's props for deferred execution. */
-  props: Readonly<NetworkTimeRoutingOperationProps>;
-  /** Logical input port to graph value name. */
-  inputs: Readonly<Record<string, string>>;
-  /** Selected output ports, including their graph value names, formats and lengths. */
-  outputs: Readonly<Record<string, GPUContributorOperationOutput>>;
-}>;
+export type NetworkTimeRoutingOperationPorts = ReturnType<
+  typeof getNetworkTimeRoutingOperationPorts
+>;
 
 /** Capture and validate graph port names without applying either backend's limits. @internal */
-export function getNetworkTimeRoutingOperationPorts(
-  inputProps: NetworkTimeRoutingOperationProps
-): NetworkTimeRoutingOperationPorts {
+export function getNetworkTimeRoutingOperationPorts(inputProps: NetworkTimeRoutingOperationProps) {
   const inputId = inputProps.id;
   const id = inputId ?? 'network-time-routing';
   const inputOutput = inputProps.output;
   const outputKeys = Object.keys(inputOutput);
+  const enumerableOutputs: (typeof KNOWN_OUTPUTS)[number][] = [];
+  const isKnownOutput = (key: string): key is (typeof KNOWN_OUTPUTS)[number] =>
+    KNOWN_OUTPUTS.some(port => port === key);
   for (const key of outputKeys) {
-    if (KNOWN_OUTPUTS.some(port => port === key)) continue;
+    if (isKnownOutput(key)) {
+      enumerableOutputs.push(key);
+      continue;
+    }
     validateRequirement(
       id,
       false,
       `output.${key} is not an output of this operation (known: ${KNOWN_OUTPUTS.join(', ')})`
     );
   }
-  const settings = snapshotConstructionFields(inputProps, [
+  const settings = captureConstructionFields(inputProps, [
     'stateCount',
     'transitionCount',
     'stateVertices',
@@ -86,10 +89,18 @@ export function getNetworkTimeRoutingOperationPorts(
     'waitingPolicy',
     'maximumRelaxations'
   ]);
-  const output = snapshotConstructionFields(inputOutput, [
-    ...(outputKeys as (typeof KNOWN_OUTPUTS)[number][]),
+  const capturedOutput = captureConstructionFieldSubset(inputOutput, [
+    ...enumerableOutputs,
     ...KNOWN_OUTPUTS.filter(port => !outputKeys.includes(port))
   ]);
+  // The two lists together attempt every known key, including required graph ports.
+  const output = capturedOutput as typeof capturedOutput &
+    Readonly<
+      Pick<
+        NetworkTimeRoutingOperationProps['output'],
+        Extract<(typeof KNOWN_OUTPUTS)[number], 'arrivals' | 'predecessorTransitions' | 'summary'>
+      >
+    >;
   const props = Object.freeze({
     ...settings,
     id: inputId,

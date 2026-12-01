@@ -20,7 +20,7 @@ import {
   validateSinglePackedView
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import type {GPUNetworkCostMatrixResult} from './gpu-network-cost-matrix';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -61,9 +61,9 @@ export type GPUNetworkCatchmentAdapterProps = {
  */
 export function addNetworkCatchmentAdapter<Parameters>(
   graph: GPUCommandGraph<Parameters>,
-  props: GPUNetworkCatchmentAdapterProps
+  originalProps: GPUNetworkCatchmentAdapterProps
 ): {matrix: GPUNetworkCostMatrixResult; contributor: GPUNetworkAccessibility} {
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(originalProps, [
     'id',
     'matrix',
     'facilityAxis',
@@ -76,9 +76,9 @@ export function addNetworkCatchmentAdapter<Parameters>(
     'complete',
     'method'
   ]);
-  props = Object.freeze({
+  const props = Object.freeze({
     ...captured,
-    matrix: snapshotConstructionFields(captured.matrix, [
+    matrix: captureConstructionFields(captured.matrix, [
       'values',
       'rowCount',
       'columnCount',
@@ -272,6 +272,28 @@ export type GPUNetworkAccessibilitySettings = {
     }
 );
 
+const ACCESSIBILITY_FIELDS = [
+  'id',
+  'costs',
+  'costsComplete',
+  'costLimit',
+  'status',
+  'orientation',
+  'opportunityWeights',
+  'parameters',
+  'cumulative',
+  'gravity',
+  'catchment'
+] as const satisfies readonly (keyof GPUNetworkAccessibilityProps)[];
+
+type CapturedAccessibility = ReturnType<typeof snapshotNetworkAccessibilityProps>;
+type NetworkAccessibilitySnapshot = CapturedAccessibility &
+  (
+    | Readonly<{cumulative: NonNullable<CapturedAccessibility['cumulative']>}>
+    | Readonly<{gravity: NonNullable<CapturedAccessibility['gravity']>}>
+    | Readonly<{catchment: NonNullable<CapturedAccessibility['catchment']>}>
+  );
+
 const DECAY_CODES: Record<GPUNetworkAccessibilityDecay, number> = {
   none: 0,
   exponential: 1,
@@ -433,7 +455,7 @@ export class GPUNetworkAccessibility implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNetworkAccessibilityProps;
+  readonly props: NetworkAccessibilitySnapshot;
   /** Resolved matrix orientation. */
   readonly orientation: 'opportunity-rows' | 'origin-rows';
   /** Matrix rows. */
@@ -441,29 +463,9 @@ export class GPUNetworkAccessibility implements GPUCommandNodeProducer {
   /** Matrix columns (network nodes). */
   readonly nodeCount: number;
 
-  constructor(props: GPUNetworkAccessibilityProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'costs',
-      'costsComplete',
-      'costLimit',
-      'status',
-      'orientation',
-      'opportunityWeights',
-      'parameters',
-      'cumulative',
-      'gravity',
-      'catchment'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      status: captured.status && snapshotConstructionFields(captured.status, ['complete']),
-      catchment:
-        captured.catchment &&
-        snapshotConstructionFields(captured.catchment, ['method', 'demand', 'output', 'ratios'])
-    }) as GPUNetworkAccessibilityProps;
+  constructor(originalProps: GPUNetworkAccessibilityProps) {
+    const props = snapshotNetworkAccessibilityProps(originalProps);
     this.id = props.id ?? 'network-accessibility';
-    this.props = props;
     const outputs = {
       cumulative: props.cumulative,
       gravity: props.gravity,
@@ -559,10 +561,11 @@ export class GPUNetworkAccessibility implements GPUCommandNodeProducer {
         throw new Error(`${id} catchment.ratios length must equal the row count`);
       }
     }
-    if (!props.cumulative && !props.gravity && !catchment) {
+    if (!hasAccessibilityOutput(props)) {
       throw new Error(`${id} needs at least one of cumulative, gravity, or catchment`);
     }
     validateGraphOutputsDisjointFromInputs(id, Object.values(outputs), getInputs(props));
+    this.props = props;
   }
 
   /**
@@ -752,8 +755,25 @@ export class GPUNetworkAccessibility implements GPUCommandNodeProducer {
   }
 }
 
+function snapshotNetworkAccessibilityProps(originalProps: GPUNetworkAccessibilityProps) {
+  const captured = captureConstructionFields(originalProps, ACCESSIBILITY_FIELDS);
+  return Object.freeze({
+    ...captured,
+    status: captured.status && captureConstructionFields(captured.status, ['complete']),
+    catchment:
+      captured.catchment &&
+      captureConstructionFields(captured.catchment, ['method', 'demand', 'output', 'ratios'])
+  });
+}
+
+function hasAccessibilityOutput(
+  props: CapturedAccessibility
+): props is NetworkAccessibilitySnapshot {
+  return Boolean(props.cumulative || props.gravity || props.catchment);
+}
+
 /** Returns every read-only view of an accessibility contributor. */
-function getInputs(props: GPUNetworkAccessibilityProps): (GraphDataView | undefined)[] {
+function getInputs(props: NetworkAccessibilitySnapshot): (GraphDataView | undefined)[] {
   return [
     props.costs,
     props.opportunityWeights,

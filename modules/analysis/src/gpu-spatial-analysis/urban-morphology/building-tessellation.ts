@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {captureUrbanLandscapeDestinations} from '../landscape-ecology/urban-landscape-destinations';
 import {getSpatialAnalysisPackedKernelNodes} from '../geographic-distribution/spatial-analysis-packed-kernel';
 import type {VertexFormat} from '@luma.gl/core';
@@ -168,8 +168,7 @@ export function addBuildingTessellationReferenceRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUBuildingTessellationProps
 ) {
-  const hasRemovedOutputs = 'outputs' in props;
-  props = snapshotConstructionFields(props, [
+  props = captureConstructionFields(props, [
     'id',
     'mode',
     'segments',
@@ -186,7 +185,6 @@ export function addBuildingTessellationReferenceRecipe<Parameters>(
     'output'
   ]);
   const id = props.id ?? 'building-tessellation';
-  validateRequirement(id, !hasRemovedOutputs, 'outputs was removed; use output');
   props = {
     ...props,
     output: captureUrbanLandscapeDestinations(id, {output: props.output}, [

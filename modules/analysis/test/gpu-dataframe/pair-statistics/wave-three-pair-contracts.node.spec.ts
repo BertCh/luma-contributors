@@ -33,6 +33,8 @@ import {
   type GPUPointPatternIndicesSettings
 } from '../../../src/dataframe-analysis/pair-statistics/point-pattern-indices-parameters';
 import {getGPUVariogramParameterValues} from '../../../src/dataframe-analysis/pair-statistics/variogram-parameters';
+import type {GPUSpatialContext} from '../../../src/analysis-core/contracts/spatial-context';
+import type {GPUTemporalContext} from '../../../src/analysis-core/contracts/temporal-context';
 
 it('PCK-01 uses scalar positions at the eight-byte prefix on the space-time route', () => {
   const device = createNullWebGPUDevice();
@@ -184,17 +186,13 @@ it('FRM-01 validates original destinations with a custom operation ID', () => {
     ).toThrow(/^custom-fit /);
 });
 
-it('TYP-02 returns fixed variogram fit shapes and rejects the removed flag', () => {
+it('TYP-02 returns fixed variogram fit shapes', () => {
   const input = {distances: [1, 2, 3], semivariances: [1, 2, 3], pairCounts: [1, 1, 1]};
   const model = fitVariogramModel(input, {model: 'spherical'});
   const diagnostics = fitVariogramModelWithDiagnostics(input, {model: 'spherical'});
   expectTypeOf(model).toEqualTypeOf<VariogramModel>();
   expectTypeOf(diagnostics).toEqualTypeOf<VariogramModelFitDiagnostics>();
   expect(model).toEqual(diagnostics.model);
-  const legacy = {model: 'spherical' as const, diagnostics: true};
-  expect(() => fitVariogramModel(input, legacy)).toThrow(
-    /diagnostics was removed.*WithDiagnostics/
-  );
 });
 
 it('NAM-10 and NAM-11 preserve words four and six using the canonical settings', () => {
@@ -203,12 +201,6 @@ it('NAM-10 and NAM-11 preserve words four and six using the canonical settings',
     getGPUPointPatternIndicesParameterValues({...settings, analyticAlternative: 'lesser'})[6]
   ).toBe(2);
   expect(getGPUPointPatternIndicesParameterValues({...settings, indexCellSizeHint: 3})[4]).toBe(3);
-  expect(() =>
-    getGPUPointPatternIndicesParameterValues({...settings, ...{alternative: 'greater'}})
-  ).toThrow(/alternative was removed.*analyticAlternative/);
-  expect(() =>
-    getGPUPointPatternIndicesParameterValues({...settings, ...{maximumDistance: 2}})
-  ).toThrow(/maximumDistance was removed.*indexCellSizeHint/);
   for (const invalid of ['folded', 'directed'])
     expect(() =>
       getGPUPointPatternIndicesParameterValues({...settings, analyticAlternative: invalid as never})
@@ -218,9 +210,6 @@ it('NAM-10 and NAM-11 preserve words four and six using the canonical settings',
 it('UNI-19 packs sectorOffsetRadians and rejects the old offset key', () => {
   const settings = {bounds: [0, 0, 1, 1] as const, maximumDistance: 1};
   expect(getGPUVariogramParameterValues({...settings, sectorOffsetRadians: 0.25})[5]).toBe(0.25);
-  expect(() => getGPUVariogramParameterValues({...settings, ...{azimuthOffset: 0.5}})).toThrow(
-    /azimuthOffset was removed.*sectorOffsetRadians/
-  );
 });
 
 it('NUM-04 generates a publication guard for the actual GPU summary', () => {
@@ -252,17 +241,37 @@ it('TSC-02 preserves each concrete output map and GPU resource identity', () => 
     const graph = new GPUCommandGraph(device);
     const first = createTransientView(graph, 'first', 'float32', 1);
     const replacement = createTransientView(graph, 'replacement', 'float32', 1);
-    const props = {gridSize: [2, 3] as const, output: {k: first}};
+    const props = {gridSize: [2, 3] as const, output: {k: first, unselected: replacement}};
     const captured = snapshotSpaceTimePairProps(props, ['gridSize', 'output'], ['k']);
-    expectTypeOf(captured).toEqualTypeOf<typeof props>();
+    expectTypeOf(captured).toEqualTypeOf<
+      Readonly<{
+        gridSize: typeof props.gridSize;
+        output: Readonly<Pick<typeof props.output, 'k'>>;
+        spatialContext: Readonly<GPUSpatialContext> | undefined;
+        temporalContext: Readonly<GPUTemporalContext> | undefined;
+      }>
+    >();
     props.output.k = replacement;
     expect(captured.output.k).toBe(first);
+    expect(captured.output).not.toHaveProperty('unselected');
     expect(Object.isFrozen(captured.output)).toBe(true);
-    const diggle = {gridSize: [2, 3] as const, output: {d: first, summary: replacement}};
+    const diggle = {
+      gridSize: [2, 3] as const,
+      output: {d: first, summary: replacement, unselected: first}
+    };
     const second = snapshotSpaceTimePairProps(diggle, ['gridSize', 'output'], ['d', 'summary']);
-    expectTypeOf(second).toEqualTypeOf<typeof diggle>();
+    expectTypeOf(second).toEqualTypeOf<
+      Readonly<{
+        gridSize: typeof diggle.gridSize;
+        output: Readonly<Pick<typeof diggle.output, 'd' | 'summary'>>;
+        spatialContext: Readonly<GPUSpatialContext> | undefined;
+        temporalContext: Readonly<GPUTemporalContext> | undefined;
+      }>
+    >();
     expect(second.output.d).toBe(first);
     expect(second.output.summary).toBe(replacement);
+    expect(second.output).not.toHaveProperty('unselected');
+    expect(Object.isFrozen(second.output)).toBe(true);
   } finally {
     device.destroy();
   }

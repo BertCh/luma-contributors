@@ -11,7 +11,10 @@ import {expect, it} from 'vitest';
 const SOURCE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../src');
 const ONTOLOGY_DIRECTORY = 'gpu-spatial-analysis/ontology';
 const ADVICE_DIRECTORY = `${ONTOLOGY_DIRECTORY}/analysis-experience`;
+const ROOT_BARREL = 'index.ts';
 const ANALYSIS_ENTRIES = [
+  '.',
+  ONTOLOGY_DIRECTORY,
   'geospatial-analysis',
   'dataframe-analysis',
   'raster-analysis',
@@ -88,7 +91,9 @@ function resolveRuntimeTarget(file: string, specifier: string): string | undefin
   if (specifier.startsWith('.')) {
     return resolve(dirname(file), specifier.replace(/\.(?:js|mjs|cjs)$/, ''));
   }
-  if (specifier === '@luma-contributors/analysis') return join(SOURCE_ROOT, 'index.ts');
+  if (specifier === '@luma-contributors/analysis') return join(SOURCE_ROOT, ROOT_BARREL);
+  if (specifier === '@luma-contributors/analysis/catalog')
+    return join(SOURCE_ROOT, ONTOLOGY_DIRECTORY);
   const packagePrefix = '@luma-contributors/analysis/';
   return specifier.startsWith(packagePrefix)
     ? resolve(SOURCE_ROOT, specifier.slice(packagePrefix.length))
@@ -187,10 +192,12 @@ function findAdviceImportViolations(
       if (targetPath === ADVICE_DIRECTORY || targetPath.startsWith(`${ADVICE_DIRECTORY}/`)) {
         return [sourcePath, targetPath];
       }
-      // Follow ontology barrels and helpers. Every other source file is checked independently.
-      if (targetPath === ONTOLOGY_DIRECTORY || targetPath.startsWith(`${ONTOLOGY_DIRECTORY}/`)) {
-        const resolvedFile = resolveRuntimeSourceFile(target, fileExists);
-        const chain = resolvedFile && findAdviceChain(resolvedFile, visited);
+      // Follow discovery facades and ontology helpers to catch indirect imports from producers.
+      const resolvedFile = resolveRuntimeSourceFile(target, fileExists);
+      if (!resolvedFile) continue;
+      const resolvedPath = getSourceRelativePath(resolvedFile);
+      if (resolvedPath === ROOT_BARREL || resolvedPath.startsWith(`${ONTOLOGY_DIRECTORY}/`)) {
+        const chain = findAdviceChain(resolvedFile, visited);
         if (chain) return [sourcePath, ...chain];
       }
     }
@@ -199,7 +206,9 @@ function findAdviceImportViolations(
 
   const violations: string[] = [];
   for (const file of sourceFiles) {
-    if (getSourceRelativePath(file).startsWith(`${ONTOLOGY_DIRECTORY}/`)) continue;
+    const sourcePath = getSourceRelativePath(file);
+    // The root intentionally forwards catalog lookups, which consult analysis experience.
+    if (sourcePath === ROOT_BARREL || sourcePath.startsWith(`${ONTOLOGY_DIRECTORY}/`)) continue;
     const chain = findAdviceChain(file, new Set());
     if (chain) violations.push(chain.join(' -> '));
   }
@@ -214,7 +223,11 @@ it('reports direct and barrel-mediated advice imports while allowing type-only i
     ],
     [
       join(SOURCE_ROOT, 'gpu-spatial-analysis/indirect.ts'),
-      "import {getAdvice} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';"
+      "import {getAdvice} from '@luma-contributors/analysis/catalog';"
+    ],
+    [
+      join(SOURCE_ROOT, 'gpu-spatial-analysis/root-import.ts'),
+      "import {search} from '@luma-contributors/analysis';"
     ],
     [
       join(SOURCE_ROOT, 'gpu-spatial-analysis/dynamic.ts'),
@@ -229,7 +242,8 @@ it('reports direct and barrel-mediated advice imports while allowing type-only i
       `export {type Advice} from './ontology/analysis-experience/index';
        import type AdviceModule = require('./ontology/analysis-experience/index');`
     ],
-    [join(SOURCE_ROOT, ONTOLOGY_DIRECTORY, 'index.ts'), "export * from './analysis-experience';"]
+    [join(SOURCE_ROOT, ONTOLOGY_DIRECTORY, 'index.ts'), "export * from './analysis-experience';"],
+    [join(SOURCE_ROOT, ROOT_BARREL), "export {search} from '@luma-contributors/analysis/catalog';"]
   ]);
   expect(
     findAdviceImportViolations(
@@ -240,9 +254,27 @@ it('reports direct and barrel-mediated advice imports while allowing type-only i
   ).toEqual([
     'gpu-spatial-analysis/direct.ts -> gpu-spatial-analysis/ontology/analysis-experience/index',
     'gpu-spatial-analysis/indirect.ts -> gpu-spatial-analysis/ontology/index.ts -> gpu-spatial-analysis/ontology/analysis-experience',
+    'gpu-spatial-analysis/root-import.ts -> index.ts -> gpu-spatial-analysis/ontology/index.ts -> gpu-spatial-analysis/ontology/analysis-experience',
     'gpu-spatial-analysis/dynamic.ts -> gpu-spatial-analysis/ontology/analysis-experience/index',
     'gpu-spatial-analysis/import-equals.ts -> gpu-spatial-analysis/ontology/analysis-experience/index'
   ]);
+});
+
+it.each(['../../index', '../..'])('follows the root barrel imported as %s', specifier => {
+  const producer = 'gpu-spatial-analysis/point-density/fixture.ts';
+  const catalogBarrel = `${ONTOLOGY_DIRECTORY}/index.ts`;
+  const files = new Map([
+    [join(SOURCE_ROOT, producer), `import {search} from '${specifier}';`],
+    [join(SOURCE_ROOT, ROOT_BARREL), "export {search} from '@luma-contributors/analysis/catalog';"],
+    [join(SOURCE_ROOT, catalogBarrel), "export * from './analysis-experience';"]
+  ]);
+  expect(
+    findAdviceImportViolations(
+      [...files.keys()],
+      file => files.get(file)!,
+      file => files.has(file)
+    )
+  ).toEqual([`${producer} -> ${ROOT_BARREL} -> ${catalogBarrel} -> ${ADVICE_DIRECTORY}`]);
 });
 
 it('keeps value imports into analysis experience within ontology', () => {

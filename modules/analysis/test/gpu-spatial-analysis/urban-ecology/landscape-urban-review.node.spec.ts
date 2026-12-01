@@ -45,37 +45,6 @@ it('UCT-03 local measures use polar rays and keep the supplied destination', () 
   }
 });
 
-it('UCT-03 retired isovist destinations reject before allocating recipe storage', () => {
-  const device = createNullWebGPUDevice();
-  try {
-    const graph = new GPUCommandGraph(device);
-    const props = {
-      positions: createTransientView(graph, 'origins', 'float32x2', 1),
-      segments: createTransientView(graph, 'obstacles', 'float32x4', 1),
-      rayCount: 4,
-      maximumDistance: 0.1,
-      output: {localMeasures: createTransientView(graph, 'new-measures', 'float32x4', 1)}
-    };
-    const state = graph as unknown as {buffers: Map<string, unknown>};
-    const before = [...state.buffers.keys()];
-    const removedMeasures = {
-      ...props,
-      output: {...props.output, measures: props.output.localMeasures}
-    };
-    expect(() => addIsovistsRecipe(graph, removedMeasures)).toThrow(
-      /output.measures was removed; use output.localMeasures/
-    );
-    const removedOutputs = {...props, outputs: props.output};
-    expect(() => addIsovistsRecipe(graph, removedOutputs)).toThrow(
-      /outputs was removed; use output/
-    );
-    expect(getNodeCount(graph)).toBe(0);
-    expect([...state.buffers.keys()]).toEqual(before);
-  } finally {
-    device.destroy();
-  }
-});
-
 it.each([
   ['positions', 'strided'],
   ['segments', 'strided'],

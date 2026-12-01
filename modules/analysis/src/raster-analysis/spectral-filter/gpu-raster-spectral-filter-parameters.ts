@@ -17,12 +17,15 @@ export const MINIMUM_RASTER_SPECTRAL_SIGMA = Math.fround(1e-6);
 export type GPURasterSpectralFilterSettings = {
   /** Low-pass includes this radius; high-pass excludes it. Default 0.25 cycles/pixel. */
   cutoff?: number;
+  /** Inclusive inner radius of the band-pass filter, defaulting to 0 cycles/pixel. */
   lowerCutoff?: number;
+  /** Inclusive outer radius of the band-pass filter, defaulting to 0.25 cycles/pixel. */
   upperCutoff?: number;
   /** Gaussian standard deviation in frequency space, default 0.1 cycles/pixel. */
   sigma?: number;
   /** Notch center (column,row) frequency in [-0.5,0.5]; its conjugate is also removed. */
   notchCenter?: readonly [number, number];
+  /** Inclusive radius of the rejected disk around each notch center, defaulting to 0.05 cycles/pixel. */
   notchRadius?: number;
 };
 

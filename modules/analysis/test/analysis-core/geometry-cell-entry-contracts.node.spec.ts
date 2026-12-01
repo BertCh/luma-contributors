@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import typescript from 'typescript';
 import {expect, expectTypeOf, it, vi} from 'vitest';
 import * as spatial from '@luma-contributors/analysis/gpu-spatial-analysis';
-import * as ontology from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import * as ontology from '@luma-contributors/analysis/catalog';
 import type * as network from '@luma-contributors/analysis/gpu-network';
 import type * as terrain from '@luma-contributors/analysis/gpu-terrain';
 import type {
@@ -40,7 +40,7 @@ import type {
   GPUAnalysisTaskResult,
   GPUAnalysisArrayForm,
   GPUAnalysisFormContract
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 import type {
   CPUNetworkTimeRoutingResult,
   CPUNetworkTravelTimePercentilesResult,

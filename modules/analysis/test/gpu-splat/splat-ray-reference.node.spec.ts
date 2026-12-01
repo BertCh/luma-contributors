@@ -581,9 +581,9 @@ it('keeps a tile candidate at two sigma but rejects its ray response at one-sigm
     [1, 1, 1]
   );
   expect(frame.tileOffsets).toEqual(Uint32Array.of(0, 1));
-  expect(frame.pairRows).toEqual(Uint32Array.of(0));
+  expect(frame.sceneRows).toEqual(Uint32Array.of(0));
   expect(grid.cellOffsets).toEqual(Uint32Array.of(0, 1));
-  expect(grid.pairRows).toEqual(Uint32Array.of(0));
+  expect(grid.sceneRows).toEqual(Uint32Array.of(0));
   expect([frame.overflow, grid.overflow]).toEqual([0, 0]);
 
   const centre = [0.5, 0.5] as const;
@@ -734,7 +734,7 @@ it('builds x-fastest cell lists across the centre planes and truncates in scene 
   const settings = {origin: [0, 0, 0] as const, cellSize: 1};
   expect(computeSplatRayGridOnCPU(scene, settings, [2, 2, 2])).toEqual({
     cellOffsets: Uint32Array.of(0, 3, 5, 6, 7, 8, 9, 10, 11),
-    pairRows: Uint32Array.of(0, 1, 2, 0, 2, 2, 2, 2, 2, 2, 2),
+    sceneRows: Uint32Array.of(0, 1, 2, 0, 2, 2, 2, 2, 2, 2, 2),
     count: 11,
     requiredCount: 11,
     overflow: 0,
@@ -742,7 +742,7 @@ it('builds x-fastest cell lists across the centre planes and truncates in scene 
   });
   expect(computeSplatRayGridOnCPU(scene, settings, [2, 2, 2], {pairCapacity: 4})).toEqual({
     cellOffsets: Uint32Array.of(0, 3, 4, 4, 4, 4, 4, 4, 4),
-    pairRows: Uint32Array.of(0, 1, 2, 0),
+    sceneRows: Uint32Array.of(0, 1, 2, 0),
     count: 4,
     requiredCount: 11,
     overflow: 1,
@@ -750,7 +750,7 @@ it('builds x-fastest cell lists across the centre planes and truncates in scene 
   });
   expect(computeSplatRayGridOnCPU(scene, settings, [2, 2, 2], {pairCapacity: 0})).toEqual({
     cellOffsets: new Uint32Array(9),
-    pairRows: new Uint32Array(0),
+    sceneRows: new Uint32Array(0),
     count: 0,
     requiredCount: 11,
     overflow: 1,
@@ -768,7 +768,7 @@ it('rotates the support box of an anisotropic splat before binning', () => {
   const grid = computeSplatRayGridOnCPU(scene, {origin: [0, 0, 0], cellSize: 1}, [2, 2, 2]);
   // Row 0 reaches +x. The quarter turn about z makes row 1 reach +y.
   expect(grid.cellOffsets).toEqual(Uint32Array.of(0, 2, 3, 4, 4, 4, 4, 4, 4));
-  expect(grid.pairRows).toEqual(Uint32Array.of(0, 1, 0, 1));
+  expect(grid.sceneRows).toEqual(Uint32Array.of(0, 1, 0, 1));
 });
 
 it('includes an exactly touching rotated support face and preserves truncation evidence', () => {
@@ -781,7 +781,7 @@ it('includes an exactly touching rotated support face and preserves truncation e
   const settings = {origin: [0, 0, 0] as const, cellSize: 1, supportSigma: 1};
   expect(computeSplatRayGridOnCPU(scene, settings, [1, 2, 1])).toEqual({
     cellOffsets: Uint32Array.of(0, 1, 2),
-    pairRows: Uint32Array.of(0, 0),
+    sceneRows: Uint32Array.of(0, 0),
     count: 2,
     requiredCount: 2,
     overflow: 0,
@@ -789,7 +789,7 @@ it('includes an exactly touching rotated support face and preserves truncation e
   });
   expect(computeSplatRayGridOnCPU(scene, settings, [1, 2, 1], {pairCapacity: 1})).toEqual({
     cellOffsets: Uint32Array.of(0, 1, 1),
-    pairRows: Uint32Array.of(0),
+    sceneRows: Uint32Array.of(0),
     count: 1,
     requiredCount: 2,
     overflow: 1,
@@ -822,7 +822,7 @@ it('packs scene and settings before building the CSR for GPU upload', () => {
     expect(packed.settings.supportSigma).toBe(1);
     expect(packed.parameters[4]).toBe(1);
     expect(packed.lists.cellOffsets).toEqual(Uint32Array.of(0, 1, 2));
-    expect(packed.lists.pairRows).toEqual(Uint32Array.of(0, 0));
+    expect(packed.lists.sceneRows).toEqual(Uint32Array.of(0, 0));
     expect(packed.lists.requiredCount).toBe(2);
     const ray: SplatReferenceRay = {
       origin: [1, 0, 0.5],

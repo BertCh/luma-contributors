@@ -173,19 +173,20 @@ export function getCovarianceNormalNodes<Parameters>(
     validity,
     status: {candidateOverflow}
   } = output;
-  const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+  const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
   validateGraphViewsBelongToGraph(id, graph, Object.values(scene));
   validateGraphChunkBindingRanges(graph, id, {
     'output.normals': normals,
     'output.validity': validity,
     'output.status.candidateOverflow': candidateOverflow,
     'frame.status.overflow': frame.status.overflow,
+    'frame.status.precisionCullCount': frame.status.precisionCullCount,
     parameters: props.parameters,
     ...(hasCandidates
       ? {
           'frame.records': frame.records,
           'frame.tileOffsets': frame.tileOffsets,
-          'frame.pairRows': frame.pairRows,
+          'frame.sceneRows': frame.sceneRows,
           'frame.cameraParameters': frame.cameraParameters,
           'scene.positions': frame.cameraKind === 'perspective' ? scene.positions : undefined,
           'scene.scales': scene.scales,

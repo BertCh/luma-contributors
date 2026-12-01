@@ -8,7 +8,7 @@ import {
   validateSinglePackedView,
   validateGraphViewsBelongToGraph
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFieldSubset} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   type WGSLKernelBinding
@@ -48,13 +48,16 @@ type ResolvedCellSource<Props extends GPUCellSourceInput> = Omit<
   source?: GPUCountedCellSource;
 };
 
-function snapshotSourceMetadata<Metadata extends object>(
-  metadata: Metadata,
-  fields: readonly (keyof Metadata)[]
-): Metadata {
-  return snapshotConstructionFields(metadata, [
-    ...new Set([...(Reflect.ownKeys(metadata) as (keyof Metadata)[]), ...fields])
-  ]);
+function snapshotSourceMetadata<
+  Metadata extends object,
+  const Keys extends readonly (keyof Metadata)[]
+>(metadata: Metadata, fields: Keys & (number extends Keys['length'] ? never : unknown)) {
+  const captured = captureConstructionFieldSubset(
+    metadata as Metadata & Record<PropertyKey, unknown>,
+    [...new Set([...Reflect.ownKeys(metadata), ...fields])]
+  );
+  // The dynamic keys preserve extra own metadata. Every declared field is always included.
+  return captured as Readonly<Pick<Metadata, Keys[number]>>;
 }
 
 /** Resolve fields as replacements; capture metadata without copying live GPU resources. @internal */

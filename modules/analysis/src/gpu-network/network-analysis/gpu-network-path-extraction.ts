@@ -17,7 +17,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCompactOutput} from '../../analysis-core/kernels/gpu-contributor-types';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateCompactOutput,
@@ -142,10 +142,8 @@ export type GPUNetworkPathExtractionProps = {
   edges?: GPUNetworkPathExtractionEdges;
 };
 
-function snapshotNetworkPathExtractionProps(
-  props: GPUNetworkPathExtractionProps
-): GPUNetworkPathExtractionProps {
-  const snapshot = snapshotConstructionFields(props, [
+function snapshotNetworkPathExtractionProps(props: GPUNetworkPathExtractionProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'predecessors',
     'predecessorEdges',
@@ -158,7 +156,7 @@ function snapshotNetworkPathExtractionProps(
     'output',
     'edges'
   ]);
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'ids',
     'nodeRows',
     'status',
@@ -167,9 +165,9 @@ function snapshotNetworkPathExtractionProps(
     'pathFound'
   ]);
   const edges =
-    snapshot.edges && snapshotConstructionFields(snapshot.edges, ['topology', 'edgeIds', 'output']);
+    snapshot.edges && captureConstructionFields(snapshot.edges, ['topology', 'edgeIds', 'output']);
   const edgeOutput =
-    edges && snapshotConstructionFields(edges.output, ['ids', 'edgeRows', 'status', 'lineOffsets']);
+    edges && captureConstructionFields(edges.output, ['ids', 'edgeRows', 'status', 'lineOffsets']);
   const statusFields = [
     'count',
     'overflow',
@@ -181,13 +179,13 @@ function snapshotNetworkPathExtractionProps(
     ...snapshot,
     output: Object.freeze({
       ...output,
-      status: snapshotConstructionFields(output.status, statusFields)
+      status: captureConstructionFields(output.status, statusFields)
     }),
     edges:
       edges && edgeOutput
         ? Object.freeze({
             ...edges,
-            topology: snapshotConstructionFields(edges.topology, [
+            topology: captureConstructionFields(edges.topology, [
               'offsets',
               'neighbors',
               'weights',
@@ -195,7 +193,7 @@ function snapshotNetworkPathExtractionProps(
             ]),
             output: Object.freeze({
               ...edgeOutput,
-              status: snapshotConstructionFields(edgeOutput.status, statusFields)
+              status: captureConstructionFields(edgeOutput.status, statusFields)
             })
           })
         : undefined
@@ -226,7 +224,7 @@ export class GPUNetworkPathExtraction implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUNetworkPathExtractionProps;
+  readonly props: ReturnType<typeof snapshotNetworkPathExtractionProps>;
   /** Resolved compile-time walk bound. */
   readonly maximumPathLength: number;
 
@@ -234,8 +232,8 @@ export class GPUNetworkPathExtraction implements GPUCommandNodeProducer {
    * @throws If a view has the wrong format or length, `maximumPathLength` or a numeric
    * `targetCount` is out of range, or an output shares a buffer with an input or another output.
    */
-  constructor(props: GPUNetworkPathExtractionProps) {
-    props = snapshotNetworkPathExtractionProps(props);
+  constructor(originalProps: GPUNetworkPathExtractionProps) {
+    const props = snapshotNetworkPathExtractionProps(originalProps);
     this.id = props.id ?? 'network-path-extraction';
     this.props = props;
     this.maximumPathLength = props.maximumPathLength ?? DEFAULT_MAXIMUM_PATH_LENGTH;

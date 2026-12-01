@@ -14,7 +14,7 @@ import type {
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -89,6 +89,17 @@ export type GPUSphericalArcOverlayProps = {
   };
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'spatialContext',
+  'left',
+  'right',
+  'referencePoint',
+  'operation',
+  'tolerance',
+  'output'
+] as const satisfies readonly (keyof GPUSphericalArcOverlayProps)[];
+
 /**
  * Bounded reference spherical arc arrangement and ring assembly, including non-hemisphere regions.
  * The serial arrangement accepts at most 128 total input vertices across both operands and
@@ -104,33 +115,24 @@ export class GPUSphericalArcOverlay implements GPUCommandNodeProducer {
   /** Validated coordinate space of the unit vectors. */
   readonly spatialContext: GPUSpatialContext;
   readonly referenceInside: boolean;
-  readonly props: GPUSphericalArcOverlayProps;
+  readonly props: Readonly<Pick<GPUSphericalArcOverlayProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
   constructor(props: GPUSphericalArcOverlayProps) {
     // Keep buffer/view identities live, but capture every validated descriptor and
     // compile-time scalar so replacing caller-owned nested props cannot bypass limits.
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'left',
-      'right',
-      'referencePoint',
-      'operation',
-      'tolerance',
-      'output'
-    ]);
+    const captured = captureConstructionFields(props, CONSTRUCTION_FIELDS);
     this.props = Object.freeze({
       ...captured,
-      left: snapshotConstructionFields(captured.left, [
+      left: captureConstructionFields(captured.left, [
         'positions',
         'ringOffsets',
         'referenceInside'
       ]),
-      right: snapshotConstructionFields(captured.right, [
+      right: captureConstructionFields(captured.right, [
         'positions',
         'ringOffsets',
         'referenceInside'
       ]),
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'positions',
         'ringOffsets',
         'counts',

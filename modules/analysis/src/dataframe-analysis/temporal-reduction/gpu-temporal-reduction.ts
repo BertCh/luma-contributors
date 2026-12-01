@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {SORTED_TIME_RANGE_MAXIMUM_ROW_COUNT} from './sorted-range-bounds';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {
   createTransientView,
@@ -170,12 +170,12 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTemporalReductionProps;
+  readonly props: Readonly<GPUTemporalReductionProps>;
   /** `cellCount * bucketCount`. */
   readonly slotCount: number;
 
   constructor(props: GPUTemporalReductionProps) {
-    props = snapshotConstructionFields(props, [
+    props = captureConstructionFields(props, [
       'id',
       'cellIds',
       'timestamps',
@@ -187,7 +187,7 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
       'output',
       'sorted'
     ]);
-    const declaredOutput = snapshotConstructionFields(props.output, [
+    const declaredOutput = captureConstructionFields(props.output, [
       'counts',
       'minimums',
       'maximums',
@@ -195,14 +195,14 @@ export class GPUTemporalReduction implements GPUCommandNodeProducer {
       'last',
       'occupiedSlots'
     ]);
-    const compact = snapshotConstructionFields(declaredOutput.occupiedSlots, ['ids', 'status']);
+    const compact = captureConstructionFields(declaredOutput.occupiedSlots, ['ids', 'status']);
     props = Object.freeze({
       ...props,
       output: Object.freeze({
         ...declaredOutput,
         occupiedSlots: Object.freeze({
           ...compact,
-          status: snapshotConstructionFields(compact.status, [
+          status: captureConstructionFields(compact.status, [
             'count',
             'overflow',
             'candidateOverflow',

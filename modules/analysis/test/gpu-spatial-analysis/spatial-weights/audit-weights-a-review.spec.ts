@@ -482,7 +482,7 @@ it('review 2 R5: binary then adaptive uniform retains chunk-only kNN metadata', 
             rowCount: 1,
             transform: 'raw' as const,
             symmetric: true as const,
-            provenance: {source: 'review', criterion: 'knn', k: 1}
+            provenance: {source: 'review', criterion: 'knn', neighborCount: 1}
           }
         }
       }))
@@ -1255,7 +1255,7 @@ it('R5: outer-only kNN provenance enables adaptive uniform kernels on plain chun
             rowCount: 2,
             transform: 'raw',
             symmetric: true,
-            provenance: {source: 'review', criterion: 'knn', k: 1}
+            provenance: {source: 'review', criterion: 'knn', neighborCount: 1}
           },
           chunks: [0, 1].map(rowStart => ({
             rowStart,

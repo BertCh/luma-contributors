@@ -18,7 +18,7 @@ import {
   getGraphViewChunks,
   validateGraphOutputsDisjointFromInputs
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {getBinarySearchWGSL} from '../../analysis-core/kernels/binary-search-wgsl';
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {GPUGroupStatistics} from '../../dataframe-analysis/group-statistics/index';
@@ -606,7 +606,7 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
   }
   const capturedRaster =
     props.isochrones?.raster &&
-    snapshotConstructionFields(props.isochrones.raster, [
+    captureConstructionFields(props.isochrones.raster, [
       'width',
       'height',
       'mode',
@@ -1071,7 +1071,7 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
     }
     let cellOutline = isochrones.cellOutline;
     if (isochrones.joinDemand && cellOutline?.rings) {
-      cellOutline = snapshotConstructionFields(cellOutline, [
+      cellOutline = captureConstructionFields(cellOutline, [
         'family',
         'resolution',
         'table',
@@ -1081,12 +1081,12 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
         'output',
         'rings'
       ]);
-      const rings = snapshotConstructionFields(cellOutline.rings!, [
+      const rings = captureConstructionFields(cellOutline.rings!, [
         'vertexTolerance',
         'normalizeWinding',
         'output'
       ]);
-      const ringOutput = snapshotConstructionFields(rings.output, [
+      const ringOutput = captureConstructionFields(rings.output, [
         'ringOffsets',
         'positions',
         'ringAreas',
@@ -1099,7 +1099,7 @@ function declareDriveTimeCatchmentRecipe<Parameters>(
         'polygons',
         'status'
       ]);
-      const ringStatus = snapshotConstructionFields(ringOutput.status, [
+      const ringStatus = captureConstructionFields(ringOutput.status, [
         'count',
         'overflow',
         'requiredCount',

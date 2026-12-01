@@ -3,7 +3,7 @@
 import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';
 import {expect, it} from 'vitest';
 import {auditWGSLModule} from '../../analysis-core/kernel-audit/kernel-audit-wgsl';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {GPUGroupStatistics} from '../../../src/dataframe-analysis/group-statistics/gpu-group-statistics';
 import {GPUValueCube} from '../../../src/dataframe-analysis/value-cube/gpu-value-cube';
 import {computeColumnStatistics} from '../group-statistics/group-statistics-oracle';

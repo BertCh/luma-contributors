@@ -67,9 +67,6 @@ export function addBuildingAdjacencyRecipe<Parameters>(
   graph: GPUCommandGraph<Parameters>,
   props: GPUBuildingAdjacencyProps
 ) {
-  if ('outputs' in props) {
-    validateRequirement(props.id ?? 'building-adjacency', false, 'outputs was removed; use output');
-  }
   return addPreparedRecipe(graph, props, declareBuildingAdjacencyRecipe);
 }
 

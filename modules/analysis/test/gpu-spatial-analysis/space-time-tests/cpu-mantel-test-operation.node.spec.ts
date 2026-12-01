@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
 import {
   computeMantelTestOnCPU,
   CPUMantelTestOperation
@@ -255,4 +255,23 @@ it('rejects malformed arrays and validates CPU and deferred GPU construction', (
       shapes
     )
   ).toThrow(/permutationCount/);
+});
+
+it('excludes certificate names from the named Mantel API and rejects untyped names', () => {
+  expectTypeOf<
+    NonNullable<MantelTestOperationProps['pairs']['status']>['complete']
+  >().toEqualTypeOf<undefined>();
+  for (const Operation of [CPUMantelTestOperation, GPUMantelTestOperation]) {
+    let reads = 0;
+    const status = Object.defineProperty({candidateOverflow: 'loss'}, 'complete', {
+      get() {
+        reads++;
+        return 'certificate';
+      }
+    });
+    expect(() => new Operation({...PROPS, pairs: {...PROPS.pairs, status}})).toThrow(
+      /pairs.status.complete requires a completeness-aware consumer/
+    );
+    expect(reads).toBe(1);
+  }
 });

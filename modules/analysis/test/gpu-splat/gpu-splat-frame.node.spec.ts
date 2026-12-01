@@ -287,14 +287,14 @@ it('accepts a zero-capacity pair view at the end of its storage buffer', () => {
       {view},
       {width: 1, height: 1, tileSize: 1, rowCount: 1, pairCapacity: 0}
     );
-    const pairRows = graph.createDataView(view('uint32', 1).buffer, {
+    const sceneRows = graph.createDataView(view('uint32', 1).buffer, {
       format: 'uint32',
       byteOffset: 4,
       length: 0
     });
-    const frame = new GPUSplatFrame({...inputs, output: {...inputs.output, pairRows}});
+    const frame = new GPUSplatFrame({...inputs, output: {...inputs.output, sceneRows}});
     const nodes = frame.getCommandNodes(graph);
-    expect(frame.port.pairRows).toBe(pairRows);
+    expect(frame.port.sceneRows).toBe(sceneRows);
     expect(nodes.some(node => node.id.endsWith('-clear-tile-offsets'))).toBe(true);
     expect(nodes.some(node => node.id.endsWith('-publish-pairs'))).toBe(false);
     const foreignView = createTransientView(
@@ -305,7 +305,7 @@ it('accepts a zero-capacity pair view at the end of its storage buffer', () => {
     );
     const foreign = new GPUSplatFrame({
       ...inputs,
-      output: {...inputs.output, pairRows: foreignView}
+      output: {...inputs.output, sceneRows: foreignView}
     });
     expect(() => foreign.getCommandNodes(graph)).toThrow(
       /^gpu-splat-frame views must belong to the target graph/
@@ -351,4 +351,52 @@ it('packs default settings and rejects unrepresentable or invalid inputs', () =>
   expect(() => getGPUSplatFrameParameterValues({lowPassVariance: -1})).toThrow(
     /^gpu-splat-frame lowPassVariance must be a finite number in \[0, Infinity\]/
   );
+});
+
+it('publishes precision culls with a caller destination or a graph-owned scalar', () => {
+  const {device, graph, view, props} = makeTestFrame();
+  try {
+    const makeFrame = (id: string, precisionCullCount?: GraphDataView<'uint32'>) =>
+      new GPUSplatFrame({
+        ...props,
+        id,
+        output: {...props.output, status: {...props.output.status, precisionCullCount}}
+      });
+    const supplied = view('uint32', 1);
+    expect(() => makeFrame('wide', view('uint32', 2))).toThrow(
+      /frame\.status\.precisionCullCount must have 1 rows/
+    );
+    expect(() => makeFrame('alias', props.output.status.overflow)).toThrow(
+      /output\.status\.precisionCullCount must use a separate output buffer/
+    );
+    for (const [id, destination] of [
+      ['default-precision', undefined],
+      ['supplied-precision', supplied]
+    ] as const) {
+      const frame = makeFrame(id, destination);
+      const precision = frame.port.status.precisionCullCount;
+      expect(precision).toMatchObject({
+        format: 'uint32',
+        length: 1,
+        buffer: {graph, transient: true}
+      });
+      if (destination) expect(precision).toBe(destination);
+      const nodes = frame.getCommandNodes(graph);
+      expect(nodes.length).toBeLessThanOrEqual(frame.estimatedCommandNodeCount);
+      expect(
+        nodes.find(
+          node =>
+            node.id.includes('-precision-culls') &&
+            node.resources?.some(resource => 'buffer' in resource && resource.buffer === precision)
+        )
+      ).toBeDefined();
+      const source = getParsedKernelSources(nodes).configurations.find(
+        ({id: nodeId}) => nodeId === `${id}-status`
+      )?.source;
+      expect(source).toContain('required > FRAME_PAIR_CAPACITY);');
+      expect(source).not.toContain('projectionLoss');
+    }
+  } finally {
+    device.destroy();
+  }
 });

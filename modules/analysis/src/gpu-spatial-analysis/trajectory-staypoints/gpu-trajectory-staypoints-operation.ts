@@ -3,12 +3,13 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {
+  captureTrajectoryStaypointsStatus,
   GPUTrajectoryStaypoints,
   type GPUTrajectoryStaypointsProps
 } from './gpu-trajectory-staypoints';
@@ -49,9 +50,19 @@ export type TrajectoryStaypointsOperationProps = Pick<
 
 /** @internal Capture declared ports, including prototype getters, exactly once. */
 export function snapshotTrajectoryStaypointsOperationProps(
-  props: TrajectoryStaypointsOperationProps
-): TrajectoryStaypointsOperationProps {
-  props = snapshotConstructionFields(props, [
+  input: TrajectoryStaypointsOperationProps
+): TrajectoryStaypointsOperationProps;
+export function snapshotTrajectoryStaypointsOperationProps(
+  input: TrajectoryStaypointsOperationProps
+):
+  | TrajectoryStaypointsOperationProps
+  | ReturnType<typeof captureTrajectoryStaypointsOperationProps> {
+  return captureTrajectoryStaypointsOperationProps(input);
+}
+
+// Carry the empty status through to the GPU constructor's existing diagnostic.
+function captureTrajectoryStaypointsOperationProps(input: TrajectoryStaypointsOperationProps) {
+  const props = captureConstructionFields(input, [
     'id',
     'spatialContext',
     'temporalContext',
@@ -67,7 +78,7 @@ export function snapshotTrajectoryStaypointsOperationProps(
     'capacity',
     'output'
   ]);
-  const output = snapshotConstructionFields(props.output, [
+  const output = captureConstructionFields(props.output, [
     'ids',
     'status',
     'drawInstanceCount',
@@ -85,15 +96,9 @@ export function snapshotTrajectoryStaypointsOperationProps(
       : undefined,
     output: {
       ...output,
-      status: snapshotConstructionFields(output.status ?? ({} as typeof output.status), [
-        'count',
-        'overflow',
-        'requiredCount',
-        'candidateOverflow',
-        'missingFixCount'
-      ])
+      status: captureTrajectoryStaypointsStatus(output.status)
     }
-  };
+  } as const;
 }
 
 /**
@@ -101,14 +106,14 @@ export function snapshotTrajectoryStaypointsOperationProps(
  * for the search-loss flag.
  */
 export class GPUTrajectoryStaypointsOperation extends GPUContributorOperation {
-  constructor(props: TrajectoryStaypointsOperationProps) {
-    props = snapshotTrajectoryStaypointsOperationProps(props);
+  constructor(input: TrajectoryStaypointsOperationProps) {
+    const props = captureTrajectoryStaypointsOperationProps(input);
     const id = props.id ?? 'trajectory-staypoints';
+    const {status} = props.output;
     validateRequirement(
       id,
-      typeof props.output.status?.candidateOverflow === 'string' &&
-        props.output.status.candidateOverflow.length > 0,
-      `output.status.candidateOverflow is required; pass the name of a one-row uint32 graph value, received ${props.output.status?.candidateOverflow}`
+      typeof status?.candidateOverflow === 'string' && status.candidateOverflow.length > 0,
+      `output.status.candidateOverflow is required; pass the name of a one-row uint32 graph value, received ${status?.candidateOverflow}`
     );
     validateRequirement(
       id,
@@ -128,9 +133,9 @@ export class GPUTrajectoryStaypointsOperation extends GPUContributorOperation {
       },
       outputs: {
         ids: {value: output.ids, format: 'uint32', length: capacity},
-        count: {value: output.status.count, format: 'uint32', length: 1},
-        overflow: {value: output.status.overflow, format: 'uint32', length: 1},
-        candidateOverflow: {value: output.status.candidateOverflow, format: 'uint32', length: 1},
+        count: {value: status.count, format: 'uint32', length: 1},
+        overflow: {value: status.overflow, format: 'uint32', length: 1},
+        candidateOverflow: {value: status.candidateOverflow, format: 'uint32', length: 1},
         ...Object.fromEntries(
           (['requiredCount', 'missingFixCount'] as const).flatMap(port =>
             output.status[port] !== undefined
@@ -175,14 +180,14 @@ export class GPUTrajectoryStaypointsOperation extends GPUContributorOperation {
           temporalContext: props.temporalContext,
           maximumSearchRows: props.maximumSearchRows,
           missingFixPolicy: props.missingFixPolicy,
-          mask: props.mask !== undefined ? getView<'uint32'>('mask') : undefined,
-          positions: getView<'float32x2'>('positions'),
+          mask: props.mask !== undefined ? getView('mask', 'uint32') : undefined,
+          positions: getView('positions', 'float32x2'),
           timestamps:
             props.timestampFormat === 'uint32x2'
-              ? getView<'uint32x2'>('timestamps')
-              : getView<'float32'>('timestamps'),
-          trackOffsets: getView<'uint32'>('trackOffsets'),
-          parameters: getView<'float32'>('parameters'),
+              ? getView('timestamps', 'uint32x2')
+              : getView('timestamps', 'float32'),
+          trackOffsets: getView('trackOffsets', 'uint32'),
+          parameters: getView('parameters', 'float32'),
           output: {
             ids: getView<'uint32'>('ids'),
             status: {

@@ -15,7 +15,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUInvalidStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
@@ -298,7 +298,7 @@ export class GPUSplatPrincipalAxes implements GPUCommandNodeProducer {
 
   /** Snapshots and validates the scene, settings and result ports. */
   constructor(props: GPUSplatPrincipalAxesProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'scene',
       'spatialContext',
@@ -340,7 +340,7 @@ export class GPUSplatPrincipalAxes implements GPUCommandNodeProducer {
     if (sourceStatus !== undefined) {
       validateSplatWritableStatus(identifier, sourceStatus, STATUS_FIELDS);
     }
-    const output = snapshotConstructionFields(fields.output, [
+    const output = captureConstructionFields(fields.output, [
       ...VALUE_OUTPUT_FIELDS,
       'eigenvalues',
       'rowStatus'
@@ -349,7 +349,7 @@ export class GPUSplatPrincipalAxes implements GPUCommandNodeProducer {
       validateRequirement(identifier, output[name] != null, `output.${name} must be given`);
     }
     const status = sourceStatus
-      ? snapshotConstructionFields(sourceStatus, STATUS_FIELDS)
+      ? captureConstructionFields(sourceStatus, STATUS_FIELDS)
       : undefined;
     if (status) {
       validateRequirement(

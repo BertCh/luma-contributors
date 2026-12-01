@@ -794,3 +794,26 @@ it('forwards optional weights views and metadata and preserves their validation'
     )
   ).toThrow(/weights.status.requiredCount/);
 });
+
+it('validates and gates the direct CPU panel fit with one read of an inherited certificate', () => {
+  const input = createPanelAuditInput();
+  const options = {effects: 'random', periodCount: 4, predictorCount: 1} as const;
+  let reads = 0;
+  let first = Uint32Array.of(0);
+  const status = Object.create({
+    get complete() {
+      return ++reads % 2 ? first : Uint32Array.of(1);
+    }
+  });
+  const withCertificate = {...input, weights: {...input.weights, status}};
+  const result = computeSpatialPanelLagMaximumLikelihoodOnCPU(withCertificate, options);
+  expect(reads).toBe(1);
+  expect(result.status).toEqual(Uint32Array.of(1));
+  expect(result.coefficients.every(Number.isNaN)).toBe(true);
+  reads = 0;
+  first = new Uint32Array(0);
+  expect(() => computeSpatialPanelLagMaximumLikelihoodOnCPU(withCertificate, options)).toThrow(
+    /weights.status.complete must hold at least one value/
+  );
+  expect(reads).toBe(1);
+});

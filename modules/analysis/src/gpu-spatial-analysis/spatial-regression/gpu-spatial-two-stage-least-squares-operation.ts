@@ -142,44 +142,44 @@ export class GPUSpatialTwoStageLeastSquaresOperation extends GPUContributorOpera
       createContributor: getView => {
         validateRequirement(
           id,
-          getView('response').length === props.rowCount,
+          getView('response', 'float32').length === props.rowCount,
           'response length must equal rowCount'
         );
         return new GPUSpatialTwoStageLeastSquares({
           ...props,
           id,
           weights: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights')
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32')
           },
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
           robust: robust
             ? {
                 method: robust.method,
-                clusters: robust.clusters ? getView<'uint32'>('clusters') : undefined,
+                clusters: robust.clusters ? getView('clusters', 'uint32') : undefined,
                 clusterCount: robust.clusterCount,
                 kernel: robust.kernel
                   ? {
-                      offsets: getView<'uint32'>('kernelOffsets'),
-                      neighbors: getView<'uint32'>('kernelNeighbors'),
-                      weights: getView<'float32'>('kernelWeights'),
+                      offsets: getView('kernelOffsets', 'uint32'),
+                      neighbors: getView('kernelNeighbors', 'uint32'),
+                      weights: getView('kernelWeights', 'float32'),
                       status: {
                         complete: robust.kernel.status?.complete
-                          ? getView<'uint32'>('kernelComplete')
+                          ? getView('kernelComplete', 'uint32')
                           : undefined,
                         count: robust.kernel.status?.count
-                          ? getView<'uint32'>('kernelCount')
+                          ? getView('kernelCount', 'uint32')
                           : undefined,
                         requiredCount: robust.kernel.status?.requiredCount
-                          ? getView<'uint32'>('kernelRequiredCount')
+                          ? getView('kernelRequiredCount', 'uint32')
                           : undefined,
                         ...(robust.kernel.status?.overflow
-                          ? {overflow: getView<'uint32'>('kernelOverflow')}
+                          ? {overflow: getView('kernelOverflow', 'uint32')}
                           : {}),
                         ...(robust.kernel.status?.candidateOverflow
-                          ? {candidateOverflow: getView<'uint32'>('kernelCandidateOverflow')}
+                          ? {candidateOverflow: getView('kernelCandidateOverflow', 'uint32')}
                           : {})
                       }
                     }

@@ -7,7 +7,7 @@ import {
   type GPUContributorOperationOutput
 } from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUNetworkPathExtraction} from './gpu-network-path-extraction';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 
 /** Graph names and caller-selected capacity of one compact path output. */
@@ -62,8 +62,8 @@ export type NetworkPathExtractionOperationProps = {
 /** Capture role-specific ports and their nested maps for both backends. @internal */
 export function snapshotNetworkPathExtractionOperationProps(
   props: NetworkPathExtractionOperationProps
-): NetworkPathExtractionOperationProps {
-  const snapshot = snapshotConstructionFields(props, [
+) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'nodeCount',
     'targetCapacity',
@@ -84,7 +84,7 @@ export function snapshotNetworkPathExtractionOperationProps(
     !('edgeRows' in snapshot.output),
     'output.edgeRows is only supported under edges.output'
   );
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'capacity',
     'ids',
     'nodeRows',
@@ -95,7 +95,7 @@ export function snapshotNetworkPathExtractionOperationProps(
   ]);
   const edges =
     snapshot.edges &&
-    snapshotConstructionFields(snapshot.edges, ['edgeCount', 'topology', 'edgeIds', 'output']);
+    captureConstructionFields(snapshot.edges, ['edgeCount', 'topology', 'edgeIds', 'output']);
   if (edges)
     validateRequirement(
       id,
@@ -104,7 +104,7 @@ export function snapshotNetworkPathExtractionOperationProps(
     );
   const edgeOutput =
     edges &&
-    snapshotConstructionFields(edges.output, [
+    captureConstructionFields(edges.output, [
       'capacity',
       'ids',
       'edgeRows',
@@ -122,13 +122,13 @@ export function snapshotNetworkPathExtractionOperationProps(
     ...snapshot,
     output: Object.freeze({
       ...output,
-      status: snapshotConstructionFields(output.status, statusFields)
+      status: captureConstructionFields(output.status, statusFields)
     }),
     edges:
       edges && edgeOutput
         ? Object.freeze({
             ...edges,
-            topology: snapshotConstructionFields(edges.topology, [
+            topology: captureConstructionFields(edges.topology, [
               'offsets',
               'neighbors',
               'weights',
@@ -136,7 +136,7 @@ export function snapshotNetworkPathExtractionOperationProps(
             ]),
             output: Object.freeze({
               ...edgeOutput,
-              status: snapshotConstructionFields(edgeOutput.status, statusFields)
+              status: captureConstructionFields(edgeOutput.status, statusFields)
             })
           })
         : undefined
@@ -250,23 +250,23 @@ export class GPUNetworkPathExtractionOperation extends GPUContributorOperation {
         });
         return new GPUNetworkPathExtraction({
           id: props.id,
-          predecessors: getView<'uint32'>('predecessors'),
+          predecessors: getView('predecessors', 'uint32'),
           predecessorEdges:
             props.predecessorEdges === undefined
               ? undefined
-              : getView<'uint32'>('predecessorEdges'),
-          costs: getView<'float32'>('costs'),
-          targets: getView<'uint32'>('targets'),
+              : getView('predecessorEdges', 'uint32'),
+          costs: getView('costs', 'float32'),
+          targets: getView('targets', 'uint32'),
           targetCount:
             typeof props.targetCount === 'string'
-              ? getView<'uint32'>('targetCount')
+              ? getView('targetCount', 'uint32')
               : props.targetCount,
           predecessorsComplete:
             props.predecessorsComplete === undefined
               ? undefined
-              : getView<'uint32'>('predecessorsComplete'),
+              : getView('predecessorsComplete', 'uint32'),
           maximumPathLength: props.maximumPathLength,
-          nodeIds: props.nodeIds === undefined ? undefined : getView<'uint32'>('nodeIds'),
+          nodeIds: props.nodeIds === undefined ? undefined : getView('nodeIds', 'uint32'),
           output: {
             ...getCompactOutput(props.output, ''),
             nodeRows:
@@ -281,16 +281,16 @@ export class GPUNetworkPathExtractionOperation extends GPUContributorOperation {
               ? undefined
               : {
                   topology: {
-                    offsets: getView<'uint32'>('offsets'),
-                    neighbors: getView<'uint32'>('neighbors'),
-                    weights: getView<'float32'>('weights'),
+                    offsets: getView('offsets', 'uint32'),
+                    neighbors: getView('neighbors', 'uint32'),
+                    weights: getView('weights', 'float32'),
                     nodePositions:
                       props.edges.topology.nodePositions === undefined
                         ? undefined
-                        : getView<'float32x2'>('nodePositions')
+                        : getView('nodePositions', 'float32x2')
                   },
                   edgeIds:
-                    props.edges.edgeIds === undefined ? undefined : getView<'uint32'>('edgeIds'),
+                    props.edges.edgeIds === undefined ? undefined : getView('edgeIds', 'uint32'),
                   output: {
                     ...getCompactOutput(props.edges.output, 'edge-'),
                     edgeRows:

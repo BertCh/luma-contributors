@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {validateRegressionOutputDispatches} from './regression-output-dispatches';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {validateRegressionAllocations} from './spatial-likelihood-allocations';
 
@@ -83,8 +83,8 @@ export type GPUSpatialRegimeRegressionProps = {
  */
 export class GPUSpatialRegimeRegression implements GPUCommandNodeProducer {
   readonly id: string;
-  constructor(readonly props: GPUSpatialRegimeRegressionProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(readonly props: Readonly<GPUSpatialRegimeRegressionProps>) {
+    const captured = captureConstructionFields(props, [
       'id',
       'predictors',
       'predictorCount',
@@ -96,7 +96,7 @@ export class GPUSpatialRegimeRegression implements GPUCommandNodeProducer {
     ]);
     this.props = Object.freeze({
       ...captured,
-      output: snapshotConstructionFields(captured.output, [
+      output: captureConstructionFields(captured.output, [
         'coefficients',
         'fitted',
         'status',

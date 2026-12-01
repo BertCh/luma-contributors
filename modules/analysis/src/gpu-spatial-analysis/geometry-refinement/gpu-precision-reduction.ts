@@ -44,7 +44,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import {getReadPointWGSL} from '../shared/spatial-wgsl-point-helpers';
 import {GRID_HALF_UP_ROUNDING_WGSL} from '../geometry-edit/half-up-rounding';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRefinementSpatialContext} from './refinement-construction-snapshot';
 
 /** Polygon precision uses the existing bounded topology output and diagnostics. */
@@ -98,9 +98,9 @@ fn normalizePrecisionCoordinate(value: f32, step: f32) -> f32 {
  */
 export class GPUPolygonPrecisionReduction implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUPolygonPrecisionReductionProps;
-  constructor(props: GPUPolygonPrecisionReductionProps) {
-    const snapshot = snapshotConstructionFields(props, [
+  readonly props;
+  constructor(input: GPUPolygonPrecisionReductionProps) {
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'polygons',
@@ -113,14 +113,14 @@ export class GPUPolygonPrecisionReduction implements GPUCommandNodeProducer {
       'output'
     ]);
     this.id = snapshot.id ?? 'polygon-precision-reduction';
-    const output = snapshotConstructionFields(snapshot.output, [
+    const output = captureConstructionFields(snapshot.output, [
       'nodedSegments',
       'directedEdges',
       'polygons',
       'diagnostics',
       'status'
     ]);
-    const noded = snapshotConstructionFields(output.nodedSegments, [
+    const noded = captureConstructionFields(output.nodedSegments, [
       'endpoints',
       'sourceFeatureIds',
       'sourceRingIds',
@@ -129,7 +129,7 @@ export class GPUPolygonPrecisionReduction implements GPUCommandNodeProducer {
       'sourceEndParameters',
       'status'
     ]);
-    const directed = snapshotConstructionFields(output.directedEdges, [
+    const directed = captureConstructionFields(output.directedEdges, [
       'endpoints',
       'sourceSegmentIds',
       'sourceFeatureIds',
@@ -161,12 +161,12 @@ export class GPUPolygonPrecisionReduction implements GPUCommandNodeProducer {
       validateSupportedTopologyStatus(this.id, status, `output.${name}`);
     }
     validatePolygonizeStatus(this.id, finalStatus);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       ...(snapshot.spatialContext
         ? {spatialContext: snapshotRefinementSpatialContext(snapshot.spatialContext)}
         : {}),
-      polygons: snapshotConstructionFields(snapshot.polygons, [
+      polygons: captureConstructionFields(snapshot.polygons, [
         'kind',
         'positions',
         'ringOffsets',
@@ -184,7 +184,7 @@ export class GPUPolygonPrecisionReduction implements GPUCommandNodeProducer {
           ...directed,
           status: directedStatus
         }),
-        polygons: snapshotConstructionFields(output.polygons, [
+        polygons: captureConstructionFields(output.polygons, [
           'kind',
           'positions',
           'ringOffsets',
@@ -192,7 +192,7 @@ export class GPUPolygonPrecisionReduction implements GPUCommandNodeProducer {
           'featureOffsets',
           'sourceIds'
         ]),
-        diagnostics: snapshotConstructionFields(output.diagnostics, [
+        diagnostics: captureConstructionFields(output.diagnostics, [
           'edgeClasses',
           'closedRingCount',
           'openChainCount',

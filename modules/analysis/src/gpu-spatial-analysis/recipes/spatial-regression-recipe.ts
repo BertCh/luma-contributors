@@ -54,6 +54,7 @@ import {
   GPUSpatialRegressionDiagnostics
 } from '../spatial-regression/index';
 import {resolveOrdinaryLeastSquaresPredictorCount} from '../spatial-regression/ordinary-least-squares-parameters';
+import type {GPUNeighborSearchOutput} from '../neighbor-search/gpu-neighbor-search';
 import type {GPUSpatialWeights} from '../spatial-weights/index';
 import {
   assertRecipe,
@@ -63,7 +64,7 @@ import {
   type GPURecipeResult
 } from './recipe-utils';
 import {IS_NAN_VALUE_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateDisjointWritableViews} from '../../analysis-core/kernels/graph-chunk-dispatch';
 
 /** Specification search outcome: no spatial dependence detected, OLS is adequate. */
@@ -434,7 +435,7 @@ function declareSpatialRegressionRecipe<Parameters>(
     destinations?.localFits === undefined || Boolean(props.localFits),
     'output.localFits requires localFits; received a destination for a disabled stage'
   );
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(props, [
     'id',
     'weights',
     'predictors',
@@ -448,23 +449,26 @@ function declareSpatialRegressionRecipe<Parameters>(
     'tileRowCount',
     'localFits'
   ]);
-  const weights = snapshotConstructionFields(captured.weights, [
+  const suppliedWeights: typeof captured.weights & Pick<GPUNeighborSearchOutput, 'neighborCounts'> =
+    captured.weights;
+  const weights = captureConstructionFields(suppliedWeights, [
     'offsets',
     'neighbors',
     'weights',
     'distances',
     'spatialContext',
     'information',
-    'status'
+    'status',
+    'neighborCounts'
   ]);
-  const output = snapshotConstructionFields(destinations ?? {}, [
+  const output = captureConstructionFields(destinations ?? {}, [
     'ols',
     'diagnostics',
     'specification',
     'residualMoran',
     'localFits'
   ]);
-  const olsPorts = snapshotConstructionFields(output.ols ?? {}, [
+  const olsPorts = captureConstructionFields(output.ols ?? {}, [
     'coefficients',
     'standardErrors',
     'tStatistics',
@@ -473,7 +477,7 @@ function declareSpatialRegressionRecipe<Parameters>(
     'residuals',
     'fitted'
   ]);
-  const diagnosticsPorts = snapshotConstructionFields(output.diagnostics ?? {}, [
+  const diagnosticsPorts = captureConstructionFields(output.diagnostics ?? {}, [
     'tests',
     'summary',
     'status'
@@ -484,7 +488,7 @@ function declareSpatialRegressionRecipe<Parameters>(
       ...weights,
       ...(weights.status
         ? {
-            status: snapshotConstructionFields(weights.status, [
+            status: captureConstructionFields(weights.status, [
               'count',
               'requiredCount',
               'overflow',
@@ -495,7 +499,8 @@ function declareSpatialRegressionRecipe<Parameters>(
               'iterationCount',
               'converged',
               'iterationLimitReached',
-              'approximation'
+              'approximation',
+              'unresolvedCount'
             ])
           }
         : {})
@@ -503,20 +508,20 @@ function declareSpatialRegressionRecipe<Parameters>(
     output: {
       ols: {
         ...olsPorts,
-        ...(olsPorts.status ? {status: snapshotConstructionFields(olsPorts.status, ['code'])} : {})
+        ...(olsPorts.status ? {status: captureConstructionFields(olsPorts.status, ['code'])} : {})
       },
       diagnostics: {
         ...diagnosticsPorts,
         ...(diagnosticsPorts.status
-          ? {status: snapshotConstructionFields(diagnosticsPorts.status, ['code'])}
+          ? {status: captureConstructionFields(diagnosticsPorts.status, ['code'])}
           : {})
       },
       ...(output.specification
-        ? {specification: snapshotConstructionFields(output.specification, ['decision'])}
+        ? {specification: captureConstructionFields(output.specification, ['decision'])}
         : {}),
       ...(output.residualMoran
         ? {
-            residualMoran: snapshotConstructionFields(output.residualMoran, [
+            residualMoran: captureConstructionFields(output.residualMoran, [
               'zScores',
               'localI',
               'quadrants',
@@ -526,7 +531,7 @@ function declareSpatialRegressionRecipe<Parameters>(
         : {}),
       ...(output.localFits
         ? {
-            localFits: snapshotConstructionFields(output.localFits, [
+            localFits: captureConstructionFields(output.localFits, [
               'coefficients',
               'localR2',
               'residuals',
@@ -539,7 +544,7 @@ function declareSpatialRegressionRecipe<Parameters>(
     },
     ...(captured.localFits
       ? {
-          localFits: snapshotConstructionFields(captured.localFits, [
+          localFits: captureConstructionFields(captured.localFits, [
             'positions',
             'spatialContext',
             'parameters',

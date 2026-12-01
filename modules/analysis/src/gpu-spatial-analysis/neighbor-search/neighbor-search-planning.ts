@@ -209,11 +209,6 @@ export function getGPUNeighborSearchExecutionPlan(
 ): GPUNeighborSearchExecutionPlan {
   const id = 'GPUNeighborSearch.getExecutionPlan';
   validateRequirement(
-    {id, contributor: 'GPUNeighborSearch', messagePrefix: `${id}:`},
-    !('k' in shape),
-    'k was renamed; use neighborCount'
-  );
-  validateRequirement(
     id,
     shape.mode === 'knn' || shape.mode === 'radius',
     `mode received ${String(shape.mode)}; expected knn or radius`

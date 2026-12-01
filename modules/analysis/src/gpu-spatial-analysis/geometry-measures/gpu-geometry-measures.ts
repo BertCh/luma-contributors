@@ -46,7 +46,7 @@ import {getKnownGPUSpatialFrameUnit} from '../../analysis-core/contracts/spatial
 import {getSortKeyBits} from '../../analysis-core/kernels/sorted-segment-sums';
 import {createSortedSegmentOffsetsNode} from '../../analysis-core/kernels/sorted-segment-offsets';
 import {COOPERATIVE_RING_ROWS} from './feature-measures-cooperative';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createFeatureMeasuresNode,
   createGroupReduceNode,
@@ -224,6 +224,58 @@ export type GPUGeometryMeasuresProps = GPUGeometryMeasuresSharedProps &
       }
   );
 
+type GeometryMeasuresConstructionFields = GPUGeometryMeasuresProps &
+  Partial<
+    Pick<
+      GPULineGeometryFields & GPUPolygonGeometryFields,
+      'lineOffsets' | 'ringOffsets' | 'polygonOffsets'
+    >
+  >;
+
+const GEOMETRY_MEASURES_CONSTRUCTION_FIELDS = [
+  'id',
+  'spatialContext',
+  'geometryType',
+  'positions',
+  'featureOffsets',
+  'lineOffsets',
+  'ringOffsets',
+  'polygonOffsets',
+  'ellipsoidalEdgeModel',
+  'ellipsoidalInverse',
+  'geodesicAreaTolerance',
+  'geodesicAreaMaximumSegments',
+  'cooperativeRingRows',
+  'output',
+  'groupIds',
+  'groupCount',
+  'groupOutput'
+] as const satisfies readonly (keyof GeometryMeasuresConstructionFields)[];
+
+type GeometryMeasuresFieldSnapshot<Props> = Props extends GPUGeometryMeasuresProps
+  ? Readonly<
+      Pick<Props, Extract<keyof Props, (typeof GEOMETRY_MEASURES_CONSTRUCTION_FIELDS)[number]>>
+    >
+  : never;
+
+type GeometryMeasuresFeatureOutputSnapshot = Readonly<
+  GPUGeometryMeasuresOutput & {featureCounts?: unknown}
+>;
+
+type GeometryMeasuresConstructionSnapshot =
+  GeometryMeasuresFieldSnapshot<GPUGeometryMeasuresProps> & {
+    readonly output?: GeometryMeasuresFeatureOutputSnapshot;
+  };
+
+// All layouts use the same key order. Project the selected fields over each input layout
+// so the retained geometryType still identifies the required offsets.
+function captureMeasureFields(
+  props: GPUGeometryMeasuresProps
+): GeometryMeasuresFieldSnapshot<GPUGeometryMeasuresProps>;
+function captureMeasureFields(props: GeometryMeasuresConstructionFields) {
+  return captureConstructionFields(props, GEOMETRY_MEASURES_CONSTRUCTION_FIELDS);
+}
+
 /**
  * Measures many line or polygon features at once: length or perimeter, area, signed area,
  * centroid, bounds and vertex count per feature, and optionally per group (turf `area`, `length`,
@@ -294,7 +346,7 @@ export class GPUGeometryMeasures implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUGeometryMeasuresProps;
+  readonly props: GeometryMeasuresConstructionSnapshot;
   /** Canonical coordinate and metric contract. */
   readonly spatialContext: GPUSpatialContext;
   /** Number of features. */
@@ -310,49 +362,28 @@ export class GPUGeometryMeasures implements GPUCommandNodeProducer {
   /** Resolved ring size above which a feature is measured cooperatively (0 disables). */
   readonly cooperativeRingRows: number;
 
-  constructor(props: GPUGeometryMeasuresProps) {
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'geometryType',
-      'positions',
-      'featureOffsets',
-      'lineOffsets',
-      'ringOffsets',
-      'polygonOffsets',
-      'ellipsoidalEdgeModel',
-      'ellipsoidalInverse',
-      'geodesicAreaTolerance',
-      'geodesicAreaMaximumSegments',
-      'cooperativeRingRows',
-      'output',
-      'groupIds',
-      'groupCount',
-      'groupOutput'
-    ] as (keyof GPUGeometryMeasuresProps)[]);
+  constructor(inputProps: GPUGeometryMeasuresProps) {
+    const snapshot = captureMeasureFields(inputProps);
     validateMeasureOutputKeys(snapshot.id ?? 'geometry-measures', 'output', snapshot.output);
     validateMeasureOutputKeys(
       snapshot.id ?? 'geometry-measures',
       'groupOutput',
       snapshot.groupOutput
     );
+    const featureOutput: GeometryMeasuresFeatureOutputSnapshot | undefined = snapshot.output;
     const constructionOutput =
-      snapshot.output &&
-      snapshotConstructionFields(
-        snapshot.output as GPUGeometryMeasuresOutput &
-          Pick<GeometryMeasureColumns, 'featureCounts'>,
-        [
-          'lengths',
-          'areas',
-          'centroids',
-          'bounds',
-          'vertexCounts',
-          'extremeVertices',
-          'featureCounts',
-          'status'
-        ]
-      );
-    props = Object.freeze({
+      featureOutput &&
+      captureConstructionFields(featureOutput, [
+        'lengths',
+        'areas',
+        'centroids',
+        'bounds',
+        'vertexCounts',
+        'extremeVertices',
+        'featureCounts',
+        'status'
+      ]);
+    const props = Object.freeze({
       ...snapshot,
       output:
         constructionOutput &&
@@ -360,11 +391,11 @@ export class GPUGeometryMeasures implements GPUCommandNodeProducer {
           ...constructionOutput,
           status:
             constructionOutput.status &&
-            snapshotConstructionFields(constructionOutput.status, ['invalidCount'])
+            captureConstructionFields(constructionOutput.status, ['invalidCount'])
         }),
       groupOutput:
         snapshot.groupOutput &&
-        snapshotConstructionFields(snapshot.groupOutput, [
+        captureConstructionFields(snapshot.groupOutput, [
           'lengths',
           'areas',
           'centroids',
@@ -491,9 +522,14 @@ export class GPUGeometryMeasures implements GPUCommandNodeProducer {
     if (!Object.values(output).some(Boolean) && !hasGroupOutput) {
       throw new Error(`${id} requires at least one output column`);
     }
+    // Binding checks ignore falsy entries. Construction validated every truthy column.
     validateGraphOutputsDisjointFromInputs(
       id,
-      [...Object.values(output), ...Object.values(groupOutput), invalidCount],
+      [
+        ...Object.values(output as GeometryMeasureColumns),
+        ...Object.values(groupOutput),
+        invalidCount
+      ],
       [
         props.positions,
         layout.ringOffsets,
@@ -512,7 +548,9 @@ export class GPUGeometryMeasures implements GPUCommandNodeProducer {
     graph: GPUCommandGraph<Parameters>
   ): readonly GPUCommandNode<Parameters>[] {
     const {props, id, featureCount} = this;
-    const {status, ...output} = props.output ?? {};
+    const {status, ...capturedOutput} = props.output ?? {};
+    // Graph binding and scatter only use the truthy columns checked at construction.
+    const output = capturedOutput as GeometryMeasureColumns;
     const groupOutput = props.groupOutput ?? {};
     const layout = getMeasuredLayout(props);
     validateGraphChunkBindingRanges(
@@ -708,7 +746,7 @@ export class GPUGeometryMeasures implements GPUCommandNodeProducer {
  * `lineOffsets` as ring offsets and `featureOffsets` as feature-to-ring; a point set is one ring
  * spanning its points, so `featureOffsets` doubles as the ring offsets.
  */
-function getMeasuredLayout(props: GPUGeometryMeasuresProps): {
+function getMeasuredLayout(props: GeometryMeasuresConstructionSnapshot): {
   ringOffsets?: GraphDataView<'uint32'>;
   featureOffsets?: GraphDataView<'uint32'>;
   polygonOffsets?: GraphDataView<'uint32'>;
@@ -796,12 +834,7 @@ function resolveGeometryMeasureCoordinateSystem(
   return ellipsoidalEdgeModel === 'coordinate-linear' ? 'wgs84' : 'geodesic';
 }
 
-function validateMeasureColumns(
-  id: string,
-  name: string,
-  columns: GPUGeometryMeasuresGroupOutput,
-  rowCount: number
-): void {
+function validateMeasureColumns(id: string, name: string, columns: object, rowCount: number): void {
   const formats = {
     lengths: 'float32',
     areas: 'float32',

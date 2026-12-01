@@ -63,12 +63,12 @@ async function checkRows(
             family: 's2',
             operation,
             wordOrder,
-            cells: getView<'uint32x2'>('cells'),
-            mask: withMask ? getView<'uint32'>('mask') : undefined,
+            cells: getView('cells', 'uint32x2'),
+            mask: withMask ? getView('mask', 'uint32') : undefined,
             output: {
               cells: getView<'uint32x2'>('outputCells'),
               counts: getView<'uint32'>('counts'),
-              distances: operation.type === 'disk' ? getView<'uint32'>('distances') : undefined
+              distances: operation.type === 'disk' ? getView('distances', 'uint32') : undefined
             }
           })
       })

@@ -109,7 +109,7 @@ it('WRT-11 status-only profiles omit locate, sample, raster staging and sample s
   }
 });
 
-it('W3-08 defaults to propagate and rejects retired and unknown tokens', () => {
+it('W3-08 defaults to propagate and rejects unsupported tokens', () => {
   const grid = makeGPURasterMetadata({width: 2, height: 2});
   for (const pack of [
     (settings: Parameters<typeof getGPURasterSamplingParameterValues>[0]) =>
@@ -119,7 +119,7 @@ it('W3-08 defaults to propagate and rejects retired and unknown tokens', () => {
   ]) {
     expect(pack({noDataPolicy: 'propagate'})[9]).toBe(0);
     expect(() => pack({noDataPolicy: 'strict' as never})).toThrow(
-      /noDataPolicy.*strict.*use 'propagate'/
+      /noDataPolicy must be propagate or renormalize; received strict/
     );
     expect(pack({})[9]).toBe(0);
     expect(pack({noDataPolicy: 'renormalize'})[9]).toBe(1);

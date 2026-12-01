@@ -123,7 +123,8 @@ function snapshotOutput(
             'invalidCount',
             'weightsOverflow',
             'neighborOverflow',
-            'invalidInput'
+            'invalidInput',
+            ...(isInference ? (['ineligibleCount'] as const) : ([] as const))
           ])
         }
       : {}),

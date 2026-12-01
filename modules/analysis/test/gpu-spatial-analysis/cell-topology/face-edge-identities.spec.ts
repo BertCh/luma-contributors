@@ -41,7 +41,7 @@ it('S2 high-level cube face-edge and corner neighbors match s2-geometry (DGGS-11
           new GPUCellTopology({
             family: 's2',
             operation: {type: 'ring', k: 1},
-            cells: getView<'uint32x2'>('cells'),
+            cells: getView('cells', 'uint32x2'),
             output: {cells: getView<'uint32x2'>('neighbors'), counts: getView<'uint32'>('counts')}
           })
       })
@@ -78,7 +78,7 @@ for (const operation of ['directed-edges', 'vertices'] as const) {
           createContributor: getView =>
             new GPUH3CellIdentities({
               operation,
-              cells: getView<'uint32x2'>('cells'),
+              cells: getView('cells', 'uint32x2'),
               output: getView<'uint32x2'>('identities')
             })
         })

@@ -24,7 +24,7 @@ import {
   PANEL_AFFINE_FIT_MAXIMUM_NODE_COUNT
 } from './panel-affine-fit-nodes';
 import {snapshotRegressionConstructionPropsWithCompleteness as snapshotPanelConstructionProps} from './regression-certificate-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   getRegressionCompletenessViews,
   getRegressionLossFoldCount,
@@ -126,7 +126,9 @@ export type GPUSpatialPanelErrorMaximumLikelihoodProps = Omit<
  */
 export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUSpatialPanelErrorMaximumLikelihoodProps;
+  readonly props: Readonly<
+    Omit<GPUSpatialPanelErrorMaximumLikelihoodProps, 'exactSpectrumRepetitionCount'>
+  >;
   readonly estimatedCommandNodeCount: number;
   constructor(props: GPUSpatialPanelErrorMaximumLikelihoodProps) {
     validateRequirement(
@@ -161,7 +163,7 @@ export class GPUSpatialPanelErrorMaximumLikelihood implements GPUCommandNodeProd
     props = Object.freeze({
       ...props,
       diagnostics:
-        props.diagnostics && snapshotConstructionFields(props.diagnostics, ['tests', 'status'])
+        props.diagnostics && captureConstructionFields(props.diagnostics, ['tests', 'status'])
     });
     this.props = props;
     this.id = props.id ?? 'spatial-panel-error-maximum-likelihood';

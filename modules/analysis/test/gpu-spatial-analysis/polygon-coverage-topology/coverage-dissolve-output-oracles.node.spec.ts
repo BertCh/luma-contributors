@@ -100,8 +100,6 @@ it('CPL-14 republishes label completion provenance on reuse without discarding t
         }
       }
     });
-    const legacy = {...contributor.props, snapTolerance: 2};
-    expect(() => new GPUCoverageDissolve(legacy)).toThrow(/snapTolerance.*snapGridSize/);
     const nodes = contributor.getCommandNodes(graph);
     expect(nodes.some(node => node.id.endsWith('-assembly-publish'))).toBe(true);
     const memory = createCPUGraphMemory();

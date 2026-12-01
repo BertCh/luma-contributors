@@ -350,7 +350,7 @@ export function getGPUAnalysisResultClasses(
       break;
     case 'cluster-membership':
       // Contributor: labels are uint32, compact cluster ids from 0, and 0xffffffff for noise
-      // (`gpu-spatial-clustering.ts:78`, `GPU_DBSCAN_NOISE`).
+      // (see `GPUDBSCANOutput.labels` in `gpu-dbscan.ts`).
       if (encoding === 'contributor-integer') {
         return [
           {value: CONTRIBUTOR_NOISE_LABEL, label: 'Noise', tone: 'excluded'},

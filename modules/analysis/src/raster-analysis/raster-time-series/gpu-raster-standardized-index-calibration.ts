@@ -61,25 +61,45 @@ const MAXIMUM_LOG_MAGNITUDE = 100;
 
 /**
  * Packs `[reset, activeSliceCount, location, sumUnit, logUnit, momentUnit, maximumValueMagnitude]`.
- * `maximumValueMagnitude` bounds `value - location`; samples above it are treated as missing.
+ * `maximumValueMagnitude` bounds `value - location` for continuous observations. Observations
+ * at the zero atom count toward zero probability regardless of this bound.
  */
 export type GPURasterStandardizedIndexCalibrationSettings = {
+  /** True to clear retained counts and moments before processing the chunk. */
   reset: boolean;
+  /** Number of leading slices to process, defaulting to the full chunk. */
   activeSliceCount?: number;
+  /** Fixed distribution location subtracted from samples in input value units, defaulting to zero. */
   location?: number;
+  /**
+   * Positive upper bound on the shifted continuous observation in input value units, with
+   * zero-atom observations counted toward zero probability regardless of the bound.
+   */
   maximumValueMagnitude: number;
+  /** Stream length bound for fixed-point headroom, defaulting to 2^24 slices. */
   maximumStreamSliceCount?: number;
 };
 
 /** Immutable model settings and units; replace only when resetting all retained state. */
 export type GPURasterStandardizedIndexCalibrationEncodingPlan = Readonly<{
+  /** Identifies the standardized-index calibration encoding plan. */
   kind: 'raster-standardized-index-calibration';
+  /** Slices allocated per chunk, from 1 to 256. */
   chunkSliceCount: number;
+  /** Declared maximum number of slices in the stream, with zero reserved for an empty reset. */
   maximumStreamSliceCount: number;
+  /** Fixed distribution location subtracted from samples in input value units. */
   location: number;
+  /**
+   * Positive upper bound on the shifted continuous observation in input value units, with
+   * zero-atom observations counted toward zero probability regardless of the bound.
+   */
   maximumValueMagnitude: number;
+  /** Base-2 exponent of one fixed-point unit in the sum of positive shifted samples. */
   sumUnitExponent: number;
+  /** Base-2 exponent of one fixed-point unit in the sum of natural logs of positive shifted samples. */
   logarithmUnitExponent: number;
+  /** Base-2 exponent of one fixed-point unit of the sum of squared deviations, in squared input value units. */
   momentUnitExponent: number;
 }>;
 
@@ -191,7 +211,6 @@ export function resolveGPURasterStandardizedIndexZeroAtom(
   id: string,
   settings: {zeroAtom?: boolean}
 ): boolean {
-  validateRequirement(id, !('zeroInflated' in settings), 'zeroInflated was removed; use zeroAtom');
   validateRequirement(
     id,
     settings.zeroAtom === undefined || typeof settings.zeroAtom === 'boolean',

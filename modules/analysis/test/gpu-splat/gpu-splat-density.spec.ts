@@ -243,7 +243,7 @@ function computeDensity(
   settings: GPUSplatDensitySettings
 ) {
   const flags = GPU_SPLAT_DENSITY_FLAGS;
-  const {radius, k = 1, includeSelf = false, minimumAlpha = 1 / 255} = settings;
+  const {radius, neighborCount = 1, includeSelf = false, minimumAlpha = 1 / 255} = settings;
   const rowCount = scene.opacities.length;
   const invalid = Array.from({length: rowCount}, (_, row) => {
     const rotation = scene.rotations.subarray(4 * row, 4 * row + 4);
@@ -309,12 +309,12 @@ function computeDensity(
         }
       }
       if (includeSelf) field += scene.opacities[row];
-      if (usableDistances.length < k) {
+      if (usableDistances.length < neighborCount) {
         rowFlags |= flags.KTH_MISSING;
       } else {
-        kthDistance = usableDistances[k - 1];
+        kthDistance = usableDistances[neighborCount - 1];
         if (kthDistance === 0) rowFlags |= flags.KTH_ZERO_DISTANCE;
-        else kthDensity = k / (VOLUME_FACTOR * kthDistance ** 3);
+        else kthDensity = neighborCount / (VOLUME_FACTOR * kthDistance ** 3);
       }
     }
     results.fieldDensities.push(field);
@@ -359,7 +359,7 @@ it('evaluates isotropic and anisotropic closed forms and clears stale outputs on
   scene.opacities[2] = 1;
   scene.mask[4] = 0;
   const capacity = 3;
-  const initial = {radius: 4, k: 1, minimumAlpha: 0.1};
+  const initial = {radius: 4, neighborCount: 1, minimumAlpha: 0.1};
   const parameters = new GPUParameterBuffer(device, {
     id: 'density-replay-parameters',
     format: 'float32',
@@ -445,7 +445,7 @@ it('evaluates isotropic and anisotropic closed forms and clears stale outputs on
     expect(first.candidateOverflow).toBe(1);
     expect(first.invalidCount).toBe(1);
 
-    const replay = {radius: 2, k: 2, minimumAlpha: 1, includeSelf: true};
+    const replay = {radius: 2, neighborCount: 2, minimumAlpha: 1, includeSelf: true};
     scene.mask[0] = 0;
     scene.scales[9] = 2;
     const replayLists = computeLists(scene, replay.radius, capacity);
@@ -533,7 +533,7 @@ function addIndexedDensity(
   return output;
 }
 
-it('uses the full indexed lattice count and the nearest retained k at the lattice center', async () => {
+it('uses the full indexed lattice count and the kth retained distance at the lattice center', async () => {
   const device = await getWebGPUTestDevice();
   requireTestDevice(device);
   const fixture = makeSpatialFixture(device);
@@ -549,11 +549,17 @@ it('uses the full indexed lattice count and the nearest retained k at the lattic
     }
     const scene = makeIsotropicScene(positions, spacing, 0.5);
     const capacity = 64;
-    const output = addIndexedDensity(fixture, scene, {radius, k: 6, minimumAlpha: 0.1}, capacity, {
-      origin: [-2.5, -2.5, -2.5],
-      dimensions: [11, 11, 11],
-      cellSize: spacing
-    });
+    const output = addIndexedDensity(
+      fixture,
+      scene,
+      {radius, neighborCount: 6, minimumAlpha: 0.1},
+      capacity,
+      {
+        origin: [-2.5, -2.5, -2.5],
+        dimensions: [11, 11, 11],
+        cellSize: spacing
+      }
+    );
     await fixture.run();
     const actual = await output.read();
     const center = 364;
@@ -590,7 +596,7 @@ it('uses the full indexed lattice count and the nearest retained k at the lattic
     expect(lists.counts[center], 'integer lattice count from the float64 enumeration').toBe(
       latticeCount
     );
-    const expected = computeDensity(scene, lists, {radius, k: 6, minimumAlpha: 0.1});
+    const expected = computeDensity(scene, lists, {radius, neighborCount: 6, minimumAlpha: 0.1});
     expectFloat(
       actual.fieldDensities[center],
       expected.fieldDensities[center],
@@ -626,8 +632,8 @@ it('matches the float64 reference and independent SciPy fixture on a seeded inde
       opacities: new Float32Array(seeded.opacities),
       mask: new Uint32Array(seeded.mask)
     };
-    const {radius, k, minimumAlpha, capacity} = seeded;
-    const settings = {radius, k, minimumAlpha};
+    const {radius, neighborCount, minimumAlpha, capacity} = seeded;
+    const settings = {radius, neighborCount, minimumAlpha};
     const output = addIndexedDensity(fixture, scene, settings, capacity, {
       origin: [-2, -2, -2],
       dimensions: [8, 8, 8],

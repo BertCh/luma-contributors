@@ -68,7 +68,7 @@ import {
 import {validateGPUStatusPort} from '../../analysis-core/contracts/index';
 import type {GPUSpatialContext} from '../../analysis-core/contracts/spatial-context';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -128,6 +128,19 @@ export type GPURegionStatisticsProps = {
   spatialIndex?: GPURegionStatisticsGridIndex;
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'spatialContext',
+  'regionSpatialContext',
+  'region',
+  'positions',
+  'values',
+  'sourceIds',
+  'histogram',
+  'output',
+  'spatialIndex'
+] as const satisfies readonly (keyof GPURegionStatisticsProps)[];
+
 /**
  * Selects points inside a per-frame rectangle, circle, lasso, or pick region and reduces them
  * into counts, value statistics, a histogram, and stable selected IDs.
@@ -139,55 +152,42 @@ export class GPURegionStatistics implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPURegionStatisticsProps;
+  readonly props: Readonly<Pick<GPURegionStatisticsProps, (typeof CONSTRUCTION_FIELDS)[number]>>;
   /** Resolved source row count. */
   readonly rowCount: number;
   /** Resolved spatial context. */
   readonly spatialContext: GPUSpatialContext;
 
-  constructor(props: GPURegionStatisticsProps) {
-    let construction = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'regionSpatialContext',
-      'region',
-      'positions',
-      'values',
-      'sourceIds',
-      'histogram',
-      'output',
-      'spatialIndex'
-    ]);
-    props = construction;
-    validateGraphPorts(props.id ?? 'region-statistics', props, {
+  constructor(inputProps: GPURegionStatisticsProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    validateGraphPorts(captured.id ?? 'region-statistics', captured, {
       positions: {required: false, viewType: 'either', formats: ['float32x2']},
       values: {required: false, viewType: 'either', formats: ['float32']},
       sourceIds: {required: false, viewType: 'either', formats: ['uint32']}
     });
     // Rewrap only public vector metadata for upstream consumers that use local constructors.
     // Every chunk and GPU buffer keeps its identity and order.
-    props = {
-      ...props,
-      positions: isGraphVectorView(props.positions)
-        ? new GraphVectorView({...props.positions})
-        : props.positions,
-      values: isGraphVectorView(props.values)
-        ? new GraphVectorView({...props.values})
-        : props.values,
-      sourceIds: isGraphVectorView(props.sourceIds)
-        ? new GraphVectorView({...props.sourceIds})
-        : props.sourceIds
+    const construction = {
+      ...captured,
+      positions: isGraphVectorView(captured.positions)
+        ? new GraphVectorView({...captured.positions})
+        : captured.positions,
+      values: isGraphVectorView(captured.values)
+        ? new GraphVectorView({...captured.values})
+        : captured.values,
+      sourceIds: isGraphVectorView(captured.sourceIds)
+        ? new GraphVectorView({...captured.sourceIds})
+        : captured.sourceIds
     };
-    construction = props;
     const constructionHistogram =
       construction.histogram &&
-      snapshotConstructionFields(construction.histogram, ['binCount', 'domain']);
+      captureConstructionFields(construction.histogram, ['binCount', 'domain']);
     const spatialIndex =
       construction.spatialIndex &&
-      snapshotConstructionFields(construction.spatialIndex, ['kind', 'index', 'candidateCapacity']);
+      captureConstructionFields(construction.spatialIndex, ['kind', 'index', 'candidateCapacity']);
     const index =
       spatialIndex &&
-      snapshotConstructionFields(spatialIndex.index, [
+      captureConstructionFields(spatialIndex.index, [
         'cellOffsets',
         'objectIds',
         'count',
@@ -195,7 +195,7 @@ export class GPURegionStatistics implements GPUCommandNodeProducer {
         'gridSize',
         'bounds'
       ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...construction,
       ...(construction.spatialContext
         ? {spatialContext: snapshotConstructionSpatialContext(construction.spatialContext)}

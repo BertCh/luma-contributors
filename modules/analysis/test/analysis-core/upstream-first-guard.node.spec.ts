@@ -202,6 +202,90 @@ describe('scripts/check-upstream-first.mjs', () => {
     });
   });
 
+  describe.each(['js', 'mjs', 'cjs'])('JSDoc import types in .%s', extension => {
+    const file = `modules/analysis/test/jsdoc-import-type.${extension}`;
+
+    it.each([
+      ['@type', '/** @type {TYPE} */\nlet value;'],
+      ['@param', '/** @param {TYPE} value */\nfunction accept(value) {}'],
+      ['@returns', '/** @returns {TYPE} */\nfunction read() {}'],
+      ['@typedef', '/** @typedef {TYPE} FixtureType */']
+    ])('checks the module specifier in %s', (_, source) => {
+      const internalEntry = VIOLATING_SPECIFIERS.explicitInternalExportsKey;
+      expect(
+        findNonPublicLumaImports(
+          source.replace('TYPE', `import('${GPU_CORE_ENTRY}').GPUCommandGraph`),
+          file
+        )
+      ).toEqual([]);
+      expect(
+        findNonPublicLumaImports(
+          source.replace('TYPE', `import('${internalEntry}').ArrowPolygonType`),
+          file
+        )
+      ).toEqual([`${file}: luma.gl internal import '${internalEntry}'`]);
+    });
+  });
+
+  it('rejects named @internal exports referenced by JSDoc import types', () => {
+    withImportWorkspace(directory => {
+      const file = 'modules/analysis/test/jsdoc-tagged-import-type.js';
+      const source = [
+        `/** @typedef {import('${GPU_CORE_ENTRY}').GPUBoundedDispatchLayout} DispatchLayout */`,
+        `/** @type {typeof import('${GPU_CORE_ENTRY}').validatePackedView} */`,
+        'let validate;'
+      ].join('\n');
+      const run = runImportWorkspace(directory, source, {file});
+      expect(run.exitCode, run.output).toBe(1);
+      for (const name of ['GPUBoundedDispatchLayout', 'validatePackedView']) {
+        expect(run.output).toContain(
+          `NEW ${file}: luma.gl @internal import '${name}' from '${GPU_CORE_ENTRY}'`
+        );
+      }
+    });
+  });
+
+  it('checks the first qualifier in a nested JSDoc import type', () => {
+    withImportWorkspace(directory => {
+      const file = 'modules/analysis/test/jsdoc-nested-import-type.js';
+      const source = [
+        `/** @type {typeof import('${GPU_CORE_ENTRY}').validatePackedView.length} */`,
+        'let length;'
+      ].join('\n');
+      const run = runImportWorkspace(directory, source, {file});
+      expect(run.exitCode, run.output).toBe(1);
+      expect(run.output).toContain(
+        `NEW ${file}: luma.gl @internal import 'validatePackedView' from '${GPU_CORE_ENTRY}'`
+      );
+    });
+  });
+
+  it('checks the specifier in a JSDoc typeof import without a qualifier', () => {
+    withImportWorkspace(directory => {
+      const file = 'modules/analysis/test/jsdoc-unqualified-import-type.js';
+      const internalEntry = VIOLATING_SPECIFIERS.explicitInternalExportsKey;
+      const source = `/** @type {typeof import('${internalEntry}')} */\nlet entry;`;
+      const run = runImportWorkspace(directory, source, {file});
+      expect(run.exitCode, run.output).toBe(1);
+      expect(run.output.trim().split('\n')).toEqual([
+        `${file}: luma.gl internal import '${internalEntry}'`,
+        '1 upstream-first violations'
+      ]);
+    });
+  });
+
+  it('ignores import-type text in ordinary comments and JSDoc examples', () => {
+    const importType = `import('${VIOLATING_SPECIFIERS.explicitInternalExportsKey}').ArrowPolygonType`;
+    const source = [
+      `/* @type {${importType}} */`,
+      '/** @example',
+      ` * const code = "${importType}";`,
+      ' */',
+      'export const value = null;'
+    ].join('\n');
+    expect(findNonPublicLumaImports(source, 'fixture.js')).toEqual([]);
+  });
+
   it('accepts a baselined import and shows it with --all', () => {
     withImportWorkspace(directory => {
       writeInternalAllowance(directory, 'getBoundedDispatchLayout');

@@ -92,16 +92,6 @@ it('GPUReliefShading uses the hillshade pass for Imhof and validates curvature',
   expect(withCurvature.length).toBe(withoutCurvature.length + 1);
   expect(withCurvature.some(node => node.id === 'curved-detail')).toBe(true);
   expect(withCurvature.some(node => node.id === 'curved-hillshade-swing')).toBe(false);
-  const retiredSwitch = {
-    grid,
-    elevation,
-    parameters,
-    imhofSwing: true,
-    output: {hillshade: view('old-switch-shade')}
-  };
-  expect(() => new GPUReliefShading(retiredSwitch)).toThrow(
-    /imhofSwing.*removed.*lightWeighting.*imhof-swing/
-  );
   expect(
     () =>
       new GPUReliefShading({

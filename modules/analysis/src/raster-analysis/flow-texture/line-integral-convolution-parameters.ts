@@ -89,14 +89,12 @@ export function getGPULineIntegralConvolutionParameterValues(
   const fieldPlacementWords = resolveFlowRasterPlacement(
     'GPULineIntegralConvolution',
     settings,
-    'fieldPlacement',
-    'fieldExtent'
+    'fieldPlacement'
   );
   const outputPlacementWords = resolveFlowRasterPlacement(
     'GPULineIntegralConvolution',
     settings,
-    'outputPlacement',
-    'outputExtent'
+    'outputPlacement'
   );
   for (const [name, extent] of [
     ['fieldPlacement', fieldPlacementWords],

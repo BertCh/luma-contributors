@@ -12,7 +12,13 @@ import {
   type GPUCommandNode
 } from '@luma.gl/graph/gpu-core';
 import {createSpatialStatisticsParameterNodes} from '../../analysis-core/kernels/spatial-statistics-parameter-nodes';
-import type {WGSLKernelProps} from '../../analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  isRecordingWGSLKernelNodes,
+  registerCompiledWGSLKernelNodeRecord,
+  registerWGSLKernelNodeRecord,
+  type WGSLKernelNodeRecord,
+  type WGSLKernelProps
+} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {CELL_ROW_WORKGROUP_SIZE} from './cell-row-kernel';
 
@@ -45,37 +51,49 @@ export function createCellLevelKernelNode<Parameters>(
   props: WGSLKernelProps<Parameters>,
   values: CellLevelValues
 ): {node: GPUCommandNode<Parameters>; uploads: readonly GPUCommandNode<Parameters>[]} {
+  const {
+    id,
+    operation,
+    variant,
+    invocationCount,
+    bindings: inputBindings,
+    body: authorBody,
+    declarations: authorDeclarations
+  } = props;
   const parameterValues = new Uint32Array(CELL_LEVEL_PARAMETER_WORD_COUNT);
-  parameterValues[0] = props.invocationCount;
+  parameterValues[0] = invocationCount;
   CELL_LEVEL_FIELDS.forEach((field, index) => {
     parameterValues[index + 1] = values[field] ?? 0;
   });
   validateCapacity(
-    props.id,
+    id,
     'cell level parameter words',
-    1 + CELL_LEVEL_FIELDS.length + props.bindings.length,
+    1 + CELL_LEVEL_FIELDS.length + inputBindings.length,
     1,
     CELL_LEVEL_PARAMETER_WORD_COUNT
   );
-  props.bindings.forEach((binding, index) => {
+  const levelBindings = inputBindings.map(({name, view, type, access}) =>
+    Object.freeze({name, view, type, access})
+  );
+  levelBindings.forEach((binding, index) => {
     parameterValues[1 + CELL_LEVEL_FIELDS.length + index] = getViewElementOffset(binding.view);
   });
   const parameters = createSpatialStatisticsParameterNodes(
     graph,
-    `${props.id}-parameters`,
+    `${id}-parameters`,
     parameterValues
   );
-  const bindings = [
-    {
+  const bindings = Object.freeze([
+    Object.freeze({
       name: 'cellParameters',
       view: parameters.parameters,
       type: 'u32' as const,
       access: 'read' as const
-    },
-    ...props.bindings
-  ];
-  let declarations = props.declarations ?? '';
-  let body = props.body;
+    }),
+    ...levelBindings
+  ]);
+  let declarations = authorDeclarations ?? '';
+  let body = authorBody;
   const getters: string[] = [];
   for (const [index, field] of CELL_LEVEL_FIELDS.entries()) {
     const expression = `cellLevelField${index}()`;
@@ -83,7 +101,7 @@ export function createCellLevelKernelNode<Parameters>(
     declarations = declarations.replace(new RegExp(`\\b${field}\\b`, 'g'), expression);
     body = body.replace(new RegExp(`\\b${field}\\b`, 'g'), expression);
   }
-  props.bindings.forEach((binding, index) => {
+  levelBindings.forEach((binding, index) => {
     const expression = `cellBindingOffset${index}()`;
     getters.push(
       `fn cellBindingOffset${index}() -> u32 { return cellParameters[${1 + CELL_LEVEL_FIELDS.length + index}]; }`
@@ -112,39 +130,70 @@ fn main(@builtin(workgroup_id) workgroupId: vec3u,
   ${body}
 }`;
   const layout = getBoundedDispatchLayout(
-    props.operation,
-    Math.max(props.invocationCount, 1),
+    operation,
+    Math.max(invocationCount, 1),
     CELL_ROW_WORKGROUP_SIZE,
     graph.device.limits.maxComputeWorkgroupsPerDimension
   );
+  const kernelDescription = Object.freeze({
+    entryPoint: 'main',
+    workgroupSize: Object.freeze([CELL_ROW_WORKGROUP_SIZE, 1, 1] as const),
+    bindings: Object.freeze(
+      bindings.map((binding, location) =>
+        Object.freeze({
+          name: binding.name,
+          group: 0,
+          location,
+          type: binding.access === 'read' ? ('read-only-storage' as const) : ('storage' as const)
+        })
+      )
+    ),
+    source
+  });
+  const createRecord = (): WGSLKernelNodeRecord => ({
+    id,
+    operation,
+    ...(variant ? {variant} : {}),
+    source: kernelDescription.source,
+    body: authorBody,
+    declarations: authorDeclarations,
+    entryPoint: kernelDescription.entryPoint,
+    workgroupSize: kernelDescription.workgroupSize,
+    workgroups: [layout.x, layout.y, layout.z],
+    invocationCount,
+    constants: {},
+    bindings,
+    textures: [],
+    indirect: false
+  });
+  let kernelRecord = isRecordingWGSLKernelNodes(graph) ? createRecord() : undefined;
+  if (kernelRecord) registerWGSLKernelNodeRecord(graph, kernelRecord);
   return {
     uploads: parameters.nodes,
     node: createGPUComputeCommandNode<Parameters>({
-      id: props.id,
+      id,
+      kernel: kernelDescription,
       resources: bindings.map(binding => ({
         buffer: binding.view,
         usage: binding.access === 'read' ? 'storage-read' : 'storage-read-write'
       })),
       workload: {
-        operation: props.operation,
-        ...(props.variant ? {variant: props.variant} : {}),
+        operation,
+        ...(variant ? {variant} : {}),
         commandCount: 1,
-        maximumInvocationCount: props.invocationCount,
+        maximumInvocationCount: invocationCount,
         maximumWorkgroupCount: layout.x * layout.y * layout.z
       },
-      compile: ({device}) => {
+      compile: function compileRecordedKernel({device}) {
         const kernel = new Kernel(device, {
-          id: props.id,
-          source,
-          shaderLayout: {
-            bindings: bindings.map((binding, location) => ({
-              name: binding.name,
-              group: 0,
-              location,
-              type: binding.access === 'read' ? 'read-only-storage' : 'storage'
-            }))
-          }
+          id,
+          source: kernelDescription.source,
+          shaderLayout: {bindings: [...kernelDescription.bindings]}
         });
+        if (isRecordingWGSLKernelNodes(graph)) {
+          kernelRecord ??= createRecord();
+          registerCompiledWGSLKernelNodeRecord(graph, kernelRecord, compileRecordedKernel);
+        }
         return {
           encode: ({computePass, getBuffer}) =>
             kernel.dispatch(computePass, {

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateOperationGraphNames,
@@ -25,21 +28,19 @@ export function getVariogramModelFitOperationPorts(
 ): VariogramModelFitOperationPorts {
   const id = inputProps.id ?? 'variogram-model-fit';
   const output = inputProps.output;
-  const keys = Object.keys(output);
-  for (const key of keys) {
-    if (!OUTPUT_PORTS.some(port => port === key)) {
+  const keys = Object.keys(output).map(key => {
+    const port = OUTPUT_PORTS.find(candidate => candidate === key);
+    if (port === undefined) {
       validateRequirement(
         id,
         false,
         `output.${key} is not an output of this operation (known: ${OUTPUT_PORTS.join(', ')})`
       );
     }
-  }
-  const outputFields = [
-    ...keys,
-    ...OUTPUT_PORTS.filter(port => !keys.includes(port))
-  ] as (typeof OUTPUT_PORTS)[number][];
-  const snapshot = snapshotConstructionFields(inputProps, [
+    return port;
+  });
+  const outputFields = [...keys, ...OUTPUT_PORTS.filter(port => !keys.includes(port))];
+  const snapshot = captureConstructionFields(inputProps, [
     'distances',
     'semivariances',
     'pairCounts',
@@ -52,7 +53,10 @@ export function getVariogramModelFitOperationPorts(
     ...snapshot,
     id,
     models: Object.freeze([...(snapshot.models ?? VARIOGRAM_MODEL_FIT_DEFAULT_MODELS)]),
-    output: snapshotConstructionFields(output, outputFields)
+    // Every declared port is in outputFields, in caller order followed by any remaining ports.
+    output: captureConstructionFieldSubset(output, outputFields) as Readonly<
+      Pick<VariogramModelFitOperationProps['output'], (typeof OUTPUT_PORTS)[number]>
+    >
   });
   const inputs = Object.freeze({
     distances: props.distances,

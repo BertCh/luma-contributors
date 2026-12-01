@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
   validateOperationGraphNames,
@@ -24,22 +27,20 @@ export function getColumnQuantilesOperationPorts(
 ): ColumnQuantilesOperationPorts {
   const id = inputProps.id ?? 'column-quantiles';
   const output = inputProps.output;
-  const keys = Object.keys(output);
-  for (const key of keys) {
-    if (!OUTPUT_PORTS.some(port => port === key)) {
+  const keys = Object.keys(output).map(key => {
+    const port = OUTPUT_PORTS.find(candidate => candidate === key);
+    if (port === undefined) {
       validateRequirement(
         id,
         false,
         `output.${key} is not an output of this operation (known: ${OUTPUT_PORTS.join(', ')})`
       );
     }
-  }
-  const outputFields = [
-    ...keys,
-    ...OUTPUT_PORTS.filter(port => !keys.includes(port))
-  ] as (typeof OUTPUT_PORTS)[number][];
+    return port;
+  });
+  const outputFields = [...keys, ...OUTPUT_PORTS.filter(port => !keys.includes(port))];
   const props = Object.freeze({
-    ...snapshotConstructionFields(inputProps, [
+    ...captureConstructionFields(inputProps, [
       'values',
       'rowCount',
       'mask',
@@ -48,7 +49,10 @@ export function getColumnQuantilesOperationPorts(
       'quantileCount'
     ]),
     id,
-    output: snapshotConstructionFields(output, outputFields)
+    // Every declared port is in outputFields, in caller order followed by any remaining ports.
+    output: captureConstructionFieldSubset(output, outputFields) as Readonly<
+      Pick<ColumnQuantilesOperationProps['output'], (typeof OUTPUT_PORTS)[number]>
+    >
   });
   const inputs = Object.freeze({
     values: props.values,

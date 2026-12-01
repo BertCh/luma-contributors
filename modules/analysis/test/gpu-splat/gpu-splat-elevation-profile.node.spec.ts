@@ -42,11 +42,12 @@ function makeProfile(stationCount = 2) {
       records: view('float32', 'records', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
       cameraParameters: view('float32', 'camera', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
       tileOffsets: view('uint32', 'offsets', 2),
-      pairRows: view('uint32', 'pairs', 2),
+      sceneRows: view('uint32', 'pairs', 2),
       status: {
         count: view('uint32', 'pair-count', 1),
         requiredCount: view('uint32', 'required', 1),
-        overflow: view('uint32', 'frame-overflow', 1)
+        overflow: view('uint32', 'frame-overflow', 1),
+        precisionCullCount: view('uint32', 'frame-precision-culls', 1)
       }
     },
     scene: {
@@ -277,7 +278,7 @@ it('refuses perspective, slices, mismatched scenes and inputs one above every co
 
 it('declares a real frame-to-profile graph with zero pair capacity at the end of the buffer', () => {
   const {graph, props, view} = makeProfile(1);
-  const pairRows = graph.createDataView(view('uint32', 'zero-pair-buffer', 1).buffer, {
+  const sceneRows = graph.createDataView(view('uint32', 'zero-pair-buffer', 1).buffer, {
     format: 'uint32',
     byteOffset: 4,
     length: 0
@@ -298,7 +299,7 @@ it('declares a real frame-to-profile graph with zero pair capacity at the end of
     output: {
       records: view('float32', 'zero-pair-record', GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: props.frame.tileOffsets,
-      pairRows,
+      sceneRows,
       status: props.frame.status
     }
   });
@@ -308,15 +309,15 @@ it('declares a real frame-to-profile graph with zero pair capacity at the end of
   const sources = getParsedKernelSources(nodes);
   expect(nodes.length).toBeLessThanOrEqual(profile.estimatedCommandNodeCount);
   expect(sources.get('gpu-splat-elevation-profile-reset-overflow')).toContain('frameOverflow[');
-  expect(sources.get('gpu-splat-elevation-profile-composite')).not.toContain('readPairRows');
+  expect(sources.get('gpu-splat-elevation-profile-composite')).not.toContain('readSceneRows');
   expect(nodes.some(node => node.id.endsWith('-ray-slopes'))).toBe(false);
 
   const foreignGraph = new GPUCommandGraph(createNullWebGPUDevice());
-  const foreignPairRows = createTransientView(foreignGraph, 'foreign-zero-pairs', 'uint32', 0);
+  const foreignSceneRows = createTransientView(foreignGraph, 'foreign-zero-pairs', 'uint32', 0);
   const foreignProfile = new GPUSplatElevationProfile({
     ...props,
     scene,
-    frame: {...frame.port, pairRows: foreignPairRows}
+    frame: {...frame.port, sceneRows: foreignSceneRows}
   });
   expect(() => foreignProfile.getCommandNodes(graph)).toThrow(
     /^gpu-splat-elevation-profile views must belong to the target graph/

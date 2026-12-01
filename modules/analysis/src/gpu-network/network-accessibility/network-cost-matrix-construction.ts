@@ -4,7 +4,7 @@ import {
   validateCapacity,
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import type {GPUNetworkCostMatrixOperationProps} from './gpu-network-cost-matrix-operation';
 import {
   GPU_NETWORK_REACHABILITY_MAXIMUM_ITERATIONS,
@@ -36,8 +36,8 @@ export function validateNetworkCostMatrixIterations(
 export function snapshotNetworkCostMatrixOperationProps(
   props: GPUNetworkCostMatrixOperationProps,
   backend: 'cpu' | 'gpu' = 'cpu'
-): GPUNetworkCostMatrixOperationProps {
-  const captured = snapshotConstructionFields(props, [
+) {
+  const captured = captureConstructionFields(props, [
     'id',
     'nodeCount',
     'rowCount',
@@ -57,7 +57,7 @@ export function snapshotNetworkCostMatrixOperationProps(
     'localIterations',
     'output'
   ]);
-  const output = snapshotConstructionFields(captured.output, ['costs', 'status']);
+  const output = captureConstructionFields(captured.output, ['costs', 'status']);
   const status = output.status;
   if (backend === 'cpu') {
     const id = captured.id ?? 'cpu-network-cost-matrix';
@@ -76,7 +76,7 @@ export function snapshotNetworkCostMatrixOperationProps(
     ...captured,
     nodedTopology:
       captured.nodedTopology &&
-      snapshotConstructionFields(captured.nodedTopology, [
+      captureConstructionFields(captured.nodedTopology, [
         'nodeCount',
         'pieceCount',
         'overflow',
@@ -84,7 +84,7 @@ export function snapshotNetworkCostMatrixOperationProps(
         'piecesOverflow',
         'candidateOverflow'
       ]),
-    topology: snapshotConstructionFields(captured.topology, [
+    topology: captureConstructionFields(captured.topology, [
       'offsets',
       'neighbors',
       'weights',
@@ -93,7 +93,7 @@ export function snapshotNetworkCostMatrixOperationProps(
     output: Object.freeze({
       ...output,
       status: status
-        ? snapshotConstructionFields(status, [
+        ? captureConstructionFields(status, [
             'converged',
             'iterationLimitReached',
             'sourceComplete'

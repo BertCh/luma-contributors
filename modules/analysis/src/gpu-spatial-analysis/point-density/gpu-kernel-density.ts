@@ -125,7 +125,10 @@ function getKernelDensityChunkCommandAllowance(
   );
 }
 
-import {snapshotDensityConstructionProps} from './density-construction-snapshot';
+import {
+  snapshotDensityConstructionProps,
+  type DensityConstructionSnapshot
+} from './density-construction-snapshot';
 
 const OPERATION = 'GPUKernelDensity';
 
@@ -474,6 +477,48 @@ export type GPUKernelDensityExecutionShape = {
   cellSize?: readonly [number, number];
 };
 
+const CONSTRUCTION_FIELDS = [
+  'bandwidthRule',
+  'bandwidthPopulation',
+  'binnedPadding',
+  'edgeCorrection',
+  'grid',
+  'id',
+  'indexBounds',
+  'indexGridSize',
+  'kernel',
+  'method',
+  'normalization',
+  'output',
+  'parameters',
+  'positions',
+  'spatialContext',
+  'studyWindow',
+  'weights'
+] as const;
+const CONSTRUCTION_OUTPUT_FIELDS = [
+  'values',
+  'weightSum',
+  'bandwidth',
+  'bandwidthPopulationCount',
+  'status'
+] as const;
+const CONSTRUCTION_STATUS_FIELDS = [
+  'invalidCount',
+  'insufficientPadding',
+  'bandwidthBelowThreeCells'
+] as const;
+
+type KernelDensityConstructionSnapshot<
+  Positions extends GraphDataView<'float32x2'> | GraphVectorView<'float32x2'>,
+  Weights extends GraphDataView<'float32'> | GraphVectorView<'float32'>
+> = DensityConstructionSnapshot<
+  GPUKernelDensityProps<Positions, Weights>,
+  (typeof CONSTRUCTION_FIELDS)[number],
+  (typeof CONSTRUCTION_OUTPUT_FIELDS)[number],
+  (typeof CONSTRUCTION_STATUS_FIELDS)[number]
+>;
+
 /**
  * Planar kernel density estimate on a raster, with the bandwidth in ground units.
  *
@@ -817,7 +862,7 @@ export class GPUKernelDensity<
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUKernelDensityProps<Positions, Weights>;
+  readonly props: KernelDensityConstructionSnapshot<Positions, Weights>;
   /** Resolved coordinate and metric contract (planar/native). */
   readonly spatialContext: GPUSpatialContext;
   /** Resolved compile-time study window. */
@@ -838,30 +883,12 @@ export class GPUKernelDensity<
   /** `grid.width * grid.height`. */
   readonly cellCount: number;
 
-  constructor(props: GPUKernelDensityProps<Positions, Weights>) {
-    props = snapshotDensityConstructionProps(
-      props,
-      [
-        'bandwidthRule',
-        'bandwidthPopulation',
-        'binnedPadding',
-        'edgeCorrection',
-        'grid',
-        'id',
-        'indexBounds',
-        'indexGridSize',
-        'kernel',
-        'method',
-        'normalization',
-        'output',
-        'parameters',
-        'positions',
-        'spatialContext',
-        'studyWindow',
-        'weights'
-      ],
-      ['values', 'weightSum', 'bandwidth', 'bandwidthPopulationCount', 'status'],
-      ['invalidCount', 'insufficientPadding', 'bandwidthBelowThreeCells']
+  constructor(inputProps: GPUKernelDensityProps<Positions, Weights>) {
+    const props = snapshotDensityConstructionProps(
+      inputProps,
+      CONSTRUCTION_FIELDS,
+      CONSTRUCTION_OUTPUT_FIELDS,
+      CONSTRUCTION_STATUS_FIELDS
     );
     this.id = props.id ?? 'kernel-density';
     this.props = props;

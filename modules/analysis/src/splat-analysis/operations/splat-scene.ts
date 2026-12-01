@@ -4,7 +4,7 @@
 
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateRequirement,
   validateSinglePackedView,
@@ -59,15 +59,16 @@ const CANONICAL_WRITABLE_STATUS_FIELDS = {
   iterationCount: true,
   iterationLimitReached: true,
   overflow: true,
+  precisionCullCount: true,
   requiredCount: true,
   uncertainCount: true,
   unresolvedCount: true
-} satisfies Record<keyof GPUBoundedResultStatusPort, true>;
+} satisfies Record<keyof GPUBoundedResultStatusPort | 'precisionCullCount', true>;
 const CANONICAL_WRITABLE_STATUS_NAMES = Object.keys(CANONICAL_WRITABLE_STATUS_FIELDS);
 
 /**
  * Checks the original caller-owned output status map against the names the contributor writes.
- * Rejects all unsupported own names and inherited canonical bounded-status names, including
+ * Rejects all unsupported own names and inherited canonical splat status names, including
  * non-enumerable names and explicitly undefined properties. Does not invoke status accessors.
  * Call before snapshotting; the contributor still validates required fields and scalar views.
  *
@@ -120,8 +121,10 @@ const SPLAT_SCENE_FIELDS = [
  *
  * @internal
  */
-export function snapshotSplatScene(scene: GPUSplatScene): Readonly<GPUSplatScene> {
-  return Object.freeze(snapshotConstructionFields(scene, SPLAT_SCENE_FIELDS));
+export function snapshotSplatScene(scene: GPUSplatScene) {
+  const captured = captureConstructionFields(scene, SPLAT_SCENE_FIELDS);
+  type MissingSceneField = Exclude<keyof GPUSplatScene, keyof typeof captured>;
+  return Object.freeze(captured) satisfies Record<MissingSceneField, never>;
 }
 
 /**

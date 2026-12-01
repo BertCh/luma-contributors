@@ -81,7 +81,7 @@ export function getGPUSplatRayGridParameterValues(
 /** Status scalars on a readable ray grid. Optional views may be absent on supplied grids. */
 export type GPUSplatRayGridStatus = GPUCardinalityPort &
   GPUOverflowStatusPort & {
-    /** Splat-cell pairs needed, before clamping to `pairRows.length`. */
+    /** Splat-cell pairs needed, before clamping to `sceneRows.length`. */
     requiredCount: GPUStatusScalar;
     /** Unmasked rows that are invalid (see `GPUSplatScene`). */
     invalidCount?: GPUStatusScalar;
@@ -96,15 +96,15 @@ export type GPUSplatRayGridStatus = GPUCardinalityPort &
 /** Caller-owned views a ray grid writes. */
 export type GPUSplatRayGridOutput = {
   /**
-   * `cellCount + 1` offsets into `pairRows`: cell `c` lists rows
-   * `pairRows[cellOffsets[c] .. cellOffsets[c + 1])`, with `c = x + nx * (y + ny * z)`.
+   * `cellCount + 1` offsets into `sceneRows`: cell `c` lists rows
+   * `sceneRows[cellOffsets[c] .. cellOffsets[c + 1])`, with `c = x + nx * (y + ny * z)`.
    */
   cellOffsets: GraphDataView<'uint32'>;
   /**
-   * Scene rows listed per cell in ascending row order. Its length is the pair capacity. Readable
-   * only on `[0, status.count)`.
+   * One value per candidate slot, indexing scene rows. Values ascend within each cell.
+   * Its length is the pair capacity. Readable only on `[0, status.count)`.
    */
-  pairRows: GraphDataView<'uint32'>;
+  sceneRows: GraphDataView<'uint32'>;
   /** Required pair counts, pair overflow and candidate loss, plus any requested diagnostics. */
   status: GPUSplatRayGridStatus & {
     /** One when candidate boxes were lost or the grid settings were unusable. */
@@ -164,7 +164,7 @@ export function validateSplatRayGridPort(id: string, rayGrid: GPUSplatRayGridPor
   validateCapacity(id, 'rayGrid.rowCount', rayGrid.rowCount, 0);
   validateSinglePackedView(rayGrid.cellOffsets, ['uint32'], `${id} rayGrid.cellOffsets`);
   validateViewLength(id, 'rayGrid.cellOffsets', rayGrid.cellOffsets, cellCount + 1);
-  validateSinglePackedView(rayGrid.pairRows, ['uint32'], `${id} rayGrid.pairRows`);
+  validateSinglePackedView(rayGrid.sceneRows, ['uint32'], `${id} rayGrid.sceneRows`);
   validateSinglePackedView(rayGrid.parameters, ['float32'], `${id} rayGrid.parameters`);
   validateViewLength(
     id,

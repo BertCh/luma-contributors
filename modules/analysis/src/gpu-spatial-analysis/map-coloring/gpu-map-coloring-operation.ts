@@ -4,7 +4,7 @@
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUMapColoring, type GPUMapColoringPriority} from './gpu-map-coloring';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateRasterIterations} from '../../raster-analysis/cost-distance/raster-relaxation';
 
@@ -16,7 +16,7 @@ export type MapColoringOperationProps = {
     neighbors: string;
     weights: string;
     /** Optional scalar loss inputs, preserved through both operation forms. */
-    status?: {overflow?: string; candidateOverflow?: string};
+    status?: {overflow?: string; candidateOverflow?: string; complete?: never};
   };
   /** Explicit row count, otherwise inferred by the contributor from offsets. */
   rowCount: number;
@@ -33,10 +33,8 @@ export type MapColoringOperationProps = {
 };
 
 /** @internal Capture configuration and port names once for both execution forms. */
-export function snapshotMapColoringOperationProps(
-  props: MapColoringOperationProps
-): MapColoringOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotMapColoringOperationProps(props: MapColoringOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'weights',
     'parameters',
@@ -45,30 +43,36 @@ export function snapshotMapColoringOperationProps(
     'priority',
     'output'
   ]);
-  const output = snapshotConstructionFields(captured.output, [
+  const output = captureConstructionFields(captured.output, [
     'colors',
     'colorCount',
     'conflictCount',
     'status'
   ]);
-  const weights = snapshotConstructionFields(captured.weights, [
+  const weights = captureConstructionFields(captured.weights, [
     'offsets',
     'neighbors',
     'weights',
     'status'
   ]);
+  const status =
+    weights.status &&
+    captureConstructionFields(weights.status, ['overflow', 'candidateOverflow', 'complete']);
+  validateRequirement(
+    captured.id ?? 'map-coloring',
+    status?.complete === undefined,
+    'weights.status.complete requires a completeness-aware consumer'
+  );
   return Object.freeze({
     ...captured,
     weights: Object.freeze({
       ...weights,
-      ...(weights.status
-        ? {status: snapshotConstructionFields(weights.status, ['overflow', 'candidateOverflow'])}
-        : {})
+      ...(status ? {status} : {})
     }),
     output: Object.freeze({
       ...output,
       ...(output.status
-        ? {status: snapshotConstructionFields(output.status, ['converged', 'iterationCount'])}
+        ? {status: captureConstructionFields(output.status, ['converged', 'iterationCount'])}
         : {})
     })
   });
@@ -132,17 +136,17 @@ export class GPUMapColoringOperation extends GPUContributorOperation {
         new GPUMapColoring({
           id,
           weights: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             status: {
-              overflow: props.weights.status?.overflow ? getView<'uint32'>('overflow') : undefined,
+              overflow: props.weights.status?.overflow ? getView('overflow', 'uint32') : undefined,
               candidateOverflow: props.weights.status?.candidateOverflow
-                ? getView<'uint32'>('candidateOverflow')
+                ? getView('candidateOverflow', 'uint32')
                 : undefined
             }
           },
-          parameters: getView<'uint32'>('parameters'),
+          parameters: getView('parameters', 'uint32'),
           maximumIterations: props.maximumIterations,
           priority: props.priority,
           output: {

@@ -28,7 +28,7 @@ import type {
 } from '../../analysis-core/contracts/index';
 import {IS_FINITE_BITS_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {
@@ -115,6 +115,41 @@ export type GPULineMergeProps = GPULineGeometryFields & {
   output: GPULineMergeOutput;
 };
 
+function snapshotLineMergeProps(inputProps: GPULineMergeProps) {
+  const captured = captureConstructionFields(inputProps, [
+    'id',
+    'positions',
+    'lineOffsets',
+    'spatialContext',
+    'directed',
+    'output'
+  ]);
+  const outputSnapshot = captureConstructionFields(captured.output, [
+    'chainOffsets',
+    'positions',
+    'status',
+    'sourceIds',
+    'lineChains',
+    'lineOrders',
+    'lineReversed'
+  ]);
+  return Object.freeze({
+    ...captured,
+    spatialContext:
+      captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
+    output: Object.freeze({
+      ...outputSnapshot,
+      status: captureConstructionFields(outputSnapshot.status, [
+        'count',
+        'requiredCount',
+        'overflow',
+        'vertexCount',
+        'requiredVertexCount'
+      ])
+    })
+  });
+}
+
 /**
  * Merges linestrings that share endpoints into maximal chains, like Shapely `linemerge` and turf
  * `lineMerge` (undirected, no direction constraint).
@@ -144,45 +179,14 @@ export class GPULineMerge implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPULineMergeProps;
+  readonly props: ReturnType<typeof snapshotLineMergeProps>;
   /** Resolved spatial context (planar unless given). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of input lines. */
   readonly lineCount: number;
 
-  constructor(props: GPULineMergeProps) {
-    const captured = snapshotConstructionFields(props, [
-      'id',
-      'positions',
-      'lineOffsets',
-      'spatialContext',
-      'directed',
-      'output'
-    ]);
-    const outputSnapshot = snapshotConstructionFields(captured.output, [
-      'chainOffsets',
-      'positions',
-      'status',
-      'sourceIds',
-      'lineChains',
-      'lineOrders',
-      'lineReversed'
-    ]);
-    props = Object.freeze({
-      ...captured,
-      spatialContext:
-        captured.spatialContext && snapshotConstructionSpatialContext(captured.spatialContext),
-      output: Object.freeze({
-        ...outputSnapshot,
-        status: snapshotConstructionFields(outputSnapshot.status, [
-          'count',
-          'requiredCount',
-          'overflow',
-          'vertexCount',
-          'requiredVertexCount'
-        ])
-      })
-    });
+  constructor(inputProps: GPULineMergeProps) {
+    const props = snapshotLineMergeProps(inputProps);
     this.id = props.id ?? 'line-merge';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,

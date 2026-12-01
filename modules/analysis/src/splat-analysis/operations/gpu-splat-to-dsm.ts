@@ -17,7 +17,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUCandidateStatusPort, GPUStatusScalar} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -33,6 +33,7 @@ import {
   makeGPURasterBand,
   type GPUElevationRaster
 } from '../../analysis-core/contracts/raster-band';
+import type {GPUSplatDepthStatistic} from './gpu-splat-depth';
 import {getRasterGridAffineFromSplatGrid, type GPUSplatRasterGrid} from './splat-camera';
 import {
   getSplatCompositeNodes,
@@ -41,7 +42,7 @@ import {
 } from './splat-composite-nodes';
 import {
   snapshotSplatFrameStatus,
-  validateSplatFramePort,
+  validateSplatFramePortSnapshot,
   type GPUSplatFramePort
 } from './splat-frame-port';
 import {
@@ -75,7 +76,7 @@ const FRAME_FIELDS = [
   'cameraParameters',
   'records',
   'tileOffsets',
-  'pairRows',
+  'sceneRows',
   'status'
 ] as const;
 
@@ -83,12 +84,7 @@ const FRAME_FIELDS = [
 export const GPU_SPLAT_TO_DSM_PARAMETER_LENGTH = 4;
 
 /** Selects the depth along the top-down ray used to produce an elevation. */
-export type GPUSplatToDSMSurface =
-  | 'first-surface'
-  | 'expected'
-  | 'median'
-  | 'maximum-weight'
-  | 'last-surface';
+export type GPUSplatToDSMSurface = GPUSplatDepthStatistic | 'last-surface';
 
 /** Selects centre depth or the maximum of each Gaussian along the cell's vertical ray. */
 export type GPUSplatToDSMSplatDepth = 'center' | 'ray-maximum';
@@ -238,8 +234,8 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
   private readonly hooks: ReturnType<typeof getSplatToDSMHooks>;
 
   /** Validates and snapshots the frame, scene, settings and output maps. */
-  constructor(props: GPUSplatToDSMProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatToDSMProps) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'frame',
       'elevationRaster',
@@ -263,17 +259,17 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
       measure: 'distance'
     });
     validateRequirement(id, props.frame != null, 'frame must be given');
-    const frame = snapshotConstructionFields(props.frame, FRAME_FIELDS);
+    const frame = captureConstructionFields(props.frame, FRAME_FIELDS);
     validateRequirement(
       id,
       frame.cameraKind === 'orthographic',
       "frame.cameraKind must be 'orthographic' with a nadir camera"
     );
-    this.frame = {
+    const frameSnapshot = {
       ...frame,
       status: snapshotSplatFrameStatus(id, frame.status)
     };
-    validateSplatFramePort(id, this.frame);
+    this.frame = validateSplatFramePortSnapshot(id, frameSnapshot).frame;
 
     const surface = props.surface ?? 'first-surface';
     validateRequirement(
@@ -324,7 +320,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
     }
 
     validateRequirement(id, props.output != null, 'output must be given');
-    const output = snapshotConstructionFields(props.output, [
+    const output = captureConstructionFields(props.output, [
       'elevations',
       'validity',
       'opacity',
@@ -332,7 +328,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    this.output = {...output, status: snapshotConstructionFields(output.status, STATUS_FIELDS)};
+    this.output = {...output, status: captureConstructionFields(output.status, STATUS_FIELDS)};
     const pixelCount = frame.width * frame.height;
     for (const [name, view, format, length, optional] of [
       ['elevations', output.elevations, 'float32', pixelCount, false],
@@ -361,7 +357,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
       parameters: this.parameters,
       'frame.records': frame.records,
       'frame.tileOffsets': frame.tileOffsets,
-      'frame.pairRows': frame.pairRows,
+      'frame.sceneRows': frame.sceneRows,
       'frame.cameraParameters': frame.cameraParameters,
       ...Object.fromEntries(
         Object.entries(this.frame.status).map(([name, view]) => [`frame.status.${name}`, view])
@@ -390,7 +386,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
     }
 
     if (props.elevationRaster) {
-      const {grid, bandId, verticalDatum} = snapshotConstructionFields(props.elevationRaster, [
+      const {grid, bandId, verticalDatum} = captureConstructionFields(props.elevationRaster, [
         'grid',
         'bandId',
         'verticalDatum'
@@ -402,7 +398,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
         typeof elevationBandId === 'string' && elevationBandId.length > 0,
         'elevationRaster.bandId must be a non-empty string'
       );
-      const capturedGrid = snapshotConstructionFields(grid, [
+      const capturedGrid = captureConstructionFields(grid, [
         'width',
         'height',
         'cellSize',
@@ -433,7 +429,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
       });
     }
 
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
     this.hooks = getSplatToDSMHooks(surface, Boolean(scene && hasCandidates), this.output);
     this.validCountReduction = new GPUReduction({
       id: `${id}-valid-cell-count`,
@@ -443,7 +439,7 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
     });
     this.estimatedCommandNodeCount =
       3 +
-      Number(hasCandidates && frame.pairRows.length > maximumTileSplats) +
+      Number(hasCandidates && frame.sceneRows.length > maximumTileSplats) +
       Number(Boolean(scene && hasCandidates)) +
       Number(Boolean(this.literalSettings)) +
       REDUCTION_NODE_ALLOWANCE;
@@ -461,14 +457,15 @@ export class GPUSplatToDSM implements GPUCommandNodeProducer {
   ): readonly GPUCommandNode<Parameters>[] {
     const {id, frame, scene, output} = this;
     const {elevations, opacity, heightRange, validity, status} = output;
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
     if (scene) validateGraphViewsBelongToGraph(id, graph, Object.values(scene));
     validateGraphChunkBindingRanges(graph, id, {
       'frame.cameraParameters': frame.cameraParameters,
       'frame.records': hasCandidates ? frame.records : undefined,
       'frame.tileOffsets': hasCandidates ? frame.tileOffsets : undefined,
-      'frame.pairRows': hasCandidates ? frame.pairRows : undefined,
+      'frame.sceneRows': hasCandidates ? frame.sceneRows : undefined,
       'frame.status.overflow': frame.status.overflow,
+      'frame.status.precisionCullCount': frame.status.precisionCullCount,
       'scene.scales': hasCandidates ? scene?.scales : undefined,
       'scene.rotations': hasCandidates ? scene?.rotations : undefined,
       parameters: this.parameters,

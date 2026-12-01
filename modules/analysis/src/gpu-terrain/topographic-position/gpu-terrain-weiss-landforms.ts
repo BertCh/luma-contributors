@@ -16,7 +16,7 @@ import {
   type WGSLKernelBinding
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateGraphViewsBelongToGraph,
   validateMaximumCount,
@@ -175,6 +175,58 @@ export type GPUTerrainWeissLandformsProps = {
   cellSizeMode?: GPURasterCellSizeMode;
 };
 
+const OUTPUT_FIELDS = [
+  'landforms',
+  'standardizedPosition',
+  'outputValidity'
+] as const satisfies readonly (keyof GPUTerrainWeissLandformsOutput)[];
+
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'grid',
+  'elevation',
+  'parameters',
+  'smallScale',
+  'largeScale',
+  'standardization',
+  'quantum',
+  'output',
+  'cellSizeMode'
+] as const satisfies readonly (keyof GPUTerrainWeissLandformsProps)[];
+
+type GPUTerrainWeissLandformsOutputSnapshot<
+  Output extends GPUTerrainWeissLandformsOutput = GPUTerrainWeissLandformsOutput
+> = Output extends unknown ? Readonly<Pick<Output, (typeof OUTPUT_FIELDS)[number]>> : never;
+
+const GRID_FIELDS = [
+  'width',
+  'height',
+  'affine',
+  'pixelInterpretation',
+  'coordinateReferenceSystem',
+  'level',
+  'levelZeroOrigin'
+] as const satisfies readonly (keyof GPURasterMetadata)[];
+const SCALE_FIELDS = ['radius', 'innerRadius'] as const satisfies readonly (keyof NonNullable<
+  GPUTerrainWeissLandformsProps['smallScale']
+>)[];
+
+type GPUTerrainWeissLandformsSnapshot = Readonly<
+  Pick<
+    GPUTerrainWeissLandformsProps,
+    Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output' | 'grid' | 'smallScale' | 'largeScale'>
+  > & {
+    grid: Readonly<Pick<GPURasterMetadata, (typeof GRID_FIELDS)[number]>>;
+    smallScale?: Readonly<
+      Pick<NonNullable<GPUTerrainWeissLandformsProps['smallScale']>, (typeof SCALE_FIELDS)[number]>
+    >;
+    largeScale?: Readonly<
+      Pick<NonNullable<GPUTerrainWeissLandformsProps['largeScale']>, (typeof SCALE_FIELDS)[number]>
+    >;
+    output: GPUTerrainWeissLandformsOutputSnapshot;
+  }
+>;
+
 /**
  * Weiss (2001) topographic-position landform classification into ten classes from TPI at a small
  * and a large scale plus slope.
@@ -203,44 +255,19 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTerrainWeissLandformsProps;
+  readonly props: GPUTerrainWeissLandformsSnapshot;
   /** Receptive field in pixels for the local terms; global standardization reads the whole grid. */
   readonly localRadius: number;
 
-  constructor(props: GPUTerrainWeissLandformsProps) {
-    props = snapshotConstructionFields(props, [
-      'id',
-      'grid',
-      'elevation',
-      'parameters',
-      'smallScale',
-      'largeScale',
-      'standardization',
-      'quantum',
-      'output',
-      'cellSizeMode'
-    ]);
-    const grid = snapshotConstructionFields(props.grid, [
-      'width',
-      'height',
-      'affine',
-      'pixelInterpretation',
-      'coordinateReferenceSystem',
-      'level',
-      'levelZeroOrigin'
-    ]);
-    const smallScale = snapshotConstructionFields(props.smallScale ?? {radius: 3}, [
-      'radius',
-      'innerRadius'
-    ]);
-    const largeScale = snapshotConstructionFields(props.largeScale ?? {radius: 15}, [
-      'radius',
-      'innerRadius'
-    ]);
+  constructor(inputProps: GPUTerrainWeissLandformsProps) {
+    const captured = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
+    const grid = captureConstructionFields(captured.grid, GRID_FIELDS);
+    const smallScale = captureConstructionFields(captured.smallScale ?? {radius: 3}, SCALE_FIELDS);
+    const largeScale = captureConstructionFields(captured.largeScale ?? {radius: 15}, SCALE_FIELDS);
     // Topology is validated once. Keep later graph construction and halo metadata on that
     // footprint even when the caller reuses its grid or scale objects for another contributor.
-    props = Object.freeze({
-      ...props,
+    const props = Object.freeze({
+      ...captured,
       grid: Object.freeze({
         ...grid,
         affine: Object.freeze([...grid.affine]) as GPURasterMetadata['affine']
@@ -253,12 +280,11 @@ export class GPUTerrainWeissLandforms implements GPUCommandNodeProducer {
         radius: largeScale.radius,
         innerRadius: largeScale.innerRadius ?? 0
       }),
-      elevation: snapshotRasterBand(props.elevation),
-      output: snapshotConstructionFields(props.output, [
-        'landforms',
-        'standardizedPosition',
-        'outputValidity'
-      ])
+      elevation: snapshotRasterBand(captured.elevation),
+      output: captureConstructionFields(
+        captured.output,
+        OUTPUT_FIELDS
+      ) as GPUTerrainWeissLandformsOutputSnapshot
     });
     this.id = props.id ?? 'terrain-weiss-landforms';
     this.props = props;

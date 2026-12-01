@@ -4,7 +4,7 @@
 
 import type {RequireTrajectoryOutput} from '../trajectory-analysis/trajectory-output-choice';
 import {resolveGyrationCenter, type GyrationCenter} from './gyration-center';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GET_NAN_WGSL} from '../../analysis-core/kernels/wgsl-common';
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
 import {
@@ -185,12 +185,12 @@ export type GPUMobilityIndicatorsProps = {
  */
 export class GPUMobilityIndicators implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUMobilityIndicatorsProps;
+  readonly props;
   readonly spatialContext: GPUSpatialContext;
   readonly maximumEntropySequenceRows: number;
 
-  constructor(props: GPUMobilityIndicatorsProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(input: GPUMobilityIndicatorsProps) {
+    const snapshot = captureConstructionFields(input, [
       'id',
       'spatialContext',
       'trackCount',
@@ -201,7 +201,7 @@ export class GPUMobilityIndicators implements GPUCommandNodeProducer {
       'gyrationCenter',
       'output'
     ]);
-    const stays = snapshotConstructionFields(props.staypoints, [
+    const stays = captureConstructionFields(snapshot.staypoints, [
       'tracks',
       'centroids',
       'startRows',
@@ -210,15 +210,15 @@ export class GPUMobilityIndicators implements GPUCommandNodeProducer {
       'status'
     ]);
     const legs =
-      props.triplegs &&
-      snapshotConstructionFields(props.triplegs, [
+      snapshot.triplegs &&
+      captureConstructionFields(snapshot.triplegs, [
         'tracks',
         'startRows',
         'endRows',
         'status',
         'staypointFinishRows'
       ]);
-    const outputs = snapshotConstructionFields(props.output, [
+    const outputs = captureConstructionFields(snapshot.output, [
       'radiusOfGyration',
       'jumpLengths',
       'waitingTimes',
@@ -230,11 +230,11 @@ export class GPUMobilityIndicators implements GPUCommandNodeProducer {
       'trackingQuality',
       'status'
     ]);
-    props = {
-      ...props,
+    const captured = {
+      ...snapshot,
       staypoints: {
         ...stays,
-        status: snapshotConstructionFields(stays.status, [
+        status: captureConstructionFields(stays.status, [
           'count',
           'overflow',
           'candidateOverflow',
@@ -243,21 +243,25 @@ export class GPUMobilityIndicators implements GPUCommandNodeProducer {
       },
       triplegs: legs && {
         ...legs,
-        status: snapshotConstructionFields(legs.status, ['count', 'overflow', 'candidateOverflow'])
+        status: captureConstructionFields(legs.status, ['count', 'overflow', 'candidateOverflow'])
       },
+      // The tuple selects every indicator, preserving the input’s at-least-one guarantee.
       output: {
         ...outputs,
         status:
           outputs.status &&
-          snapshotConstructionFields(outputs.status, ['candidateOverflow', 'excludedLocationCount'])
-      }
+          captureConstructionFields(outputs.status, ['candidateOverflow', 'excludedLocationCount'])
+      } as RequireTrajectoryOutput<
+        typeof outputs,
+        Exclude<keyof GPUMobilityIndicatorsOutput, 'status'>
+      >
     };
-    props = {
-      ...props,
+    const props = {
+      ...captured,
       gyrationCenter: resolveGyrationCenter(
-        props.id ?? 'mobility-indicators',
-        props.gyrationCenter,
-        props.spatialContext
+        captured.id ?? 'mobility-indicators',
+        captured.gyrationCenter,
+        captured.spatialContext
       )
     };
     this.id = props.id ?? 'mobility-indicators';

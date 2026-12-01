@@ -31,7 +31,8 @@ import {
 import {
   createNetworkOptimizationStatusNodes,
   getNetworkOptimizationStatusViews,
-  validateNetworkOptimizationStatus
+  validateNetworkOptimizationStatus,
+  type NetworkOptimizationStatusPort
 } from './network-optimization-status';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {
@@ -40,7 +41,11 @@ import {
   validateRequirement,
   validateGPUStorageBindingByteLength
 } from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  captureConstructionFields,
+  captureConstructionFieldSubset
+} from '../../analysis-core/kernels/construction-snapshot';
+import type {GPUStatusScalar} from '../../analysis-core/contracts/status';
 import {
   createNetworkFlowPathNodes,
   getNetworkFlowPathViews,
@@ -267,11 +272,11 @@ export function validateNetworkFlowReferenceOptions(
  */
 export class GPUNetworkFlow implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUNetworkFlowProps;
+  readonly props: NetworkFlowSnapshot;
   readonly solver: 'reference' | 'parallel';
   readonly estimatedCommandNodeCount: number;
-  constructor(props: GPUNetworkFlowProps) {
-    props = snapshotNetworkFlowProps(props);
+  constructor(originalProps: GPUNetworkFlowProps) {
+    const props = snapshotNetworkFlowProps(originalProps);
     this.props = props;
     this.id = props.id ?? 'network-flow';
     const {id} = this;
@@ -631,8 +636,19 @@ ${props.output.exactCost ? 'exactCost[exactCostOffset] = 0u; exactCost[exactCost
   }
 }
 
-function snapshotNetworkFlowProps(props: GPUNetworkFlowProps): GPUNetworkFlowProps {
-  const snapshot = snapshotConstructionFields(props, [
+type CapturedNetworkFlow = ReturnType<typeof snapshotNetworkFlowProps>;
+type NetworkFlowSnapshot = Readonly<
+  Omit<CapturedNetworkFlow, 'output'> & {
+    output: Readonly<
+      Omit<CapturedNetworkFlow['output'], 'status'> & {
+        status: Readonly<NetworkOptimizationStatusPort> | undefined;
+      }
+    >;
+  }
+>;
+
+function snapshotNetworkFlowProps(props: GPUNetworkFlowProps) {
+  const snapshot = captureConstructionFields(props, [
     'id',
     'nodeCount',
     'edges',
@@ -648,7 +664,7 @@ function snapshotNetworkFlowProps(props: GPUNetworkFlowProps): GPUNetworkFlowPro
     'maximumRelabels',
     'output'
   ]);
-  const output = snapshotConstructionFields(snapshot.output, [
+  const output = captureConstructionFields(snapshot.output, [
     'flow',
     'cut',
     'summary',
@@ -656,11 +672,12 @@ function snapshotNetworkFlowProps(props: GPUNetworkFlowProps): GPUNetworkFlowPro
     'paths',
     'status'
   ]);
+  const status: Readonly<Record<string, GPUStatusScalar | undefined>> | undefined = output.status;
   return Object.freeze({
     ...snapshot,
     topology:
       snapshot.topology &&
-      snapshotConstructionFields(snapshot.topology, [
+      captureConstructionFields(snapshot.topology, [
         'offsets',
         'neighbors',
         'weights',
@@ -670,18 +687,18 @@ function snapshotNetworkFlowProps(props: GPUNetworkFlowProps): GPUNetworkFlowPro
       ...output,
       paths: snapshotNetworkFlowPaths(output.paths, snapshot.id ?? 'network-flow'),
       status:
-        output.status &&
-        snapshotConstructionFields(
-          output.status,
+        status &&
+        captureConstructionFieldSubset(
+          status,
           Array.from(
             new Set([
-              ...Object.keys(output.status),
+              ...Object.keys(status),
               'invalidCount',
               'iterationCount',
               'converged',
               'iterationLimitReached'
             ])
-          ) as (keyof NonNullable<GPUNetworkFlowProps['output']['status']>)[]
+          )
         )
     })
   });

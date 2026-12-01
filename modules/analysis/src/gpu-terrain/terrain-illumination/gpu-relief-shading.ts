@@ -423,11 +423,6 @@ export class GPUReliefShading implements GPUCommandNodeProducer, GPURasterHaloSt
     this.props = props;
     this.requiredHalo = props.borderMode === 'one-sided' ? 2 : 1;
     const {id} = this;
-    validateRequirement(
-      id,
-      !('imhofSwing' in props),
-      "imhofSwing was removed; set lightWeighting: 'imhof-swing' in the parameter settings"
-    );
     const {output} = props;
     const pixelCount = validateRasterGrid(id, props.grid);
     if (

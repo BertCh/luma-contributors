@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../kernels/construction-snapshot';
+import {captureConstructionFields} from '../kernels/construction-snapshot';
 import {createWGSLKernelNode} from '../kernels/wgsl-kernel-nodes';
 import {
   validateSinglePackedView,
@@ -80,11 +80,8 @@ export type GPUPointFeatureGeometry = GPUPackedGeometryPort<
   GPUPointGeometryPort | GPUMultipartPointGeometryPort
 >;
 /** @internal Capture point grouping before a part-oriented kernel is constructed. */
-export function snapshotPointFeatureGeometry(
-  id: string,
-  geometry: GPUPointFeatureGeometry
-): GPUPointFeatureGeometry {
-  const snapshot = snapshotConstructionFields(geometry, [
+export function snapshotPointFeatureGeometry(id: string, geometry: GPUPointFeatureGeometry) {
+  const snapshot = captureConstructionFields(geometry, [
     'kind',
     'positions',
     'featureOffsets',
@@ -98,11 +95,8 @@ export function snapshotPointFeatureGeometry(
 }
 
 /** @internal Capture the complete descriptor before a part-oriented delegate is constructed. */
-export function snapshotLineFeatureGeometry(
-  id: string,
-  geometry: GPULineFeatureGeometry
-): GPULineFeatureGeometry {
-  const snapshot = snapshotConstructionFields(geometry, [
+export function snapshotLineFeatureGeometry(id: string, geometry: GPULineFeatureGeometry) {
+  const snapshot = captureConstructionFields(geometry, [
     'kind',
     'positions',
     'lineOffsets',

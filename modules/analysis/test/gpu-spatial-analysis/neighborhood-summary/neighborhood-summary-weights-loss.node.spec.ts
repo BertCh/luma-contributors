@@ -195,12 +195,15 @@ it('PTS-101 operation form forwards candidateOverflow into the GPU contributor',
     expect(operation.inputs).toHaveProperty('weightsCandidateOverflow', 'candidate-loss');
     const nodes = operation.createContributor(getView).getCommandNodes(graph);
     const memory = createCPUGraphMemory();
-    memory.write(getView('offsets'), OFFSETS);
-    memory.write(getView('neighbors'), NEIGHBORS);
-    memory.write(getView('weights'), WEIGHTS);
-    memory.write(getView('values'), VALUES);
+    memory.write(getView('offsets', 'uint32'), OFFSETS);
+    memory.write(getView('neighbors', 'uint32'), NEIGHBORS);
+    memory.write(getView('weights', 'float32'), WEIGHTS);
+    memory.write(getView('values', 'float32'), VALUES);
     for (const candidateOverflow of [1, 0]) {
-      memory.write(getView('weightsCandidateOverflow'), Uint32Array.of(candidateOverflow));
+      memory.write(
+        getView('weightsCandidateOverflow', 'uint32'),
+        Uint32Array.of(candidateOverflow)
+      );
       memory.write(getView('table'), new Float32Array(6).fill(-7));
       executeCommandNodesOnCPU(nodes, memory);
       expectSameNumbers(

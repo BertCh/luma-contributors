@@ -17,15 +17,13 @@ import {
 } from '../kernels/gpu-contributor-utils';
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../kernels/construction-snapshot';
 
 const GPU_SEGMENT_RING_ASSEMBLY_MINIMUM_VERTEX_TOLERANCE = 2 ** -149;
 /** Captures caller option maps before validation or lowering. @internal */
-export function captureRingAssemblyProps(
-  props: GPUSegmentRingAssemblyProps
-): GPUSegmentRingAssemblyProps {
+export function captureRingAssemblyProps(props: GPUSegmentRingAssemblyProps) {
   validateRequirement(
     props.id ?? 'segment-ring-assembly',
     !props.count || !props.segmentStatus || props.count === props.segmentStatus.count,
@@ -41,8 +39,8 @@ export function captureRingAssemblyProps(
     !props.segmentStatus || Boolean(props.segmentStatus.count && props.segmentStatus.overflow),
     'segmentStatus must supply count and overflow views'
   );
-  props = Object.freeze({
-    ...snapshotConstructionFields(props, [
+  return Object.freeze({
+    ...captureConstructionFields(props, [
       'id',
       'endpoints',
       'count',
@@ -60,11 +58,11 @@ export function captureRingAssemblyProps(
     count: props.count ?? props.segmentStatus?.count,
     segmentStatus:
       props.segmentStatus &&
-      snapshotConstructionFields(props.segmentStatus, ['count', 'overflow', 'candidateOverflow']),
+      captureConstructionFields(props.segmentStatus, ['count', 'overflow', 'candidateOverflow']),
     spatialContext:
       props.spatialContext && snapshotConstructionSpatialContext(props.spatialContext),
     output: Object.freeze({
-      ...snapshotConstructionFields(props.output, [
+      ...captureConstructionFields(props.output, [
         'ringOffsets',
         'positions',
         'ringAreas',
@@ -77,7 +75,7 @@ export function captureRingAssemblyProps(
         'polygons',
         'status'
       ]),
-      status: snapshotConstructionFields(props.output.status, [
+      status: captureConstructionFields(props.output.status, [
         'count',
         'overflow',
         'requiredCount',
@@ -89,7 +87,7 @@ export function captureRingAssemblyProps(
       ]),
       polygons:
         props.output.polygons &&
-        snapshotConstructionFields(props.output.polygons, [
+        captureConstructionFields(props.output.polygons, [
           'kind',
           'positions',
           'ringOffsets',
@@ -99,7 +97,6 @@ export function captureRingAssemblyProps(
         ])
     })
   });
-  return props;
 }
 
 /** Construction-time segment and output layout checks. @internal */

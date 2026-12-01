@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {validateSinkhornTransportRadiusOption} from './sinkhorn-transport-radius';
 import {
   validateInterpolationOutputsDisjointFromInputs,
   validateInterpolationOutputPasses
@@ -211,7 +210,6 @@ export class GPUSinkhornDivergence implements GPUCommandNodeProducer {
 
   constructor(props: GPUSinkhornDivergenceProps) {
     this.id = props.id ?? 'sinkhorn-divergence';
-    validateSinkhornTransportRadiusOption(this.id, props);
     props = {
       ...props,
       grid: {...props.grid},

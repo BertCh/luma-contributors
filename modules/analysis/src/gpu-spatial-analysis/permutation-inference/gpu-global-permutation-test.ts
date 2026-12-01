@@ -231,7 +231,7 @@ export type GPUGlobalPermutationTestOutput = {
   /** Optional caller-owned histogram of the reference distribution over `[minimum, maximum]`. */
   histogram?: GraphDataView<'uint32'>;
   /** Optional status. */
-  status?: GPUPermutationCauseStatus & {
+  status?: Omit<GPUPermutationCauseStatus, 'ineligibleCount'> & {
     /** Zero on every submission: this test has no truncating final-output capacity. */
     overflow?: GPUPermutationCauseStatus['overflow'];
     /** One if the test published a pseudo p-value for the full nonempty analysis population. */

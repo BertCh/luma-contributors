@@ -55,7 +55,7 @@ export class GPUSpatialWeightsValidationOperation extends GPUContributorOperatio
           : {})
       },
       createContributor: getView => {
-        const offsets = getView<'uint32'>('offsets');
+        const offsets = getView('offsets', 'uint32');
         validateRequirement(
           id,
           offsets.length === rowCount + 1,
@@ -66,8 +66,8 @@ export class GPUSpatialWeightsValidationOperation extends GPUContributorOperatio
           ...options,
           weights: {
             offsets,
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights')
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32')
           },
           output: {
             flags: outputFlags ? getView<'uint32'>('flags') : undefined,

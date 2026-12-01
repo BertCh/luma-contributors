@@ -325,10 +325,6 @@ it('spatial joins validate props', () => {
     new GPUPointInPolygonJoin({...base, ...overrides});
   const createOutput = (output: Partial<GPUPointInPolygonJoinProps['output']>) =>
     create({output: {...base.output, ...output}});
-  const legacyOutput = {...base.output, featureCounts: base.output.polygonAssignmentCounts};
-  expect(() => create({output: legacyOutput})).toThrow(
-    /featureCounts.*polygonAssignmentCounts.*polygonMembershipCounts/
-  );
   expect(() => create({leafCapacity: 3})).toThrow(/leafCapacity/);
   expect(() => create({candidateCapacity: 0})).toThrow(/candidateCapacity/);
   expect(() => create({candidateCapacity: 1.5})).toThrow(/candidateCapacity/);

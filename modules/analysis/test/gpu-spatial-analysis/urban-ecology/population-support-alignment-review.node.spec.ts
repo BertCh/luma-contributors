@@ -127,25 +127,6 @@ it('preserves the validated alignment views when caller props change', () => {
   }
 });
 
-it('R1 rejects a legacy recipe override passed through a typed variable', () => {
-  const device = createNullWebGPUDevice();
-  try {
-    const graph = new GPUCommandGraph(device);
-    const props = createProps(graph);
-    // Structural typing accepts this variable even though validity is no longer a public port.
-    const output = {
-      populations: props.output.populations,
-      validity: createTransientView(graph, 'legacy-validity', 'uint32', 1),
-      status: props.output.status
-    };
-    expect(() => addPopulationSupportAlignmentRecipe(graph, {...props, output})).toThrow(
-      'review-alignment output.validity is no longer supported; use output.alignmentCode for diagnostics and output.matchedMask for row selection'
-    );
-  } finally {
-    device.destroy();
-  }
-});
-
 for (const createAlignment of [
   (graph: GPUCommandGraph, props: ReturnType<typeof createProps>) =>
     new GPUPopulationSupportAlignment(props),

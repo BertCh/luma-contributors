@@ -40,11 +40,6 @@ export class GPUTerrainDepressionHierarchyOperation extends GPUContributorOperat
     const id = props.id ?? 'terrain-depression-hierarchy';
     validateRequirement(
       id,
-      !Object.hasOwn(output ?? {}, 'ports'),
-      'output.ports was removed; supply graph value names in output.status.count, output.status.requiredCount and output.status.overflow'
-    );
-    validateRequirement(
-      id,
       typeof output?.status !== 'string',
       'output.status must be a map; supply graph value names in output.status.count, output.status.requiredCount and output.status.overflow'
     );
@@ -92,10 +87,10 @@ export class GPUTerrainDepressionHierarchyOperation extends GPUContributorOperat
       createContributor: getView =>
         new GPUTerrainDepressionHierarchy({
           ...contributorProps,
-          elevation: getView<'float32'>('elevation'),
-          outlets: getView<'uint32'>('outlets'),
-          stages: getView<'float32'>('stages'),
-          validity: hasValidity ? getView<'uint32'>('validity') : undefined,
+          elevation: getView('elevation', 'float32'),
+          outlets: getView('outlets', 'uint32'),
+          stages: getView('stages', 'float32'),
+          validity: hasValidity ? getView('validity', 'uint32') : undefined,
           output: {
             nodes: getView<'uint32'>('nodes'),
             levels: getView<'float32'>('levels'),

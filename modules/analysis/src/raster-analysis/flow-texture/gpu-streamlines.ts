@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 import {validateRasterStorageBindings} from '../raster-grid/raster-storage-preflight';
 import {
@@ -184,8 +184,8 @@ export class GPUStreamlines implements GPUCommandNodeProducer {
   /** Validated properties. */
   readonly props: Readonly<GPUStreamlinesProps>;
 
-  constructor(props: GPUStreamlinesProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUStreamlinesProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'velocities',
       'fieldWidth',
@@ -200,7 +200,7 @@ export class GPUStreamlines implements GPUCommandNodeProducer {
       'uint32Parameters',
       'output'
     ]);
-    const capturedOutput = snapshotConstructionFields(props.output, [
+    const capturedOutput = captureConstructionFields(captured.output, [
       'lines',
       'positions',
       'lineOffsets',
@@ -208,14 +208,14 @@ export class GPUStreamlines implements GPUCommandNodeProducer {
       'status',
       'candidates'
     ]);
-    const capturedLines = snapshotConstructionFields(capturedOutput.lines, ['ids', 'status']);
-    props = Object.freeze({
-      ...props,
+    const capturedLines = captureConstructionFields(capturedOutput.lines, ['ids', 'status']);
+    const props = Object.freeze({
+      ...captured,
       output: Object.freeze({
         ...capturedOutput,
         lines: Object.freeze({
           ...capturedLines,
-          status: snapshotConstructionFields(capturedLines.status, [
+          status: captureConstructionFields(capturedLines.status, [
             'count',
             'requiredCount',
             'overflow',
@@ -224,10 +224,10 @@ export class GPUStreamlines implements GPUCommandNodeProducer {
         }),
         status:
           capturedOutput.status &&
-          snapshotConstructionFields(capturedOutput.status, ['iterationLimitReached']),
+          captureConstructionFields(capturedOutput.status, ['iterationLimitReached']),
         candidates:
           capturedOutput.candidates &&
-          snapshotConstructionFields(capturedOutput.candidates, ['positions', 'spans'])
+          captureConstructionFields(capturedOutput.candidates, ['positions', 'spans'])
       })
     });
     const id = props.id ?? 'streamlines';

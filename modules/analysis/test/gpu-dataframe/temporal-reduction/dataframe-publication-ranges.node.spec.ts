@@ -10,7 +10,7 @@ import {
 import {expect, it} from 'vitest';
 import {WgslReflect} from 'wgsl_reflect';
 import {GPUGroupStatistics} from '../../../src/dataframe-analysis/group-statistics/gpu-group-statistics';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {GPUForestInference} from '../../../src/dataframe-analysis/forest-inference/gpu-forest-inference';
 import {GPUCompositeScore} from '../../../src/dataframe-analysis/composite-indicators/gpu-composite-score';
 import {GPUInequality} from '../../../src/dataframe-analysis/composite-indicators/gpu-inequality';

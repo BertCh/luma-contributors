@@ -179,7 +179,7 @@ export function createReviewScenario(
   }
   const words = (ticks: bigint[]) => Array.from(getInt64TimeWords(BigInt64Array.from(ticks)));
   const mask = kind === 'relative' ? undefined : input('mask', 'uint32', 1, maskValues);
-  let contributor: GPUCommandNodeProducer & {readonly props: {id?: string}};
+  let contributor: GPUCommandNodeProducer & {readonly props: object};
   let expected: (encoding: number) => Record<string, number[]>;
   if (kind === 'calendar') {
     contributor = new GPUCalendarBuckets({

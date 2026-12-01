@@ -20,11 +20,16 @@ import {
   validateRequirement
 } from '../../analysis-core/kernels/gpu-contributor-utils';
 import {IS_FINITE_FLOAT_WGSL} from '../../analysis-core/kernels/wgsl-common';
-import {describeGPUSpatialWeights, type GPUSpatialWeights} from './spatial-weights';
+import {
+  describeGPUSpatialWeights,
+  type GPUSpatialWeights,
+  type GPUSpatialWeightsInformation
+} from './spatial-weights';
 import {
   snapshotWeightsFields,
   snapshotWeightsPort,
-  snapshotWeightsDescription
+  snapshotWeightsDescription,
+  type WeightsPortSnapshot
 } from './weights-construction-snapshot';
 import {validateWeightsLogicalAliases} from './spatial-weights-aliases';
 import {
@@ -96,6 +101,19 @@ export type GPUSpatialWeightsValidationOutput = {
   };
 };
 
+type ValidatedWeightsStatus<Status> = (Status extends object
+  ? Omit<Status, 'invalidCount'>
+  : Omit<NonNullable<GPUSpatialWeights['status']>, 'invalidCount'>) &
+  GPUSpatialWeightsValidationOutput['status'];
+
+type ValidatedWeights<Weights extends GPUSpatialWeights | GPUChunkedSpatialWeights> =
+  Weights extends unknown
+    ? Omit<Weights, 'information' | 'status'> & {
+        information: GPUSpatialWeightsInformation;
+        status: ValidatedWeightsStatus<Weights['status']>;
+      }
+    : never;
+
 /**
  * Checks the {@link GPUSpatialWeights} invariants on the GPU, for CSR that was built elsewhere
  * and uploaded (producers in this package already guarantee them).
@@ -125,9 +143,11 @@ export class GPUSpatialWeightsValidation<
   /** Validated properties. */
   readonly props: GPUSpatialWeightsValidationProps<Weights>;
   /** The checked weights with `status.invalidCount` attached. */
-  readonly outputWeights: Weights;
-  private readonly bindingProps: GPUSpatialWeightsValidationProps<
-    GPUSpatialWeights | GPUChunkedSpatialWeights
+  readonly outputWeights: ValidatedWeights<Weights>;
+  private readonly bindingProps: Readonly<
+    GPUSpatialWeightsValidationProps<
+      WeightsPortSnapshot<GPUSpatialWeights | GPUChunkedSpatialWeights>
+    >
   >;
 
   constructor(props: GPUSpatialWeightsValidationProps<Weights>) {
@@ -151,10 +171,11 @@ export class GPUSpatialWeightsValidation<
     this.props = props;
     const rows = validateGPUSpatialWeightsOrChunks(id, props.weights);
     const options = resolveSpatialWeightsValidationOptions(id, rows, props);
+    const bindingWeights: GPUSpatialWeights | GPUChunkedSpatialWeights = capturedWeights;
     this.bindingProps = Object.freeze({
       ...props,
       ...options,
-      weights: snapshotWeightsPort(capturedWeights)
+      weights: snapshotWeightsPort(bindingWeights)
     });
     validateSinglePackedView(props.output.status.invalidCount, ['uint32'], `${id} invalidCount`);
     validateRequirement(
@@ -206,8 +227,8 @@ export class GPUSpatialWeightsValidation<
       transform: 'unknown' as const,
       symmetric: 'unknown' as const
     };
-    const describedWeights = props.weights;
-    // The cast is the generic parameter: whole weights stay whole, chunked weights stay chunked.
+    const describedWeights: Omit<Weights, 'information' | 'status'> = props.weights;
+    // Both branches preserve the topology and replace the same metadata and status fields.
     this.outputWeights = (
       isGPUChunkedSpatialWeights(props.weights)
         ? {
@@ -219,7 +240,7 @@ export class GPUSpatialWeightsValidation<
             information,
             status: {invalidCount: props.output.status.invalidCount}
           })
-    ) as Weights;
+    ) as ValidatedWeights<Weights>;
   }
 
   /** Returns the validation nodes in dependency order. */

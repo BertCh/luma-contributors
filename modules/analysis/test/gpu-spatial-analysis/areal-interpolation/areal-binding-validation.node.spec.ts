@@ -13,7 +13,7 @@ import {
 import {
   GPUPycnophylacticInterpolation,
   type GPUPycnophylacticInterpolationProps
-} from '../../../src/gpu-spatial-analysis/areal-interpolation/gpu-pycnophylactic';
+} from '../../../src/gpu-spatial-analysis/areal-interpolation/gpu-pycnophylactic-interpolation';
 import {makeGPURasterMetadata} from '../../../src/raster-analysis/raster-grid/index';
 import {getZoneAnchorNodes} from '../../../src/gpu-spatial-analysis/areal-interpolation/zone-anchor-nodes';
 import {

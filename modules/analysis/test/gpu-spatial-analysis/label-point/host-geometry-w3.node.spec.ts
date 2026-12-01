@@ -309,7 +309,7 @@ it('DGN-09 preserves declared cardinality in owned named CPU operation forms', a
   }
 });
 
-it('UGE-04 UGE-05 and CPL-14 reject retired ports and capture provenance in named forms', async () => {
+it('UGE-04 UGE-05 and CPL-14 capture provenance in named forms', async () => {
   const {CPUMinimumBoundsOperation} = await import(
     '../../../src/gpu-spatial-analysis/minimum-bounds/cpu-minimum-bounds-operation'
   );
@@ -341,17 +341,6 @@ it('UGE-04 UGE-05 and CPL-14 reject retired ports and capture provenance in name
         ? Object.keys(operation.outputs).filter(name => name === 'bounds').length
         : Object.values(operation.outputs).filter(output => output.value === 'bounds').length
     ).toBe(1);
-    const legacyOutput = {sourceBounds: 'new', bounds: 'old', status: {overflow: 'overflow'}};
-    expect(
-      () =>
-        new Operation({
-          positions: 'positions',
-          labels: 'labels',
-          rowCount: 1,
-          groupCount: 1,
-          output: legacyOutput
-        })
-    ).toThrow(/bounds.*sourceBounds/);
   }
   for (const Operation of [CPULabelPointOperation, GPULabelPointOperation]) {
     const input = {
@@ -371,13 +360,5 @@ it('UGE-04 UGE-05 and CPL-14 reject retired ports and capture provenance in name
         ? Object.keys(operation.outputs).filter(name => name === 'clearance').length
         : Object.values(operation.outputs).filter(column => column.value === 'clearance').length
     ).toBe(1);
-    expect(
-      () =>
-        new Operation({
-          ...input,
-          // The retired name is rejected at run time, so the type is bypassed on purpose.
-          output: {...output, distances: 'old'} as unknown as typeof output
-        })
-    ).toThrow(/distances.*publishedCenterClearance/);
   }
 });

@@ -94,7 +94,7 @@
 import type {GPUCommandGraph, GPUCommandNode, GraphDataView} from '@luma.gl/graph/gpu-core';
 import {getCoreDefaultBuffer} from '../../analysis-core/contracts/network-topology';
 import {COMPENSATED_SUM_WGSL} from '../../analysis-core/kernels/compensated-sum-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateFiniteNumber,
@@ -125,9 +125,10 @@ import {
   GPU_SPLAT_FRAME_RECORD_MEAN_X,
   GPU_SPLAT_FRAME_RECORD_MEAN_Y,
   GPU_SPLAT_FRAME_RECORD_RADIUS,
+  createSplatPrecisionCullCountView,
   snapshotSplatFrameStatus,
-  validateSplatFramePort,
-  type GPUSplatFramePort
+  validateSplatFramePortSnapshot,
+  type SplatFramePortSnapshot
 } from './splat-frame-port';
 import {
   GPU_SPLAT_DEFAULT_MAXIMUM_TILE_SPLATS,
@@ -151,7 +152,7 @@ export type SplatCompositeProps = {
   /** Operation name used in workload estimates. Defaults to the contributor ID. */
   operation?: string;
   /** Frame produced by the projection and tile-binning stage. */
-  frame: GPUSplatFramePort;
+  frame: SplatFramePortSnapshot;
   /** One invocation per pixel centre, or per exact packed query position. Defaults to image. */
   dispatch?: {kind: 'image'} | {kind: 'positions'; positions: GraphDataView<'float32x2'>};
   /** Slice frames default to unordered. Perspective and orthographic frames default to ordered. */
@@ -176,6 +177,8 @@ export type SplatCompositeProps = {
   atomicOutputs?: Readonly<Record<string, GraphDataView<'uint32'>>>;
   /** One uint32 row, reset each run and set on frame or tile candidate loss. */
   candidateOverflow: GraphDataView<'uint32'>;
+  /** Keep projection precision separate from capacity and publish it to this status. */
+  precisionStatus?: {precisionCullCount?: GraphDataView<'uint32'>};
   /** Module-scope helpers and constants. */
   declarations?: string;
   /** Function-scope statements before the walk. */
@@ -205,6 +208,7 @@ export type SplatCompositePlan = Readonly<{
   invocationCount: number;
   views: readonly (GraphDataView | undefined)[];
   reset: SplatCompositeKernel;
+  precisionCullCount?: GraphDataView<'uint32'>;
   imageOverflow?: SplatCompositeKernel;
   walk?: SplatCompositeKernel;
   initialParameterWords?: readonly number[];
@@ -221,13 +225,15 @@ const FRAME_FIELDS = [
   'cameraParameters',
   'records',
   'tileOffsets',
-  'pairRows',
+  'sceneRows',
   'status'
 ] as const;
 const RESERVED_BINDINGS = new Set([
   'candidateOverflow',
   'frameOverflow',
-  'pairRows',
+  'framePrecisionCullCount',
+  'precisionCullCount',
+  'sceneRows',
   'parameters',
   'queryPositions',
   'records',
@@ -384,12 +390,13 @@ export function prepareSplatComposite(props: SplatCompositeProps): SplatComposit
   const {id, operation = props.id, candidateOverflow, parameters} = props;
   const suppliedFrame = props.frame;
   validateRequirement(id, suppliedFrame != null, 'frame must be given');
-  const frameFields = snapshotConstructionFields(suppliedFrame, FRAME_FIELDS);
-  const frame = {
+  const frameFields = captureConstructionFields(suppliedFrame, FRAME_FIELDS);
+  const frameSnapshot = {
     ...frameFields,
     status: snapshotSplatFrameStatus(id, frameFields.status)
   };
-  const {tileColumns, tileCount} = validateSplatFramePort(id, frame);
+  const {frame, layout} = validateSplatFramePortSnapshot(id, frameSnapshot);
+  const {tileColumns, tileCount} = layout;
 
   const maximumTileSplats = props.maximumTileSplats ?? GPU_SPLAT_DEFAULT_MAXIMUM_TILE_SPLATS;
   validateCapacity(
@@ -459,10 +466,22 @@ export function prepareSplatComposite(props: SplatCompositeProps): SplatComposit
   );
   validateSinglePackedView(candidateOverflow, ['uint32'], `${id} output.status.candidateOverflow`);
   validateViewLength(id, 'output.status.candidateOverflow', candidateOverflow, 1);
+  const suppliedPrecisionCullCount = props.precisionStatus?.precisionCullCount;
+  if (suppliedPrecisionCullCount !== undefined) {
+    validateSinglePackedView(
+      suppliedPrecisionCullCount,
+      ['uint32'],
+      `${id} output.status.precisionCullCount`
+    );
+    validateViewLength(id, 'output.status.precisionCullCount', suppliedPrecisionCullCount, 1);
+  }
   const writableViews: Readonly<Record<string, GraphDataView>> = {
     ...Object.fromEntries(allOutputs.map(([name, view]) => [`output.${name}`, view])),
     ...Object.fromEntries(atomicOutputs.map(([name, view]) => [`output.${name}`, view])),
-    'output.status.candidateOverflow': candidateOverflow
+    'output.status.candidateOverflow': candidateOverflow,
+    ...(suppliedPrecisionCullCount === undefined
+      ? {}
+      : {'output.status.precisionCullCount': suppliedPrecisionCullCount})
   };
   const readableViews = {
     ...Object.fromEntries(inputs),
@@ -470,7 +489,7 @@ export function prepareSplatComposite(props: SplatCompositeProps): SplatComposit
     parameters,
     'frame.records': frame.records,
     'frame.tileOffsets': frame.tileOffsets,
-    'frame.pairRows': frame.pairRows,
+    'frame.sceneRows': frame.sceneRows,
     'frame.cameraParameters': frame.cameraParameters,
     ...Object.fromEntries(
       Object.entries(frame.status).map(([name, view]) => [`frame.status.${name}`, view])
@@ -497,26 +516,17 @@ export function prepareSplatComposite(props: SplatCompositeProps): SplatComposit
     'read_write'
   );
   const atomicStatus = {...writableStatus, type: 'atomic<u32>'} as const;
-  const reset = {
-    id: `${id}-reset-overflow`,
-    bindings: [
-      getSplatCompositeBinding('frameOverflow', frame.status.overflow, 'read'),
-      writableStatus
-    ],
-    invocationCount: 1,
-    body: 'candidateOverflow[candidateOverflowOffset] = select(0u, 1u, frameOverflow[frameOverflowOffset] != 0u);'
-  };
 
-  const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+  const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
   const initialParameterValues =
     suppliedInitialValues ??
     (!parameters && hasCandidates ? Float32Array.of(minimumAlpha) : undefined);
-  const canOverflow = hasCandidates && frame.pairRows.length > maximumTileSplats;
+  const canOverflow = hasCandidates && frame.sceneRows.length > maximumTileSplats;
   const tileOffsets = getSplatCompositeBinding('tileOffsets', frame.tileOffsets, 'read');
   // Frame CSR offsets end at the frame's live count. Clamp to physical pair capacity as well.
   const tileRange = /* wgsl */ `
-let firstPair = min(readTileOffsets(tile), ${frame.pairRows.length}u);
-let endPair = clamp(readTileOffsets(tile + 1u), firstPair, ${frame.pairRows.length}u);`;
+let firstPair = min(readTileOffsets(tile), ${frame.sceneRows.length}u);
+let endPair = clamp(readTileOffsets(tile + 1u), firstPair, ${frame.sceneRows.length}u);`;
   const checkTileOverflow = /* wgsl */ `let tile = index;
 ${tileRange}
 if (endPair - firstPair > ${maximumTileSplats}u) {
@@ -538,7 +548,7 @@ if (endPair - firstPair > ${maximumTileSplats}u) {
     readBindings.push(
       ['records', frame.records],
       ['tileOffsets', frame.tileOffsets],
-      ['pairRows', frame.pairRows]
+      ['sceneRows', frame.sceneRows]
     );
   if (parameters) readBindings.push(['parameters', parameters]);
   const initialParameterBindingIndex = initialParameterValues ? readBindings.length : undefined;
@@ -589,7 +599,7 @@ if (!outside) {
   }
   var stop = false;
   ${includePreciseCompositing ? 'var candidate = 0u;\n  for (;' : 'for (var candidate = 0u;'} candidate < walkCount; candidate++) {
-    let row = readPairRows(firstPair + candidate);${includeFirstOmittedDepth ? '\n    nextSplatPair = firstPair + candidate + 1u;' : ''}
+    let row = readSceneRows(firstPair + candidate);${includeFirstOmittedDepth ? '\n    nextSplatPair = firstPair + candidate + 1u;' : ''}
     if (row >= ${frame.rowCount}u) { continue; }
     let recordOffset = row * ${GPU_SPLAT_FRAME_RECORD_STRIDE}u;
     if (!(readRecords(recordOffset + ${GPU_SPLAT_FRAME_RECORD_RADIUS}u) > 0.0)) { continue; }
@@ -631,7 +641,7 @@ if (!outside) {
     includeFirstOmittedDepth
       ? `
   if (truncated) {
-    let omittedRow = readPairRows(nextSplatPair);
+    let omittedRow = readSceneRows(nextSplatPair);
     if (omittedRow < ${frame.rowCount}u) {
       firstOmittedDepth = readRecords(omittedRow * ${GPU_SPLAT_FRAME_RECORD_STRIDE}u + ${GPU_SPLAT_FRAME_RECORD_DEPTH}u);
     }
@@ -684,10 +694,36 @@ ${props.finish}`
         }
       : undefined;
 
+  const precisionCullCount = props.precisionStatus
+    ? (suppliedPrecisionCullCount ?? createSplatPrecisionCullCountView(id, candidateOverflow))
+    : undefined;
+  const framePrecisionCullCount = frame.status.precisionCullCount;
+  const framePrecisionValue = 'framePrecisionCullCount[framePrecisionCullCountOffset]';
+  const frameLoss = ['frameOverflow[frameOverflowOffset] != 0u'];
+  if (!precisionCullCount) frameLoss.push(`${framePrecisionValue} != 0u`);
+  const reset = {
+    id: `${id}-reset-overflow`,
+    bindings: [
+      getSplatCompositeBinding('frameOverflow', frame.status.overflow, 'read'),
+      getSplatCompositeBinding('framePrecisionCullCount', framePrecisionCullCount, 'read'),
+      writableStatus,
+      ...(precisionCullCount
+        ? [getSplatCompositeBinding('precisionCullCount', precisionCullCount, 'read_write')]
+        : [])
+    ],
+    invocationCount: 1,
+    body: [
+      `candidateOverflow[candidateOverflowOffset] = select(0u, 1u, ${frameLoss.join(' || ')});`,
+      precisionCullCount
+        ? `precisionCullCount[precisionCullCountOffset] = ${framePrecisionValue};`
+        : ''
+    ].join('\n')
+  };
   return {
     id,
     operation,
     invocationCount,
+    precisionCullCount,
     views: [...Object.values(readableViews), ...Object.values(writableViews)],
     reset,
     imageOverflow,
@@ -800,7 +836,7 @@ function validateSplatCompositeBindings(
       'splatAccessorAddress',
       ...SPLAT_COMPOSITE_HELPER_NAMES,
       ...extraHelperNames,
-      ...['pairRows', 'parameters', 'queryPositions', 'records', 'tileOffsets'].map(
+      ...['sceneRows', 'parameters', 'queryPositions', 'records', 'tileOffsets'].map(
         name => `read${getSplatCompositeBindingTitle(name)}`
       ),
       ...[...inputs, ...outputs].map(([name]) => `read${getSplatCompositeBindingTitle(name)}`),

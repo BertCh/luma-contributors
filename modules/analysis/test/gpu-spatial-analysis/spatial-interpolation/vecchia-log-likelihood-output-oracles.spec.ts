@@ -114,15 +114,15 @@ it('GPU failed marginal stays failed when caller replaces the captured condition
     status: view<'uint32'>('status')
   };
   const contributor = new GPUVecchiaLogLikelihood({
-    positions: view('positions'),
-    observations: view('observations'),
-    parameters: view('parameters'),
-    neighborhoodOffsets: view('neighborhoodOffsets'),
-    neighborhoods: view('neighborhoods'),
+    positions: view('positions', 'float32x2'),
+    observations: view('observations', 'float32x4'),
+    parameters: view('parameters', 'float32'),
+    neighborhoodOffsets: view('neighborhoodOffsets', 'uint32'),
+    neighborhoods: view('neighborhoods', 'uint32'),
     neighborCount: 1,
     output
   });
-  output.conditionalStatus = view('replacementStatus');
+  output.conditionalStatus = view('replacementStatus', 'uint32');
   harness.graph.add(contributor);
   for (const result of await runPoisonedOracleGraph(harness, device)) {
     expect(result['conditionalStatus']).toEqual([1]);

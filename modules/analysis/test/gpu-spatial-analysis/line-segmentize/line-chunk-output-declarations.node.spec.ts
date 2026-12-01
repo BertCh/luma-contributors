@@ -3,7 +3,7 @@
 
 import {createTransientView, GPUCommandGraph, type GraphDataView} from '@luma.gl/graph/gpu-core';
 import {afterAll, expect, it} from 'vitest';
-import {describeOutputs} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {describeOutputs} from '@luma-contributors/analysis/catalog';
 import {GPULineChunk} from '../../../src/gpu-spatial-analysis/line-segmentize/gpu-line-chunk';
 import type {GPULineGeometryOutput} from '../../../src/gpu-spatial-analysis/line-segmentize/line-segmentize-types';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';

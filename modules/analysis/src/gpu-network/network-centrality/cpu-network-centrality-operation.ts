@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {computeBudgetedNetworkDistances} from '../network-accessibility/network-budgeted-search';
 import {
   validateCapacity,
@@ -75,9 +75,9 @@ export type CPUNetworkCentralityResult = {
  */
 export function computeNetworkCentralityOnCPU(
   input: CPUNetworkCentralityInput,
-  options: CPUNetworkCentralityOptions = {}
+  originalOptions: CPUNetworkCentralityOptions = {}
 ): CPUNetworkCentralityResult {
-  options = snapshotConstructionFields(options, [
+  const options = captureConstructionFields(originalOptions, [
     'maximumIterations',
     'localIterations',
     'betweennessScale',

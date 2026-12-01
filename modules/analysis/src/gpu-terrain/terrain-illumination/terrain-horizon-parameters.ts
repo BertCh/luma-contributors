@@ -113,11 +113,6 @@ export function getGPUTerrainHorizonParameterValues(
   grid: GPURasterMetadata,
   target?: Float32Array
 ): Float32Array {
-  validateRequirement(
-    'getGPUTerrainHorizonParameterValues',
-    !('anisotropyAzimuthDegrees' in settings),
-    'anisotropyAzimuthDegrees was removed; use rvtDirectionDegrees'
-  );
   validateRasterGridOrthogonal('getGPUTerrainHorizonParameterValues', grid);
   if (settings.sweepSourceGrid)
     validateRasterGridOrthogonal(

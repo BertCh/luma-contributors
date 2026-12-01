@@ -26,7 +26,7 @@ import {
   type MultipartJoinPredicate
 } from './cpu-feature-join';
 import type {GPUSpatialJoinGeometry} from './spatial-join-types';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {decodeGPUSpatialJoinGeometry} from './spatial-join-geometry';
 
 /** One packed graph value and its compile-time row count. */
@@ -183,7 +183,7 @@ function resolveGeometry(
     ...Object.fromEntries(
       GEOMETRY_FIELDS.filter(field => geometry[field]).map(field => {
         const port = getPortName(prefix, field);
-        const view = getView(port);
+        const view = getView(port, field === 'positions' ? 'float32x2' : 'uint32');
         validateRequirement(
           id,
           view.length === geometry[field]!.length,
@@ -244,7 +244,7 @@ export function createSpatialPredicateJoinOperation(
   const originalLeftStatus = input.leftStatus;
   const leftStatus =
     originalLeftStatus &&
-    snapshotConstructionFields(originalLeftStatus, ['overflow', 'candidateOverflow', 'complete']);
+    captureConstructionFields(originalLeftStatus, ['overflow', 'candidateOverflow', 'complete']);
   const {
     predicate,
     candidateCapacity,
@@ -257,7 +257,7 @@ export function createSpatialPredicateJoinOperation(
   const pattern = Array.isArray(originalPattern)
     ? Object.freeze([...originalPattern])
     : originalPattern;
-  const output = snapshotConstructionFields(input.output, [
+  const output = captureConstructionFields(input.output, [
     'leftRows',
     'rightRows',
     'unmatchedRows',
@@ -461,7 +461,7 @@ export function createCPUSpatialPredicateJoinOperation(
     right = snapshotGeometry(id ?? 'spatial-predicate-join-operation', originalRight);
   const leftStatus =
     originalLeftStatus &&
-    snapshotConstructionFields(originalLeftStatus, ['overflow', 'candidateOverflow', 'complete']);
+    captureConstructionFields(originalLeftStatus, ['overflow', 'candidateOverflow', 'complete']);
   const operation = createSpatialPredicateJoinOperation({
     id,
     left,
@@ -560,7 +560,7 @@ export function createNearestFeatureJoinOperation(
   const id = input.id ?? 'nearest-feature-join-operation';
   const queries = snapshotGeometry(id, input.queries, 0),
     features = snapshotGeometry(id, input.features, 0);
-  const output = snapshotConstructionFields(input.output, [
+  const output = captureConstructionFields(input.output, [
     'neighborRows',
     'neighborIds',
     'neighborCounts',

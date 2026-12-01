@@ -30,7 +30,7 @@ it('evaluates exact positions, publishes results outside the image, and preserve
         tileSize: 2,
         records: new Float32Array([0.5, 0.5, 2, 4, 0, 4, 0.75, 1, 0.5, 0.5, 5, 4, 0, 4, 0.9, 1]),
         tileOffsets: new Uint32Array([0, 2, 2]),
-        pairRows: new Uint32Array([0, 1]),
+        sceneRows: new Uint32Array([0, 1]),
         count: 2,
         requiredCount: 2,
         overflow: 0
@@ -122,7 +122,7 @@ it('publishes ordered and unordered weights and includes only the requested stop
         tileSize: 1,
         records: new Float32Array([0.5, 0.5, 1, 1, 0, 1, 0.25, 3, 0.5, 0.5, 2, 1, 0, 1, 0.5, 3]),
         tileOffsets: new Uint32Array([0, 2]),
-        pairRows: new Uint32Array([0, 1]),
+        sceneRows: new Uint32Array([0, 1]),
         count: 2,
         requiredCount: 2,
         overflow: 0
@@ -205,7 +205,7 @@ it.each([
           amplitudes.flatMap((amplitude, row) => [0.5, 0.5, depths[row], 1, 0, 1, amplitude, 3])
         ),
         tileOffsets: new Uint32Array([0, count]),
-        pairRows: Uint32Array.from({length: count}, (_, row) => row),
+        sceneRows: Uint32Array.from({length: count}, (_, row) => row),
         count,
         requiredCount: count,
         overflow: 0
@@ -273,7 +273,7 @@ it('supports value, row and address bindings and uploads distinct literal alpha 
         tileSize: 1,
         records: new Float32Array([0.5, 0.5, 1, 1, 0, 1, 0.375, 3]),
         tileOffsets: new Uint32Array([0, 1]),
-        pairRows: new Uint32Array([0]),
+        sceneRows: new Uint32Array([0]),
         count: 1,
         requiredCount: 1,
         overflow: 0

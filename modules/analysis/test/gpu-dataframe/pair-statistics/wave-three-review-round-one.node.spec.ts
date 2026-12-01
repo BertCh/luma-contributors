@@ -35,23 +35,13 @@ it('B1 compares product words in order without mixing logical operator groups', 
   expect([...result]).toEqual([7]);
 });
 
-it('B3 validates canonical settings and rejects removed settings', () => {
+it('B3 validates canonical settings', () => {
   const bounds = [0, 0, 1, 1] as const;
   for (const bad of [1e-50, 1e39]) {
-    expect(() =>
-      getGPUPointPatternIndicesParameterValues({
-        bounds,
-        ...{maximumDistance: bad},
-        indexCellSizeHint: 1
-      })
-    ).toThrow(/^GPUPointPatternIndices maximumDistance was removed.*indexCellSizeHint/);
     expect(() =>
       getGPUPointPatternIndicesParameterValues({bounds, indexCellSizeHint: bad})
     ).toThrow(/^GPUPointPatternIndices indexCellSizeHint .*float32/);
   }
-  expect(() =>
-    getGPUVariogramParameterValues({bounds, maximumDistance: 1, ...{azimuthOffset: 1e39}})
-  ).toThrow(/^GPUVariogram azimuthOffset was removed.*sectorOffsetRadians/);
   expect(() =>
     getGPUVariogramParameterValues({bounds, maximumDistance: 1, sectorOffsetRadians: 1e39})
   ).toThrow(/^GPUVariogram sectorOffsetRadians .*float32/);

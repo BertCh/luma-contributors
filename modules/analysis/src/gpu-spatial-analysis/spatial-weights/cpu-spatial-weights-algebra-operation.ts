@@ -8,7 +8,7 @@ import {
 
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {
-  hasCPUWeightsLoss,
+  getCPUWeightsLoss,
   type CPUWeightsLossInput,
   type CPUWeightsStatus
 } from './cpu-spatial-weights-loss';
@@ -76,7 +76,10 @@ export type CPUSpatialWeightsAlgebraResult = Pick<
   CPUSpatialWeightsAlgebraRows,
   'offsets' | 'neighbors' | 'weights' | 'distances'
 > & {
-  status: Required<Pick<CPUWeightsStatus, 'overflow' | 'requiredCount' | 'candidateOverflow'>>;
+  status: Required<Pick<CPUWeightsStatus, 'overflow' | 'requiredCount' | 'candidateOverflow'>> & {
+    complete?: Uint32Array;
+    inputIncomplete: Uint32Array;
+  };
 };
 
 function validateOptions(id: string, options: CPUSpatialWeightsAlgebraOptions): void {
@@ -280,16 +283,15 @@ export function computeSpatialWeightsAlgebraOnCPU(
   }
   const rowCount = baseRowCount * (options.operation === 'spaceTime' ? options.periodCount : 1);
   validateCapacity('spatial-weights-algebra', 'rowCount', rowCount);
-  const status = {
+  const evidence = [left, right, source].flatMap(rows =>
+    rows ? [getCPUWeightsLoss('spatial-weights-algebra', rows)] : []
+  );
+  const status: CPUSpatialWeightsAlgebraResult['status'] = {
     overflow: new Uint32Array(1),
     requiredCount: new Uint32Array(1),
-    candidateOverflow: Uint32Array.of(
-      Number(
-        [left, right, source].some(
-          rows => rows && hasCPUWeightsLoss('spatial-weights-algebra', rows)
-        )
-      )
-    )
+    candidateOverflow: Uint32Array.of(Number(evidence.some(loss => loss.capacityLoss))),
+    inputIncomplete: Uint32Array.of(Number(evidence.some(loss => loss.inputIncomplete))),
+    ...(evidence.some(loss => loss.hasCertificate) ? {complete: new Uint32Array(1)} : {})
   };
   const result: CPUSpatialWeightsAlgebraResult = {
     offsets: new Uint32Array(rowCount + 1),
@@ -446,6 +448,11 @@ export function computeSpatialWeightsAlgebraOnCPU(
   }
   status.requiredCount[0] = Math.min(requiredCount, 0xffffffff);
   status.overflow[0] = Number(requiredCount > options.capacity);
+  if (status.complete) {
+    status.complete[0] = Number(
+      !status.overflow[0] && !status.candidateOverflow[0] && !status.inputIncomplete[0]
+    );
+  }
   return result;
 }
 

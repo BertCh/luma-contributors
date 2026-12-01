@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {expect, it} from 'vitest';
+import {assert, expect, it} from 'vitest';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-import {getPublicPackageSpecifierIssue} from './doc-program';
+import {
+  createVirtualProgram,
+  formatDiagnostic,
+  getPublicPackageSpecifierIssue,
+  REPOSITORY_ROOT
+} from './doc-program';
 
 const DOCUMENT_ROOTS = ['docs'];
 const DOCUMENT_FILES = ['README.md', 'modules/analysis/README.md'];
@@ -79,6 +84,32 @@ it('DOC-110 rejects a real source leaf before repository paths resolve it', () =
   expect(getPublicPackageSpecifierIssue(privateLeaf)).toBe(
     `unpublished package specifier ${privateLeaf}`
   );
+});
+
+it('typechecks lookup and recording imports through their documented entries', () => {
+  const probe = join(REPOSITORY_ROOT, 'docs/api/catalog-imports.ts');
+  const program = createVirtualProgram(
+    new Map([
+      [
+        probe,
+        `
+    import {getGPUAnalysisOperator, getGPUAnalysisOperatorForms, queryGPUAnalysisOperators, searchGPUAnalysisTasks} from '@luma-contributors/analysis';
+    import type {GPUAnalysisOperator, GPUAnalysisOperatorFormDetails, GPUAnalysisOperatorIdentity, GPUAnalysisOperatorQuery, GPUAnalysisTaskResult} from '@luma-contributors/analysis';
+    import {AnalysisGeographicExtentAccumulator} from '@luma-contributors/analysis/catalog';
+    import {GPUComputationRecorder} from '@luma-contributors/analysis/computation-record';
+    const identity: GPUAnalysisOperatorIdentity = {package: '@luma-contributors/analysis/gpu-network', exportName: 'GPUNetworkFlow'};
+    const query: GPUAnalysisOperatorQuery = {package: identity.package, tier: 'reference'};
+    const operator: GPUAnalysisOperator | undefined = getGPUAnalysisOperator(identity);
+    const forms: GPUAnalysisOperatorFormDetails | undefined = getGPUAnalysisOperatorForms(identity);
+    const tasks: readonly GPUAnalysisTaskResult[] = searchGPUAnalysisTasks('change point', {question: 'what-changed'});
+    void [queryGPUAnalysisOperators(query), operator, forms, tasks, AnalysisGeographicExtentAccumulator, GPUComputationRecorder];
+  `
+      ]
+    ])
+  );
+  const source = program.getSourceFile(probe);
+  assert.isDefined(source, `missing documentation probe ${probe}`);
+  expect(program.getSemanticDiagnostics(source).map(formatDiagnostic)).toEqual([]);
 });
 
 it('REVIEW earlier-fix scanner retains dotted suffixes in prose and opted-out fences', () => {

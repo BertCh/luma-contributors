@@ -26,7 +26,7 @@ import type {
 import {CELL_KEY_WGSL, type CellKeyLayout} from './cell-keys';
 import {createCellLevelKernelNode} from './cell-level-kernel';
 import {getFixedPointWGSL, ORDERED_KEY_WGSL} from '../../analysis-core/kernels/cell-key-wgsl';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
 
 /** Key word written to every word of an unused cell table row. */
@@ -97,10 +97,8 @@ export type GPUCellTable = GPUCellTablePort & {
 };
 
 /** Capture declared status ports once, including inherited getters, without metadata. @internal */
-export function snapshotCellTableStatus<Status extends GPUCellTable['status']>(
-  status: Status
-): Status {
-  return snapshotConstructionFields(status, [
+export function snapshotCellTableStatus<Status extends GPUCellTable['status']>(status: Status) {
+  return captureConstructionFields(status, [
     'count',
     'overflow',
     'candidateOverflow',
@@ -110,8 +108,8 @@ export function snapshotCellTableStatus<Status extends GPUCellTable['status']>(
 }
 
 /** Capture table topology once; graph views remain borrowed and their contents remain dynamic. @internal */
-export function snapshotCellTable(table: GPUCellTable): GPUCellTable {
-  const fields = snapshotConstructionFields(table, [
+export function snapshotCellTable(table: GPUCellTable) {
+  const fields = captureConstructionFields(table, [
     'cells',
     'counts',
     'sums',

@@ -271,13 +271,6 @@ for (const sourceId of [100, 0xffffffff]) {
       output: {nearestFeatureRows: integers(), outputMask: integers()}
     });
     try {
-      const legacyProps = {
-        ...selection.props,
-        output: {...selection.props.output, nearestFeatureIds: integers()}
-      };
-      expect(() => new GPUBufferSelection(legacyProps)).toThrow(
-        /nearestFeatureIds is unsupported.*nearestFeatureRows/
-      );
       const kernels = getGPUCommandNodeKernelSources(
         selection.getCommandNodes(graph).filter(node => /-(assign|mask)$/.test(node.id))
       );
@@ -359,10 +352,9 @@ it('R6 row-indexed weights preserve distinct segment rows despite equal applicat
         status: {overflow: integers()}
       }
     });
-    const legacyProps = {...adapter.props, neighborIds};
-    expect(() => new GPUNearestFeatureWeights(legacyProps)).toThrow(
-      /neighborRows is required and neighborIds is unsupported/
-    );
+    expect(
+      () => new GPUNearestFeatureWeights({...adapter.props, neighborRows: undefined!})
+    ).toThrow(/neighborRows is required/);
     const record = adapter
       .getCommandNodes(graph)
       .map(getStorageTopKNodeRecord)
@@ -554,15 +546,14 @@ it('final1 accepts and propagates nearest join loss separately from CSR overflow
   }
 });
 
-it('final1 compact pairs reject ambiguous application-ID names', () => {
+it('final1 compact pairs require both row views', () => {
   const {device, integers} = createFixture();
   try {
     expect(
       () =>
         new GPUPairGather({
           pairs: {
-            leftIds: integers(),
-            rightIds: integers(),
+            leftRows: integers(),
             status: {count: integers(), overflow: integers()}
           } as unknown as NonNullable<ConstructorParameters<typeof GPUPairGather>[0]['pairs']>,
           output: {

@@ -45,8 +45,8 @@ it('publishes zero candidate loss independently of optional cluster summaries', 
       );
       harness.graph.add(
         new GPUDBSCAN({
-          positions: harness.getView('positions'),
-          parameters: harness.getView('parameters'),
+          positions: harness.getView('positions', 'float32x2'),
+          parameters: harness.getView('parameters', 'float32'),
           gridSize: [4, 1],
           output: {
             labels: harness.getView('labels'),
@@ -108,8 +108,8 @@ it('GPU clustering keeps labels and original flag after a caller redirects candi
   const clusters = {ids: view<'uint32'>('ids'), status};
   const output = {labels: view<'uint32'>('labels'), clusters};
   const contributor = new GPUDBSCAN({
-    positions: view('positions'),
-    parameters: view('parameters'),
+    positions: view('positions', 'float32x2'),
+    parameters: view('parameters', 'float32'),
     gridSize: [4, 1],
     output
   });

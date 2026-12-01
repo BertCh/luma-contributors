@@ -125,7 +125,7 @@ it('DGN-01 executes emitted Pettitt WGSL before Bonferroni', () => {
     });
     const kernel = getGPUCommandNodeKernelSources(
       new GPUPettittTest({
-        values: getView<'float32'>('values'),
+        values: getView('values', 'float32'),
         cellCount: 2,
         sliceCount: 12,
         layout: 'cell-major',

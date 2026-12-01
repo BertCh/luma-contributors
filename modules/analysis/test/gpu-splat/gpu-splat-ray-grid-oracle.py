@@ -48,7 +48,7 @@ fixture = {
     "scales": scales.flatten().tolist(),
     "rotations": rotations[:, [3, 0, 1, 2]].flatten().tolist(),
     "cellOffsets": offsets,
-    "pairRows": pairs,
+    "sceneRows": pairs,
 }
 path = Path(__file__).with_suffix(".json")
 path.write_text(json.dumps(fixture, indent=2) + "\n")

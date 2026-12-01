@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
-import {expect, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
 import {
   computeMapColoringOnCPU,
   CPUMapColoringOperation
@@ -132,5 +132,25 @@ it('validates CPU props and GPU contributor construction without imposing GPU ro
     } finally {
       device.destroy();
     }
+  }
+});
+
+it('excludes certificate names from the named map-coloring API and rejects untyped names', () => {
+  expectTypeOf<
+    NonNullable<MapColoringOperationProps['weights']['status']>['complete']
+  >().toEqualTypeOf<undefined>();
+
+  for (const Operation of [CPUMapColoringOperation, GPUMapColoringOperation]) {
+    let reads = 0;
+    const status = Object.defineProperty({candidateOverflow: 'loss'}, 'complete', {
+      get() {
+        reads++;
+        return 'certificate';
+      }
+    });
+    expect(() => new Operation({...PROPS, weights: {...PROPS.weights, status}})).toThrow(
+      /weights.status.complete requires a completeness-aware consumer/
+    );
+    expect(reads).toBe(1);
   }
 });

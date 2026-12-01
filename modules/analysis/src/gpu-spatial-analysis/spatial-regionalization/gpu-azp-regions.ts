@@ -51,7 +51,7 @@ import {
 } from './adjacency-loss-suppression';
 import {getGPUSpatialWeightsLossViews} from '../spatial-weights/gpu-chunked-spatial-weights';
 import {snapshotWeightsPort} from '../spatial-weights/weights-construction-snapshot';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 
 /** Published auto sort uses a local workgroup through 256 rows, then 16 radix buckets. */
 const AZP_SORT_WORKGROUP_SIZE = 256;
@@ -262,12 +262,12 @@ export class GPUAZPRegions implements GPUCommandNodeProducer {
   /** Upper bound including adjacency, contiguity, sort and objective nodes. */
   readonly estimatedCommandNodeCount: number;
   readonly id: string;
-  readonly props: GPUAZPRegionsProps;
+  readonly props: Readonly<GPUAZPRegionsProps>;
   readonly rowCount: number;
   readonly columnCount: number;
 
   constructor(props: GPUAZPRegionsProps) {
-    const captured = snapshotConstructionFields(props, [
+    const captured = captureConstructionFields(props, [
       'id',
       'weights',
       'values',
@@ -285,7 +285,7 @@ export class GPUAZPRegions implements GPUCommandNodeProducer {
     props = Object.freeze({
       ...captured,
       weights: snapshotWeightsPort(captured.weights),
-      output: snapshotConstructionFields(captured.output, ['labels', 'objective', 'status'])
+      output: captureConstructionFields(captured.output, ['labels', 'objective', 'status'])
     });
     this.id = props.id ?? 'azp-regions';
     this.props = props;

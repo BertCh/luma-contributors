@@ -61,7 +61,7 @@ it('retains neighboring encodable controls and documented flooring (NET-117)', (
   expect(new Float32Array(words.buffer)[0]).toBe(maximumFloat);
 });
 
-it('explicit radian and turn-cost names preserve packed words and reject retired keys (UNI-19)', () => {
+it('explicit radian and turn-cost names preserve packed words and validate ranges (UNI-19)', () => {
   const current = getGPUNetworkLineGraphParameterValues({
     turnCostPerRadian: 2,
     straightAngleRadians: 0.25,
@@ -72,14 +72,7 @@ it('explicit radian and turn-cost names preserve packed words and reject retired
   expect(current[4]).toBe(0.25);
   expect(current[6]).toBe(3);
   expect(current[3]).toBe(-1);
-  for (const [name, oldName] of [
-    ['turnCostPerRadian', 'angleCost'],
-    ['straightAngleRadians', 'straightAngle'],
-    ['uTurnAngleRadians', 'uTurnAngle']
-  ]) {
-    expect(() => getGPUNetworkLineGraphParameterValues({[name]: 1, [oldName]: 2})).toThrow(
-      new RegExp(oldName + ' was removed; use ' + name)
-    );
+  for (const name of ['turnCostPerRadian', 'straightAngleRadians', 'uTurnAngleRadians']) {
     expect(() => getGPUNetworkLineGraphParameterValues({[name]: 1e100})).toThrow();
     expect(() => getGPUNetworkLineGraphParameterValues({[name]: -1})).toThrow();
   }

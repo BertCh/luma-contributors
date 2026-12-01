@@ -178,6 +178,26 @@ export type GPUSpatialTwoStageLeastSquaresProps = {
   output: GPUSpatialTwoStageLeastSquaresOutput;
 };
 
+function snapshotSpatialTwoStageLeastSquaresProps(inputProps: GPUSpatialTwoStageLeastSquaresProps) {
+  return snapshotRegressionConstructionProps(
+    inputProps,
+    [
+      'id',
+      'weights',
+      'predictors',
+      'response',
+      'predictorCount',
+      'tileRowCount',
+      'instrumentOrder',
+      'robust',
+      'output'
+    ],
+    ['table', 'summary', 'residuals', 'status'],
+    'spatial-two-stage-least-squares',
+    ['code'] as const
+  );
+}
+
 /**
  * Spatial two-stage least squares for the lag model `y = rho W y + X b + e` (spreg `GM_Lag` with
  * `w_lags = 1`). The endogenous regressor `W y` is
@@ -280,7 +300,7 @@ export class GPUSpatialTwoStageLeastSquares implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUSpatialTwoStageLeastSquaresProps;
+  readonly props: ReturnType<typeof snapshotSpatialTwoStageLeastSquaresProps>;
   /** Number of rows. */
   readonly rowCount: number;
   /** Rows reduced by one accumulation invocation. */
@@ -292,24 +312,8 @@ export class GPUSpatialTwoStageLeastSquares implements GPUCommandNodeProducer {
   /** Upper bound including robust covariance and published transpose/sort internals. */
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUSpatialTwoStageLeastSquaresProps) {
-    props = snapshotRegressionConstructionProps(
-      props,
-      [
-        'id',
-        'weights',
-        'predictors',
-        'response',
-        'predictorCount',
-        'tileRowCount',
-        'instrumentOrder',
-        'robust',
-        'output'
-      ],
-      ['table', 'summary', 'residuals', 'status'],
-      'spatial-two-stage-least-squares',
-      ['code']
-    );
+  constructor(inputProps: GPUSpatialTwoStageLeastSquaresProps) {
+    const props = snapshotSpatialTwoStageLeastSquaresProps(inputProps);
     const id = props.id ?? 'spatial-two-stage-least-squares';
     this.id = id;
     this.props = props;

@@ -15,7 +15,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUInvalidStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -162,7 +162,7 @@ export class GPUSplatTransform implements GPUCommandNodeProducer {
 
   /** Validates the scene, the parameter block and all output shapes before declaring work. */
   constructor(props: GPUSplatTransformProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'scene',
       'parameters',
@@ -185,14 +185,14 @@ export class GPUSplatTransform implements GPUCommandNodeProducer {
     validateSinglePackedView(fields.parameters, ['float32'], `${id} parameters`);
     validateViewLength(id, 'parameters', fields.parameters, GPU_SPLAT_TRANSFORM_PARAMETER_LENGTH);
     validateRequirement(id, fields.output != null, 'output must be given');
-    const output = snapshotConstructionFields(fields.output, [
+    const output = captureConstructionFields(fields.output, [
       'positions',
       'scales',
       'rotations',
       'status'
     ]);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(output.status, STATUS_FIELDS);
+    const status = captureConstructionFields(output.status, STATUS_FIELDS);
     const outputs = {
       'output.positions': output.positions,
       'output.scales': output.scales,

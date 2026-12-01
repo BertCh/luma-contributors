@@ -67,7 +67,6 @@ export function addResistanceConnectivityRecipe<Parameters>(
   props: GPUResistanceConnectivityProps
 ) {
   const id = props.id ?? 'resistance-connectivity';
-  validateRequirement(id, !('outputs' in props), 'outputs was removed; use output');
   validateSinglePackedView(props.edges, ['uint32x2'], id + ' edges');
   validateSinglePackedView(props.conductances, ['float32'], id + ' conductances');
   const {vertexCount, source, sink} = props;

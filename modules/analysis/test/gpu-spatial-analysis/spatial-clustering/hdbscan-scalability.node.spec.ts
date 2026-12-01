@@ -313,19 +313,6 @@ it('validates the named count and rejects the duplicate requiredCount destinatio
         /writable byte ranges/
       );
     }
-    expect(
-      () =>
-        new GPUHDBSCAN({
-          ...props,
-          output: {
-            ...props.output,
-            status: {
-              // @ts-expect-error Exercise runtime rejection of the duplicate count output.
-              requiredCount: statusView(1, 4)
-            }
-          }
-        })
-    ).toThrow(/output.status.requiredCount was removed; use output.status.count/);
     expect(() => new GPUHDBSCAN(props).getCommandNodes(graph)).not.toThrow();
   } finally {
     device.destroy();

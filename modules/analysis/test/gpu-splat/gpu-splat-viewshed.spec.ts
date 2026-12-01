@@ -110,7 +110,7 @@ function addFrame(
   const mask = fixture.view('uint32', packed.mask ?? new Uint32Array(rowCount).fill(1));
   const cameraParameters = fixture.view('float32', getGPUSplatCameraParameterValues(camera), 8);
   const {tileCount} = getSplatTileLayout(width, height, tileSize);
-  const pairRows =
+  const sceneRows =
     pairCapacity === 0
       ? fixture.graph.createDataView(fixture.view('uint32', Uint32Array.of(0)).view.buffer, {
           format: 'uint32',
@@ -137,7 +137,7 @@ function addFrame(
         16
       ).view,
       tileOffsets: fixture.view('uint32', new Uint32Array(tileCount + 1)).view,
-      pairRows,
+      sceneRows,
       status: {
         count: fixture.view('uint32', new Uint32Array(1)).view,
         requiredCount: fixture.view('uint32', new Uint32Array(1)).view,
@@ -651,7 +651,7 @@ it('publishes the empty walk and frame loss for an end-of-buffer pair view', asy
     const shape = {width: 1, height: 1, tileSize: 1};
     const camera = {...IDENTITY_CAMERA, principalPoint: [0.5, 0.5]} as const;
     const {frame, mask} = addFrame(fixture, makeCentredSheets([2], [0.9]), camera, shape, 0);
-    expect(frame.port.pairRows.byteOffset).toBe(4);
+    expect(frame.port.sceneRows.byteOffset).toBe(4);
     const viewshed = addViewshed(fixture, frame, [[0, 0, 3]]);
     await fixture.run();
     expect(await viewshed.read()).toMatchObject({

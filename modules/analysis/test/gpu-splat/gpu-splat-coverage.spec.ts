@@ -262,7 +262,7 @@ it('stops a perspective walk below the floor and keeps all listed alphas on a sl
             ])
           ),
           tileOffsets: new Uint32Array([0, 4]),
-          pairRows: new Uint32Array([0, 1, 2, 3]),
+          sceneRows: new Uint32Array([0, 1, 2, 3]),
           count: 4,
           requiredCount: 4,
           overflow: 0
@@ -316,7 +316,7 @@ function uploadSinglePixelRows(
     records,
     recordsFloat64: Float64Array.from(records),
     tileOffsets: new Uint32Array([0, count]),
-    pairRows: Uint32Array.from({length: count}, (_, row) => row),
+    sceneRows: Uint32Array.from({length: count}, (_, row) => row),
     count,
     requiredCount: count,
     overflow: 0,

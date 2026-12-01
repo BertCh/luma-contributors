@@ -255,24 +255,32 @@ it('W5-29 preserves ESM/CJS scalar identities, named strings and code maps', () 
           [{code: scalar}, 'map'],
           ['named', 'scalar']
         ] as const) {
-          const captured = snapshot(
-            {
-              weights: {
-                offsets: view('offsets'),
-                neighbors: view('neighbors'),
-                weights: api.createTransientView(graph, `weights-${serial++}`, 'float32', 1)
-              },
-              output: {status}
-            },
-            ['weights', 'output'],
-            ['status'],
-            'cross-condition',
-            ['code'],
-            statusShape
-          );
-          if (typeof status === 'object' && 'code' in status)
+          const weights = {
+            offsets: view('offsets'),
+            neighbors: view('neighbors'),
+            weights: api.createTransientView(graph, `weights-${serial++}`, 'float32', 1)
+          };
+          if (statusShape === 'map') {
+            const captured = snapshot(
+              {weights, output: {status}},
+              ['weights', 'output'],
+              ['status'],
+              'cross-condition',
+              ['code'],
+              statusShape
+            );
             expect(captured.output.status).toEqual({code: scalar});
-          else expect(captured.output.status).toBe(status);
+          } else {
+            const captured = snapshot(
+              {weights, output: {status}},
+              ['weights', 'output'],
+              ['status'],
+              'cross-condition',
+              ['code'],
+              statusShape
+            );
+            expect(captured.output.status).toBe(status);
+          }
         }
       }
   } finally {

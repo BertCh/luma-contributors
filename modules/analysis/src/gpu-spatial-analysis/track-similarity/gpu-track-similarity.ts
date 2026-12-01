@@ -6,7 +6,7 @@ import {
   snapshotLineFeatureGeometry,
   type GPULineFeatureGeometry
 } from '../../analysis-core/contracts/line-feature-provenance';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {createMultipartTrackLayout, validateMultipartTrackMeasures} from './multipart-track-layout';
 
 import {
@@ -421,7 +421,7 @@ export class GPUTrackSimilarity implements GPUCommandNodeProducer {
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUTrackSimilarityProps;
+  readonly props;
   /** Resolved coordinate context: native planar, or longitude-latitude with the great-circle metric. */
   readonly spatialContext: GPUSpatialContext;
   /** Sphere radius in the context's length unit of a great-circle context, `undefined` for planar. */
@@ -431,20 +431,20 @@ export class GPUTrackSimilarity implements GPUCommandNodeProducer {
   /** Resolved subdivisions per segment, `round(1 / densify)`, 1 without densify. */
   readonly densifySubdivisions: number;
 
-  constructor(props: GPUTrackSimilarityProps) {
-    this.id = props.id ?? 'track-similarity';
+  constructor(input: GPUTrackSimilarityProps) {
+    this.id = input.id ?? 'track-similarity';
     const {id} = this;
     this.spatialContext = resolveGPUSpatialContext(
       id,
-      props.spatialContext,
+      input.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
     this.sphereRadius = getGPUGreatCircleRadius(this.spatialContext);
-    props = {
-      ...props,
-      linesA: snapshotLineFeatureGeometry(id, props.linesA),
-      linesB: props.linesB && snapshotLineFeatureGeometry(id, props.linesB),
-      output: snapshotConstructionFields(props.output, [
+    const props = {
+      ...input,
+      linesA: snapshotLineFeatureGeometry(id, input.linesA),
+      linesB: input.linesB && snapshotLineFeatureGeometry(id, input.linesB),
+      output: captureConstructionFields(input.output, [
         'hausdorff',
         'frechet',
         'frechetWithin',

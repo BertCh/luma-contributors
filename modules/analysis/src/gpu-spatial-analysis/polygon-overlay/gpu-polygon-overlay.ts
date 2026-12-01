@@ -14,7 +14,7 @@ import {createOverlaySourceIdentityNodes} from './overlay-source-identities';
 
 import {snapshotOverlayStatusFields, getOverlayOutputViews} from './overlay-storage-validation';
 import {clamp} from '@math.gl/core/matrix';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createTransientView,
   GPUScan,
@@ -134,14 +134,14 @@ export type {
  */
 export class GPUPolygonOverlay implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUPolygonOverlayProps;
+  readonly props;
   /** Resolved spatial context (planar only). */
   readonly spatialContext: GPUSpatialContext;
   /** Resolved inside rule. */
   readonly fillRule: GPUPolygonOverlayFillRule;
 
-  constructor(props: GPUPolygonOverlayProps) {
-    const captured = snapshotConstructionFields(props, [
+  constructor(inputProps: GPUPolygonOverlayProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'rightSpatialContext',
@@ -157,7 +157,7 @@ export class GPUPolygonOverlay implements GPUCommandNodeProducer {
     ]);
     this.id = captured.id ?? 'polygon-overlay';
     const captureOperand = (operand: GPUPolygonOverlayProps['left']) =>
-      snapshotConstructionFields(operand, [
+      captureConstructionFields(operand, [
         'kind',
         'positions',
         'ringOffsets',
@@ -167,13 +167,13 @@ export class GPUPolygonOverlay implements GPUCommandNodeProducer {
       ]);
     const left = captureOperand(captured.left);
     const right = captured.right && captureOperand(captured.right);
-    const outputFields = snapshotConstructionFields(captured.output, [
+    const outputFields = captureConstructionFields(captured.output, [
       'geometry',
       'boundary',
       'status',
       'featureSources'
     ]);
-    const capturedBoundary = snapshotConstructionFields(outputFields.boundary, [
+    const capturedBoundary = captureConstructionFields(outputFields.boundary, [
       'endpoints',
       'operandIds',
       'sourceFeatureIds',
@@ -181,7 +181,7 @@ export class GPUPolygonOverlay implements GPUCommandNodeProducer {
     ]);
     const capturedOutput = {...outputFields, boundary: capturedBoundary};
     const statusSnapshot = snapshotOverlayStatusFields(this.id, capturedOutput);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...captured,
       left,
       right,

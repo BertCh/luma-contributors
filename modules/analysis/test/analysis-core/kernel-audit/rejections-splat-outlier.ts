@@ -60,12 +60,12 @@ export const SPLAT_OUTLIER_REJECTIONS: readonly KernelAuditRejection[] = [
     'dispatch'
   ),
   makeRejection(
-    'literal k one above nearest 64',
-    'k',
+    'literal neighborCount one above nearest 64',
+    'neighborCount',
     1,
     MAXIMUM_CAPACITY,
     'GPU_SPLAT_MAXIMUM_NEIGHBOR_CAPACITY',
-    /^Error: gpu-splat-outlier-detection k must be an integer in \[1, 64\]$/,
+    /^Error: gpu-splat-outlier-detection neighborCount must be an integer in \[1, 64\]$/,
     'dispatch'
   ),
   makeRejection(

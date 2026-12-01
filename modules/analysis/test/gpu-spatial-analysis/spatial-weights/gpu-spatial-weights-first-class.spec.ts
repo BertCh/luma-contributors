@@ -171,7 +171,7 @@ it('GPUSpatialWeightsTransform adaptive kernel matches libpysal Kernel(fixed=Fal
         rowCount: rows.length,
         transform: 'raw',
         symmetric: false,
-        provenance: {source: 'test', criterion: 'knn', k: WEIGHTS_ORACLE.k}
+        provenance: {source: 'test', criterion: 'knn', neighborCount: WEIGHTS_ORACLE.k}
       }
     };
     const output = rig.output('float32', csr.neighbors.length);

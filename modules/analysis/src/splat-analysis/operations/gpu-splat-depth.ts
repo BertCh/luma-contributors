@@ -15,7 +15,7 @@ import {
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUBoundedResultStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
   validateCapacity,
@@ -38,12 +38,12 @@ import {
   getSplatDepthInvalidCountNode,
   getSplatDepthParameterNode,
   getSplatDepthPublishNodes,
-  SPLAT_DEPTH_PRODUCTS,
   type SplatDepthDestination
 } from './splat-depth-nodes';
 import {
+  createSplatPrecisionCullCountView,
   snapshotSplatFrameStatus,
-  validateSplatFramePort,
+  validateSplatFramePortSnapshot,
   type GPUSplatFramePort
 } from './splat-frame-port';
 import {
@@ -61,7 +61,7 @@ import {
 } from './splat-scene';
 
 const IDENTIFIER = 'gpu-splat-depth';
-const STATUS_FIELDS = ['candidateOverflow', 'invalidCount'] as const;
+const STATUS_FIELDS = ['candidateOverflow', 'invalidCount', 'precisionCullCount'] as const;
 
 /** Float32 words in the depth settings view. */
 export const GPU_SPLAT_DEPTH_PARAMETER_LENGTH = 3;
@@ -110,24 +110,48 @@ type DepthProducts = {
   maximumWeight?: GPUSplatDepthRaster;
 };
 
-type DepthStatistic = (typeof SPLAT_DEPTH_PRODUCTS)[number];
+/** Rule used to select or combine depths along a ray. */
+export type GPUSplatDepthStatistic = 'expected' | 'median' | 'first-surface' | 'maximum-weight';
+
+const SPLAT_DEPTH_STATISTICS = Object.freeze({
+  expected: 'expected',
+  median: 'median',
+  firstSurface: 'first-surface',
+  maximumWeight: 'maximum-weight'
+} as const satisfies Record<keyof DepthProducts, GPUSplatDepthStatistic>);
+
+type DepthProduct = keyof typeof SPLAT_DEPTH_STATISTICS;
+
+/** Fixed product order used to assign the private scratch lanes. */
+const SPLAT_DEPTH_PRODUCTS = [
+  'expected',
+  'median',
+  'firstSurface',
+  'maximumWeight'
+] as const satisfies readonly DepthProduct[];
 
 /** Caller-owned, row-major rasters with row 0 at the top. Request at least one product. */
-export type GPUSplatDepthOutput = Pick<DepthProducts, DepthStatistic> & {
+export type GPUSplatDepthOutput = Pick<DepthProducts, DepthProduct> & {
   /** Scalar diagnostics, overwritten on every submission. */
   status: Required<Pick<GPUBoundedResultStatusPort, 'candidateOverflow'>> & {
     /** Optional copy of the frame's invalid-row count. Requires frame.status.invalidCount. */
     invalidCount?: GPUBoundedResultStatusPort['invalidCount'];
+    /** Optional destination for the frame's projection precision cull count. */
+    precisionCullCount?: GraphDataView<'uint32'>;
   };
 } & {
-    [Product in DepthStatistic]-?: Required<Pick<DepthProducts, Product>>;
-  }[DepthStatistic];
+    [Product in DepthProduct]-?: Required<Pick<DepthProducts, Product>>;
+  }[DepthProduct];
+
+type SplatDepthStatus = Readonly<GPUSplatDepthOutput['status']> & {
+  readonly precisionCullCount: GraphDataView<'uint32'>;
+};
 
 /** One depth product with the metadata required to interpret its values and validity. */
-export type GPUSplatDepthRasterPort<Statistic extends DepthStatistic = DepthStatistic> =
+export type GPUSplatDepthRasterPort<Product extends DepthProduct = DepthProduct> =
   Readonly<GPUSplatDepthRaster> & {
     /** Statistic used to select or combine depths along the pixel ray. */
-    readonly statistic: Statistic;
+    readonly statistic: (typeof SPLAT_DEPTH_STATISTICS)[Product];
     /** Camera z, or signed distance along the perspective pixel ray. */
     readonly depthKind: 'z' | 'range';
     /** How the depth of each contributing Gaussian was sampled. */
@@ -140,17 +164,17 @@ export type GPUSplatDepthRasterPort<Statistic extends DepthStatistic = DepthStat
     readonly width: number;
     /** Number of rows, starting at the top. */
     readonly height: number;
-    /** Depth producer status. Check candidateOverflow before treating a sample as complete. */
-    readonly status: Readonly<GPUSplatDepthOutput['status']>;
+    /** Depth producer status. Check candidateOverflow and precisionCullCount for loss. */
+    readonly status: SplatDepthStatus;
   };
 
 /** Readable descriptors with required keys for products guaranteed by the output selection. */
 export type GPUSplatDepthPort<Output extends GPUSplatDepthOutput = GPUSplatDepthOutput> = {
-  readonly [Product in DepthStatistic]?: GPUSplatDepthRasterPort<Product>;
+  readonly [Product in DepthProduct]?: GPUSplatDepthRasterPort<Product>;
 } & {
-  readonly [Product in keyof Output as Product extends DepthStatistic
+  readonly [Product in keyof Output as Product extends DepthProduct
     ? Product
-    : never]: Product extends DepthStatistic
+    : never]: Product extends DepthProduct
     ? GPUSplatDepthRasterPort<Product> | Extract<Output[Product], undefined>
     : never;
 } & {
@@ -245,8 +269,9 @@ export type GPUSplatDepthProps<Output extends GPUSplatDepthOutput = GPUSplatDept
  *
  * Masked, invalid and culled rows were excluded by the frame. The optional invalidCount
  * forwards the frame's count of invalid unmasked rows. The required candidateOverflow is one
- * when the frame reported candidate loss or any tile exceeded maximumTileSplats, including when
- * the walk could stop early. Both scalars are rewritten on every run. Truncated rasters retain
+ * when the frame reports pair capacity loss or any tile exceeds maximumTileSplats, including
+ * when the walk could stop early. The port always exposes the frame's precisionCullCount in a
+ * caller destination or graph-owned storage. All status words are rewritten every run. Truncated rasters retain
  * the values computed from the available candidates.
  * Use local Cartesian coordinates near the origin for float32 precision. Recenter distant scenes
  * with GPUSplatTransform. Depth consumes existing projected support and does not reproject or
@@ -271,7 +296,7 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
   private readonly maximumTileSplats: number;
   private readonly pixelCount: number;
   private readonly products: readonly SplatDepthDestination[];
-  private readonly status: GPUSplatDepthOutput['status'];
+  private readonly status: SplatDepthStatus;
   private readonly hooks: ReturnType<typeof getSplatDepthHooks>;
   private readonly inputs: Readonly<
     Record<string, GraphDataView<'float32' | 'float32x3' | 'float32x4'>>
@@ -280,8 +305,8 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
   private readonly suppliedViews: readonly (GraphDataView | undefined)[];
 
   /** Captures and validates the frame, scene and writable port maps. */
-  constructor(props: GPUSplatDepthProps<Output>) {
-    props = snapshotConstructionFields(props, [
+  constructor(sourceProps: GPUSplatDepthProps<Output>) {
+    const props = captureConstructionFields(sourceProps, [
       'id',
       'frame',
       'scene',
@@ -298,7 +323,7 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
     const id = props.id ?? IDENTIFIER;
     this.id = id;
     validateRequirement(id, props.frame != null, 'frame must be given');
-    const frame = snapshotConstructionFields(props.frame, [
+    const frame = captureConstructionFields(props.frame, [
       'cameraKind',
       'width',
       'height',
@@ -307,14 +332,14 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
       'cameraParameters',
       'records',
       'tileOffsets',
-      'pairRows',
+      'sceneRows',
       'status'
     ]);
-    this.frame = {
+    const frameSnapshot = {
       ...frame,
       status: snapshotSplatFrameStatus(id, frame.status)
     };
-    validateSplatFramePort(id, this.frame);
+    this.frame = validateSplatFramePortSnapshot(id, frameSnapshot).frame;
     validateRequirement(
       id,
       frame.cameraKind !== 'slice',
@@ -369,7 +394,7 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
       GPU_SPLAT_MAXIMUM_TILE_SPLATS,
       'GPU_SPLAT_MAXIMUM_TILE_SPLATS'
     );
-    const hasCandidates = frame.rowCount > 0 && frame.pairRows.length > 0;
+    const hasCandidates = frame.rowCount > 0 && frame.sceneRows.length > 0;
     this.parameters = hasCandidates ? props.parameters : undefined;
     this.packCameraWithSettings = rayMaximum && hasCandidates;
     const literalSettings =
@@ -381,7 +406,7 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
     }
 
     validateRequirement(id, props.output != null, 'output must be given');
-    const output = snapshotConstructionFields(props.output, [...SPLAT_DEPTH_PRODUCTS, 'status']);
+    const output = captureConstructionFields(props.output, [...SPLAT_DEPTH_PRODUCTS, 'status']);
     this.pixelCount = frame.width * frame.height;
     this.products = SPLAT_DEPTH_PRODUCTS.flatMap(name => {
       const requested = output[name];
@@ -391,7 +416,7 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
         requested != null,
         `output.${name} must be a depth and validity raster pair`
       );
-      const raster = snapshotConstructionFields(requested, ['depth', 'validity']);
+      const raster = captureConstructionFields(requested, ['depth', 'validity']);
       validateSinglePackedView(raster.depth, ['float32'], `${id} output.${name}.depth`);
       validateSinglePackedView(raster.validity, ['uint32'], `${id} output.${name}.validity`);
       validateViewLength(id, `output.${name}.depth`, raster.depth, this.pixelCount);
@@ -404,10 +429,10 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
       'output must request at least one depth raster'
     );
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    this.status = snapshotConstructionFields(output.status, STATUS_FIELDS);
+    const suppliedStatus = captureConstructionFields(output.status, STATUS_FIELDS);
     for (const name of STATUS_FIELDS) {
-      const view = this.status[name];
-      if (name === 'invalidCount' && view === undefined) continue;
+      const view = suppliedStatus[name];
+      if (name !== 'candidateOverflow' && view === undefined) continue;
       validateRequirement(id, view != null, `output.status.${name} must be given`);
       validateSinglePackedView(view, ['uint32'], `${id} output.status.${name}`);
       validateViewLength(id, `output.status.${name}`, view, 1);
@@ -415,28 +440,9 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
     const frameInvalidCount = this.frame.status.invalidCount;
     validateRequirement(
       id,
-      this.status.invalidCount === undefined || frameInvalidCount !== undefined,
+      suppliedStatus.invalidCount === undefined || frameInvalidCount !== undefined,
       'output.status.invalidCount requires frame.status.invalidCount'
     );
-    const rasterMetadata = {
-      depthKind,
-      splatDepth,
-      cameraKind: frame.cameraKind,
-      cameraParameters: frame.cameraParameters,
-      width: frame.width,
-      height: frame.height,
-      status: this.status
-    };
-    // Every supplied raster produces one descriptor under the same key.
-    this.port = Object.freeze({
-      ...Object.fromEntries(
-        this.products.map(({name, raster}) => [
-          name,
-          Object.freeze({...raster, ...rasterMetadata, statistic: name})
-        ])
-      ),
-      status: this.status
-    }) as GPUSplatDepthPort<Output>;
 
     const inputs: Record<string, GraphDataView<'float32' | 'float32x3' | 'float32x4'>> = {};
     if (hasCandidates && (rayMaximum || range) && !this.packCameraWithSettings) {
@@ -449,10 +455,12 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
     }
     this.inputs = inputs;
     const writableViews: Record<string, GraphDataView> = {
-      'output.status.candidateOverflow': this.status.candidateOverflow
+      'output.status.candidateOverflow': suppliedStatus.candidateOverflow
     };
-    if (this.status.invalidCount)
-      writableViews['output.status.invalidCount'] = this.status.invalidCount;
+    if (suppliedStatus.invalidCount)
+      writableViews['output.status.invalidCount'] = suppliedStatus.invalidCount;
+    if (suppliedStatus.precisionCullCount)
+      writableViews['output.status.precisionCullCount'] = suppliedStatus.precisionCullCount;
     for (const {name, raster} of this.products) {
       writableViews[`output.${name}.depth`] = raster.depth;
       writableViews[`output.${name}.validity`] = raster.validity;
@@ -461,7 +469,7 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
       parameters: props.parameters,
       'frame.records': frame.records,
       'frame.tileOffsets': frame.tileOffsets,
-      'frame.pairRows': frame.pairRows,
+      'frame.sceneRows': frame.sceneRows,
       'frame.cameraParameters': frame.cameraParameters,
       ...Object.fromEntries(
         Object.entries(this.frame.status).map(([name, view]) => [`frame.status.${name}`, view])
@@ -495,10 +503,11 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
       parameters: this.parameters,
       'frame.records': hasCandidates ? frame.records : undefined,
       'frame.tileOffsets': hasCandidates ? frame.tileOffsets : undefined,
-      'frame.pairRows': hasCandidates ? frame.pairRows : undefined,
+      'frame.sceneRows': hasCandidates ? frame.sceneRows : undefined,
       'frame.cameraParameters': this.packCameraWithSettings ? frame.cameraParameters : undefined,
       'frame.status.overflow': this.frame.status.overflow,
-      'frame.status.invalidCount': this.status.invalidCount ? frameInvalidCount : undefined
+      'frame.status.precisionCullCount': this.frame.status.precisionCullCount,
+      'frame.status.invalidCount': suppliedStatus.invalidCount ? frameInvalidCount : undefined
     };
     this.hooks = getSplatDepthHooks(this.products, {
       rayMaximum: rayMaximum && hasCandidates,
@@ -511,12 +520,37 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
     });
     this.estimatedCommandNodeCount =
       2 +
-      Number(hasCandidates && frame.pairRows.length > this.maximumTileSplats) +
+      Number(hasCandidates && frame.sceneRows.length > this.maximumTileSplats) +
       Math.ceil(this.products.length / 3) +
       Number(this.literalSettings !== undefined) +
       Number(this.packCameraWithSettings) +
-      Number(this.status.invalidCount !== undefined);
+      Number(suppliedStatus.invalidCount !== undefined);
     validateCommandNodeBudget(id, this.estimatedCommandNodeCount);
+    this.status = Object.freeze({
+      ...suppliedStatus,
+      precisionCullCount:
+        suppliedStatus.precisionCullCount ??
+        createSplatPrecisionCullCountView(id, suppliedStatus.candidateOverflow)
+    });
+    const rasterMetadata = {
+      depthKind,
+      splatDepth,
+      cameraKind: frame.cameraKind,
+      cameraParameters: frame.cameraParameters,
+      width: frame.width,
+      height: frame.height,
+      status: this.status
+    };
+    // Every supplied raster produces one descriptor under the same key.
+    this.port = Object.freeze({
+      ...Object.fromEntries(
+        this.products.map(({name, raster}) => [
+          name,
+          Object.freeze({...raster, ...rasterMetadata, statistic: SPLAT_DEPTH_STATISTICS[name]})
+        ])
+      ),
+      status: this.status
+    }) as GPUSplatDepthPort<Output>;
   }
 
   /** Declares a single tile walk and publishes every requested depth, validity and status view. */
@@ -576,6 +610,7 @@ export class GPUSplatDepth<Output extends GPUSplatDepthOutput = GPUSplatDepthOut
       inputs: this.inputs,
       outputs: {depthSamples},
       candidateOverflow: status.candidateOverflow,
+      precisionStatus: status,
       ...this.hooks
     });
     nodes.push(...getSplatCompositeNodes(graph, plan));

@@ -25,7 +25,7 @@ export function validateAndSnapshotWeightsAlgebraProps<
   return props;
 }
 
-/** @internal Named operation forms have writers for these three status destinations only. */
+/** @internal Named operation forms have writers for these status destinations only. */
 export function validateWeightsOperationStatus(props: {
   id?: string;
   output: {status: object};
@@ -34,7 +34,7 @@ export function validateWeightsOperationStatus(props: {
     if (value !== undefined)
       validateRequirement(
         props.id ?? 'spatial-weights-algebra',
-        ['overflow', 'requiredCount', 'candidateOverflow'].includes(name),
-        `output.status.${name} is unsupported; accepted fields are overflow, requiredCount, candidateOverflow`
+        ['overflow', 'requiredCount', 'candidateOverflow', 'inputIncomplete'].includes(name),
+        `output.status.${name} is unsupported; accepted fields are overflow, requiredCount, candidateOverflow, inputIncomplete`
       );
 }

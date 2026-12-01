@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateOperationGraphNames} from '../../analysis-core/operations/gpu-contributor-operation';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
@@ -332,8 +332,8 @@ export function computeRasterFractionalZonalDistributionOnCPU(
 
 /** CPU twin without GPU tuple, probability or zone caps. */
 export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperation {
-  constructor(props: RasterFractionalZonalDistributionOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: RasterFractionalZonalDistributionOperationProps) {
+    const captured = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'input',
@@ -348,20 +348,20 @@ export class CPURasterFractionalZonalDistributionOperation extends GPUCPUOperati
       'cellAreas',
       'output'
     ]);
-    const output = snapshotRasterFractionalDistributionOutput(props.output);
-    const coverage = snapshotConstructionFields(props.coverage, [
+    const output = snapshotRasterFractionalDistributionOutput(captured.output);
+    const coverage = captureConstructionFields(captured.coverage, [
       'zoneIds',
       'cellIds',
       'fractions',
       'zoneValidity',
       'status'
     ]);
-    props = Object.freeze({
-      ...props,
-      input: snapshotRasterOperationBand(props.input),
+    const props = Object.freeze({
+      ...captured,
+      input: snapshotRasterOperationBand(captured.input),
       coverage: Object.freeze({
         ...coverage,
-        status: snapshotConstructionFields(coverage.status, [
+        status: captureConstructionFields(coverage.status, [
           'count',
           'requiredCount',
           'overflow',

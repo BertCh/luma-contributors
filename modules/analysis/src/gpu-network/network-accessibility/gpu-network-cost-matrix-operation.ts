@@ -114,37 +114,37 @@ export class GPUNetworkCostMatrixOperation extends GPUContributorOperation {
       outputs,
       createContributor: getView => {
         const topology = {
-          offsets: getView<'uint32'>('offsets'),
-          neighbors: getView<'uint32'>('neighbors'),
-          weights: getView<'float32'>('weights'),
+          offsets: getView('offsets', 'uint32'),
+          neighbors: getView('neighbors', 'uint32'),
+          weights: getView('weights', 'float32'),
           nodePositions:
             props.topology.nodePositions === undefined
               ? undefined
-              : getView<'float32x2'>('nodePositions')
+              : getView('nodePositions', 'float32x2')
         };
         const noded = props.nodedTopology;
         const network = noded
           ? {
               nodedTopology: {
                 topology,
-                nodes: {status: {count: getView<'uint32'>('noded-nodeCount')}},
+                nodes: {status: {count: getView('noded-nodeCount', 'uint32')}},
                 pieces: {
                   status: {
-                    count: getView<'uint32'>('noded-pieceCount'),
-                    overflow: getView<'uint32'>('noded-piecesOverflow'),
+                    count: getView('noded-pieceCount', 'uint32'),
+                    overflow: getView('noded-piecesOverflow', 'uint32'),
                     candidateOverflow:
                       noded.candidateOverflow === undefined
                         ? undefined
-                        : getView<'uint32'>('noded-candidateOverflow')
+                        : getView('noded-candidateOverflow', 'uint32')
                   }
                 },
                 status: {
                   overflow:
-                    noded.overflow === undefined ? undefined : getView<'uint32'>('noded-overflow'),
+                    noded.overflow === undefined ? undefined : getView('noded-overflow', 'uint32'),
                   uncertainCount:
                     noded.uncertainCount === undefined
                       ? undefined
-                      : getView<'uint32'>('noded-uncertainCount')
+                      : getView('noded-uncertainCount', 'uint32')
                 }
               }
             }
@@ -152,14 +152,14 @@ export class GPUNetworkCostMatrixOperation extends GPUContributorOperation {
         return new GPUNetworkCostMatrix({
           ...network,
           id: props.id,
-          startNodes: getView<'uint32'>('startNodes'),
+          startNodes: getView('startNodes', 'uint32'),
           direction: props.direction,
-          startCosts: props.startCosts === undefined ? undefined : getView<'float32'>('startCosts'),
-          startRows: props.startRows === undefined ? undefined : getView<'uint32'>('startRows'),
+          startCosts: props.startCosts === undefined ? undefined : getView('startCosts', 'float32'),
+          startRows: props.startRows === undefined ? undefined : getView('startRows', 'uint32'),
           startsPerRow: props.startsPerRow,
-          costLimit: props.costLimit === undefined ? undefined : getView<'float32'>('costLimit'),
+          costLimit: props.costLimit === undefined ? undefined : getView('costLimit', 'float32'),
           targetNodes:
-            props.targetNodes === undefined ? undefined : getView<'uint32'>('targetNodes'),
+            props.targetNodes === undefined ? undefined : getView('targetNodes', 'uint32'),
           laneCount: props.laneCount,
           maximumIterations: props.maximumIterations,
           localIterations: props.localIterations,

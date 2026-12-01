@@ -15,7 +15,7 @@ import {
   resolveGPUSpatialContext,
   type GPUSpatialContext
 } from '../../analysis-core/contracts/spatial-context';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateDisjointWritableViews,
   validateGraphChunkBindingRanges
@@ -268,7 +268,7 @@ export class GPUSplatShapeStatistics implements GPUCommandNodeProducer {
 
   /** Snapshots and validates the shapes and bindings of the contributor's ports. */
   constructor(props: GPUSplatShapeStatisticsProps) {
-    const fields = snapshotConstructionFields(props, [
+    const fields = captureConstructionFields(props, [
       'id',
       'scene',
       'output',
@@ -298,7 +298,7 @@ export class GPUSplatShapeStatistics implements GPUCommandNodeProducer {
     );
     this.rowCount = validateSplatScene(this.id, this.scene);
     validateRequirement(this.id, fields.output != null, 'output must be given');
-    const output = snapshotConstructionFields(fields.output, [
+    const output = captureConstructionFields(fields.output, [
       'normals',
       'sortedScales',
       'shapes',
@@ -313,7 +313,7 @@ export class GPUSplatShapeStatistics implements GPUCommandNodeProducer {
     this.output = Object.freeze({
       ...output,
       status: sourceStatus
-        ? Object.freeze(snapshotConstructionFields(sourceStatus, STATUS_FIELDS))
+        ? Object.freeze(captureConstructionFields(sourceStatus, STATUS_FIELDS))
         : undefined
     });
     this.parameters = fields.parameters;

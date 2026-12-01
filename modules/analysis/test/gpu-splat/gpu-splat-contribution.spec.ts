@@ -100,7 +100,7 @@ function addFrame(
     new Uint32Array(Math.max(1, pairCapacity)),
     pairCapacity ? 4 : 0
   );
-  const pairRows = pairCapacity
+  const sceneRows = pairCapacity
     ? pairStorage.view
     : fixture.graph.createDataView(pairStorage.view.buffer, {
         format: 'uint32',
@@ -120,7 +120,7 @@ function addFrame(
         16
       ).view,
       tileOffsets: fixture.view('uint32', new Uint32Array(tileCount + 1), 8).view,
-      pairRows,
+      sceneRows,
       status: {
         count: fixture.view('uint32', new Uint32Array(1)).view,
         requiredCount: fixture.view('uint32', new Uint32Array(1)).view,
@@ -765,9 +765,9 @@ it('accepts a zero-capacity pair view at the end of storage and keeps the undeci
     const camera = getCamera(1, 1);
     const scene = uploadScene(fixture, makeScene([{position: [0, 0, 2], opacity: 0.5}]));
     const frame = addFrame(fixture, 'no-pair-capacity', scene, camera, options);
-    expect(frame.port.pairRows.byteOffset).toBe(4);
-    expect(frame.port.pairRows.length).toBe(0);
-    expect(frame.port.pairRows.buffer.byteLength).toBe(4);
+    expect(frame.port.sceneRows.byteOffset).toBe(4);
+    expect(frame.port.sceneRows.length).toBe(0);
+    expect(frame.port.sceneRows.buffer.byteLength).toBe(4);
     const result = makeOutput(fixture, 1);
     fixture.graph.add(
       new GPUSplatContribution({

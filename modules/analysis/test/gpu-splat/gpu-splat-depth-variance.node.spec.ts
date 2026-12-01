@@ -40,10 +40,11 @@ function makeVariance() {
       cameraParameters: floatView('camera', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
       records: floatView('records', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: integerView('tile-offsets', 3),
-      pairRows: integerView('pair-rows', 2),
+      sceneRows: integerView('scene-rows', 2),
       status: {
         count: integerView('pair-count', 1),
         requiredCount: integerView('required-count', 1),
+        precisionCullCount: integerView('frame-precision-culls', 1),
         overflow: integerView('frame-overflow', 1)
       }
     },
@@ -190,7 +191,7 @@ it('rejects unsupported frame loss evidence before snapshotting the status map',
       Object.setPrototypeOf({...props.frame.status}, evidence)
     ]) {
       expect(() => new GPUSplatDepthVariance({...props, frame: {...props.frame, status}})).toThrow(
-        `gpu-splat-depth-variance frame.status.${field} is unsupported; frame loss must be conveyed by frame.status.overflow`
+        `gpu-splat-depth-variance frame.status.${field} is unsupported; use frame.status.overflow for capacity and frame.status.precisionCullCount for projection precision`
       );
     }
   }
@@ -282,7 +283,7 @@ it('bounds declared nodes for empty and nonempty walks with shared literal setti
           rowCount: 1,
           records: floatView('one-record', GPU_SPLAT_FRAME_RECORD_STRIDE),
           tileOffsets: integerView('one-tile', 2),
-          pairRows: integerView('pairs', pairCapacity)
+          sceneRows: integerView('pairs', pairCapacity)
         },
         parameters: undefined,
         output: {
@@ -413,7 +414,7 @@ it('checks inactive-view ownership without imposing a storage binding on an empt
     format: 'float32',
     length: GPU_SPLAT_DEPTH_VARIANCE_PARAMETER_LENGTH
   });
-  const empty = {...props, frame: {...props.frame, pairRows: emptyPairs}};
+  const empty = {...props, frame: {...props.frame, sceneRows: emptyPairs}};
   const local = new GPUSplatDepthVariance({...empty, parameters: inactiveParameters});
   expect(local.getCommandNodes(graph)).toHaveLength(local.estimatedCommandNodeCount);
   const foreign = new GPUSplatDepthVariance({

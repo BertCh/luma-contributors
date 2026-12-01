@@ -200,7 +200,6 @@ for (const [name, requiredPorts] of Object.entries(REQUIRED_PORTS)) {
 
 for (const [name, path, invalidValue, accepted] of [
   ['GPURasterClimateAnomaly', 'output', undefined, 'map'],
-  ['GPUTerrainDepressionHierarchy', 'output.ports', {}, 'output\\.status\\.count'],
   ['GPUTerrainBranchingFlow', 'mode', 'expectd-distance', 'expected-distance'],
   ['GPUTerrainFlowFractions', 'routing', 'mfd-freemen', 'mfd-freeman'],
   ['GPURasterSeasonalBreak', 'seasonality', 'dumym', 'harmonic'],

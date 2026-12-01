@@ -136,16 +136,16 @@ export class GPUSpatialLagMaximumLikelihoodOperation extends GPUContributorOpera
           ...props,
           id,
           weights: {
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights')
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32')
           },
-          predictors: getView<'float32'>('predictors'),
-          response: getView<'float32'>('response'),
+          predictors: getView('predictors', 'float32'),
+          response: getView('response', 'float32'),
           eigenvalues:
-            props.eigenvalues !== undefined ? getView<'float32'>('eigenvalues') : undefined,
+            props.eigenvalues !== undefined ? getView('eigenvalues', 'float32') : undefined,
           traceParameters:
-            props.traceParameters !== undefined ? getView<'uint32'>('traceParameters') : undefined,
+            props.traceParameters !== undefined ? getView('traceParameters', 'uint32') : undefined,
           output: {
             status: {
               code: getView<'uint32'>('code'),

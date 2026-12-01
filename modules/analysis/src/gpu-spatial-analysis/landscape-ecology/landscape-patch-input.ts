@@ -8,7 +8,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import {validateRequirement} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {validateGraphViewsBelongToGraph} from '../../analysis-core/kernels/gpu-contributor-utils';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {validateLandscapeViews} from './landscape-validation';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
 import {
@@ -19,6 +19,9 @@ import {
   type GPURasterPatchLabels
 } from '../../raster-analysis/raster-patches/patch-labels';
 import {createRecipeKernelNode} from '../recipes/expansion-recipe-utils';
+import type {GPULandscapeMetricsProps} from './landscape-metrics';
+import type {GPUPatchProximityProps} from './patch-proximity';
+import type {GPUPatchProximityBoundaryProps} from './patch-proximity-boundary';
 
 /** Explicit alternatives: zero-based patch rows, or raster labels with zero background. */
 export type LandscapePatchInput = {
@@ -28,20 +31,29 @@ export type LandscapePatchInput = {
   denseLabels?: GPURasterPatchLabels;
 };
 
+type LandscapePatchProps = Omit<
+  GPULandscapeMetricsProps,
+  'output' | 'classCount' | 'connectivity'
+> &
+  Partial<Pick<GPULandscapeMetricsProps, 'classCount' | 'connectivity'>> &
+  Partial<
+    Pick<
+      GPUPatchProximityProps,
+      'edgeDepth' | 'searchRadius' | 'distanceModel' | 'coreModel' | 'coreBoundary'
+    >
+  > &
+  Partial<Pick<GPUPatchProximityBoundaryProps, 'candidateRadius' | 'candidateCapacity'>> & {
+    mode?: GPUPatchProximityProps['mode'] | GPUPatchProximityBoundaryProps['mode'];
+    output?: object;
+  };
+
 /** Validate without allocating; the returned view is only used for host layout checks. @internal */
-export function prepareLandscapePatchInput<
-  Parameters,
-  Props extends LandscapePatchInput & {
-    width: number;
-    height: number;
-    cellSize: readonly [number, number];
-  }
->(
+export function prepareLandscapePatchInput<Parameters, Props extends LandscapePatchProps>(
   graph: GPUCommandGraph<Parameters>,
   id: string,
-  props: Props
-): Props & {patches: GraphDataView<'uint32'>} {
-  props = snapshotConstructionFields(props, [
+  input: Props
+) {
+  const keys = [
     'patches',
     'denseLabels',
     'patchClasses',
@@ -64,13 +76,13 @@ export function prepareLandscapePatchInput<
     'coreBoundary',
     'candidateRadius',
     'candidateCapacity'
-  ] as readonly (keyof Props)[]);
-  const source =
-    props.denseLabels &&
-    snapshotConstructionFields(props.denseLabels, ['grid', 'labels', 'mask', 'status']);
+  ] as const satisfies readonly (keyof LandscapePatchProps)[];
+  const props = captureConstructionFields<Props, typeof keys>(input, keys);
+  const labels: GPURasterPatchLabels | undefined = props.denseLabels;
+  const source = labels && captureConstructionFields(labels, ['grid', 'labels', 'mask', 'status']);
   const denseLabels = source && {
     ...source,
-    grid: snapshotConstructionFields(source.grid, [
+    grid: captureConstructionFields(source.grid, [
       'width',
       'height',
       'affine',
@@ -78,10 +90,10 @@ export function prepareLandscapePatchInput<
       'coordinateReferenceSystem',
       'level',
       'levelZeroOrigin'
-    ] as readonly (keyof GPURasterPatchLabels['grid'])[]),
+    ]),
     status:
       source.status &&
-      snapshotConstructionFields(source.status, ['converged', 'overflow', 'componentCount'])
+      captureConstructionFields(source.status, ['converged', 'overflow', 'componentCount'])
   };
   validateRequirement(
     id,
@@ -108,28 +120,40 @@ export function prepareLandscapePatchInput<
       )
     );
   }
-  if (denseLabels)
-    denseLabels.grid = {
-      ...denseLabels.grid,
-      affine: [...denseLabels.grid.affine] as GPURasterPatchLabels['grid']['affine'],
-      ...(denseLabels.grid.levelZeroOrigin
-        ? {levelZeroOrigin: [...denseLabels.grid.levelZeroOrigin] as readonly [number, number]}
-        : {}),
-      ...(denseLabels.grid.coordinateReferenceSystem
-        ? {
-            coordinateReferenceSystem: snapshotConstructionFields(
-              denseLabels.grid.coordinateReferenceSystem,
-              ['authority', 'wellKnownText']
-            )
-          }
-        : {})
-    };
-  return {
+  const preparedLabels = denseLabels && {
+    ...denseLabels,
+    grid: snapshotPatchGrid(denseLabels.grid)
+  };
+  const prepared = {
     ...props,
     id,
-    denseLabels,
+    denseLabels: preparedLabels,
     cellSize: [props.cellSize[0], props.cellSize[1]] as const,
     patches: props.patches ?? denseLabels!.labels
+  };
+  return prepared as Readonly<
+    Pick<
+      Props,
+      Exclude<Extract<keyof Props, (typeof keys)[number]>, 'denseLabels' | 'cellSize' | 'patches'>
+    > &
+      Pick<typeof prepared, 'id' | 'denseLabels' | 'cellSize' | 'patches'>
+  >;
+}
+
+function snapshotPatchGrid(grid: GPURasterPatchLabels['grid']) {
+  const base: Omit<typeof grid, 'coordinateReferenceSystem'> = grid;
+  return {
+    ...base,
+    affine: [...grid.affine] as GPURasterPatchLabels['grid']['affine'],
+    ...(grid.levelZeroOrigin ? {levelZeroOrigin: [...grid.levelZeroOrigin] as const} : {}),
+    ...(grid.coordinateReferenceSystem
+      ? {
+          coordinateReferenceSystem: captureConstructionFields(grid.coordinateReferenceSystem, [
+            'authority',
+            'wellKnownText'
+          ])
+        }
+      : {})
   };
 }
 

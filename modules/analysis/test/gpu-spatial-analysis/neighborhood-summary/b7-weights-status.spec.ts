@@ -5,7 +5,6 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {CPUVector} from '@luma.gl/graph/gpu-data';
 import {expect, it} from 'vitest';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {
   GPUNeighborhoodSummary,
   GPUNeighborhoodSummaryOperation
@@ -79,8 +78,7 @@ it('lowers getter-backed candidateOverflow into the named GPU summary loss gate'
   graph.add(summary);
   const compiled = graph.compile(device, {
     outputs: ['table'],
-    outputLocations: {table: 'cpu'},
-    lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+    outputLocations: {table: 'cpu'}
   });
   try {
     for (const [candidateOverflow, expected] of [

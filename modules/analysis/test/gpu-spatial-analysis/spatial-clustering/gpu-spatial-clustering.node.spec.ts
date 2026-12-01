@@ -12,8 +12,7 @@ import {
   GPU_DBSCAN_NOISE,
   GPU_DBSCAN_PARAMETER_LENGTH,
   type GPUDBSCANOutput,
-  type GPUDBSCANProps,
-  type GPUDBSCANSettings
+  type GPUDBSCANProps
 } from '../../../src/gpu-spatial-analysis/spatial-clustering/index';
 import {
   createNullWebGPUDevice,
@@ -116,15 +115,6 @@ it('getGPUDBSCANParameterValues packs and validates', () => {
 it('packs minimumSamples with the existing DBSCAN layout', () => {
   const settings = {bounds: [0, 0, 1, 1] as const, epsilon: 1, minimumSamples: 4};
   expect(Array.from(getGPUDBSCANParameterValues(settings))).toEqual([0, 0, 1, 1, 1, 4, 0, 0]);
-});
-
-it('rejects the old DBSCAN threshold key from untyped settings', () => {
-  const settings = {bounds: [0, 0, 1, 1], epsilon: 1, minimumPoints: 4};
-  for (const untyped of [settings, {...settings, minimumSamples: 4}]) {
-    expect(() => getGPUDBSCANParameterValues(untyped as unknown as GPUDBSCANSettings)).toThrow(
-      /use minimumSamples/
-    );
-  }
 });
 
 it('clusterPointsOracle labels a tiny fixture canonically', () => {

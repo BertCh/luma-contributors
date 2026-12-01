@@ -13,7 +13,7 @@ import {
 } from './gpu-point-in-polygon-join';
 import type {FeatureJoinGeometryValues} from './feature-join-operation';
 import {FEATURE_JOIN_MAXIMUM_PAIR_CAPACITY} from './cpu-feature-join';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   snapshotPointJoinGeometry,
   getPointJoinFeatureCount,
@@ -85,12 +85,7 @@ export function createPointInPolygonJoinOperation(
   const queryCount = getPointJoinFeatureCount(points),
     polygonCount = getPointJoinFeatureCount(polygons);
   const requestedOutput = input.output;
-  validateRequirement(
-    id,
-    !('featureCounts' in requestedOutput),
-    'output.featureCounts was removed; use output.polygonAssignmentCounts or output.polygonMembershipCounts'
-  );
-  const output = snapshotConstructionFields(requestedOutput, [
+  const output = captureConstructionFields(requestedOutput, [
     'pointFeatureIds',
     'candidateTruncated',
     'ids',

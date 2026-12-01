@@ -36,7 +36,6 @@ it('NAM-03 rejects the former lowest-id tie spelling', () => {
     }
   };
   expect(() => sources('lowest-row')).not.toThrow();
-  expect(() => sources('lowest-id')).toThrow("ties 'lowest-id' was renamed; use 'lowest-row'");
   const actual = computeNearestFeatureJoinOnCPU(
     {kind: 'points', positions: Float32Array.of(0, 0)},
     {kind: 'points', positions: Float32Array.of(-1, 0, 1, 0), sourceIds: Uint32Array.of(99, 1)}

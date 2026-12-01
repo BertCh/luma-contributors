@@ -750,7 +750,7 @@ export function renderClassParameters(parameters: ClassParameters, headingLevel:
   for (const packer of tables) {
     lines.push(
       '',
-      `Settings of \`${packer.settingsType ? packer.call : packer.call.replace(/\(.*$/, '')}\`${packer.settingsType ? ` for \`${packer.settingsType}\`` : ''}:`,
+      `Parameter-buffer settings packed by \`${packer.settingsType ? packer.call : packer.call.replace(/\(.*$/, '')}\`${packer.settingsType ? ` for \`${packer.settingsType}\`` : ''}:`,
       ''
     );
     lines.push('| Field | Type | Description |', '|---|---|---|');

@@ -119,9 +119,9 @@ for (const position of [0, 524287])
           createContributor: getView => ({
             getCommandNodes: graph => {
               const contributor = new GPUInstrumentalVariablesCovariance({
-                design: getView<'float32'>('column'),
-                instruments: getView<'float32'>('column'),
-                residuals: getView<'float32'>('residuals'),
+                design: getView('column', 'float32'),
+                instruments: getView('column', 'float32'),
+                residuals: getView('residuals', 'float32'),
                 coefficientCount: 1,
                 instrumentCount: 1,
                 method: 'HC0',

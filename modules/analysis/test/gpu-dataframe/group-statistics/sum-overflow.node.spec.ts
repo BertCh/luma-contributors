@@ -7,7 +7,7 @@ import {expect, it} from 'vitest';
 import {WgslReflect, WgslExec, WgslParser} from 'wgsl_reflect';
 import {getSumOverflowNodes} from '../../../src/dataframe-analysis/key-join/sum-overflow-nodes';
 import {GPUGroupStatistics} from '../../../src/dataframe-analysis/group-statistics/gpu-group-statistics';
-import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-join';
+import {GPUKeyLookup} from '../../../src/dataframe-analysis/key-join/gpu-key-lookup';
 import {
   createNullWebGPUDevice,
   getGPUCommandNodeKernelSources

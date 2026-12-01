@@ -4,6 +4,7 @@
 
 import {
   captureDataframeConstructorProps,
+  type DataframeConstructorSnapshot,
   type DataframePropKeys
 } from '../calendar-buckets/dataframe-constructor-contracts';
 
@@ -116,6 +117,23 @@ export type GPUCellPeriodKeysProps<Rows extends GraphDataView | GraphVectorView 
   output: GPUCellPeriodKeysOutput<Rows>;
 };
 
+const CELL_PERIOD_KEYS_FIELDS = [
+  'id',
+  'cells',
+  'periods',
+  'periodCount',
+  'fill',
+  'layout',
+  'mask',
+  'output'
+] as const satisfies readonly (keyof GPUCellPeriodKeysProps<GraphDataView | GraphVectorView>)[];
+
+type GPUCellPeriodKeysSnapshot<
+  Props extends GPUCellPeriodKeysProps<GraphDataView | GraphVectorView>
+> = DataframeConstructorSnapshot<
+  Pick<Props, Extract<keyof Props, (typeof CELL_PERIOD_KEYS_FIELDS)[number]>>
+>;
+
 /**
  * Packs a 64-bit DGGS cell key and a period into one 64-bit group key, so that
  * `GPUGroupStatistics` (which groups by `uint32x2` keys) computes a sparse DGGS cell by period
@@ -163,7 +181,7 @@ export class GPUCellPeriodKeys<
   /** Prefix for every node ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: Props & GPUCellPeriodKeysProps<Props['cells']>;
+  readonly props: GPUCellPeriodKeysSnapshot<Props>;
   /** Number of rows. */
   readonly rowCount: number;
   /** Low key bits replaced by the period. */
@@ -182,18 +200,14 @@ export class GPUCellPeriodKeys<
         never
       >
   ) {
-    const props = captureDataframeConstructorProps(input.id ?? 'cell-period-keys', input, [
-      'id',
-      'cells',
-      'periods',
-      'periodCount',
-      'fill',
-      'layout',
-      'mask',
-      'output'
-    ]);
+    const declaredInput: Props = input;
+    const props = captureDataframeConstructorProps<Props, typeof CELL_PERIOD_KEYS_FIELDS>(
+      input.id ?? 'cell-period-keys',
+      declaredInput,
+      CELL_PERIOD_KEYS_FIELDS
+    );
     this.id = props.id ?? 'cell-period-keys';
-    this.props = props as Props & GPUCellPeriodKeysProps<Props['cells']>;
+    this.props = props;
     const id = this.id;
     const {cells, periods, mask, output} = props;
     validateCapacity(id, 'periodCount', props.periodCount, 1, MAXIMUM_PERIOD_COUNT);

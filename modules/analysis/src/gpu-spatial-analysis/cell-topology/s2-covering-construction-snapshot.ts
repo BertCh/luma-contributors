@@ -2,17 +2,15 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import type {S2CapCoveringOperationProps} from './gpu-s2-cap-covering-operation';
 import type {S2PolygonCoveringOperationProps} from './gpu-s2-polygon-covering-operation';
 
 /** Capture declared fields even when a caller provides prototype getters. @internal */
-export function snapshotS2CapOperationProps(
-  props: S2CapCoveringOperationProps
-): S2CapCoveringOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotS2CapOperationProps(props: S2CapCoveringOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'caps',
     'capCount',
@@ -27,7 +25,7 @@ export function snapshotS2CapOperationProps(
   ]);
   return Object.freeze({
     ...captured,
-    output: snapshotConstructionFields(captured.output, ['cells', 'counts', 'status']),
+    output: captureConstructionFields(captured.output, ['cells', 'counts', 'status']),
     ...(captured.spatialContext
       ? {spatialContext: snapshotConstructionSpatialContext(captured.spatialContext)}
       : {})
@@ -35,10 +33,8 @@ export function snapshotS2CapOperationProps(
 }
 
 /** Copy the pole and metadata while preserving resource identities and input names. @internal */
-export function snapshotS2PolygonOperationProps(
-  props: S2PolygonCoveringOperationProps
-): S2PolygonCoveringOperationProps {
-  const captured = snapshotConstructionFields(props, [
+export function snapshotS2PolygonOperationProps(props: S2PolygonCoveringOperationProps) {
+  const captured = captureConstructionFields(props, [
     'id',
     'positions',
     'ringOffsets',
@@ -58,7 +54,7 @@ export function snapshotS2PolygonOperationProps(
   ]);
   return Object.freeze({
     ...captured,
-    output: snapshotConstructionFields(captured.output, [
+    output: captureConstructionFields(captured.output, [
       'cells',
       'counts',
       'status',

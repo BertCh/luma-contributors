@@ -12,7 +12,7 @@ import {
 } from '@luma.gl/graph/gpu-core';
 import type {GPUCommandNodeProducer} from '@luma.gl/graph/gpu-core';
 import type {GPUApproximationStatusPort} from '../../analysis-core/contracts/status';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   createWGSLKernelNode,
   getWGSLFloatLiteral,
@@ -272,7 +272,7 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUGeographicallyWeightedRegressionNonstationarityTestProps;
+  readonly props: Readonly<GPUGeographicallyWeightedRegressionNonstationarityTestProps>;
   /** Row count, `positions.length`. */
   readonly rowCount: number;
   /** Columns of the design including the intercept, `predictorCount + 1`. */
@@ -296,7 +296,7 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
   readonly estimatedCommandNodeCount: number;
 
   constructor(props: GPUGeographicallyWeightedRegressionNonstationarityTestProps) {
-    props = snapshotConstructionFields(props, [
+    props = captureConstructionFields(props, [
       'id',
       'positions',
       'predictors',
@@ -317,7 +317,7 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
       'spatialContext',
       'output'
     ]);
-    const capturedOutput = snapshotConstructionFields(props.output, [
+    const capturedOutput = captureConstructionFields(props.output, [
       'table',
       'summary',
       'standardDeviations',
@@ -329,7 +329,7 @@ export class GPUGeographicallyWeightedRegressionNonstationarityTest
       output: {
         ...capturedOutput,
         status: capturedOutput.status
-          ? snapshotConstructionFields(capturedOutput.status, ['approximation'])
+          ? captureConstructionFields(capturedOutput.status, ['approximation'])
           : undefined
       }
     };

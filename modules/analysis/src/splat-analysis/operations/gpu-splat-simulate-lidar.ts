@@ -15,7 +15,7 @@ import {
 } from '../../analysis-core/contracts/spatial-context';
 import type {GPUCandidateStatusPort, GPUStatusScalar} from '../../analysis-core/contracts/status';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {validateGraphChunkBindingRanges} from '../../analysis-core/kernels/graph-chunk-dispatch';
@@ -132,6 +132,10 @@ type ConstructionProps = GPUSplatSimulateLiDARProps &
     directions: GraphDataView<'float32x3'>;
   }>;
 
+type LiDARPatternField<Pattern extends GPUSplatLiDARPatternProps> = Pattern extends unknown
+  ? keyof Pattern
+  : never;
+
 /**
  * Simulates a LiDAR survey of a Gaussian scene using float32 geometry and compositing.
  * In sensor coordinates x points forward, y left and z up. Spinning orders beams by
@@ -211,7 +215,8 @@ export class GPUSplatSimulateLiDAR implements GPUCommandNodeProducer {
 
   /** Validates and snapshots the scan shape and packed ports. */
   constructor(props: GPUSplatSimulateLiDARProps) {
-    const captured = snapshotConstructionFields<ConstructionProps>(props, [
+    const constructionProps: ConstructionProps = props;
+    const captured = captureConstructionFields(constructionProps, [
       'id',
       'spatialContext',
       'scene',
@@ -238,9 +243,12 @@ export class GPUSplatSimulateLiDAR implements GPUCommandNodeProducer {
         metrics: ['native']
       })
     );
-    const rayCount = getSplatLiDARRayCount(id, captured);
-    if (captured.pattern === 'directions') {
-      validateSinglePackedView(captured.directions, ['float32x3'], `${id} directions`);
+    // Check that the tuple includes the keys from every branch before restoring their correlation.
+    type CapturedPattern = Pick<typeof captured, LiDARPatternField<GPUSplatLiDARPatternProps>>;
+    const pattern = captured as CapturedPattern & Readonly<GPUSplatLiDARPatternProps>;
+    const rayCount = getSplatLiDARRayCount(id, pattern);
+    if (pattern.pattern === 'directions') {
+      validateSinglePackedView(pattern.directions, ['float32x3'], `${id} directions`);
     }
     validateRequirement(id, parameters != null, 'parameters must be given');
     validateSinglePackedView(parameters, ['float32'], `${id} parameters`);
@@ -253,7 +261,7 @@ export class GPUSplatSimulateLiDAR implements GPUCommandNodeProducer {
     const noise = captured.noise ?? false;
 
     validateRequirement(id, captured.output != null, 'output must be given');
-    const output = snapshotConstructionFields(captured.output, [
+    const output = captureConstructionFields(captured.output, [
       'ranges',
       'positions',
       'intensities',
@@ -266,7 +274,7 @@ export class GPUSplatSimulateLiDAR implements GPUCommandNodeProducer {
       'status'
     ]);
     validateSplatWritableStatus(id, output.status, STATUS_FIELDS);
-    const status = snapshotConstructionFields(output.status, STATUS_FIELDS);
+    const status = captureConstructionFields(output.status, STATUS_FIELDS);
     for (const name of STATUS_FIELDS) {
       const view = status[name];
       validateRequirement(id, view != null, `output.status.${name} must be given`);
@@ -302,13 +310,13 @@ export class GPUSplatSimulateLiDAR implements GPUCommandNodeProducer {
       dispatch: {
         kind: 'generated',
         rayCount,
-        generate: getSplatLiDARRayGeneration(captured, noise)
+        generate: getSplatLiDARRayGeneration(pattern, noise)
       },
       walk: 'ordered',
       parameters,
       minimumAlpha: {parameterIndex: SPLAT_LIDAR_PARAMETER_WORD.minimumAlpha},
       includeZeroAlphaResponses: true,
-      inputs: captured.pattern === 'directions' ? {directions: captured.directions} : undefined,
+      inputs: pattern.pattern === 'directions' ? {directions: pattern.directions} : undefined,
       outputs: outputViews,
       candidateOverflow: status.candidateOverflow,
       maximumRayCells: captured.maximumRayCells,
@@ -325,7 +333,7 @@ export class GPUSplatSimulateLiDAR implements GPUCommandNodeProducer {
         ...inputs,
         parameters,
         cellOffsets: rayGrid.cellOffsets,
-        pairRows: rayGrid.pairRows,
+        sceneRows: rayGrid.sceneRows,
         gridParameters: rayGrid.parameters,
         ...Object.fromEntries(
           Object.entries(rayGrid.status).map(([name, view]) => [`rayGrid.status.${name}`, view])

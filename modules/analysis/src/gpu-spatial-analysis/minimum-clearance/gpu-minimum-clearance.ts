@@ -35,7 +35,7 @@ import {
 } from '../segment-intersection/segment-intersection-wgsl';
 import type {GPUSegmentGeometry} from '../segment-intersection/segment-intersection-types';
 import {validateGPUMultipartGeometryPort} from '../../analysis-core/contracts/ports';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotJoinGeometry} from '../spatial-join/spatial-join-construction-snapshot';
 import {getGPUSegmentIntersectionMaximumVertexCount} from '../segment-intersection/segment-intersection-wgsl';
 import {GPU_SEGMENT_NONE} from '../segment-intersection/segment-intersection-types';
@@ -165,7 +165,7 @@ export class GPUMinimumClearance implements GPUCommandNodeProducer {
   /** Prefix for every node and transient ID. */
   readonly id: string;
   /** Validated properties. */
-  readonly props: GPUMinimumClearanceProps;
+  readonly props;
   /** Resolved spatial context (planar). */
   readonly spatialContext: GPUSpatialContext;
   /** Number of features. */
@@ -177,14 +177,14 @@ export class GPUMinimumClearance implements GPUCommandNodeProducer {
   /** Whether segments are Morton sorted before the BVH build. */
   readonly spatialSort: boolean;
 
-  constructor(props: GPUMinimumClearanceProps) {
-    this.id = props.id ?? 'minimum-clearance';
+  constructor(inputProps: GPUMinimumClearanceProps) {
+    this.id = inputProps.id ?? 'minimum-clearance';
     this.spatialContext = resolveGPUSpatialContext(
       this.id,
-      props.spatialContext,
+      inputProps.spatialContext,
       SPATIAL_CONTEXT_SUPPORT
     );
-    const snapshot = snapshotConstructionFields(props, [
+    const snapshot = captureConstructionFields(inputProps, [
       'id',
       'spatialContext',
       'geometry',
@@ -192,18 +192,18 @@ export class GPUMinimumClearance implements GPUCommandNodeProducer {
       'spatialSort',
       'output'
     ]);
-    const output = snapshotConstructionFields(snapshot.output, [
+    const output = captureConstructionFields(snapshot.output, [
       'clearances',
       'lines',
       'vertexIds',
       'status'
     ]);
-    props = Object.freeze({
+    const props = Object.freeze({
       ...snapshot,
       geometry: snapshotJoinGeometry(snapshot.geometry),
       output: Object.freeze({
         ...output,
-        status: output.status && snapshotConstructionFields(output.status, ['candidateOverflow'])
+        status: output.status && captureConstructionFields(output.status, ['candidateOverflow'])
       })
     });
     this.props = props;

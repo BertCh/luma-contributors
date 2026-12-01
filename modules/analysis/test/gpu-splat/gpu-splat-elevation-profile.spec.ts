@@ -92,7 +92,7 @@ function addFrame(
   const {tileCount} = getSplatTileLayout(grid.width, grid.height, tileSize);
   const pairCapacity = options.pairCapacity ?? rowCount * tileCount;
   const pairStorage = fixture.view('uint32', new Uint32Array(Math.max(1, pairCapacity)));
-  const pairRows =
+  const sceneRows =
     pairCapacity > 0
       ? pairStorage.view
       : fixture.graph.createDataView(pairStorage.view.buffer, {
@@ -113,7 +113,7 @@ function addFrame(
       records: fixture.view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE))
         .view,
       tileOffsets: fixture.view('uint32', new Uint32Array(tileCount + 1)).view,
-      pairRows,
+      sceneRows,
       status: {
         count: fixture.view('uint32', new Uint32Array(1)).view,
         requiredCount: fixture.view('uint32', new Uint32Array(1)).view,

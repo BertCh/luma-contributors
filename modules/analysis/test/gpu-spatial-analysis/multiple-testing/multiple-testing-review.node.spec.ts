@@ -139,24 +139,11 @@ it('B1 captures inherited settings and count views on both GPU contributors', ()
   }
 });
 
-it('B2 rejects retired count ports and validates independent operation destinations', async () => {
+it('B2 validates independent operation destinations', async () => {
   for (const Operation of [
     CPUMultipleTestingAdjustmentOperation,
     GPUMultipleTestingAdjustmentOperation
   ]) {
-    for (const [retiredPort, replacement] of [
-      ['observedTestCount', 'finiteTestCount'],
-      ['familySize', 'effectiveFamilySize'],
-      ['testedCount', 'effectiveFamilySize']
-    ]) {
-      expect(
-        () =>
-          new Operation({
-            ...OPERATION_PROPS,
-            output: {adjustedPValues: 'adjusted', [retiredPort]: 'count'}
-          })
-      ).toThrow(new RegExp(`review-adjust.*${retiredPort} was removed.*${replacement}`));
-    }
     const operation = new Operation({
       ...OPERATION_PROPS,
       output: {
@@ -207,7 +194,7 @@ it('B2 rejects retired count ports and validates independent operation destinati
   });
 });
 
-it('B2 rejects removed count ports on both GPU contributors', () => {
+it('B2 requires independent count views on both GPU contributors', () => {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
@@ -221,19 +208,6 @@ it('B2 rejects removed count ports on both GPU contributors', () => {
       output: {adjustedPValues: views.adjustedPValues, significant: views.significant}
     };
     for (const Producer of [GPUMultipleTestingAdjustment, GPURasterFalseDiscoveryRateMask]) {
-      expect(
-        () =>
-          new Producer({
-            ...settings,
-            output: {
-              ...settings.output,
-              ...{testedCount: views.finiteTestCount},
-              effectiveFamilySize: views.effectiveFamilySize
-            }
-          })
-      ).toThrow(
-        /view-alias.*testedCount.*effectiveFamilySize|view-alias.*effectiveFamilySize.*testedCount/
-      );
       const producer = new Producer({
         ...settings,
         output: {

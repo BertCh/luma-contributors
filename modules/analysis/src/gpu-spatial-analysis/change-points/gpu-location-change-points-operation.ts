@@ -79,8 +79,8 @@ export class GPULocationChangePointsOperation extends GPUContributorOperation {
       createContributor: getView =>
         new GPULocationChangePoints({
           ...props,
-          values: getView<'float32'>('values'),
-          parameters: getView<'float32'>('parameters'),
+          values: getView('values', 'float32'),
+          parameters: getView('parameters', 'float32'),
           output: {
             changePointCount: getView<'uint32'>('changePointCount'),
             changePoints: getView<'uint32'>('changePoints'),

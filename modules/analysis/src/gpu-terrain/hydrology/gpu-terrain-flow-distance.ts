@@ -14,7 +14,7 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   validateCapacity,
   validateCommandNodeBudget,
@@ -94,6 +94,24 @@ export type GPUTerrainFlowDistanceProps = {
   };
 };
 
+const CONSTRUCTION_FIELDS = [
+  'id',
+  'grid',
+  'flowDirections',
+  'directionEncoding',
+  'streams',
+  'transitionCosts',
+  'cellSizeMode',
+  'maximumSteps',
+  'output'
+] as const satisfies readonly (keyof GPUTerrainFlowDistanceProps)[];
+
+type GPUTerrainFlowDistanceSnapshot = Readonly<
+  Pick<GPUTerrainFlowDistanceProps, Exclude<(typeof CONSTRUCTION_FIELDS)[number], 'output'>> & {
+    output: Readonly<Pick<GPUTerrainFlowDistanceProps['output'], (typeof KNOWN_OUTPUTS)[number]>>;
+  }
+>;
+
 /**
  * Downstream D8 path length, preserving invalid directions and bounded-search failures. Every
  * cell's path is resolved by pointer jumping with accumulated distance: `ceil(log2(path bound))`
@@ -102,24 +120,14 @@ export type GPUTerrainFlowDistanceProps = {
  */
 export class GPUTerrainFlowDistance implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUTerrainFlowDistanceProps;
+  readonly props: GPUTerrainFlowDistanceSnapshot;
   /** Number of command nodes `getCommandNodes` returns; bounded by the command node budget. */
   readonly estimatedCommandNodeCount: number;
   private readonly maximumSteps: number;
   private readonly roundCount: number;
 
   constructor(inputProps: GPUTerrainFlowDistanceProps) {
-    const settings = snapshotConstructionFields(inputProps, [
-      'id',
-      'grid',
-      'flowDirections',
-      'directionEncoding',
-      'streams',
-      'transitionCosts',
-      'cellSizeMode',
-      'maximumSteps',
-      'output'
-    ]);
+    const settings = captureConstructionFields(inputProps, CONSTRUCTION_FIELDS);
     this.id = settings.id ?? 'terrain-flow-distance';
     const inputOutput: Partial<GPUTerrainFlowDistanceProps['output']> = settings.output ?? {};
     for (const key of Reflect.ownKeys(inputOutput)) {
@@ -132,7 +140,7 @@ export class GPUTerrainFlowDistance implements GPUCommandNodeProducer {
     const capturedProps = {
       ...settings,
       grid: snapshotRasterGrid(settings.grid),
-      output: snapshotConstructionFields(inputOutput, KNOWN_OUTPUTS)
+      output: captureConstructionFields(inputOutput, KNOWN_OUTPUTS)
     };
     validateRasterExpansionPorts(
       this.id,
@@ -147,7 +155,9 @@ export class GPUTerrainFlowDistance implements GPUCommandNodeProducer {
       },
       ['streams', 'transitionCosts']
     );
-    const props = Object.freeze(capturedProps as GPUTerrainFlowDistanceProps);
+    const props = Object.freeze(
+      capturedProps as typeof capturedProps & {output: GPUTerrainFlowDistanceSnapshot['output']}
+    );
     this.props = props;
     const count = validateRasterExpansionViews(
       this.id,

@@ -47,10 +47,20 @@ it('accepts published analysis entries and rejects an existing private source ba
       'modules/analysis/package.json',
       JSON.stringify({
         name: '@luma-contributors/analysis',
-        exports: {'.': './dist/index.js', './family/public': './dist/family/public/index.js'}
+        exports: {
+          '.': './dist/index.js',
+          './catalog': {import: './dist/family/discovery/index.js'},
+          './computation-record': './dist/computation-record/index.js',
+          './family/public': './dist/family/public/index.js'
+        }
       })
     );
-    writeFixture('modules/analysis/src/index.ts', 'export const Recorder = 1;');
+    writeFixture('modules/analysis/src/index.ts', 'export const searchGPUAnalysisTasks = 1;');
+    writeFixture(
+      'modules/analysis/src/family/discovery/index.ts',
+      'export const describeOutputs = 1;'
+    );
+    writeFixture('modules/analysis/src/computation-record/index.ts', 'export const Recorder = 1;');
     writeFixture('modules/analysis/src/family/public/index.ts', 'export const PublicOperator = 1;');
     writeFixture(
       'modules/analysis/src/family/private/index.ts',
@@ -59,7 +69,9 @@ it('accepts published analysis entries and rejects an existing private source ba
     writeFixture(
       `${SHOWCASE}/README.md`,
       [
-        "import {Recorder} from '@luma-contributors/analysis';",
+        "import {searchGPUAnalysisTasks} from '@luma-contributors/analysis';",
+        "import {describeOutputs} from '@luma-contributors/analysis/catalog';",
+        "import {Recorder} from '@luma-contributors/analysis/computation-record';",
         "import {PublicOperator} from '@luma-contributors/analysis/family/public';",
         "import {PrivateOperator} from '@luma-contributors/analysis/family/private';"
       ].join('\n')
@@ -70,10 +82,10 @@ it('accepts published analysis entries and rejects an existing private source ba
       encoding: 'utf8'
     });
     expect(result.status).toBe(1);
-    expect(result.stdout).toContain('Checked 3 import statements (2 names)');
+    expect(result.stdout).toContain('Checked 5 import statements (4 names)');
     expect(result.stderr.trim().split('\n')).toEqual([
       '1 problems:',
-      `  ${SHOWCASE}/README.md:3  module '@luma-contributors/analysis/family/private' does not resolve`
+      `  ${SHOWCASE}/README.md:5  module '@luma-contributors/analysis/family/private' does not resolve`
     ]);
   } finally {
     rmSync(fixture, {recursive: true, force: true});

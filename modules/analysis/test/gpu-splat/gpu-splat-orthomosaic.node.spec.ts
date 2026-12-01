@@ -38,11 +38,12 @@ function makeOrthomosaic() {
       cameraParameters: view('camera', 'float32', GPU_SPLAT_CAMERA_PARAMETER_LENGTH),
       records: view('records', 'float32', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: view('offsets', 'uint32', 2),
-      pairRows: view('pairs', 'uint32', 2),
+      sceneRows: view('pairs', 'uint32', 2),
       status: {
         count: view('count', 'uint32', 1),
         requiredCount: view('required-count', 'uint32', 1),
-        overflow: view('overflow', 'uint32', 1)
+        overflow: view('overflow', 'uint32', 1),
+        precisionCullCount: view('precision-culls', 'uint32', 1)
       }
     },
     scene: {colors: view('base-colors', 'unorm8x4', 2)},
@@ -331,7 +332,7 @@ it('writes every output for an empty frame without binding its empty colour colu
       ...props.frame,
       rowCount: 0,
       records: view('empty-records', 'float32', 0),
-      pairRows: view('empty-pairs', 'uint32', 0)
+      sceneRows: view('empty-pairs', 'uint32', 0)
     },
     scene: {colors: view('empty-colors', 'float32x4', 0)}
   });
@@ -351,7 +352,7 @@ it('writes every output for an empty frame without binding its empty colour colu
 
 it('checks ownership of the inactive colour column without binding it at zero pair capacity', () => {
   const {graph, props, view} = makeOrthomosaic();
-  const frame = {...props.frame, pairRows: view('zero-capacity-pairs', 'uint32', 0)};
+  const frame = {...props.frame, sceneRows: view('zero-capacity-pairs', 'uint32', 0)};
   const producer = new GPUSplatOrthomosaic({...props, frame});
   const nodes = producer.getCommandNodes(graph);
   expect(nodes).toHaveLength(2);

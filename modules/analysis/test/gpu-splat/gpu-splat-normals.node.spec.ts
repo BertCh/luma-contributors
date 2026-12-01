@@ -45,10 +45,11 @@ function makeInputs() {
       cameraParameters,
       records: view('records', 'float32', 2 * GPU_SPLAT_FRAME_RECORD_STRIDE),
       tileOffsets: view('tile-offsets', 'uint32', 5),
-      pairRows: view('pair-rows', 'uint32', 2),
+      sceneRows: view('scene-rows', 'uint32', 2),
       status: {
         count: view('count', 'uint32', 1),
         requiredCount: view('required-count', 'uint32', 1),
+        precisionCullCount: view('frame-precision-culls', 'uint32', 1),
         overflow: view('frame-overflow', 'uint32', 1)
       }
     },
@@ -232,6 +233,30 @@ it('rejects inherited and non-enumerable output status before a getter can run',
   }
 });
 
+it.each(['own', 'inherited'])('rejects an unsupported %s precision-cull destination', placement => {
+  const {covariance, view} = makeInputs();
+  const precisionCullCount = view('unwritten-precision-culls', 'uint32', 1);
+  let reads = 0;
+  const unsupported = {
+    get precisionCullCount() {
+      reads++;
+      return precisionCullCount;
+    }
+  };
+  const status =
+    placement === 'inherited'
+      ? Object.setPrototypeOf({...covariance.output.status}, unsupported)
+      : Object.defineProperty(
+          {...covariance.output.status},
+          'precisionCullCount',
+          Object.getOwnPropertyDescriptor(unsupported, 'precisionCullCount')!
+        );
+  expect(
+    () => new GPUSplatNormals({...covariance, output: {...covariance.output, status}})
+  ).toThrow('output.status.precisionCullCount is unsupported');
+  expect(reads).toBe(0);
+});
+
 it('requires explicit camera-z units for raw depth views', () => {
   const {depth} = makeInputs();
   const {depthKind: _depthKind, ...missingKind} = depth;
@@ -240,27 +265,6 @@ it('requires explicit camera-z units for raw depth views', () => {
       /^gpu-splat-normals depthKind must be 'z' for depth normals$/
     );
   }
-});
-
-it('rejects the retired depth loss prop on a raw raster props variable', () => {
-  const {depth, view} = makeInputs();
-  const {depthStatus, ...rawDepth} = depth;
-  const legacyProps = {
-    ...rawDepth,
-    width: 2,
-    height: 2,
-    depth: view('legacy-depth', 'float32', 4),
-    validity: view('legacy-depth-validity', 'uint32', 4),
-    depthCandidateOverflow: depthStatus.candidateOverflow,
-    output: {
-      ...rawDepth.output,
-      normals: view('legacy-normals', 'float32x3', 4),
-      validity: view('legacy-normal-validity', 'uint32', 4)
-    }
-  };
-  expect(() => new GPUSplatNormals(legacyProps)).toThrow(
-    /^gpu-splat-normals depthCandidateOverflow is retired\. Use depthStatus\.candidateOverflow\.$/
-  );
 });
 
 it('captures the real depth port status once and binds every accepted loss view', () => {
@@ -277,6 +281,7 @@ it('captures the real depth port status once and binds every accepted loss view'
   let completeReads = 0;
   const status = Object.defineProperties(Object.create({overflow}), {
     candidateOverflow: {value: raster.status.candidateOverflow},
+    precisionCullCount: {value: raster.status.precisionCullCount},
     complete: {get: () => (++completeReads === 1 ? complete : invalidCount)},
     invalidCount: {value: invalidCount}
   });
@@ -297,11 +302,12 @@ it('captures the real depth port status once and binds every accepted loss view'
   const statusBuffers = (nodes[0].resources ?? []).flatMap(resource =>
     'buffer' in resource ? [resource.buffer] : []
   );
-  expect(statusBuffers).toHaveLength(4);
+  expect(statusBuffers).toHaveLength(5);
   expect(statusBuffers).toEqual(
     expect.arrayContaining([
       overflow,
       candidateOverflow,
+      raster.status.precisionCullCount,
       complete,
       depth.output.status.candidateOverflow
     ])
@@ -361,7 +367,7 @@ it.each([
       () => new GPUSplatNormals({...covariance, frame: {...covariance.frame, status}})
     ).toThrow(
       new RegExp(
-        `^gpu-splat-normals frame\\.status\\.${field} is unsupported; frame loss must be conveyed by frame\\.status\\.overflow$`
+        `^gpu-splat-normals frame\\.status\\.${field} is unsupported; use frame\\.status\\.overflow for capacity and frame\\.status\\.precisionCullCount for projection precision$`
       )
     );
   }
@@ -449,7 +455,7 @@ it('uses an initialized settings view and omits row preparation without candidat
   const producer = new GPUSplatNormals({
     ...covariance,
     parameters: undefined,
-    frame: {...covariance.frame, pairRows: view('empty-pairs', 'uint32', 0)}
+    frame: {...covariance.frame, sceneRows: view('empty-pairs', 'uint32', 0)}
   });
   const nodes = producer.getCommandNodes(graph);
   expect(nodes).toHaveLength(producer.estimatedCommandNodeCount);
@@ -467,7 +473,7 @@ it('uses an initialized settings view and omits row preparation without candidat
 it('checks ownership of inactive scene views without requiring storage usage', () => {
   const {graph, covariance, view} = makeInputs();
   const foreign = makeInputs();
-  const frame = {...covariance.frame, pairRows: view('no-pairs', 'uint32', 0)};
+  const frame = {...covariance.frame, sceneRows: view('no-pairs', 'uint32', 0)};
   const copyOnly = graph.createTransientBuffer({
     id: 'unused-positions',
     byteLength: 24,

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {
   GPUOrdinaryLeastSquares,
   type GPUOrdinaryLeastSquaresProps
@@ -40,7 +40,7 @@ export type OrdinaryLeastSquaresOperationProps = Pick<
 export function snapshotOrdinaryLeastSquaresOperationProps(
   props: OrdinaryLeastSquaresOperationProps
 ): OrdinaryLeastSquaresOperationProps {
-  const captured = snapshotConstructionFields(props, [
+  const captured = captureConstructionFields(props, [
     'id',
     'predictorCount',
     'tileRowCount',
@@ -51,7 +51,7 @@ export function snapshotOrdinaryLeastSquaresOperationProps(
     'parameters',
     'output'
   ]);
-  const output = snapshotConstructionFields(captured.output, [
+  const output = captureConstructionFields(captured.output, [
     'status',
     'coefficients',
     'standardErrors',
@@ -63,7 +63,7 @@ export function snapshotOrdinaryLeastSquaresOperationProps(
   ]);
   return Object.freeze({
     ...captured,
-    output: Object.freeze({...output, status: snapshotConstructionFields(output.status, ['code'])})
+    output: Object.freeze({...output, status: captureConstructionFields(output.status, ['code'])})
   });
 }
 
@@ -132,7 +132,7 @@ export class GPUOrdinaryLeastSquaresOperation extends GPUContributorOperation {
           : {})
       },
       createContributor: getView => {
-        const response = getView<'float32'>('response');
+        const response = getView('response', 'float32');
         validateRequirement(
           id,
           response.length === props.rowCount,
@@ -142,10 +142,10 @@ export class GPUOrdinaryLeastSquaresOperation extends GPUContributorOperation {
           id,
           predictorCount: props.predictorCount,
           tileRowCount: props.tileRowCount,
-          predictors: getView<'float32'>('predictors'),
+          predictors: getView('predictors', 'float32'),
           response,
-          mask: props.mask ? getView<'uint32'>('mask') : undefined,
-          parameters: props.parameters ? getView<'float32'>('parameters') : undefined,
+          mask: props.mask ? getView('mask', 'uint32') : undefined,
+          parameters: props.parameters ? getView('parameters', 'float32') : undefined,
           output: {
             status: {code: getView<'uint32'>('code')},
             coefficients: getView<'float32'>('coefficients'),

@@ -652,7 +652,7 @@ describe('operator kind supplements', () => {
     },
     {
       name: 'GPUDBSCAN',
-      file: 'gpu-spatial-analysis/spatial-clustering/gpu-spatial-clustering.ts',
+      file: 'gpu-spatial-analysis/spatial-clustering/gpu-dbscan.ts',
       ports: ["positions: GraphDataView<'float32x2'>", "labels: GraphDataView<'uint32'>"],
       inputs: ['points'],
       outputs: ['attributes']

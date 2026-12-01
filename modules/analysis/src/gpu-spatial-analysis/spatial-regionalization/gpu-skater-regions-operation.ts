@@ -129,27 +129,27 @@ export class GPUSkaterRegionsOperation extends GPUContributorOperation {
           maximumRegionCount: props.maximumRegionCount,
           weights: {
             ...props.weights,
-            offsets: getView<'uint32'>('offsets'),
-            neighbors: getView<'uint32'>('neighbors'),
-            weights: getView<'float32'>('weights'),
+            offsets: getView('offsets', 'uint32'),
+            neighbors: getView('neighbors', 'uint32'),
+            weights: getView('weights', 'float32'),
             status: {
               overflow:
                 props.weights.status?.overflow === undefined
                   ? undefined
-                  : getView<'uint32'>('weightsOverflow'),
+                  : getView('weightsOverflow', 'uint32'),
               candidateOverflow:
                 props.weights.status?.candidateOverflow === undefined
                   ? undefined
-                  : getView<'uint32'>('weightsCandidateOverflow')
+                  : getView('weightsCandidateOverflow', 'uint32')
             },
             distances:
-              props.weights.distances === undefined ? undefined : getView<'float32'>('distances')
+              props.weights.distances === undefined ? undefined : getView('distances', 'float32')
           },
-          treeEdgeFlags: getView<'uint32'>('treeEdgeFlags'),
-          componentLabels: getView<'uint32'>('componentLabels'),
-          values: getView<'float32'>('values'),
-          parameters: getView<'uint32'>('parameters'),
-          treeStatus: props.treeStatus === undefined ? undefined : getView<'uint32'>('treeStatus'),
+          treeEdgeFlags: getView('treeEdgeFlags', 'uint32'),
+          componentLabels: getView('componentLabels', 'uint32'),
+          values: getView('values', 'float32'),
+          parameters: getView('parameters', 'uint32'),
+          treeStatus: props.treeStatus === undefined ? undefined : getView('treeStatus', 'uint32'),
           output: {
             labels: getView<'uint32'>('labels'),
             regionCount:

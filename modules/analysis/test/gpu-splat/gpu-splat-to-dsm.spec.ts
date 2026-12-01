@@ -113,7 +113,7 @@ function makeFixture(
     output: {
       records: view('float32', new Float32Array(rowCount * GPU_SPLAT_FRAME_RECORD_STRIDE), 4).view,
       tileOffsets: view('uint32', new Uint32Array(tileCount + 1), 4).view,
-      pairRows: view('uint32', new Uint32Array(pairCapacity), 4).view,
+      sceneRows: view('uint32', new Uint32Array(pairCapacity), 4).view,
       status: {
         count: view('uint32', Uint32Array.of(9), 4).view,
         requiredCount: view('uint32', Uint32Array.of(9), 4).view,

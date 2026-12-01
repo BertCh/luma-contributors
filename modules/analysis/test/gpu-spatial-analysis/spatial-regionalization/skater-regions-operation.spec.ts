@@ -6,7 +6,6 @@ import {getWebGPUTestDevice} from '@luma.gl/core/test-utils';
 import {GPUGraph, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {CPUVector} from '@luma.gl/graph/gpu-data';
 import {expect, it} from 'vitest';
-import {GPU_CONTRIBUTOR_OPERATION_LOWERING} from '../../../src/analysis-core/operations/gpu-contributor-operation';
 import {CPUSkaterRegionsOperation} from '../../../src/gpu-spatial-analysis/spatial-regionalization/cpu-skater-regions-operation';
 import {
   GPUSkaterRegionsOperation,
@@ -80,8 +79,7 @@ for (const flagName of ['overflow', 'candidateOverflow'] as const)
       graph.add(operation);
       const compiled = graph.compile<Record<string, CPUVector>>(device, {
         outputs,
-        outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const])),
-        lowerings: [GPU_CONTRIBUTOR_OPERATION_LOWERING]
+        outputLocations: Object.fromEntries(outputs.map(name => [name, 'cpu' as const]))
       });
       try {
         for (const incomplete of [0, 1, 0]) {

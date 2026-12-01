@@ -53,20 +53,31 @@ export const GPU_RASTER_CLIMATE_RUN_ACCUMULATOR_PARAMETER_LENGTH = 4;
  * single degree-day term `max(0, value - threshold)`; it sets the fixed-point unit of the sum.
  */
 export type GPURasterClimateRunAccumulatorSettings = {
+  /** True to clear the retained run and degree-day state before processing the chunk. */
   reset: boolean;
+  /** Number of leading slices to process, defaulting to the full chunk. */
   activeSliceCount?: number;
+  /** Threshold in input value units for the run test and degree-day difference. */
   threshold: number;
+  /** Positive upper bound on one degree-day term in input value units, used to set the fixed-point unit. */
   maximumIncrement: number;
+  /** Stream length bound for fixed-point headroom, defaulting to 2^24 slices. */
   maximumStreamSliceCount?: number;
 };
 
 /** Immutable model settings and units; replace only when resetting all retained state. */
 export type GPURasterClimateRunAccumulatorEncodingPlan = Readonly<{
+  /** Identifies the climate-run accumulator encoding plan. */
   kind: 'raster-climate-run-accumulator';
+  /** Slices allocated per chunk, from 1 to 256. */
   chunkSliceCount: number;
+  /** Declared maximum number of slices in the stream, with zero reserved for an empty reset. */
   maximumStreamSliceCount: number;
+  /** Fixed threshold in input value units for the run test and degree-day difference. */
   threshold: number;
+  /** Positive upper bound on one degree-day term in input value units, used to set the fixed-point unit. */
   maximumIncrement: number;
+  /** Base-2 exponent of one fixed-point unit of the accumulated degree-day sum. */
   degreeDayUnitExponent: number;
 }>;
 

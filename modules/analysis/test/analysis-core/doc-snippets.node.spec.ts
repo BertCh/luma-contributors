@@ -576,7 +576,7 @@ it('constructs the printed vertical section with colour and semantic outputs', (
       splatAnalysis.GPU_SPLAT_FRAME_RECORD_STRIDE
     ),
     tileOffsets: createTransientView(graph, 'tile-offsets', 'uint32', tileCount + 1),
-    pairRows: createTransientView(graph, 'pair-rows', 'uint32', tileCount),
+    sceneRows: createTransientView(graph, 'scene-rows', 'uint32', tileCount),
     status: {
       count: createTransientView(graph, 'pairs', 'uint32', 1),
       requiredCount: createTransientView(graph, 'required-pairs', 'uint32', 1),

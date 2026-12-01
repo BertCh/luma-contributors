@@ -35,7 +35,7 @@ import {
 } from '../../analysis-core/kernels/wgsl-kernel-nodes';
 import {gateDorlingPhase} from './dorling-dispatch-gate';
 import {
-  snapshotConstructionFields,
+  captureConstructionFields,
   snapshotConstructionSpatialContext
 } from '../../analysis-core/kernels/construction-snapshot';
 import {createDorlingRowTileNode} from './dorling-row-tile-node';
@@ -106,6 +106,36 @@ export type GPUDorlingCartogramProps = {
 /** Measured cut-over: grid overhead exceeds the benefit below this row count. */
 export const DORLING_NEIGHBOR_GRID_MINIMUM_ROWS = 32768;
 
+function snapshotDorlingCartogramProps(inputProps: GPUDorlingCartogramProps) {
+  const snapshot = captureConstructionFields(inputProps, [
+    'id',
+    'spatialContext',
+    'positions',
+    'values',
+    'sourceIds',
+    'areaScale',
+    'maximumIterations',
+    'overlapTolerance',
+    'attraction',
+    'rowTileSize',
+    'neighborGrid',
+    'output'
+  ]);
+  return Object.freeze({
+    ...snapshot,
+    ...(snapshot.spatialContext
+      ? {spatialContext: snapshotConstructionSpatialContext(snapshot.spatialContext)}
+      : {}),
+    output: captureConstructionFields(snapshot.output, [
+      'positions',
+      'radii',
+      'sourceIds',
+      'metrics',
+      'status'
+    ])
+  });
+}
+
 /**
  * Planar Dorling circle relaxation, indexed by default above the named cut-over. The shared
  * grid is rebuilt from the current centers for every pass; the explicit all-pairs reference
@@ -128,7 +158,7 @@ export const DORLING_NEIGHBOR_GRID_MINIMUM_ROWS = 32768;
  */
 export class GPUDorlingCartogram implements GPUCommandNodeProducer {
   readonly id: string;
-  readonly props: GPUDorlingCartogramProps;
+  readonly props: ReturnType<typeof snapshotDorlingCartogramProps>;
   readonly spatialContext: GPUSpatialContext;
   readonly maximumIterations: number;
   readonly areaScale: number;
@@ -136,34 +166,8 @@ export class GPUDorlingCartogram implements GPUCommandNodeProducer {
   readonly neighborGrid: boolean;
   readonly estimatedCommandNodeCount: number;
 
-  constructor(props: GPUDorlingCartogramProps) {
-    const snapshot = snapshotConstructionFields(props, [
-      'id',
-      'spatialContext',
-      'positions',
-      'values',
-      'sourceIds',
-      'areaScale',
-      'maximumIterations',
-      'overlapTolerance',
-      'attraction',
-      'rowTileSize',
-      'neighborGrid',
-      'output'
-    ]);
-    props = Object.freeze({
-      ...snapshot,
-      ...(snapshot.spatialContext
-        ? {spatialContext: snapshotConstructionSpatialContext(snapshot.spatialContext)}
-        : {}),
-      output: snapshotConstructionFields(snapshot.output, [
-        'positions',
-        'radii',
-        'sourceIds',
-        'metrics',
-        'status'
-      ])
-    });
+  constructor(inputProps: GPUDorlingCartogramProps) {
+    const props = snapshotDorlingCartogramProps(inputProps);
     this.props = props;
     this.id = props.id ?? 'dorling-cartogram';
     this.spatialContext = resolveGPUSpatialContext(

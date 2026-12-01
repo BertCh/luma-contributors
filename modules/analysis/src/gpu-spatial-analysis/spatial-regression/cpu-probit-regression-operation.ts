@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {
+  snapshotProbitRegressionProps,
+  snapshotProbitWeightsPair
+} from './probit-regression-construction';
 import {GPUCPUOperation, gpuGraph} from '@luma.gl/graph/gpu-core';
 import {validateCapacity} from '../../analysis-core/kernels/gpu-contributor-utils';
 import {
@@ -57,6 +62,26 @@ export type CPUProbitRegressionResult = {
   spatialDiagnostics?: {tests: Float32Array; status: Uint32Array};
   spatialLag?: {coefficients: Float32Array; standardErrors: Float32Array; status: Uint32Array};
 };
+
+function snapshotCPUProbitInput(input: CPUProbitRegressionInput): CPUProbitRegressionInput {
+  const captured = captureConstructionFields(input, [
+    'predictors',
+    'response',
+    'mask',
+    'spatialDiagnostics',
+    'spatialLag'
+  ]);
+  const {diagnosticWeights, lagWeights} = snapshotProbitWeightsPair(
+    captured.spatialDiagnostics?.weights,
+    captured.spatialLag?.weights,
+    weights => captureConstructionFields(weights, ['offsets', 'neighbors', 'weights', 'status'])
+  );
+  return Object.freeze({
+    ...captured,
+    spatialDiagnostics: captured.spatialDiagnostics && Object.freeze({weights: diagnosticWeights!}),
+    spatialLag: captured.spatialLag && Object.freeze({weights: lagWeights!})
+  });
+}
 
 function validateOptions(id: string, options: CPUProbitRegressionOptions): number {
   validateCapacity(id, 'predictorCount', options.predictorCount);
@@ -214,6 +239,7 @@ export function computeProbitRegressionOnCPU(
   options: CPUProbitRegressionOptions
 ): CPUProbitRegressionResult {
   const id = 'computeProbitRegressionOnCPU';
+  input = snapshotCPUProbitInput(input);
   const tolerance = validateOptions(id, options);
   const predictorCount = options.predictorCount;
   const coefficientCount = predictorCount + 1;
@@ -475,7 +501,7 @@ function hasIncompleteWeights(input: ProbitWeightsInput): boolean {
   return (
     written > neighbors.length ||
     (required !== undefined && required > Math.min(written, accessible)) ||
-    Object.entries(input.weights.status ?? {}).some(
+    Object.entries(status ?? {}).some(
       ([name, values]) =>
         !['count', 'requiredCount', 'iterationCount'].includes(name) &&
         (getProbitStatusFailureComparison(name) === '==' ? values?.[0] === 0 : Boolean(values?.[0]))
@@ -753,27 +779,7 @@ function computeDiagnostics(
 /** CPU twin; no GPU shape caps. The caller's iteration budget and output layouts are retained. */
 export class CPUProbitRegressionOperation extends GPUCPUOperation {
   constructor(props: ProbitRegressionOperationProps) {
-    props = {
-      ...props,
-      output: {...props.output},
-      spatialDiagnostics: props.spatialDiagnostics
-        ? {
-            ...props.spatialDiagnostics,
-            weights: {
-              ...props.spatialDiagnostics.weights,
-              status: {...props.spatialDiagnostics.weights.status}
-            },
-            output: {...props.spatialDiagnostics.output}
-          }
-        : undefined,
-      spatialLag: props.spatialLag
-        ? {
-            ...props.spatialLag,
-            weights: {...props.spatialLag.weights, status: {...props.spatialLag.weights.status}},
-            output: {...props.spatialLag.output}
-          }
-        : undefined
-    };
+    props = snapshotProbitRegressionProps(props, 'named');
     const id = props.id ?? 'probit-regression';
     validateOptions(id, props);
     validateCapacity(id, 'rowCount', props.rowCount);

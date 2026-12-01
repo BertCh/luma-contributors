@@ -8,7 +8,7 @@ import {
   type GraphDataView,
   type GraphVectorView
 } from '@luma.gl/graph/gpu-core';
-import {expectTypeOf, it} from 'vitest';
+import {expect, expectTypeOf, it} from 'vitest';
 import {
   GPUCalendarBuckets,
   type GPUCalendarBucketsOutput,
@@ -89,12 +89,12 @@ it('preserves inferred packed and chunked ports, including omitted optional fiel
     });
     expectTypeOf(calendarPacked.props.timestamps).toExtend<GraphDataView<'uint32x2'>>();
     expectTypeOf(calendarPacked.props.output.year).toExtend<GraphDataView<'sint32'>>();
-    expectTypeOf(calendarPacked.props.output.month).toExtend<GraphDataView<'uint32'> | undefined>();
+    expectTypeOf<keyof typeof calendarPacked.props.output>().toEqualTypeOf<'year'>();
+    expect(calendarPacked.props.output).not.toHaveProperty('month');
     expectTypeOf(calendarChunked.props.timestamps).toExtend<GraphVectorView<'uint32x2'>>();
     expectTypeOf(calendarChunked.props.output.year).toExtend<GraphVectorView<'sint32'>>();
-    expectTypeOf(calendarChunked.props.output.month).toExtend<
-      GraphVectorView<'uint32'> | undefined
-    >();
+    expectTypeOf<keyof typeof calendarChunked.props.output>().toEqualTypeOf<'year'>();
+    expect(calendarChunked.props.output).not.toHaveProperty('month');
     const relativePacked = new GPUTimeWordsRelative({
       timestamps: packed('uint32x2'),
       temporalContext,
@@ -204,11 +204,15 @@ it('preserves inferred packed and chunked ports, including omitted optional fiel
       output: {predictions: chunked('float32'), validity: chunked('uint32')}
     });
     expectTypeOf(forestPacked.props.output.predictions).toExtend<GraphDataView<'float32'>>();
-    expectTypeOf(forestPacked.props.output.scores).toExtend<GraphDataView<'float32'> | undefined>();
-    expectTypeOf(forestChunked.props.output.predictions).toExtend<GraphVectorView<'float32'>>();
-    expectTypeOf(forestChunked.props.output.scores).toExtend<
-      GraphVectorView<'float32'> | undefined
+    expectTypeOf<keyof typeof forestPacked.props.output>().toEqualTypeOf<
+      'predictions' | 'validity'
     >();
+    expect(forestPacked.props.output).not.toHaveProperty('scores');
+    expectTypeOf(forestChunked.props.output.predictions).toExtend<GraphVectorView<'float32'>>();
+    expectTypeOf<keyof typeof forestChunked.props.output>().toEqualTypeOf<
+      'predictions' | 'validity'
+    >();
+    expect(forestChunked.props.output).not.toHaveProperty('scores');
     const rasterChunked = new GPUForestInference({
       ...forest,
       rasterStack: {

@@ -3,7 +3,7 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import type {GPURasterMetadata} from '@luma.gl/graph/gpu-raster';
-import {snapshotConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
+import {captureConstructionFields} from '../../analysis-core/kernels/construction-snapshot';
 import {snapshotRasterGrid} from '../raster-grid/raster-construction-snapshot';
 import {GPUContributorOperation} from '../../analysis-core/operations/gpu-contributor-operation';
 import {GPUCostDistancePath} from './gpu-cost-distance-path';
@@ -29,8 +29,8 @@ export type CostDistancePathOperationProps = {
 
 /** Vector operation form. */
 export class GPUCostDistancePathOperation extends GPUContributorOperation {
-  constructor(props: CostDistancePathOperationProps) {
-    props = snapshotConstructionFields(props, [
+  constructor(inputProps: CostDistancePathOperationProps) {
+    const props = captureConstructionFields(inputProps, [
       'id',
       'grid',
       'backLinks',
@@ -39,10 +39,10 @@ export class GPUCostDistancePathOperation extends GPUContributorOperation {
       'output'
     ]);
     const id = props.id ?? 'cost-distance-path';
-    const capturedPath = snapshotConstructionFields(props.output.path, ['ids', 'status']);
+    const capturedPath = captureConstructionFields(props.output.path, ['ids', 'status']);
     const path = Object.freeze({
       ...capturedPath,
-      status: snapshotConstructionFields(capturedPath.status, [
+      status: captureConstructionFields(capturedPath.status, [
         'count',
         'overflow',
         'requiredCount',
@@ -80,8 +80,8 @@ export class GPUCostDistancePathOperation extends GPUContributorOperation {
         new GPUCostDistancePath({
           id,
           grid,
-          backLinks: getView<'uint32'>('backLinks'),
-          target: getView<'uint32'>('target'),
+          backLinks: getView('backLinks', 'uint32'),
+          target: getView('target', 'uint32'),
           output: {
             path: {
               ids: getView<'uint32'>('ids'),

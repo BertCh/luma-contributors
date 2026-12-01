@@ -101,7 +101,7 @@ it('RCP-103 preserves order stages after distinct supplied weights evidence', ()
   }
 });
 
-it('UCT-10 bare rate destinations preserve identity and reject the removed prop', () => {
+it('UCT-10 bare rate destinations preserve identity', () => {
   const device = createNullWebGPUDevice();
   try {
     const graph = new GPUCommandGraph(device);
@@ -113,8 +113,6 @@ it('UCT-10 bare rate destinations preserve identity and reject the removed prop'
       output
     };
     expect(addExcessRiskRecipe(graph, props).outputs.excessRisk).toBe(output);
-    const retired = {...props, outputs: output};
-    expect(() => addExcessRiskRecipe(graph, retired)).toThrow(/outputs was removed; use output/);
   } finally {
     device.destroy();
   }

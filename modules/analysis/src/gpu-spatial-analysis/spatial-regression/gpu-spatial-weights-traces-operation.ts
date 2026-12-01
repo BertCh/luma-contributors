@@ -121,18 +121,18 @@ export class GPUSpatialWeightsTracesOperation extends GPUContributorOperation {
                     rowStart: chunk.rowStart,
                     rowCount: chunk.rowCount,
                     weights: {
-                      offsets: getView<'uint32'>(`chunk${index}Offsets`),
-                      neighbors: getView<'uint32'>(`chunk${index}Neighbors`),
-                      weights: getView<'float32'>(`chunk${index}Weights`)
+                      offsets: getView(`chunk${index}Offsets`, 'uint32'),
+                      neighbors: getView(`chunk${index}Neighbors`, 'uint32'),
+                      weights: getView(`chunk${index}Weights`, 'float32')
                     }
                   }))
                 }
               : {
-                  offsets: getView<'uint32'>('offsets'),
-                  neighbors: getView<'uint32'>('neighbors'),
-                  weights: getView<'float32'>('weights')
+                  offsets: getView('offsets', 'uint32'),
+                  neighbors: getView('neighbors', 'uint32'),
+                  weights: getView('weights', 'float32')
                 },
-          parameters: props.parameters ? getView<'uint32'>('parameters') : undefined,
+          parameters: props.parameters ? getView('parameters', 'uint32') : undefined,
           output: {
             powerTraces: getView<'float32'>('powerTraces'),
             powerSums: getView<'float32'>('powerSums'),
