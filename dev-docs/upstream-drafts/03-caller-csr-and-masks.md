@@ -5,7 +5,7 @@ Status: draft, not filed. Target: `@luma.gl/graph` 10.0.0.
 **Partly delivered.** The public `@luma.gl/graph/gpu-graph-algorithms` entry exports
 `addGPUGraphAlgorithmsDegree`, `addGPUGraphAlgorithmsConnectedComponents` and
 `addGPUGraphAlgorithmsModularity` for caller-owned packed views. See
-[the 10.0.0 graph-algorithms audit](../research/luma-10-upgrade-2026-11-29/audit/report-2.md).
+[the 10.0.0 graph-algorithms audit](../findings.md#lumagl-10-usage-and-adoption).
 
 ## Problem
 

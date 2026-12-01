@@ -6,7 +6,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 
 const root = new URL('../public/data/dixie-spectral/', import.meta.url);
 const output = new URL(
-  '../../../../dev-docs/research/showcase-overhaul-2026-10-25/earth-spectral-regions-oracle.json',
+  '../reference/earth-spectral-regions-oracle.json',
   import.meta.url
 );
 const manifest = JSON.parse(await readFile(new URL('manifest.json', root), 'utf8'));

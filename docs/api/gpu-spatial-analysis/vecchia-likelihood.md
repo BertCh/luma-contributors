@@ -191,7 +191,7 @@ Prediction does not get a new contributor: use `GPULocalKriging` in `simple` mod
 
 ## Float32 on the GPU
 
-Repeat of the float32 experiment in [the spatiotemporal review](https://github.com/visgl/luma-contributors/blob/master/dev-docs/research/spatiotemporal-review-2026-11-09/README.md), same points, conditioning sets, ordering (`random`), grid and kernels, with `GPUVecchiaLogLikelihood` on an Apple GPU (Metal, headless Chrome) compared with a binary64 CPU reference of the same sets. Run: `VITE_VECCHIA_FLOAT32_STUDY=1 VITE_VECCHIA_FLOAT32_STUDY_SIZES=10000 npx vitest run --project headless --silent=false modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/vecchia-float32-gpu-study.spec.ts`. The binary64 reference reproduces the emulated experiment's `ll64 at best` and gaps to the printed digits. n = 10,000, m = 30.
+Repeat of [the float32 experiment](https://github.com/visgl/luma-contributors/blob/master/scripts/experiments/vecchia-float32.mjs), same points, conditioning sets, ordering (`random`), grid and kernels, with `GPUVecchiaLogLikelihood` on an Apple GPU (Metal, headless Chrome) compared with a binary64 CPU reference of the same sets. Run: `VITE_VECCHIA_FLOAT32_STUDY=1 VITE_VECCHIA_FLOAT32_STUDY_SIZES=10000 npx vitest run --project headless --silent=false modules/analysis/test/gpu-spatial-analysis/spatial-interpolation/vecchia-float32-gpu-study.spec.ts`. The binary64 reference reproduces the emulated experiment's `ll64 at best` and gaps to the printed digits. n = 10,000, m = 30.
 
 | Kernel | Nugget / sill | Failed sites | Error | Gap | Same best range | ms per evaluation |
 | --- | --- | --- | --- | --- | --- | --- |

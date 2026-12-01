@@ -213,7 +213,7 @@ handles, physical row positions and devices never enter serialized recipes.
 
 These modules sit beside the catalog bindings and are joined to them by binding id and parameter name.
 They are plain CPU code. The design and its limits are in
-`dev-docs/research/analysis-workflow-ux-2026-11-14/README.md`; the vocabulary they use is documented in
+`dev-docs/findings.md#analysis-experience-model`; the vocabulary they use is documented in
 `docs/api/gpu-spatial-analysis/analysis-experience.md`.
 
 - `profile/`: `profileKeplerFeatureCollection` and `profileKeplerColumnTable` build a

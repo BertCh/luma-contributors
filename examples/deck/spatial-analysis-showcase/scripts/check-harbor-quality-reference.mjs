@@ -10,11 +10,11 @@ import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-pla
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputFile = process.argv[3] ?? '/tmp/harbor-quality-reference.json';
 const reference = JSON.parse(await readFile(new URL(
-  '../../../../dev-docs/research/showcase-overhaul-2026-10-25/movement-network-reference.json',
+  '../reference/movement-network-reference.json',
   import.meta.url
 ), 'utf8')).ais.selectedTrack;
 const polygonReference = JSON.parse(await readFile(new URL(
-  '../../../../dev-docs/research/showcase-overhaul-2026-10-25/harbor-polygon-support-reference.json',
+  '../reference/harbor-polygon-support-reference.json',
   import.meta.url
 ), 'utf8'));
 const browser = await chromium.launch(getPlaywrightLaunchOptions({headless: true, backend: 'webgpu-core'}));

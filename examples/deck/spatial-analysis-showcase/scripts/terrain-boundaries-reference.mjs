@@ -9,7 +9,7 @@ import {PNG} from 'pngjs';
 const sourceUrl = new URL('../public/data/grand-canyon-dem/dem.png', import.meta.url);
 const manifestUrl = new URL('../public/data/grand-canyon-dem/manifest.json', import.meta.url);
 const outputUrl = new URL(
-  '../../../../dev-docs/research/showcase-overhaul-2026-10-25/earth-terrain-boundaries-oracle.json',
+  '../reference/earth-terrain-boundaries-oracle.json',
   import.meta.url
 );
 const [pngBytes, manifestText] = await Promise.all([readFile(sourceUrl), readFile(manifestUrl, 'utf8')]);

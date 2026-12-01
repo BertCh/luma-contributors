@@ -2146,9 +2146,7 @@ describe('catalog reference targets', () => {
     expect(row).toContain(
       'interpolation-expansion.md#direct-reference-parity-and-expanded-scaling'
     );
-    expect(row).toContain(
-      'integration-notes.md#variogram-refinement-integration-2026-10-24md-variogram-model-fit'
-    );
+    expect(row).toContain('findings.md#measurements');
     expect(row).toContain('256-bin, three-model, pair-weighted');
     expect(row).toContain('warm GPU execution');
     expect(row).toContain('including transfers');

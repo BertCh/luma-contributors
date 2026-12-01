@@ -5,7 +5,7 @@
 import {readFileSync, writeFileSync} from 'node:fs';
 
 const inventory = JSON.parse(readFileSync(new URL('../src/sandbox-capabilities.json', import.meta.url), 'utf8'));
-const destination = new URL('../../../../dev-docs/research/kepler-sandbox-2026-10-28/capability-matrix.md', import.meta.url);
+const destination = new URL('../CAPABILITY-MATRIX.md', import.meta.url);
 const labels = {
   partial: 'Partial host integration',
   adapter: 'Reusable building blocks',
@@ -17,7 +17,7 @@ const lines = [
   '# Kepler sandbox capability matrix', '',
   `Reviewed against Kepler ${inventory.keplerVersion} on ${inventory.reviewDate}.`, '',
   inventory.scope, '',
-  'Source: [sandbox-capabilities.json](../../../examples/deck/kepler-compute/src/sandbox-capabilities.json).', '',
+  'Source: [sandbox-capabilities.json](./src/sandbox-capabilities.json).', '',
   'A partial entry is not full native parity. A reusable building block may be a contributor, renderer or adapter that is not exposed in the host. Host/service entries still require compatibility checks. Priorities order integration work, not upstream feature importance.', ''
 ];
 const escapeCell = value => value.replaceAll('|', '\\|').replaceAll('\n', ' ');

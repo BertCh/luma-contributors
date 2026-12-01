@@ -5,7 +5,7 @@
 // `GPUPolygonTriangulation` on valid polygons whose rings touch at single points: vertex to
 // vertex, or a vertex of one ring inside an edge of another. Review fixes of the closing pass of
 // the math correctness review (2026-11-11), findings frc-geometry-01 to 04 of
-// `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-geometry.md`.
+// `dev-docs/findings.md#fix-review-closing-geometry`.
 //
 // What is expected does not come from the kernel:
 // - Validity and area are Shapely's (`Polygon.is_valid`, `Polygon.area`, Shapely 2.2.0 on GEOS

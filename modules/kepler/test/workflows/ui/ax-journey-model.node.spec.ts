@@ -467,8 +467,8 @@ describe('AX-70 release evidence protection', () => {
     expect(options.out).toContain('/releases/v-next/');
     expect(options.out).not.toContain('/baseline');
     for (const argumentsList of [
-      ['--out', 'dev-docs/research/analysis-workflow-ux-2026-11-14/baseline'],
-      ['--out', 'dev-docs/research/analysis-workflow-ux-2026-11-14/baseline/nested'],
+      ['--out', 'examples/deck/kepler-compute/ax-journeys/baseline'],
+      ['--out', 'examples/deck/kepler-compute/ax-journeys/baseline/nested'],
       ['--out', 'examples/deck/kepler-compute/scripts'],
       ['--release', '../baseline'],
       ['--rows', 'NaN'],

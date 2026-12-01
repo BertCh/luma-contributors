@@ -11,7 +11,7 @@ const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputFile = process.argv[3] ?? '/tmp/aviation-community-coarsening.json';
 const dataDirectory = new URL('../public/data/us-airline-flows/', import.meta.url);
 const referenceUrl = new URL(
-  '../../../../dev-docs/research/showcase-overhaul-2026-10-25/aviation-network-reference.json',
+  '../reference/aviation-network-reference.json',
   import.meta.url
 );
 const reference = JSON.parse(await readFile(referenceUrl, 'utf8'));

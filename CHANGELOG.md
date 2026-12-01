@@ -116,7 +116,7 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
 - Math correctness review (2026-11-10 and 2026-11-11): fixes in the regression family, coverage
   validity, ring assembly, polygon triangulation, the Diggle test, the COLD monitor and others, each
   pinned against a reference library. Every number a caller can see change is listed in
-  `dev-docs/research/math-correctness-review-2026-11-10/behaviour-changes.md`; the limits left are in
+  `dev-docs/findings.md#behaviour-changes`; the limits left are in
   [the numerical limits](dev-docs/roadmap.md#known-limits-recorded-by-finished-passes).
 - Breaking, from the [contributor contract alignment](dev-docs/contributor-contract.md): the deprecated
   aliases are removed; `parameters` is required on walking cost and fractional coverage; there is one
@@ -128,7 +128,7 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   (`CPU<Name>Operation`) over the same named values, and a `compute<Name>OnCPU` function usable
   without a graph. `GPUContributorOperation` (`analysis-core`) lowers a contributor into a `GPUGraph`.
   Rules are in section 14 of `dev-docs/contributor-contract.md`.
-- luma.gl usage review ([2026-11-11 and 2026-11-12 evidence](dev-docs/research/luma-usage-review-2026-11-11/README.md)): 21 hand-written
+- luma.gl usage review ([2026-11-11 and 2026-11-12 evidence](dev-docs/findings.md#lumagl-10-usage-and-adoption)): 21 hand-written
   gather kernels, a flag total, a prefix sum and a high/low split now call the published
   `GPUUint32Gather`, `GPUGather`, `GPUFlagOffsets`, `GPUScan` and `fp64ify`, with equal results.
   `createWGSLKernelNode` takes `modules` and `defines` and assembles them with the published
@@ -172,7 +172,7 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   12 require WebGPU. Host forms and the workbench consume AX roles, defaults, applicability,
   templates and presentation. Browser journeys and latency gates remain open as recorded in the
   roadmap; registration does not qualify them. Existing binding defects and their status are in
-  `dev-docs/research/analysis-workflow-ux-2026-11-14/binding-defects.md`.
+  `dev-docs/findings.md#analysis-experience-model`.
 - Website (Gridlight): 532 catalog entries, each with a live picture, and thirteen how-it-works
   pages. It can be built for a sub-path (`SITE_BASE_PATH`) and `yarn website-deploy` publishes it to
   GitHub Pages.
@@ -650,9 +650,9 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
 The second library review's fixes (waves 1 to 6 and the known-issues pass) end with one name per
 concept and no compatibility aliases: the package is unpublished, so each rename below removes the
 old spelling, and every `@deprecated` alias added during the pass is gone. Committed lens scenario
-IDs keep their names. Per-change caller notes, including every behaviour fix, are in
-[the change records](dev-docs/research/library-review-2026-11-19/changes/); the decisions are in
-[the review README](dev-docs/research/library-review-2026-11-19/README.md).
+IDs keep their names. Per-change caller notes, including every behaviour fix, are in the review's change records in
+git history; the lasting conclusions are in
+[findings](dev-docs/findings.md#result-completeness-and-status).
 
 - **Renamed**
   - `GPUSpatialKMeans.k` → `clusterCount`; `k` on `GPUNeighborSearch`, `GPUJacquezTest`,

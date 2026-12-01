@@ -6,8 +6,8 @@ import {expect, it} from 'vitest';
 import {getAdapterLabel, getRawTestDevice, runRawComputeShader} from './shader-compiler-raw-webgpu';
 
 // The reduced reproduction of the "table reads back as zeros" fault of the macOS test GPU
-// (contributor contract section 11; dev-docs/research/math-correctness-review-2026-11-10/
-// shader-compiler-findings.md has the measurements, the generated Metal source and the cause).
+// (contributor contract section 11; dev-docs/findings.md#shader-compiler-findings
+// has the measurements and the cause).
 //
 // The shape, in plain WebGPU with no library code: a local `array<u32, N>` (or `array<i32, N>`)
 // that WGSL zero-initialises, then a counted loop with a constant trip count that stores a value

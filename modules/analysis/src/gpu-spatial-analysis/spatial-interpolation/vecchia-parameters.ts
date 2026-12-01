@@ -15,7 +15,7 @@ export const GPU_VECCHIA_PARAMETER_LENGTH = GPU_LOCAL_KRIGING_PARAMETER_LENGTH;
 
 /**
  * Smallest ratio of nugget to partial sill accepted for Matern 3/2 and smoother covariances. The
- * float32 experiment and its GPU repeat (dev-docs/research/spatiotemporal-review-2026-11-09) find
+ * float32 experiment and its GPU repeat (dev-docs/findings.md#vecchia-float32) find
  * the log-likelihood error below 0.5 units at 10,000 sites at this ratio, and float32 factorizations
  * failing at thousands of sites below it for smooth covariances.
  */

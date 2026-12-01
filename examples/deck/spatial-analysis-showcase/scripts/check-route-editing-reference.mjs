@@ -9,7 +9,7 @@ import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-pla
 
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputDirectory = process.argv[3] ?? '/tmp/route-editing-reference';
-const reference = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/cta-geometry-validation.json', import.meta.url), 'utf8'));
+const reference = JSON.parse(await readFile(new URL('../reference/cta-geometry-validation.json', import.meta.url), 'utf8'));
 const translatedCoordinates = reference.inputs.source.map(([east, north]) => [Math.fround(east + 64), Math.fround(north - 32)]);
 const recoveredCoordinates = translatedCoordinates.map(([east, north]) => [Math.fround(east - 64), Math.fround(north + 32)]);
 const cases = [...reference.editingCases, {edit: 'translation', tolerance: 20, gridSize: 1, coordinates: translatedCoordinates}];

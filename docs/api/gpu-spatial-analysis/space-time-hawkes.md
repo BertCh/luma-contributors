@@ -198,7 +198,7 @@ Cost per iteration includes two `events * min(maximumParents, candidates in the 
 
 The following measurements predate the finite-window decay optimizer. They characterize the E-step arithmetic. The revised optimizer was checked on the device against the binary64 reference (see Validation).
 
-The single-precision techniques come from Ko, Suchard and Holbrook (2024), who report a float32 kernel that runs reliably at one million events with log-sum-exp and a floor on tiny sums. They were measured here with [stm08-hawkes-float32.mjs](https://github.com/visgl/luma-contributors/blob/master/dev-docs/research/spatiotemporal-review-2026-11-09/experiments/stm08-hawkes-float32.mjs), a CPU emulation of binary32 (`Math.fround` after every operation, denormals flushed) on a simulated catalogue of 987,262 events (unit square, `mu` 2, `omega` 0.5, `beta` 2, `sigma` 0.01, six EM iterations), against binary64 arithmetic on the same float32-rounded inputs:
+The single-precision techniques come from Ko, Suchard and Holbrook (2024), who report a float32 kernel that runs reliably at one million events with log-sum-exp and a floor on tiny sums. They were measured here with [stm08-hawkes-float32.mjs](https://github.com/visgl/luma-contributors/blob/master/scripts/experiments/stm08-hawkes-float32.mjs), a CPU emulation of binary32 (`Math.fround` after every operation, denormals flushed) on a simulated catalogue of 987,262 events (unit square, `mu` 2, `omega` 0.5, `beta` 2, `sigma` 0.01, six EM iterations), against binary64 arithmetic on the same float32-rounded inputs:
 
 | Technique | Measured effect |
 | --- | --- |

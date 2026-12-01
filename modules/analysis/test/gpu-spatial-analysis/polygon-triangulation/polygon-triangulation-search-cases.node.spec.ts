@@ -6,7 +6,7 @@
 // sets whose status is known by construction. The checker is the oracle of the randomized search
 // of `GPUPolygonTriangulation`, so it must reject every set that is not a tiling, also where the
 // areas agree. Finding frc-geometry-05 of
-// `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-geometry.md`.
+// `dev-docs/findings.md#fix-review-closing-geometry`.
 
 import {describe, expect, it} from 'vitest';
 import {

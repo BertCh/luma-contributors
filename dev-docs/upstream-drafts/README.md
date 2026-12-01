@@ -9,12 +9,12 @@ still copies rows; equal-width histogram arithmetic remains unchanged; graph alg
 require physical topology/output vectors; raw-buffer import and typed-array CPUVector convenience
 constructors are still absent. `getGPUVectorWGSLLayout` from `@luma.gl/graph/gpu-data` partly helps
 draft 4's layout metadata, but supplies neither requested constructor. Newly public segmented
-reduction, PCG and grid WGSL satisfy other requests in [the proposal inventory](../upstream-proposals.md#alpha16-request-disposition-2026-11-18).
+reduction, PCG and grid WGSL satisfy other requests in [the proposal inventory](../upstream-proposals.md#resolved-by-1000).
 
 10.0.0 partly delivers draft 03 through separate packed-view helpers for degree, weak
 components and modularity. The shared topology contract, traversal views and downstream
 sentinel, completeness and status requirements remain open. See
-[the 10.0.0 audit](../research/luma-10-upgrade-2026-11-29/audit/report-2.md).
+[the 10.0.0 audit](../findings.md#lumagl-10-usage-and-adoption).
 
 | Order | Draft | Kind | Evidence |
 | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ through existing implementations; it cannot establish support for the proposed v
 Each issue body is self-contained through its alternatives and acceptance criteria. The final
 “Downstream deletion” section records this repository's retirement plan and can accompany the filing.
 The [proposal inventory](../upstream-proposals.md) remains the broader list; these drafts implement
-[library-review decision 8](../research/library-review-2026-11-17/README.md#decisions-for-the-maintainer).
+[library-review decision 8](../findings.md#lumagl-10-usage-and-adoption).
 
 An additional unfiled alpha.16 request, [05: H3 face tables as data](./05-h3-face-tables.md)
 (DGGS-115), specifies the two tables consumed by extended H3 indexing. It does not change the

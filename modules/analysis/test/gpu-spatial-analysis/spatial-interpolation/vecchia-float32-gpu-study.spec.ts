@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-// GPU repeat of dev-docs/research/spatiotemporal-review-2026-11-09/experiments/vecchia-float32.mjs.
+// GPU repeat of scripts/experiments/vecchia-float32.mjs.
 // Off by default: VITE_VECCHIA_FLOAT32_STUDY=1 npx vitest run --project headless <this file>
 // Optional VITE_VECCHIA_FLOAT32_STUDY_SIZES is a comma-separated row-count list.
 

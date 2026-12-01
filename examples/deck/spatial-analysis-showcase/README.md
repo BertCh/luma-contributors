@@ -37,9 +37,7 @@ Add `--functionality` to inspect public methods and option variants. This is a s
 GPU execution and numerical correctness require separate browser and reference checks.
 
 The reference and oracle JSON that the `scripts/check-*.mjs` checks read is in
-[dev-docs/research/showcase-overhaul-2026-10-25](../../../dev-docs/research/showcase-overhaul-2026-10-25/README.md).
-The sprint and overhaul planning records were removed from the tree on 2026-11-13 and are in git
-history at `d9d56f0f` (`dev-docs/archive/showcase-sprint-2026-10-24.md` and the same research folder).
+[reference/](./reference/README.md).
 
 To inspect the sprint stories against a running local server:
 

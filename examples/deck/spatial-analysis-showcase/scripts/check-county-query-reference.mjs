@@ -17,9 +17,9 @@ assert.ok(initialEvidenceResponse.ok, 'Production build evidence must be availab
 const initialEvidence = await initialEvidenceResponse.json();
 assert.match(initialEvidence.bundleSha256, /^[a-f0-9]{64}$/);
 await writeFile(outputFile.replace(/\.json$/, '-build-evidence.json'), JSON.stringify(initialEvidence, null, 2));
-const reference = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/county-query-reference.json', import.meta.url), 'utf8'));
-const expressionReference = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/county-expression-reference.json', import.meta.url), 'utf8'));
-const nanReference = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/county-nan-sort-reference.json', import.meta.url), 'utf8'));
+const reference = JSON.parse(await readFile(new URL('../reference/county-query-reference.json', import.meta.url), 'utf8'));
+const expressionReference = JSON.parse(await readFile(new URL('../reference/county-expression-reference.json', import.meta.url), 'utf8'));
+const nanReference = JSON.parse(await readFile(new URL('../reference/county-nan-sort-reference.json', import.meta.url), 'utf8'));
 const countyNames = JSON.parse(await readFile(new URL('../public/data/us-counties/names.json', import.meta.url), 'utf8'));
 const browser = await chromium.launch(getPlaywrightLaunchOptions({headless:true,backend:'webgpu-core'}));
 const page = await browser.newPage({viewport:{width:1440,height:960}});

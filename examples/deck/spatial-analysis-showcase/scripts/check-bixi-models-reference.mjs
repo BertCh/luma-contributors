@@ -17,7 +17,7 @@ const dataDirectory = path.join(
 );
 const outputPath = path.join(
   repositoryRoot,
-  'dev-docs/research/showcase-overhaul-2026-10-25/bixi-models-reference.json'
+  'examples/deck/spatial-analysis-showcase/reference/bixi-models-reference.json'
 );
 
 async function readColumn(name, Type) {

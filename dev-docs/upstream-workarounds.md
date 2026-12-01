@@ -1,8 +1,8 @@
 # Upstream workarounds register
 
-Status date: 2026-11-29. Integration target: published `@luma.gl/*@10.0.0`.
+Integration target: published `@luma.gl/*@10.0.0`.
 
-This register tracks gaps against [upstream-first-plan.md](./upstream-first-plan.md) and [upstream-proposals.md](./upstream-proposals.md). Analysis paths omit `modules/analysis/src/`; bare filenames share the preceding directory. Recheck symbols before retirement. The luma.gl fork that preceded this repository (commit `e0ed33791`; code public on `BertCh/luma.gl`, branch `reference/map-contributors-pre-split-code`) holds working code and tests for many of the "what luma.gl needs" entries; [research/fork-comparison-2026-11-13](./research/fork-comparison-2026-11-13/README.md) maps each to its fork path.
+This register tracks gaps against [upstream-first-plan.md](./upstream-first-plan.md) and [upstream-proposals.md](./upstream-proposals.md). Analysis paths omit `modules/analysis/src/`; bare filenames share the preceding directory. Recheck symbols before retirement. The luma.gl fork that preceded this repository (commit `e0ed33791`; code public on `BertCh/luma.gl`, branch `reference/map-contributors-pre-split-code`) holds working code and tests for many of the "what luma.gl needs" entries; [the findings](./findings.md) map each to its fork path.
 
 ## How to read the table
 
@@ -19,399 +19,52 @@ This register tracks gaps against [upstream-first-plan.md](./upstream-first-plan
 
 “What luma.gl needs” states what permits restoration/delegation; work proceeds without waiting for upstream.
 
-## Alpha.16 public API audit (2026-11-18)
+## 10.0.0 public API audit
 
-Checked offline against installed package `exports`, public entry-point declarations and the
-implementations they reference. The original audit had no retained alpha.14 public export
-inventory; the later cached-package comparison is identified below. This is a comparison with
-the recorded requests and current consumers, not a complete upstream release diff or proof of
-the first release of each export. No GPU or performance result is inferred from this API audit.
-The target/accepted-range/qualification policy is in [release-package.md](./release-package.md).
-The rows below qualify the older evidence in sections 1–4. The grid copies were replaced as a
-necessary alpha.16 bump adaptation. Eligible ungated sorted sums and transition diagnostics now
-use public segmented reduction; their remaining contracts and pending device parity are recorded
-below. The published PCG schedule is incompatible with the local node budget.
-
-| Recorded capability | Alpha.16 disposition and public replacement or remaining gap |
-| --- | --- |
-| Grid cell-coordinate WGSL | **Satisfied and replaced in alpha.16:** all five readers interpolate `GPU_GRID_COORDINATE_WGSL` from `@luma.gl/graph/gpu-core`. Per-frame flow-grid dimensions remain local arguments to the shared function. The official registry and five standalone pins inspect generated shaders for the export verbatim and exactly one `getCoordinate`; they pass in Node. The historical 30-case GPU regression observed agreement with a `GPUGridIndex` builder. Production density also pairs with `GPUGridBinning` and, on its atomic-sum route, `GPUGridAggregation`; their separate literal-formatting regression passed the lead's v2-2 run, while its later caller-mutation extension awaits rerun (see below). The historical 30-case fixture alone does not qualify those pairings. |
-| Segmented sum | **Partly; eligible sums adopted, device parity pending:** `GPUSegmentedReduction` and `GPUSegmentedScan` from `@luma.gl/graph/gpu-core`. Reduction takes packed scalar views, CSR offsets of length `output.length + 1`, sum/min/max and a separate output buffer. Transition diagnostics already adopts public segmented reduction for pooled counts and active regimes. `createSegmentSumNode` already delegates eligible ordinary ungated packed sums, including after gather, using active prefixes of `segmentCount + 1` offsets and `segmentCount` outputs while preserving byte offsets and spare output tails. Local recording, reduction, resource, alias and dispatch fallbacks remain; the independent empty-segment, nonzero-prefix, output-tail and accumulation-order device parity check is pending. Gated loop sums still need primitive geometry/gating adaptation; exact fixed-point sums remain local. |
-| Sparse grounded-Laplacian solve (EC03) | **Partly; published solver available since alpha.16, not a drop-in:** `GPUJacobiPCG` from `@luma.gl/graph/gpu-core` has `getCommandNodes(graph)`, caller CSR/vector views (including chunks), Jacobi preconditioning, warm starts and residual/breakdown results. It unrolls every iteration: a two-row system declares 51, 85 and 153 command nodes at budgets 1, 2 and 4 (`17 + 34 * iterations`), 34,833 at 1,024 iterations, which is over the local 32,768-node budget, while the local loop uses five nodes per iteration and independently certifies a true residual with the actual iteration count. A warm start does not continue a Krylov state. Count/stopping, independent residual, continuation and compile budgets, local grounding, normalization, disconnected-input behavior and semantic-operation lowering need an adapter before any migration. The segmented reduction row above is a separate, smaller adoption. |
-| Computation-record annotations | **Partly; public metadata adopted, semantic gaps remain:** compilation collects no public kernel metadata by default; scheduled nodes and resource-use facts remain available. `'layout'` collects declared entry point, workgroup size and binding name/type/group/location, while `'source'` also collects WGSL. Field-wise precedence is explicit annotations over factory annotations over public preflight facts; local `sourceText` independently controls retention. The 513-row radix route has facts on eight nested scans among 24 nodes, with none on the sixteen sort-owned nodes. Declared slots supply neither specialization constants nor resource/view links. Unknown ownership gives lower-bound bytes only with an estimate; zero with `bytesKind: 'unavailable'` is a placeholder. Formula/provenance/loop semantics and intermediate capture remain separate gaps. `GPUComputationNodeMetrics.gpuTimeMs` preserves measured duration in milliseconds, including zero without endpoints; see Record metadata and timing below and [the recording guide](./upstream-first-recording.md). |
-| Stepped command-graph capture | **Not provided:** present-state inspection cannot recover reused transients; retain `GPUSnapshotTap` until a public retain/per-node capture contract exists. |
-| Packed kernel nodes; bounded dispatch overrides; contributor operations in `GPUGraph` | **Partly:** `getGPUVectorWGSLLayout` from `@luma.gl/graph/gpu-data` provides component types, packed stride and native WGSL alignment/stride (vec3: 12 versus 16 bytes). It supplies metadata, not packed accessors, a kernel authoring factory, `getSpatialOperationNodes`, `getBoundedDispatchOverrides` or a generic contributor lowerer. Existing public `Kernel`, `createGPUComputeCommandNode` and bounded dispatch helpers remain the building blocks. |
-| Indirect-dispatch geometry/gating; centrality compile cost | **Partly:** node `workload` and GPU indirect `condition` are public in `@luma.gl/graph/gpu-core`; scan supplies work/kernel metadata. `getGPUComputeDispatchWorkgroups` and `gateGPUCommandNodes` are not exported, sort/reduction still omit geometry, and progressive `CompiledGPUCommandGraph.createExecution` schedules a finite graph rather than a convergence continuation. Host-controlled `createNetworkCentralityContinuation` already exists; reusable GPU-gated K-round batches with persistent state and one boundary readback per batch remain the request. Keep the Louvain dispatch adapter. |
-| Arrow analytics normalization | **Partly:** `planArrowGPUConversion`, `convertArrowToGPUVector` and `convertArrowTemporalToGPUVector(s)` from `@luma.gl/graph/arrow` cover numeric conversion (including Bool/narrow/wide numeric sources), Float64 GPU conversion/residual lanes and relative temporal metadata. They do not provide the table-level dictionary/string policy or exact two-word Int64 time upload. Wide conversions warn about rounding; temporal output is relative Float32. Keep local exact-time and normalization policy. |
-| Raster validators and constructors; vertical-datum metadata | **Not provided:** `validateRasterBand`, `validateRasterMetadata` and `assertRasterStorageBindingFits` remain in unexported raster-utils; no public band constructor/`verticalDatum` field in `@luma.gl/graph/gpu-raster`. `getRasterDeviceLimits`/`planRasterDispatchStripes` there are partial planning tools only. |
-| Bind-group reuse | **Not provided:** public `Kernel` from `@luma.gl/graph` still takes bindings per dispatch and promises no mutable binding retention. No binding cache option. |
-| Out-of-memory detection | **Not provided:** `@luma.gl/core` has no public typed out-of-memory class; debug-gated scopes do not replace the Kepler admission scope. |
-| Histogram-cube / skip-cube crossfilter | **Closed as local work:** consumers use published `GPUCrossfilter` from `@luma.gl/graph/gpu-crossfilter`; this does not establish external-mask or skip-cube support. |
-| Crossfilter live-mask extensions | **Not provided:** public range filtering exists; external masks, invalidation and submit-confirmed revision reuse remain separate gaps. |
-| Primitive signature adaptations | **Retired individually:** completed compaction, scan, sort, projection-origin, voxel and recording call-site adaptations are listed under Retired. Missing optional strategies remain separate requests; no completed adaptation is an active workaround. |
-| Other carried WGSL; H3 face-table parsing; double-float WGSL; 64-bit integer WGSL | **Not provided:** public `@luma.gl/shaders`/`@luma.gl/graph/gpu-dggs` entry points do not expose the requested standalone normal/ordered-float/tile-latitude/uint64 multiply-divide helpers, H3 tables as data, or `getPlatformFP64Arithmetic`/`getClassicFP64Defines`. Integer barriers and historical Apple measurements require independent requalification. |
-| `addToGraph` bridge | **Not provided:** `GPUCommandNodeProducer`/`getCommandNodes` from `@luma.gl/graph/gpu-core` exists, but domain graph algorithms still use `addToGraph(): void`. No universal returned-node attachment contract. |
-| Projection-plan origin | **Not provided:** `compileProjectionPlan` in `@luma.gl/graph/gpu-project` still lacks the requested actual destination-origin fit/validation option. |
-| 64-bit/multi-key sort; specialized sort/scan and benchmark harness; block compaction | **Not provided:** public `GPUSort` still sorts a single uint32 key with at most 32 bits, and no requested Onesweep/look-back/block-compaction option is exported from `@luma.gl/graph/gpu-core`. Existing benchmark exports do not establish performance parity. |
-| Grid bounds and cell order | **Partly:** the unified coordinate helper fixes the formula split, but public `GPUGridIndex` still takes literal bounds and leaves within-cell order unspecified; no per-row key output or GPU-held index bounds. |
-| `MeteredCommandGraph`; pre-compile resource planning and compilation statistics | **Not provided:** `GPUCommandGraph` exposes compiled `stats`/`preflight`, but no allocation-free `planResources`; `CompiledGPUDataFrameQuery` from `@luma.gl/graph/gpu-dataframe` keeps its graph private and has no `compilationStats`. |
-| Null WebGPU test device; test leak statistics | **Partly:** no declaration-only graph/null-WebGPU replacement; core/test-utils still reads `Texture2Ds Active`, but local `getGPUResourceCounts` already reads `Textures Active` and supports teardown tests. |
-| Readback-ring constructor failure; table-field nullability | **Not provided:** `GPUReadbackRing` in `@luma.gl/graph/gpu-core` still allocates slots without constructor rollback; `GPUTable` vector props in `@luma.gl/graph/gpu-tables` still lack `fields`/`nullable`. |
-| Glyph walker and graph-vector view helpers | **Not provided:** `walkTextGlyphs` is not exported by `@luma.gl/engine/text`; `alignGraphVectorViews`/`getGraphVectorData` are not exported by `@luma.gl/graph/gpu-core`. Presence in dist is insufficient. |
-| Mipmapped bitmap label atlas; private bitmap font atlas | **Not provided:** `GPUTextResourcesProps` and bitmap atlas settings in `@luma.gl/engine/text` still lack `mipmaps` and `cache` respectively. |
-| Example geometry, polygon-contiguity and trip preparation; GeoArrow coordinate dimension | **Partly:** `@luma.gl/graph/arrow` exports `projectCPUVector`, `tessellateCPUVectorPolygons`, `tessellateGeoArrowColumnToCPUVectors` and `projectArrowCoordinates`. This is not the full geometry/globe/trips/contiguity preparation contract; no fix to the separate installed math.gl dimension rule is established by a luma.gl bump. |
-| Kepler-compute example; example GPU layers; deck.gl 9.4.0 patch; deck.gl 10.0.0-alpha.1 patch | **Not provided:** a luma.gl bump supplies neither a deck.gl 10 GPU-layer package nor the deck picking/effect/globe fixes. Deck and math.gl versions were not bumped. |
-| `waitForSubmittedWork` | **Closed:** Kepler uses and destroys public `Device.createFence()` fences from `@luma.gl/core`; no missing completion API remains. |
-| Local CPU operations | **Adopted:** CPU stages use public `GPUCPUOperation` from `@luma.gl/graph/gpu-core`; typed local kernel authoring remains a separate capability. |
-| Arrow batch streaming; Arrow partition descriptors; dataframe query descriptions and 8 lens scenarios | **Not provided:** public Arrow conversion/batch upload is not a table append stream, partition-descriptor builder or source-expression query description API. |
-| Residency arena, resident selection and tile LOD | **Consumer-owned:** Kepler's domain-specific resident code remains an application adaptation; no missing analysis API is established by this item. |
-| Missing lens packs | **Consumer-owned; historical inventory:** restoration of the recorded gpu-core/query/SCC/SQL scenario packs belongs to lenses. |
-| 3D datum conversion | **Not provided:** supplied-grid shifts do not provide ECEF, static Helmert or epoch resources; these remain an upstream request. |
-| Large-input bounded dispatch; kernel throughput | **Dated qualification; current throughput unmeasured:** `getBoundedDispatchLayout` is public in `@luma.gl/graph/gpu-core`. Section 3 dates the historical 33.5M-row result and its per-binding/device conditions; the lead's alpha.16 GPU/benchmark runs remain pending. Unsupported-size skips do not qualify a size. |
-| Exact/compensated reduction and scan sums; mask-only dataframe filter | **Not provided:** public segmented float trees are not exact accumulation; query filters still produce row indices. No safe submitted-revision gate was added. |
-
-For local-kernel comparisons in section 4, distinguish missing contracts from eligible adoption
-and unverified parity. `GPUHistogram` already supports masks, explicit edges, domain/output view
-offsets and auto extent; equal-width edge arithmetic still needs the independent alpha.16 edge
-probe in [draft 02](./upstream-drafts/02-histogram-edges-and-domains.md#minimal-reproduction-using-published-packages),
-and the NaN-domain policy differs. Existing profile fixtures do not qualify published equal-width
-literal or GPU-view domains. Alpha.12 observations are historical; alpha.16 readback and a
-second-adapter run remain outstanding. `GPUGridIndex`/`GPUGridIndexQuery` share the coordinate helper, removing the recorded
-build/query formula mismatch, while cell-size/half-open domains, ordering, batched candidate gather
-and per-row keys remain missing. The separate [bounds-query investigation](./upstream-proposals.md#1-one-grid-cell-coordinate-formula-public-as-wgsl)
-is a float32 prediction pending device readback; the shared-coordinate export remains closed.
-`GPUHaversineDistance` documents radius units and supports raw Float64 deltas, but radius selection,
-angular wrapping and subtraction precision are separate contracts. The fork at `e0ed33791` adds
-radius/units yet still subtracts raw float32 longitudes; [proposal 3](./upstream-proposals.md#3-gpuhaversinedistance-units-and-seam-safe-subtraction)
-retains the same-radius seam acceptance pair with device parity outstanding. These do not authorize
-delegation of the other section-4 contracts: k-means seeding/tolerance; cell geometry invalids and
-boundaries; contour/isoband output; raster arithmetic/stretch/focal/morphology/borders/large-radius
-blur and reconstruction; wide joins/groups/RLE; offsets-only CSR; caller-CSR graph algorithms,
-SCC and multilevel modularity; exact polygon predicates; Philox; voxel means; bounded compaction;
-deterministic raster regions/zones; matrix epilogues; transpose overflow; tile overlap; pair-gather
-invalid values. `validatePackedView` is already public in `@luma.gl/graph/gpu-core` and its local
-named-error wrapper remains intentional. Rank-filter endpoints can delegate for compatible
-radius/nodata semantics; larger-radius ground support remains local. RLE is already used in
-compatible trajectory paths, while wide/permuted keys remain local. Similarity-search adoption
-still needs finite-score eligibility, tie and vote fixtures and measured pass costs; the tiled
-classifier already owns both top-k scratch planes. Fill-holes adoption needs a decision on
-partial-result behavior and flood-round versus labelling-round meaning.
-
-### Bump behavior and qualification risks
-
-- **Interior grid boundaries are device-sensitive:** the nominal CPU reference evaluates every
-  operation with round-to-nearest binary32. WGSL permits 2.5 ULP division error and either adjacent
-  rounding result, so the published builder need not choose the same interior cell. For x=40 in
-  [0,41] with 41 columns, the lead's Metal run selected column 39 while the nominal CPU model gives
-  40. Independent rational/NumPy quotient enumeration permits [39,40]; this is consistent with the
-  accuracy contract, without establishing the GPU's exact instruction sequence. The Kepler GPU
-  regression now requires both the independently bounded cells and exact same-device public-builder
-  agreement. It retains exact counts/sums and the CPU test still rejects the old physical-cell floor.
-  See [WGSL floating-point accuracy](https://www.w3.org/TR/WGSL/#floating-point-accuracy).
-- **Grid arithmetic adapted:** alpha.16 uses direct arithmetic for ordinary zero-crossing bounds
-  and rescales only when `maximum > 3.402823466e+38 + minimum`. All five local functions were
-  removed in favor of the public export. For x=-177 in [-180,180], 360 columns, encounters,
-  region statistics and interpolation change from cell 2 to 3; density and flow remain at 3.
-  In the nominal float32 model, x=0 in [-3e38,3e38] maps to 180 (old density/flow: 0).
-  Density and flow CPU test oracles now round uploads and each grid operation to float32,
-  including the overflow guard. The other three oracles are brute-force and have no grid
-  formula or production CPU twin to change. Node pins and fixed expected-cell references pass;
-  `modules/analysis/test/analysis-core/grid-coordinate-bump.spec.ts` supplies 30 headless cases
-  covering the five actual reader kernels, a published `GPUGridIndex` builder, active flow dimensions,
-  positive/zero-crossing bounds, exact edges, inclusive maximum, upload rounding and overflow.
-  Encounters now scan a conservatively rounded coordinate range instead of an adjacent-cell
-  half-shell: even the same builder formula can assign exact-distance neighbors two columns
-  apart. Higher-track filtering and wrapped-cell deduplication retain one visit per unordered pair.
-  Review 2 replaces world-coordinate slack with search reach and rounding padding in cell units,
-  bounded independently of translation. Partial-longitude grids also reject raw longitude
-  separation above 180 degrees before the great-circle distance test, so padding cannot admit
-  a seam-crossing pair in only one track order.
-  Region/IDW range padding can hide the mismatch, so the headless cases additionally probe
-  the function extracted from each reader's generated shader and check the occupied builder cell.
-
-#### Public density literal formatting
-
-The published grid count/atomic-sum formatter emits
-invalid WGSL such as `3e+38.0` for integer-valued scientific notation. `GPUPointDensity`
-initializes a supported `float32x4` bounds view through one conditional `-grid-bounds` compute
-node on that path and passes it to both builders; ordinary literal paths are unchanged. Node
-parses both accumulation modes, and the public headless regression requires counts `[0,1]`
-and sums/values `[0,7]` at the inclusive maximum. The lead's v2-2 verification passed these
-public paths. Review 2 additionally snapshots bounds once and mutates the caller's literal
-tuple in the same headless cases; that extension awaits the lead's next run.
-[Proposal 1's separate formatter correction](./upstream-proposals.md#separate-open-correction-large-literal-bounds-formatting-luma-112)
-requires both published builders to compile raw literal bounds at ±2e38 and ±3e38 before
-retiring this workaround; a shared resident bounds comparison cannot qualify that fix.
-
-#### Alpha.16 GPU qualification (Metal, 2026-11-18)
-
-- **Grid overflow probe, all five readers — resolved:** the first run passed 25 of 30 cases, with all five
-  runtime-bound overflow probes returning 0 instead of 180. The expected value remains 180:
-  f32 bounds are ±3.0000000054977558e38, exceed the overflow-guard threshold, normalize to ±1,
-  and give `(0 - (-1)) / (1 - (-1)) * 360 = 180`. No edge branch applies. The fixture readers and
-  published builders use literal bounds, while the old surrogate probe loaded them from storage.
-  That changes specialization of the extreme divisions. The new probe matches literal bounds and
-  flow's actual active-dimension view and writes a completion marker beside a poisoned coordinate
-  word. On overflow it now reads the fixture's `GPUGridIndex` builder's occupied cell on the same device, asserts
-  reader/builder agreement, and records the CPU model's 180 separately. Both all-three agreement
-  and device agreement differing from the model pass; reader/builder disagreement fails with all
-  three cells and the classified outcome in the message. The other 25 cases remain unchanged.
-  The first diagnostic rerun stopped at the reserved WGSL binding name `diagnostic`; it is now
-  `probeResults`, and a Node AST check validates every fixture binding with validateWGSLIdentifier.
-  A separately stamped runtime-bound probe remains diagnostic. `f32(1 / 3e38)` is subnormal
-  (about 3.333334e-39), so reciprocal rewriting/flush is a plausible Metal explanation for runtime
-  scaled bounds becoming zero; this is not established without the new GPU diagnostic results.
-  Submission precedes readback, and buffer mapping waits for the queued staging copy. No upstream
-  WGSL was forked or modified. The rerun passed all 30 cases: reader and builder agree on the
-  device in every case. This fixture does not qualify production density's separate
-  `GPUGridBinning`/`GPUGridAggregation` pairings; their later qualification is recorded above.
-- **Cost-distance continuation round count — scheduling-dependent diagnostic:** alpha.16 had
-  2 failures in 10 reported runs (167/163 versus one-shot 168), compared with alpha.14 0 in 9
-  (seven isolated and two full runs). A subsequent 20 reruns all passed; the earlier
-  intermittent observations remain recorded, with no production fix claimed. File:
-  `modules/analysis/test/gpu-raster/cost-distance/gpu-cost-distance-continuation.spec.ts`.
-  Final costs match the independent float32 Dijkstra surface. Readback audit:
-  `submitGraph` submits before either status read; upstream WebGPU `readAsync` submits a staging
-  copy on the same queue and awaits `mapAsync`; the continuation loop awaits both reads before
-  resubmission. No missing queue-wide `onSubmittedWorkDone` dependency is established. Caller-owned
-  state/working values are imported buffers; continuation stamps are a sub-view of that state,
-  not scratch recycled between executions. Declared read/write resources order resets, rounds,
-  group gates and finalization; per-dispatch bindings are supplied again each encode.
-  Sufficient cause: `raster-relaxation.ts` reads neighboring costs and stamps and
-  writes them in place within one dispatch; sweep `storageBarrier()` is only workgroup-scoped.
-  The existing CPU oracle explicitly chooses a slow legal visibility order. A new diagnostic
-  model over three 16-cell tiles proves forward live visibility can converge in 2 rounds while
-  reverse/snapshot visibility takes 4, with identical exact costs. The cost-distance follow-up
-  additionally reproduced 168 versus 163 rounds on the original spiral in a float32 visibility
-  model, both matching the independent Dijkstra surface digest
-  `9f69bcb1193b92ff9b9727f5771f091eb359e7870c22c14170e85d22f6274526` (33,984 finite cells).
-  This establishes a sufficient cause, not the exact historical Metal workgroup order.
-  The current regression checks independently correct costs, status/state agreement and every
-  submission's iteration budget; natural schedules need not have equal counts. Forced visibility
-  controls keep their exact count expectations. The follow-up records earlier passing lead GPU
-  controls; revised headless correctness cases and the separate timing benchmark still need the
-  lead's GPU run. No production GPU relaxation arithmetic or graph topology changed.
-
-#### Other API qualification notes
-
-- **Compile metadata:** alpha.16 defaults to no kernel metadata collection. `compile()` and
-  `compileAsync()` now accept `{kernelMetadata: 'layout' | 'source'}`. The Kepler overrides at
-  `modules/kepler/src/session/metered-command-graph.ts` now accept and forward these options
-  unchanged to `super`, while continuing to record physical transient bytes. The Node regression
-  covers both methods and metadata modes; the recorder combines opt-in public facts with its
-  factory and explicit annotation tables.
-- **Record metadata and timing (ROAD-106 / ROAD-111):** precedence is field by field for
-  defined values: explicit annotations, then factory annotations, then public preflight facts.
-  Compile `'layout'` collects entry point, workgroup size and declared binding
-  name/type/group/location; `'source'` also collects WGSL. Local `sourceText` independently
-  controls retention and cannot recover source from layout-only collection. The 513-row radix
-  route has eight metadata-bearing nested scans among 24 nodes; its sixteen sort-owned nodes
-  lack those facts. Declared slots imply neither specialization constants nor resource/view
-  links. Unknown ownership permits lower-bound bytes only when an estimate exists; otherwise
-  `bytes: 0, bytesKind: 'unavailable'` is a placeholder. These resource-information limits,
-  formula/provenance/loop semantics and intermediate capture gaps remain separate from the
-  retired graph `recording` signature adaptation.
-  `GPUComputationNodeMetrics.gpuTimeMs` is always milliseconds: measured `2` and `0` survive
-  without endpoints, while unavailable duration stays absent. Endpoint-only `10/12 ms`
-  produces relative `gpuBegin/gpuEnd = 0/2` with `timebase: 'ms'` and no invented duration.
-  See [the recording guide](./upstream-first-recording.md#snapshots-and-timings) for fixtures.
-- **Histogram qualification (LUMA-101):** use `collectHistogramEdgeEvidence` in
-  [draft 02](./upstream-drafts/02-histogram-edges-and-domains.md#minimal-reproduction-using-published-packages)
-  for both literal and GPU-view domains. The predecessor of `1` (`0x3f7fffff`), `1`
-  (`0x3f800000`) and successor (`0x3f800001`) over `[0,49]` with 49 bins must produce
-  `[1,2]` followed by 47 zeros. This rejects a correction that moves the predecessor up a bin.
-  The integer `0..49` fixture expects 48 ones then two; `[0,41,82,123]` expects `[1,1,2]`.
-  Historical **alpha.12** equal-edge `[2,1,1]` and wide-view all-in-bin-zero observations do
-  not qualify alpha.16. The collector covers six edge fixtures in each form; run draft 02's
-  separate `reproduceHistogram` invocation for the wide case in **both** literal and view forms:
-  values `[0,1,-5e37,5e37]`, domain `[-1e38,1e38]`, 16 bins. Retain both 16-bin vectors with
-  package version, adapter/backend and browser/version; expect
-  `[0,0,0,0,1,0,0,0,2,0,0,0,1,0,0,0]` in each form. Retain every bin for every edge fixture
-  and form with the same provenance. Alpha.16
-  remains **unverified pending readback**; the second-adapter run is also outstanding.
-- **Bounds-query qualification (LUMA-103):** use proposal 1's
-  [public investigation and runner](./upstream-proposals.md#1-one-grid-cell-coordinate-formula-public-as-wgsl).
-  On its `360×1` grid, all three builds expect index count/overflow `1/0`. The `-76` edge
-  and `-75.5` interior queries each expect query count/overflow `1/0`, full IDs `[0]`.
-  The distant `100.5` query against the `-76` point expects `0/0`, full IDs `[0xffffffff]`
-  untouched. The reconstructed minimum `-75.99998474121094` lies above `-76` in the float32
-  model; a miss is a prediction, not measured alpha.16 behavior. Record actual index/query
-  counts, both overflows and full ID vectors for each fixture with package version,
-  adapter/backend and browser/version when returned. The local one-cell region margin stays;
-  reopening the satisfied shared-coordinate export is unnecessary.
-- **Inspection previews:** public `GPUCommandGraphInspector` and
-  `GPUCommandGraphEncoding.readResource` (`@luma.gl/graph/gpu-core`) can inspect current
-  resources after submission. This is partial support for diagnostic recording, not an
-  intermediate snapshot: reads may submit separate diagnostic copies, and reused transient
-  allocations explicitly reject reads because their logical contents are no longer available.
-  Keep `GPUSnapshotTap` where intermediate retention is required.
-- **Dispatch metadata:** scan declares `kernel`/`workload`, including when nested in radix sort;
-  sort-owned histogram/scatter and reduction-owned kernels still lack those declarations.
-  Workload counts are estimates, not dispatch dimensions. Do not infer geometry from invocation
-  totals in `gpu-network/network-optimization/network-louvain-dispatch.ts:23` or relax the
-  fallback in `network-louvain-sparse.ts:285,298`; their public dispatch adapter is still needed.
-- **Expressions:** `GPUExpressionOperation` in `@luma.gl/graph/gpu-core` supports
-  `integerRounding` (default `truncate`; `nearest` ties away from zero), numeric vectors,
-  swizzles and explicit casts. `makeGPUExpressionFromPortableAST` and
-  `makeGPUPredicateFromPortableAST` in `@luma.gl/graph/gpu-dataframe` handle the supported AST
-  subset; they are not the private query shader-plan/predicate-pass helpers. The alpha.14-to-.16
-  cached-package comparison confirms `integerRounding` already existed in alpha.14; its parser
-  import changed to `@math.gl/sql/expressions`. No direct consumer of the expression
-  constructors/converters or `GPUSegmentedScan` exists under `modules/*/src`.
-  `distribution-dynamics/transition-diagnostics-summary.ts` now consumes public
-  `GPUSegmentedReduction` sums for pooled counts and active regimes with explicit segment offsets
-  and separate output buffers; this later adoption is distinct from the original bump.
-- **Segmented reduction adoption:** the public implementation clamps offsets to input length,
-  returns zero for empty segments even for min/max, forbids output/input buffer identity, and
-  sums lane-strided values before a 256-lane tree. Check the local empty-segment, offset,
-  float-order and exact-sum contracts before removing a helper. Availability alone is no parity test.
-- **Dependency extension:** the lead aligned `.yarnrc.yml` to alpha.16 and reinstalled. The former
-  extension mismatch is resolved; complete Node/GPU/release qualification is still separate.
-
-## 10.0.0 public API audit (2026-11-29)
-
-See the [upgrade evidence](./research/luma-10-upgrade-2026-11-29/README.md) for installed
-exports, source comparisons, implementation streams and verification scope. The dispositions
-below include the implementation decisions after the audit. The dated device results above
-apply to their recorded versions.
+The audit compared the installed 10.0.0 exports, declarations and implementations with each recorded request ([evidence](./findings.md)). Capabilities in sections 1–4 that are not listed below were rechecked and are unchanged. The rows below changed, were adopted or were kept local for a stated reason.
 
 | Recorded capability | 10.0.0 disposition and public replacement or remaining gap |
 | --- | --- |
-| Grid cell-coordinate WGSL | **Unchanged:** the adopted `GPU_GRID_COORDINATE_WGSL` remains public. The large-literal and reconstructed-bounds investigations have separate qualification. |
 | Stepped command-graph capture | **Partly:** public `GPUBufferCapture` captures a fixed view before reuse. Keep `GPUSnapshotTap` for per-encode arena reservations, frame labels and submission/discard tracking. On a second encode, fixed capture overwrites the first output while a full one-frame arena preserves it. |
-| Fixed buffer capture | **Partly adopted:** `GPUBufferCapture` handles compatible showcase copies and streamed Kepler weights with caller-owned destinations. Showcase copies retain the fallback for incompatible or unaligned views. Kepler keeps separate copy passes for packing validity chunks `[1]` and `[0]` into `[1,0]` because capture rejects the graph-owned transient destination during construction. See [K12](./research/luma-10-upgrade-2026-11-29/streams/report-k12.md). |
+| Fixed buffer capture | **Partly adopted:** `GPUBufferCapture` handles compatible showcase copies and streamed Kepler weights with caller-owned destinations. Showcase copies retain the fallback for incompatible or unaligned views. Kepler keeps separate copy passes for packing validity chunks `[1]` and `[0]` into `[1,0]` because capture rejects the graph-owned transient destination during construction. See [the findings](./findings.md). |
 | Render input bindings | **Adopted:** `GPURenderInputs` supplies graph resource uses and render bindings for compatible showcase picking views. |
-| Capture dependency identity (SEAM-113) | **Unchanged:** no public build revision. The record default identifies 10.0.0. Supply the actual resolved revision when it differs. |
-| Computation-record annotations | **Unchanged:** opt-in kernel facts retain the same coverage gaps. On the audit's 513-row radix probe, eight of 24 nodes report kernel facts, all nested scans. |
 | Contributor operations in `GPUGraph` | **Adopted:** named-port `GPUCommandOperation` supplies generic lowering. The contributor facade retains its domain checks and ownership. |
-| Packed kernel nodes | **Unchanged:** `getGPUVectorWGSLLayout` describes packed and native stride. Typed accessors stay local. |
-| Bind-group reuse | **Unchanged:** `Kernel` still supplies bindings per dispatch. |
 | Indirect-dispatch geometry/gating | **Partly:** public setter and batch gating. The reader stays internal and sort-owned passes still omit geometry. Keep the Louvain adapter. |
-| Bounded dispatch overrides | **Unchanged:** the existing planners supply geometry and indexing. Construction of WGSL specialization overrides stays local. |
-| Out-of-memory detection | **Unchanged:** no typed OOM class or error scope outside debug mode. Keep Kepler's admission scope. |
 | Sparse grounded-Laplacian solve (EC03) | **Kept local:** `GPUJacobiPCG` still declares 34,833 nodes for a two-row system at 1,024 iterations, above the 32,768 local ceiling. The new batch and operation APIs leave that schedule in place. |
-| `addToGraph` bridge | **Unchanged:** `GPUCommandOperation` consumes returned nodes. Domain morphology still attaches nodes with `addToGraph(): void`. |
-| `MeteredCommandGraph` (KL-12) | **Unchanged:** compiled dataframe queries still hide graph statistics. |
-| Null WebGPU test device (WE-09) | **Unchanged:** `NullDevice` is still type `'null'` with zero compute limits. The real WebGPU feature level is now `'core-max'`. |
-| Test leak statistics (WE-10) | **Unchanged:** the upstream tracker still reads `Texture2Ds Active`. Keep the local `Textures Active` counter. |
-| Readback-ring constructor failure (KL-01, LUM-14) | **Unchanged:** allocation failure in a later slot still lacks rollback. |
 | Centrality compile cost | **Partly:** `GPUIterationBatch` caches fixed-K graphs and reads one continuation word per submission. Existing conditioned frontier rounds, phase transitions and actual status stay local. |
-| Pre-compile resource planning and compilation statistics | **Unchanged:** stats and preflight still follow transient allocation. |
-| Kernel throughput | **Unchanged:** relative 10.0.0 throughput is unmeasured. |
-| Large-input bounded dispatch | **Unchanged:** the planner and four audited primitive implementations are byte-identical. The 33,554,432-row fixture still requires 128 MiB per packed binding plus scratch. |
-| Block compaction | **Unchanged:** flag normalization, scan and scatter remain the published strategy. |
-| `validatePackedView` | **Unchanged:** public layout validation stays wrapped with named local errors and missing/chunked-view checks. |
-| `GPUCompaction` | **Unchanged:** published output still needs full input capacity. Bounded scatter and required-count publication stay local. |
-| Float compensation erased | **Unchanged API:** Shader creation still passes WGSL through. Metal behavior on 10.0.0 awaits device evidence. |
-| Residual subtraction reassociated | **Unchanged API:** no new arithmetic-mode option. Keep the integer-bit barrier. |
-| Constant-loop integer-table stores lost | **Unchanged API:** the reduced reproduction uses raw WebGPU. Keep the shader-specific adaptations. |
-| Float division and loop-sum rounding | **Unchanged API:** keep quotient and serial-sum tolerances. Grouped reduction order changed separately. |
-| Large-graph SCC | **Unchanged:** the new connected-components helper is weak. A single directed edge joins both vertices there. Directed SCC and budget status stay local. |
 | Transient CSR and column views | **Partly:** degree, weak components and modularity accept packed views. A shared topology, independent producer loss and view-based PageRank, core number and label propagation remain open. |
-| Specialized sort/scan strategies | **Unchanged:** no Onesweep, look-back or selectable balanced merge. |
-| `GPUCOOToCSR`, `GPUGallopingSearch`, `GPUSegmentOffsets` | **Unchanged:** offsets-only and wide-key contracts stay local. |
 | `GPUGraphAlgorithmsConnectedComponents` | **Partly, kept local:** caller CSR supports masks, sentinels and terminal-offset checks. The one-round status fixture reports `[0,0,0,0]` preflight commands instead of `[1,1,1,1]`. REDCAP ID `districts` collides with the caller's `districts-converged` resource. See [proposal 23](./upstream-proposals.md#23-caller-owned-weak-components-workload-and-scratch). |
 | Max-p enclave components | **Kept local:** two rows and 64 starts need at least 192 nodes versus 54 locally. Packing 8,388,608 slots across 64 starts needs a 2 GiB mask, above the 128 MiB binding limit. |
 | `GPUGraphAlgorithmsSingleSourceShortestPath` | **Partly:** accepts multiple packed physical seeds with zero initial costs. Live CSR, start costs, active seed counts, frontier and cost-limit views stay local. |
-| `GPUGraphAlgorithmsBreadthFirstSearch`, `GPUGraphTraversal` | **Unchanged:** the caller-CSR, live-mask and hop-distance contracts stay local. |
 | `GPUGraphAlgorithmsDegree` | **Partly, kept local:** slot-mask-only degree counts a selected `0xffffffff` neighbor. The vertex-mask route validates endpoints. The helper counts a self-loop once. Statistics requires two contributions per undirected loop. |
 | `GPUGraphAlgorithmsModularity` | **Partly, kept local:** symmetric CSR counts an ordinary undirected edge twice relative to its self-loop. Weighted accumulation still uses float compare-exchange. |
-| `GPUGraphAlgorithmsModularityOptimization` | **Unchanged:** local Louvain still requires multilevel coarsening and reproducible visit order. |
-| `GPUGraphAlgorithmsTopology` construction | **Unchanged:** edge-list view construction, row order and edge identities remain local requirements. |
-| `GPUMatMul` | **Unchanged:** local row masks and fused epilogues avoid extra transients. |
-| `GPUSimilaritySearch` | **Unchanged:** finite coordinate differences can still overflow the computed distance. Eligibility and tie parity remain open. |
-| `GPUTranspose` | **Unchanged:** the degenerate 268,435,456 × 1 dispatch still needs a route that avoids uint32 invocation overflow. |
-| `GPUKMeans` | **Unchanged:** seeding, stopping and empty-cluster rules still differ. |
 | Arrow batch streaming | **Partly:** public batch iteration can transfer ownership. The callback helper destroys its borrowed batch after use. Kepler still owns append, sidecars and snapshot lifetime. |
-| Arrow partition descriptors | **Unchanged:** no partition-descriptor builder. |
 | Dataframe query descriptions and 8 lens scenarios | **Partly:** `GPUSQLQuery.explain()` identifies the SQL route. Ordered source expressions and fluent dataframe descriptions remain absent. |
-| Arrow analytics metadata own keys (EGR-08) | **Unchanged:** nullable `__proto__=[18,null,5]` still loses its own upload entries. The reversible alias still works on the audit's NullDevice fixture. |
 | Arrow analytics normalization | **Partly:** analytics upload supports numeric fixed-size lists of widths 2–4 with 32-bit children. Keep dictionary reconciliation, narrowing diagnostics and exact timestamp words. |
-| Crossfilter extensions | **Unchanged:** external masks, invalidation and submit-confirmed revision reuse stay open. |
-| Segmented sum | **Unchanged:** keep existing packed, ungated delegation and the gated and exact local routes. |
 | 64-bit/multi-key sort (PD-09) | **Partly:** SQL supports multiple scalar ORDER BY keys. Primitive `GPUSort` still accepts one key of up to 32 bits. |
-| Table-field nullability (KL-11, LUM-13) | **Unchanged:** vector construction still lacks field nullability declarations. |
-| Exact/compensated reduction and scan sums | **Unchanged:** fixed-order grouped float reductions still round. Exact sum and compensation contracts stay separate. |
-| GeoArrow coordinate dimension | **Unchanged in the luma.gl audit:** the earlier unnamed-three-component issue was in math.gl. |
-| Mask-only dataframe filter (KL-02) | **Unchanged:** the filter still produces row indices. |
 | `GPUHashJoin`, `GPUDataFrameJoinQuery`, `GPUDataFrameLookupQuery` | **Partly:** `joinPairs` covers bounded duplicate equality joins. The inner/left route rejects a worst-case row product above uint32 even with small output capacity. Packed wide keys, masks and per-left aggregates stay local. |
 | `GPUGroupAggregation`, `GPUDataFrameGroupedAggregationQuery` | **Partly, budget adopted:** deterministic two-pass grouped sum and mean replace float compare-exchange. An unbudgeted partition above 16,777,215 groups or with partials exceeding the storage binding limit throws `sum partials exceed device limits`. Affected analysis routes derive `maxReductionScratchBytes` from the device so luma.gl can partition the work. Mean uses separate sum and count partial arrays. New node suffixes include `-aggregation-sum` and `-aggregation-finalize`. Exact fixed-point, sparse wide keys, order statistics and higher moments stay local. |
 | DBSCAN centroid sums | **Kept:** the default uses stable sort and a fixed tree. The legacy `'atomic'` option uses upstream fixed-order grouped reduction. The two orders can round differently. |
 | Nullable dataframe counts | **Adopted:** the county scene uses one aggregate with `{count: column}` for three validity-aware measures. |
 | GPU SQL grouped results | **Adapted:** use quoted reserved identifiers and publish by live result row IDs when native plans group, filter or page. Kepler retains its format and dictionary policies. |
-| `GPURasterContrast`, `GPURasterStatistics`, `GPUHistogram` | **Unchanged:** masked/empty statistics and the local adjustment modes remain separate requirements. |
-| `GPUHistogram` column profile | **Unchanged:** literal/view edge and wide-domain investigations still need device readback. |
-| `GPURunLengthEncode`, `GPUUnique` | **Unchanged:** wide/permuted keys and sentinel exclusion stay local. |
-| `GPUGather`, `GPUUint32Gather` pair columns | **Unchanged:** float unmatched rows still need an explicit NaN fill. |
-| Integer raster calibration (TWN-08) | **Unchanged:** the origin-preserving helper is still absent and `[16777216,16777217]` loses the unit difference after float32 conversion. |
-| Nested CRS comparison (URT-07) | **Unchanged:** the full-grid comparator still rejects equivalent nested CRS JSON with reordered keys. Keep CRS-only local validation. |
-| Raster validators and constructors | **Unchanged:** the installed entry point still omits the required public validators and constructor. |
-| Vertical-datum metadata on a raster band | **Unchanged:** no public `verticalDatum` field. |
-| 3D datum conversion | **Unchanged:** supplied-grid shifts cover a subset. ECEF, static Helmert and epoch resources are still requested. |
-| Other carried WGSL | **Unchanged:** the required standalone normal, ordered-float and tile-latitude helpers remain uncovered. |
-| H3 face-table parsing | **Unchanged:** face tables are still embedded in shader text. |
-| Double-float WGSL | **Unchanged:** public platform arithmetic selection helpers remain absent. |
-| 64-bit integer WGSL | **Unchanged:** no standalone word module with multiply and divide. |
 | Projection-plan origin | **Partly:** `ProjectionRenderTransform` from `@luma.gl/graph/gpu-project-crs` can subtract a render origin. Fitting still validates against `project(sourceOrigin)`. |
-| Grid bounds and cell order (PN-03) | **Unchanged:** caller-held bounds, ordered cells and per-row keys remain open. |
-| `GPUHaversineDistance` | **Unchanged:** same-radius float32 seam acceptance remains open. |
 | DGGS centre and boundary decoding | **Kept local:** the H3 `0x8ff3ae556185a8e` float32 probe flips two longitudes to −180° where h3-js stays on the positive branch. S2 `0x4400000000000000` reaches `atan2(0, 0)` at a pole. Quadbin is absent. Ten open slots fit a 128 MiB binding at 1,677,721 H3 rows, while eleven closed slots do not. |
-| `GPURasterContours` | **Unchanged:** world vertices, multiple levels, edge identities and band mode stay local. |
-| `GPURasterBandMath` | **Unchanged:** local operation breadth and raw-value input still differ. |
-| `GPURasterNeighborhood`, `GPURasterBoxBlur`, `GPURasterConvolution` | **Unchanged:** focal centre-fill policy, wider radii and additional statistics remain local. |
-| `GPURasterErosion`, `GPURasterDilation`, `GPURasterOpening` | **Unchanged:** larger one-pass ground radii and reconstruction convergence still require local handling. |
-| `GPUFiniteDifference2D` | **Unchanged:** per-row spacing, validity and vector/border semantics remain open. |
-| `GPUGridIndex` | **Unchanged:** the point-cloud lattice still needs cell size, half-open domain and deterministic IDs. |
-| `GPUGridIndexQuery` | **Unchanged:** candidate order and conservative batched gather remain open. The bounds-query lead remains a prediction. |
-| `GPUGridBinning`, `GPUGridAggregation` weighted sums | **Unchanged:** the grid route retains float compare-exchange. The hexagon route uses the new grouped reduction. |
-| `GPUPairwisePointInPolygon` | **Unchanged:** indexed candidate pairs and exact resolution of uncertain cases stay local. |
-| `GPUPointSpatialQuery` polygon test | **Unchanged:** exact orientation and per-frame geometry stay local. |
-| `random` shader module | **Unchanged:** the sine hash does not replace counter-based Philox. |
-| `GPURasterGradient`, `GPURasterNeighborhood` border | **Unchanged:** one-sided borders still need padding. |
-| `GPUPointCloudVoxelDownsample` | **Unchanged:** representatives still cannot supply per-voxel centroids and attribute means. |
 | `GPURasterRegionMeasurements` catchments | **Partly:** fixed-order float sums still round and affine determinant area does not supply per-row ground area. Keep local fixed-point accumulation. |
 | `GPURasterRegionMeasurements` zones and patches | **Adapted:** delegated zonal sums use new order and scratch. Local sorted, geographic and patch-specific paths retain their contracts. |
-| `GPURasterBoxBlur`, `GPURasterNeighborhood` mean | **Unchanged:** wider, centre-relative relief smoothing stays local. |
-| `GPURasterGaussianBlur`, `GPUConvolution` | **Unchanged:** wider normalized clamp-border blur and GPU-held bandwidth stay local. |
-| `GPURasterTileHaloFill` | **Unchanged:** partial/overlapping tiles and per-tile metadata stay local. |
-| `GPURasterConnectedComponents` | **Unchanged:** public exhaustion clears labels. Local fill-holes retains partial flood output and flood-round semantics. |
-| Glyph walker and graph-vector view helpers | **Unchanged:** the required helpers remain outside public entry points. |
-| Mipmapped bitmap label atlas | **Unchanged:** public GPU text resources still lack mip levels and a mipmap filter. |
 | Private bitmap font atlas | **Adopted:** both Kepler label runtimes use public `buildBrowserFontAtlas` from `@luma.gl/engine/text-fonts` without a `cacheKey`. |
 | Flow Field viewport concentration | **Adapted:** import `FlowParticleSimulation` from `@luma.gl/graph/experimental-simulation`. The crop and reseed contract still applies. |
-| Flow Field per-particle spawn API | **Unchanged:** the separate spawn-region request remains frozen pending measurement. |
 | Kepler-compute example | **Adapted:** deck.gl alpha.3 and editable-layers alpha.4. Fog and shadow use `EffectRenderer` sample passes. Browser driver qualification is owed. |
 | Kepler legacy post-process effects | **Adapted:** map known legacy effects to published definitions and retain the control metadata and live uniforms. |
 | Resident editor picking depth | **Adapted:** native feature ID and highlight replace local duplicates. The attribute pass still supplies depth for unprojection. |
 | deck.gl 9.4.0 patch (WE-13) | **Adapted:** regenerated for the math.gl matrix and luma.gl graph WebGPU subpaths. |
 | Example GPU layers | **Adapted:** the local layer closure follows deck.gl alpha.3. The published community GPU layer package remains unavailable. |
 | deck.gl 10 scene depth attachment | **Adopted from deck.gl:** alpha.3 allocates WebGPU render-buffer depth and supplies `depthTexture` to post effects. The depth patch hunk was removed. |
-| deck.gl 10 canvas-leave hover clearing | **Unchanged:** alpha.3 patch retains synchronous and asynchronous leave handling. |
-| deck.gl 10 hover cursor state | **Unchanged:** alpha.3 patch retains the `info.picked` check. |
 | deck.gl 10 asynchronous picking lifecycle | **Partly:** alpha.3 patch retains finalization guards. Same-ID replacement with changed data and rejection cleanup remain open in deck.gl. |
-| Residency arena, resident selection and tile LOD | **Unchanged:** Kepler owns row identity, selection and tile lifetime. |
-| `GPUVectorEvaluator.mapGPUData` result format | **Worked around:** Kepler chart measure widening and integer style widening both pass `{format: 'float32'}` to `evaluate()`. Without it, a `sint32` field with chunks `[-2,4]` and `[3]` hits `GPUVector data chunks must share the declared format` on the cast path. See [K13](./research/luma-10-upgrade-2026-11-29/streams/report-k13.md). |
+| `GPUVectorEvaluator.mapGPUData` result format | **Worked around:** Kepler chart measure widening and integer style widening both pass `{format: 'float32'}` to `evaluate()`. Without it, a `sint32` field with chunks `[-2,4]` and `[3]` hits `GPUVector data chunks must share the declared format` on the cast path. See [the findings](./findings.md). |
 
-### 10.0.0 usage review and follow-up
+### Retained routes and counterexamples
 
-These entries track adopted helpers and the counterexamples that keep other routes local.
-The evidence covers source, declarations and host probes. GPU comparisons remain separate.
-See the [usage review and area refutations](./research/luma-10-upgrade-2026-11-29/optimal-use-review/README.md).
-
-| Local route | Published delegation |
-| --- | --- |
-| H3 boundary traversal and cell measures | The `dggs` shader module from `@luma.gl/shaders` supplies substrate vertex adjustment, face crossing, shared-edge lookup and H3 hex-plane conversion. Analysis still owns seam handling and output layout. |
-| Rectangular cell geometry | Quadbin and Quadkey use the corner helpers already in `dggs`. |
-| WGSL analysis test utilities | `stripWGSLComments` delegates to `maskWGSLComments` from `@luma.gl/shaders/wgsl`, preserving source positions and recognizing CR and CRLF line endings. |
-| Network flow aggregation and cost matrix | `getViewElementOffset` from `@luma.gl/graph/gpu-core` returns the binding-relative element offset. Absolute byte windows in the cost matrix use their own calculation. |
-| Period indexes and relative-time offsets | Private host splits use `getDggsUint64Words` from `@luma.gl/graph/arrow`. The public `splitBigIntToWords` export remains. |
-| Parameter arrays | `createParameterArray` uses `getTypedArrayFromDataType` from `@luma.gl/core` for the declared scalar formats. |
-| Showcase earthquake count tables | `GPUGroupAggregation` from `@luma.gl/graph/gpu-core` handles count-only tables when each declared pass fits the legacy per-node invocation bound and the accumulator fits workgroup storage. `GPUGroupStatistics` covers the other shapes. |
-| Kepler rectangular grid statistics | Weighted keys use the same `GPU_GRID_COORDINATE_WGSL` export as `GPUGridBinning`. The local pass still applies masks, finiteness and inclusive bounds. |
-| Kepler GPU vector layers | deck.gl's exported `picking` module encodes RGB in the picking pass. Excluded IDs produce no hit and valid fragments keep alpha `1.0`. The color pass retains wrapped RGB for its existing highlights. |
-| Kepler backing-buffer adapters | Four matching resolvers in scalar selection, the resident explorer, the scenegraph layer and vector-layer utilities use `resolveBufferBindingSource` from `@luma.gl/core/dynamic`. Cross-format unwrapping remains local where it is required. |
-| Kepler types | `GPUVectorLayerBatch` and `KeplerGroupByOperation` keep their exported names as aliases of published types. |
-| Wide-key group statistics and indexed kriging | Group statistics takes the primary words directly from the published sort result. Kriging reduction finalizers write the grid extent into the parameter views directly. |
-| Raster FFT validation | Binding validation reuses the successful support query's scratch statistics and still checks both uniform sizes. |
+Source, declaration and host probes show why these routes stay local. GPU comparisons are separate. Adopted delegations (the `dggs` module, `maskWGSLComments`, `getViewElementOffset`, `GPUGroupAggregation` for count tables and others) live in the code.
 
 | Retained route | Counterexample |
 | --- | --- |
@@ -452,13 +105,23 @@ See the [usage review and area refutations](./research/luma-10-upgrade-2026-11-2
 | Prepared Arrow time uploads | An empty `uint32x2` chunk needs an eight-byte allocation with the supplied ID. The public transfer used four bytes and a generated ID. |
 | Analysis device-limit requests | The profile asks for 16 storage buffers when the adapter reports 32 and leaves two compute limits opt-in. `core-max` forwards the supported requestable maxima. |
 
+### Qualification notes
+
+- **Grid coordinates are device-sensitive at interior boundaries.** WGSL permits 2.5 ULP division error, so the published builder and a nominal float32 CPU model can choose adjacent cells (x=40 in [0,41] with 41 columns gave column 39 on Metal and 40 in the model). The Kepler GPU regression requires independently bounded cells and exact same-device agreement with the public builder. `modules/analysis/test/analysis-core/grid-coordinate-bump.spec.ts` covers the five readers against a `GPUGridIndex` builder.
+- **Public density literal formatting.** The published grid count/atomic-sum formatter emits invalid WGSL such as `3e+38.0` for integer-valued scientific notation. `GPUPointDensity` initializes a supported `float32x4` bounds view through one conditional `-grid-bounds` node and passes it to both builders; ordinary literal paths are unchanged. [Proposal 1's formatter correction](./upstream-proposals.md#separate-open-correction-large-literal-bounds-formatting-luma-112) must compile raw literal bounds at ±2e38 and ±3e38 before this workaround retires.
+- **Cost-distance continuation round counts depend on scheduling.** `raster-relaxation.ts` reads and writes neighbouring costs in place within one dispatch (`storageBarrier()` is workgroup-scoped), so legal visibility orders converge in different round counts with identical final costs. `gpu-cost-distance-continuation.spec.ts` checks costs, status/state agreement and each submission's budget, not equal counts.
+- **Histogram and bounds-query qualification** use [draft 02](./upstream-drafts/02-histogram-edges-and-domains.md#minimal-reproduction-using-published-packages) and [proposal 1's fixtures](./upstream-proposals.md#1-one-grid-cell-coordinate-formula-public-as-wgsl). Retain every bin or ID vector with package version, adapter/backend and browser; the 10.0.0 results are unverified pending readback and a second adapter. The local one-cell region margin stays.
+- **Dispatch metadata.** Scan declares `kernel`/`workload`, including nested in radix sort; sort-owned and reduction-owned kernels do not. Workload counts are estimates, not dispatch dimensions: do not infer geometry in `gpu-network/network-optimization/network-louvain-dispatch.ts` or relax the fallback in `network-louvain-sparse.ts`.
+- **Segmented reduction.** The public implementation clamps offsets to input length, returns zero for empty segments even for min/max, forbids output/input buffer identity and sums lane-strided values before a 256-lane tree. Check empty-segment, offset, float-order and exact-sum contracts before removing a local helper.
+- **Inspection previews.** `GPUCommandGraphInspector` and `GPUCommandGraphEncoding.readResource` read current resources after submission, but reused transient allocations reject reads. Keep `GPUSnapshotTap` where intermediate retention is required.
+
 ## 1. Dropped capabilities
 
 | Capability | Effect or limit | Local code to delete or restore | What luma.gl needs | Status |
 | --- | --- | --- | --- | --- |
 | Large-graph SCC | Implemented locally: `GPUNetworkStructure` uses exact SCC through 1,024 vertices/65,536 CSR slots in auto mode and budgeted parallel SCC above either bound; explicit parallel selects it at any size. Check `strongComponentsStatus` for exhaustion; exhausted labels are `0xffffffff`. Device binding and scratch limits still apply. | `gpu-network/network-structure/gpu-network-structure.ts` and `gpu-network-strongly-connected-components.ts`. | Delegate when a published SCC operation accepts caller CSR and preserves labels, budget and status semantics. | local kernel |
 | Transient CSR and column views | Published degree, weak components and modularity accept caller-owned packed CSR views. No shared topology view or view-based PageRank, core number or label propagation. | `GPUNetworkStatistics`, `GPUNetworkAnalyticsColumns` and `createMaskedWeakComponentNodes` (section 4). | Shared CSR topology with per-direction masks, edge identities and independent completeness. See [draft 03](./upstream-drafts/03-caller-csr-and-masks.md). | workaround |
-| Specialized sort/scan strategies | Published `GPUSort`, `GPUScan` and benchmark runners already exist. The 2026-11-13 fork comparison records earlier Apple observations: Onesweep used about 6 dispatches against 24–40 and matched 8-bit radix time; look-back scan had no gain. These are not alpha.16 throughput measurements. | None. | Optional Onesweep, look-back and balanced chunk-merge strategies (`gpu-sort-onesweep.ts`, `gpu-scan-lookback.ts`, `gpu-sort-chunks.ts` at `e0ed33791`), with adversarial parity and current benchmarks. | accepted regression (historical performance evidence only) |
+| Specialized sort/scan strategies | Published `GPUSort`, `GPUScan` and benchmark runners already exist. The fork comparison recorded earlier Apple observations: Onesweep used about 6 dispatches against 24–40 and matched 8-bit radix time; look-back scan had no gain. These are not 10.0.0 throughput measurements. | None. | Optional Onesweep, look-back and balanced chunk-merge strategies (`gpu-sort-onesweep.ts`, `gpu-scan-lookback.ts`, `gpu-sort-chunks.ts` at `e0ed33791`), with adversarial parity and current benchmarks. | accepted regression (historical performance evidence only) |
 | Arrow batch streaming | Public iterator and callback APIs can upload batches. The callback receives a borrowed batch destroyed after use. Versioned analytics-table appends, sidecars and snapshot lifetime stay consumer-owned. | None. | None. | dropped |
 | Arrow partition descriptors | Callers build partition records or omit them. | None. | Public partition-descriptor builder. | dropped |
 | Dataframe query descriptions and 8 lens scenarios | `GPUSQLQuery.explain()` describes route and query options. Formula views need source expressions and ordered plan steps, including for fluent queries. | None. | Public query-plan steps with source expressions. | dropped |
@@ -471,7 +134,7 @@ See the [usage review and area refutations](./research/luma-10-upgrade-2026-11-2
 | Capability | Effect or limit | Local code to delete or restore | What luma.gl needs | Status |
 | --- | --- | --- | --- | --- |
 | Integer raster calibration (TWN-08) | Subtract the integer origin before upload in exact host arithmetic, then use `offsetPrime = offset + origin * scale` and `noDataValuePrime = noDataValue - origin`. Check shifted integer/sentinel format bounds; alternatively derive a validity mask from the original raw samples and remove the stale sentinel. `[16777216,16777217]` becomes `[0,1]` with origin `16777216`; subtracting after float32 upload loses the distinction. Exact shifted conversion alone does not protect multiply/add cancellation: validate the calibration route as well. | Application upload boundary; no copied upstream implementation. `modules/analysis/test/gpu-terrain/terrain-features/terrain-peak-prominence-origin.spec.ts` uploads pre-rebased floats: workaround coverage only, not native integer-conversion qualification. | [Proposal 16](./upstream-proposals.md#16-origin-preserving-integer-raster-calibration-twn-08): additive helper/declaration and deprecated safe legacy spelling, rejecting ambiguous/conflicting/precision-losing declarations. Native original `Int32Array`/`sint32` uploads must yield samples `[0,1]` for positive cells and `[-2,0]` for negative signed cells, validity `[1,1]` and parents `[1,0xffffffff]` in both cases; retain nodata and cancellation controls. | workaround (native integer sample/validity/parent readbacks pending) |
-| Arrow analytics metadata own keys (EGR-08) | Before upload, [reversibly alias `__proto__` to an unused safe field name](../docs/api/README.md#fields-named-proto) and restore it after materialization; retain field/schema metadata, nullability, batch topology and source-aligned validity. Also copy actual own validity and dictionary entries into separate null-prototype maps before `makeArrowTableFromGPUAnalyticsTable`. Post-upload copies alone cannot repair lost upload entries. | Application upload/materialization boundary. NullDevice: ordinary `constructor=[42]` readback throws; copied maps return `[42]`; nullable `[5,null,7]` survives. Nullable `__proto__=[18,null,5]` still throws with copied maps because upload already lost its own validity entry. | [Proposal 17](./upstream-proposals.md#17-own-property-arrow-analytics-metadata-lookup-egr-08): protect upload validity, dictionary, null-count, per-batch GPU-data and derived field-name maps; retain all four readback guards, `constructor`, absent-map and dictionary controls. Original-name full readback must be `[18,null,5]`, compact selection `[null,5]` for live source rows `[1,2]`, count 2. | workaround (host failure reproduced on alpha.16 and 10.0.0) |
+| Arrow analytics metadata own keys (EGR-08) | Before upload, [reversibly alias `__proto__` to an unused safe field name](../docs/api/README.md#fields-named-proto) and restore it after materialization; retain field/schema metadata, nullability, batch topology and source-aligned validity. Also copy actual own validity and dictionary entries into separate null-prototype maps before `makeArrowTableFromGPUAnalyticsTable`. Post-upload copies alone cannot repair lost upload entries. | Application upload/materialization boundary. NullDevice: ordinary `constructor=[42]` readback throws; copied maps return `[42]`; nullable `[5,null,7]` survives. Nullable `__proto__=[18,null,5]` still throws with copied maps because upload already lost its own validity entry. | [Proposal 17](./upstream-proposals.md#17-own-property-arrow-analytics-metadata-lookup-egr-08): protect upload validity, dictionary, null-count, per-batch GPU-data and derived field-name maps; retain all four readback guards, `constructor`, absent-map and dictionary controls. Original-name full readback must be `[18,null,5]`, compact selection `[null,5]` for live source rows `[1,2]`, count 2. | workaround (host failure reproduced on 10.0.0) |
 | Nested CRS comparison (URT-07) | Local reprojection compares nested object members by value, preserving scalar values and array order; the public `GPURaster.isCompatibleWith` still rejects equivalent nested JSON with reordered keys. Its full-grid contract cannot replace CRS-only warp validation. | `raster-analysis/raster-band-utils.ts`: `validateRasterReprojectionCRS`, adopted by direct and tiled constructors through `getRasterReprojectionShader` and directly by the affine packer `getGPURasterReprojectionParameterValues`. | [Proposal 18](./upstream-proposals.md#18-value-based-nested-crs-comparison-urt-07): correct the full-grid comparator while preserving affine, dimensions, pixel interpretation, level and level-zero-origin checks. Retire local validation only after a public CRS-only comparison usable by both constructors and metadata packer accepts reordered nested objects and rejects changed scalars/reordered arrays. Adoption must retain a same-CRS warp from width 3 to width 2 with a quarter-cell translation and 20 finite packed parameters; the full-grid comparator must still reject those grids. | workaround (local validation landed; public CRS-only comparison and comparator correction pending) |
 | Capture dependency identity (SEAM-113) | Pass the existing optional `dependencyRevision` from the capturing application's actual resolved graph build to both capture and run-ID helpers; the integration-target fallback does not identify an independently changed peer. | `computation-record/create-computation-record.ts`: `createGPUComputationRecord`, `getGPUComputationRunId` (application override). | [Proposal 19](./upstream-proposals.md#19-public-resolved-graph-build-identity-for-captures-seam-113): concrete build-generated public graph version/revision; two resolved revisions must identify themselves and produce different default run IDs. | workaround (public revision export proposed) |
 | Computation-record annotations | The describer consumes opt-in public `preflight.nodes[].kernel`, including standalone and nested scan nodes, beneath local factory facts and explicit annotations. Scan nodes supply layout/source when compiled with `kernelMetadata`; sort-owned histogram/scatter and reduction-owned kernels do not. The 513-row radix route exposes eight nested scan nodes among 24 nodes; its sixteen sort-owned nodes have no kernel facts. Explicit annotations take precedence over local facts, which take precedence over public facts; source retention independently requires local `sourceText`. Public binding layout is retained as `declaredBindings`, without fabricated constants or typed resource/view links. Formulas/provenance/loop coordinates remain pack-level. | `analysis-core/kernels/wgsl-kernel-nodes.ts`: `recordWGSLKernelNodes`; `computation-record/describe-command-graph.ts`: `describeGPUCommandGraph`; `computation-record/computation-recorder.ts`, `create-kernel-annotation.ts`; lens opt-in: `modules/lenses/src/computation-lenses/lens-view-snapshot.ts`. | Add missing node coverage, constants and typed resource links; public metadata adoption (LUMA-107) is complete. Preserve unknown ownership, lower-bound byte summaries when available and explicitly unavailable zero placeholders otherwise; see Record metadata and timing above and [recording guidance](./upstream-first-recording.md). `GPUComputationNodeMetrics.gpuTimeMs` retains measured milliseconds (including zero without endpoints); endpoint-only reports do not invent a duration. | workaround (public metadata adopted; incomplete node coverage and domain semantics) |
@@ -488,7 +151,7 @@ See the [usage review and area refutations](./research/luma-10-upgrade-2026-11-2
 | Sparse grounded-Laplacian solve (EC03) | Local recipe accepts at most 1,048,576 vertices and 2,097,152 edges in total, 4,096 PCG iterations and 1,024 connectivity rounds; each packed binding must fit the device. Local PCG declares five nodes per iteration and independently certifies the true residual and actual iteration count. Published `GPUJacobiPCG` declares `17 + 34I` nodes on the reported two-row system: 51/85/153 at budgets 1/2/4 and 34,833 at 1,024, already over the local 32,768-node ceiling before domain setup. | `gpu-spatial-analysis/landscape-ecology/sparse-resistance-system.ts`: `addSparseResistanceSystemNodes`; `sparse-resistance-solver.ts`: `addSparseResistanceSolveNodes` (EC03). | Preserve actual iteration count/stopping, independent residual, grounding, conductance normalization, disconnected-input behavior and semantic lowering. Provide continuation and compatible compile budgets; a warm start does not resume Krylov state. Only resistance assembly is retired. | workaround (published solver is not a drop-in replacement) |
 | Other carried WGSL | Small snippets remain; local `safeNormal` now protects large magnitudes and is not a claim of verbatim upstream semantics. Published tile-latitude arithmetic adds about 70 KB of `dggs` text (NC-04, LUM-12). | `safeNormal`: `pointcloud-analysis/operations/pointcloud-kernel-nodes.ts`; `encodeOrderedFloat`: `raster-analysis/raster-zonal-statistics/gpu-raster-zonal-statistics.ts`; `coverTileLatitude`: `gpu-spatial-analysis/cell-cover/cell-cover-kernels.ts`, `cell-cover-scanline.ts`. Pins: `modules/analysis/test/analysis-core/official-wgsl-copies.node.spec.ts`. | Standalone normal, ordered-float and tile-latitude helpers with the required magnitude semantics. | workaround (pinned) |
 | H3 face-table parsing | Parsing WGSL literals exceeds its public contract; guards require 20 finite face rows, 122 × 4 homes and 20 × 3 neighbours (SC-05). | `gpu-spatial-analysis/cell-indexing/h3-index-extended-wgsl.ts`: `parseDggsFaceTable`; `cpu-cell-measures-operation.ts`: `readIntegerTable`. | Export face centres, face-axis azimuths, base-cell homes and face neighbours as data. | workaround (guarded) |
-| Double-float WGSL | Extended H3 retains integer-barrier arithmetic (LUM-20). Factory assembly forces integer fp64 on every vendor (LUM-02); published defaults do so only on Apple. Historical Apple/Metal result: 1,048,576 rows × 64 rounds, 380 ms published versus 132 ms local including transfer; no alpha.16 throughput result is established. | `gpu-spatial-analysis/cell-indexing/h3-index-extended-wgsl.ts`: `cellIndexH3ExtTwoSum`, `cellIndexH3ExtTwoProduct`, `cellIndexH3ExtAdd`, `cellIndexH3ExtMultiply`, `cellIndexH3ExtDivide`, `cellIndexH3ExtSinCosDegrees`. | Safe vendor defines (`getPlatformFP64Arithmetic`, `getClassicFP64Defines`) or assembler defaults, plus current H3 qualification, including non-Apple devices. | workaround (LUM-20; requalification pending) |
+| Double-float WGSL | Extended H3 retains integer-barrier arithmetic (LUM-20). Factory assembly forces integer fp64 on every vendor (LUM-02); published defaults do so only on Apple. Historical Apple/Metal result: 1,048,576 rows × 64 rounds, 380 ms published versus 132 ms local including transfer; no 10.0.0 throughput result is established. | `gpu-spatial-analysis/cell-indexing/h3-index-extended-wgsl.ts`: `cellIndexH3ExtTwoSum`, `cellIndexH3ExtTwoProduct`, `cellIndexH3ExtAdd`, `cellIndexH3ExtMultiply`, `cellIndexH3ExtDivide`, `cellIndexH3ExtSinCosDegrees`. | Safe vendor defines (`getPlatformFP64Arithmetic`, `getClassicFP64Defines`) or assembler defaults, plus current H3 qualification, including non-Apple devices. | workaround (LUM-20; requalification pending) |
 | 64-bit integer WGSL | Published helpers pull in `dggs` and lack multiply/divide. Shared words are `(high, low)`; three older copies are `(low, high)` and incompatible. Storage is low-first. | `analysis-core/kernels/uint64-wgsl.ts`: `UINT64_WGSL`; `analysis-core/kernels/cell-key-wgsl.ts`: `getFixedPointWGSL`; `gpu-spatial-analysis/cell-aggregation/cell-keys.ts`: `CELL_KEY_WGSL` (shifts and masks). Older copies: `gpu-terrain/topographic-position/terrain-summed-area-table.ts`, `dataframe-analysis/pair-statistics/gpu-ripley.ts`, `dataframe-analysis/calendar-buckets/gpu-calendar-buckets.ts`; migrate all three to `UINT64_WGSL` (roadmap STD-10). | Small standalone 64-bit word module with add, subtract, compare, multiply and divide. | workaround |
 | `addToGraph` bridge | Published `addToGraph(): void` does not return ordered nodes; contributor attachment convention remains undecided (roadmap, decisions: STD-07 / STD-15). | `analysis-core/kernels/gpu-contributor-utils.ts`: `captureGraphCommandNodes`. | Public `getCommandNodes` or one documented attachment convention. | workaround |
 | Projection-plan origin | Fit errors are validated at the compiler's original origin, before substitution to `[0, 0]`; output adds float32 rounding. Local route throws at 2°/4° half-width in LUM-11 probes. More accurate published projection took about 29 ms/million rows versus 1–4.5 ms local on Apple/Metal (LUM-11). | `gpu-spatial-analysis/geometry-measures/gpu-local-frame-projection.ts`: `GPULocalFrameProjection`, `compileProjectionPlan`. | Origin-relative float32 fit/validation. | workaround (performance) |
@@ -499,7 +162,7 @@ See the [usage review and area refutations](./research/luma-10-upgrade-2026-11-2
 | Test leak statistics (WE-10) | Published `getResourceCounts` still reads `Texture2Ds Active`, not `Textures Active`. Local `getGPUResourceCounts` reads the correct counter; teardown tests already use it. | `testing/gpu-resource-counts.ts`; Node counter pin: `modules/analysis/test/analysis-core/gpu-resource-counts.node.spec.ts`. | Correct the counter in core/test-utils, then replace the local helper after parity; broad teardown adoption is separate from fixing the upstream counter. | workaround (local helper exists; published defect remains) |
 | Readback-ring constructor failure (KL-01, LUM-14) | If multi-slot construction throws, published rings do not destroy earlier slots. | `modules/kepler/src/exploration/gpu-resident-explorer.ts`: `GPUResidentExplorer.acquireReadbackTicket` pools single-slot rings (`maximumConcurrentReads`) (KL-01, LUM-14). | Constructor-failure cleanup. | workaround |
 | Table-field nullability (KL-11, LUM-13) | No vector-construction `fields`; callers mutate nullability from validity. | `GPUResidentExplorer` in `modules/kepler/src/exploration/gpu-resident-explorer.ts`; `GPUKeplerScalarSelection.createPredicate` in `modules/kepler/src/selection/gpu-scalar-selection.ts`; `GPUKeplerTableInspector` in `modules/kepler/src/exploration/gpu-table-inspector.ts` (KL-11, LUM-13). | Vector-construction `fields`/`nullable`. | workaround |
-| Glyph walker and graph-vector view helpers | `walkTextGlyphs` (`@luma.gl/engine`), `alignGraphVectorViews` and `getGraphVectorData` (`@luma.gl/graph`) exist in the alpha.16 `dist` but are not exported from any entry point. The example composes the same behaviour from public pieces (`getCharacterAtlasPage`, `getCharacterLayoutOffset`, `getTextKerningOffset`, `GraphVectorView`, `graph.createDataView`). | `examples/deck/kepler-compute/src/luma-gaps/text-glyph-walk.ts`: `walkKeplerLabelGlyphs`; `graph-vector-chunks.ts`: `alignKeplerGraphVectorViews`, `getKeplerGraphVectorChunks`. | Export the three helpers; proposal 15.1. | workaround |
+| Glyph walker and graph-vector view helpers | `walkTextGlyphs` (`@luma.gl/engine`), `alignGraphVectorViews` and `getGraphVectorData` (`@luma.gl/graph`) exist in the 10.0.0 `dist` but are not exported from any entry point. The example composes the same behaviour from public pieces (`getCharacterAtlasPage`, `getCharacterLayoutOffset`, `getTextKerningOffset`, `GraphVectorView`, `graph.createDataView`). | `examples/deck/kepler-compute/src/luma-gaps/text-glyph-walk.ts`: `walkKeplerLabelGlyphs`; `graph-vector-chunks.ts`: `alignKeplerGraphVectorViews`, `getKeplerGraphVectorChunks`. | Export the three helpers; proposal 15.1. | workaround |
 | Mipmapped bitmap label atlas | `GPUTextResources` takes no `mipmaps` option and samples without a mipmap filter, so a 64 px bitmap atlas minified to label size paints about one pixel narrower than the deck.gl 10 `TextLayer` (about 290 differing pixels against a tolerance of 12 in `gpu-point-label-layer.spec.ts`; verified: a mipmapped atlas passes the spec at the original tolerance). | `examples/deck/kepler-compute/src/luma-gaps/mipmapped-text-resources.ts`: `KeplerMipmappedTextResources`, `getKeplerMipChainByteLength`; `gpu-layers/layers/gpu-point-label-layer.ts` reads it through `GPUPointLabelResources`. | `mipmaps` and a mipmap filter on `GPUTextResourcesProps`; proposal 15.4. | workaround |
 | `GPUVectorEvaluator.mapGPUData` result format | A cast from `sint32` or `uint32` to `float32` leaves the source format on the evaluator. Without an explicit output format, 10.0.0 throws `GPUVector data chunks must share the declared format`. | `examples/deck/kepler-compute/src/resident-chart-measure-widening.ts` and the integer color-field widening in `examples/deck/kepler-compute/src/style-host-runtime.ts` pass `{format: 'float32'}` to `evaluate()`. | [Proposal 20](./upstream-proposals.md#20-infer-the-mapped-gpuvector-format-after-a-cast). | workaround |
 
@@ -516,8 +179,8 @@ per-particle spawn API request stays frozen pending measurements.
 | Lens packs: gpu-core (25), query (8), SCC (1), SQL (1) | These scenario packs are unavailable. | None. | None. | consumer-owned (historical scenario inventory) |
 | Flow Field viewport concentration | Shipped crop-and-reseed adaptation: `FlowFieldRuntime.updateViewport` calls `getFlowFieldViewportBounds`, crops velocity/altitude textures to the viewport bounding box (10% padding, clipped to the source), then calls public `FlowParticleSimulation.setField` from `@luma.gl/graph/experimental-simulation`. A 150 ms settle delay and 2% extent hysteresis avoid reseeding on every pan frame. The full particle budget follows the cropped field; bilinear resampling and whole-field particle reset differ from the fork's spawn rectangle. Pitched/globe views still use a bounding box. | `examples/deck/kepler-compute/src/flow-field-runtime.ts`; `src/flow-field-viewport-texture.ts`; `raster-analysis/flow-texture/flow-field-viewport.ts`. | Named consumer: Kepler's Flow Field runtime. Example README records GPU/browser verification of this adaptation as pending `flow-field-gpu.mjs`; no performance benefit is claimed here. | consumer-owned (shipped viewport adaptation) |
 | Flow Field per-particle spawn API | The fork's `setSpawnRegion` respawned individual particles inside a rectangle without replacing/resampling the field. This is separate from the shipped crop-and-reseed adaptation. | Fork `flow-particle-simulation.ts`, `flow-particle-shaders.ts` at `e0ed33791`. Published 10.0.0 exposes `setField`, `reset` and `step` through `@luma.gl/graph/experimental-simulation`. | Measure visible particles, stepping cost, resampling and reseed behavior on changing viewports/fields before proposing this API; proposal 15.7. | frozen (pending measurements) |
-| Kepler legacy post-process effects | Kepler's original controls use the old shader module and flat parameters. Deck alpha.3 uses effect definitions and nested render inputs. | `examples/deck/kepler-compute/src/effects-webgpu-policy.ts` adapts known effects and `app-services.ts` supplies the legacy control metadata for those effects. | Browser-check live uniform edits on the definition-backed path. | consumer-owned (legacy Kepler compatibility) |
-| Resident editor picking depth | Deck alpha.3 supplies native feature IDs and highlight blending. The local editor extension supplies depth on the attribute pass after native dash and invalid-ID discards. | `examples/deck/kepler-compute/src/resident-editor-picking-extension.ts`; `modules/kepler/test/resident-editor-picking.spec.ts`. | Verify feature ID and altitude on WebGPU. | consumer-owned (editor integration) |
+| Kepler legacy post-process effects | Kepler's original controls use the old shader module and flat parameters. Deck 10 uses effect definitions and nested render inputs. | `examples/deck/kepler-compute/src/effects-webgpu-policy.ts` adapts known effects and `app-services.ts` supplies the legacy control metadata for those effects. | Browser-check live uniform edits on the definition-backed path. | consumer-owned (legacy Kepler compatibility) |
+| Resident editor picking depth | Deck 10 supplies native feature IDs and highlight blending. The local editor extension supplies depth on the attribute pass after native dash and invalid-ID discards. | `examples/deck/kepler-compute/src/resident-editor-picking-extension.ts`; `modules/kepler/test/resident-editor-picking.spec.ts`. | Verify feature ID and altitude on WebGPU. | consumer-owned (editor integration) |
 | GPU SQL identifiers and result identity | Math.gl's SQL parser requires quotes around reserved column names. Native grouping, HAVING and paging can change result row identities. | `examples/deck/kepler-compute/src/resident-sql-strings.ts` quotes generated names. `resident-sql-gpu-runtime.ts` uses live identities for resident and Arrow results. | Verify grouped, global aggregate and union result row identity on WebGPU. | consumer-owned (SQL integration) |
 | Kepler-compute example | A Yarn workspace on deck.gl 10.0.0-alpha.3 and editable-layers 10.0.0-alpha.4 (KE-PORT, L10). Kepler 3.3.0-alpha.18 still runs deck.gl 9 and luma.gl 9 code, with Vite aliases and a `COORDINATE_SYSTEM` source rewrite. Fog and shadow use single-pass `EffectRenderer` effects. Existing runtime and typecheck exclusions apply. | `test/kepler-compute-example-specs.json`: `excludedFromRuns`, `excludedFromTypecheck`; `vitest.config.ts`, `scripts/typecheck-tests.mjs`; `examples/deck/kepler-compute/` (`gpu-layers/`, `src/geometry-preparation/`, `src/luma-gaps/`, `kepler-compute-transform.ts`). | A deck.gl 10 release of the community GPU layers; the items in the rows below. | consumer-owned (browser driver qualification owed on 10.0.0) |
 | deck.gl 9.4.0 patch (WE-13) | Regenerated for `@math.gl/core/matrix` and `@luma.gl/graph/gpu-simple-graph-webgpu`. The root deck-core math-core resolution is 5.0.5. Shadertools 9 remains and kepler.gl pulls unpatched deck core 9.4.1. | `.yarn/patches/@deck.gl-core-npm-9.4.0-707f3fb147.patch`; `.yarnrc.yml`: `packageExtensions` (WE-13). | deck.gl on luma.gl 10; shadertools replacement remains unverified. | consumer-owned (deck integration) |
@@ -526,7 +189,7 @@ per-particle spawn API request stays frozen pending measurements.
 | deck.gl 10 scene depth attachment | Published deck.gl 10.0.0-alpha.3 allocates `depth24plus` on WebGPU render buffers and supplies `depthTexture` to post effects. Fog reads that texture. | `examples/deck/kepler-compute/src/effects-wgsl-effects.ts`; `modules/kepler/test/raster-wgsl.spec.ts`. | Rerun the depth-reading effect fixture and browser driver scripts on the upgraded tree. | consumer-owned (upstream depth adoption; local depth hunk retired) |
 | deck.gl 10 canvas-leave hover clearing | The patch notifies the previous layer when no viewport is supplied on canvas leave. | `.yarn/patches/@deck.gl-core-npm-10.0.0-alpha.3-fb8a9962d1.patch`; `modules/kepler/test/deck-hover-leave.node.spec.ts` covers synchronous and asynchronous picking. | Preserve callbacks/hover clearing through upgrade; source and Node regression coverage are identified, with no separate behavior-specific browser result claimed here. | consumer-owned (deck patch; Node regression coverage) |
 | deck.gl 10 hover cursor state | The patch derives `isHovering` from `info.picked` rather than the result array length, so a leave notification does not keep the pointer active. | The alpha.3 patch and `modules/kepler/test/deck-hover-leave.node.spec.ts` cover cursor state and callbacks. | Preserve through upgrade; existing Node fixture covers this separately from scene effects and asynchronous layer lifetime. | consumer-owned (deck patch; Node regression coverage) |
-| deck.gl 10 asynchronous picking lifecycle | The patch drops picked guides finalized during readback, re-resolves retained layers before writing uniforms, and avoids mutating/restoring finalized layer resources. | The alpha.3 patch and `modules/kepler/test/deck-editor-picking-lifecycle.node.spec.ts` cover finalization and replacement. | Guard the data generation during color and depth reads and restore live layers when a read rejects. See [the proposed deck.gl patch](./research/luma-10-upgrade-2026-11-29/deck-core-patch-proposal/README.md). | consumer-owned (deck patch; Node lifecycle coverage) |
+| deck.gl 10 asynchronous picking lifecycle | The patch drops picked guides finalized during readback, re-resolves retained layers before writing uniforms, and avoids mutating/restoring finalized layer resources. | The alpha.3 patch and `modules/kepler/test/deck-editor-picking-lifecycle.node.spec.ts` cover finalization and replacement. | Guard the data generation during color and depth reads and restore live layers when a read rejects. See [the findings](./findings.md). | consumer-owned (deck patch; Node lifecycle coverage) |
 
 ## 3. Published limits and qualification
 
@@ -543,15 +206,14 @@ Separate remaining contracts from dated device results. Relative 10.0.0 throughp
 
 ### Dated scale and performance evidence
 
-The [2026-11-13 fork comparison](./research/fork-comparison-2026-11-13/README.md) records
-alpha.13-era capability evidence and earlier fork timings. No current alpha.16 throughput or
-large-input rerun is claimed here. Keep the version, device, supported size and skip outcome with
+[The findings](./findings.md) record capability evidence and earlier fork timings. No current
+throughput or large-input rerun is claimed here. Keep the version, device, supported size and skip outcome with
 each new measurement; a skipped size supplies no qualification for that size.
 
 | Capability | Evidence and conditions | Fixture or source | Remaining qualification | Status |
 | --- | --- | --- | --- | --- |
-| Large-input bounded dispatch | The 2026-11-13 comparison reports uint32 primitives through 33,554,432 rows. PLAT01 tests 4,194,241, 16,777,216 and 33,554,432 rows for scan, stable sort, compaction and sum/extent reduction. Each packed data binding needs `4 * rowCount` bytes (128 MiB at the largest size) within both device `maxStorageBufferBindingSize` and `maxBufferSize`; allocation/scratch must also succeed. It records vendor/renderer/limits and skips unsupported sizes explicitly. The comparison does not retain a device identity in this row. | `modules/analysis/test/gpu-core/gpu-primitive-large-input-plat01.spec.ts`. Public bounded dispatch already exists. | Record alpha.16 device/limits and per-size pass/skip results; wider/chunked inputs and lower-limit devices remain unqualified. Do not retire coverage on declaration evidence. | dated qualification (not an active missing API) |
-| Block compaction | The 2026-11-13 comparison quotes a 2026-11-07 fork review: Apple, 8M rows, 1,024-row blocks, 1.4 ms versus 3.6 ms. This is historical fork evidence, not a measured alpha.13 or alpha.16 gap. | `gpu-compaction.ts`, `gpu-flag-offsets.ts` at fork `e0ed33791`; published `GPUCompaction` uses normalized scan/scatter. | Reproduce with recorded version/device and parity before requesting a block strategy on performance grounds. | dated qualification (current relative speed unmeasured) |
+| Large-input bounded dispatch | The fork comparison reports uint32 primitives through 33,554,432 rows. PLAT01 tests 4,194,241, 16,777,216 and 33,554,432 rows for scan, stable sort, compaction and sum/extent reduction. Each packed data binding needs `4 * rowCount` bytes (128 MiB at the largest size) within both device `maxStorageBufferBindingSize` and `maxBufferSize`; allocation/scratch must also succeed. It records vendor/renderer/limits and skips unsupported sizes explicitly. The comparison does not retain a device identity in this row. | `modules/analysis/test/gpu-core/gpu-primitive-large-input-plat01.spec.ts`. Public bounded dispatch already exists. | Record the 10.0.0 device/limits and per-size pass/skip results; wider/chunked inputs and lower-limit devices remain unqualified. Do not retire coverage on declaration evidence. | dated qualification (not an active missing API) |
+| Block compaction | The fork review measured Apple, 8M rows, 1,024-row blocks at 1.4 ms versus 3.6 ms. This is historical fork evidence, not a measured 10.0.0 gap. | `gpu-compaction.ts`, `gpu-flag-offsets.ts` at fork `e0ed33791`; published `GPUCompaction` uses normalized scan/scatter. | Reproduce with recorded version/device and parity before requesting a block strategy on performance grounds. | dated qualification (current relative speed unmeasured) |
 
 ## 4. Local kernels beside a published class
 
@@ -570,7 +232,7 @@ These kernels overlap published classes; comparisons distinguish parity specs fr
 | `GPURasterErosion`, `GPURasterDilation`, `GPURasterOpening` | `pointcloud-analysis/gpu-pointcloud-ground.ts`: `GPUPointCloudGround` (square radii 1–32); `raster-analysis/gpu-raster-rank-filter.ts`: `GPURasterRankFilter` (quantile 0/1, radius 0–8); `raster-analysis/gpu-raster-reconstruction.ts`: `GPURasterReconstruction`. | Rank endpoints are eligible for delegation when radius/nodata contracts match, pending parity. Chained radius-8 ignore passes cannot reproduce larger ground squares through invalid centres. | Ground still needs larger one-pass radius and valid-count/completeness; reconstruction needs mask-clipped dilation and gated fixpoint iteration. | local kernel (partial adoption candidate) |
 | `GPUHashJoin`, `GPUDataFrameJoinQuery`, `GPUDataFrameLookupQuery` | `dataframe-analysis/key-join/gpu-key-lookup.ts`: sort/binary-search `GPUKeyLookup`. | With a one-probe limit, keys 0 and 1 can hash to the same slot and one key can be lost. The sorted lookup finds both. | 64-bit keys, row masks and 1:n aggregates. Published joins take packed uint32 keys. | local kernel |
 | `GPUGroupAggregation`, `GPUDataFrameGroupedAggregationQuery` | `dataframe-analysis/group-statistics/gpu-group-statistics.ts`: `GPUGroupStatistics`; `gpu-spatial-analysis/cell-aggregation/gpu-cell-aggregation.ts`: `GPUCellAggregation`. | Published dense Float32 sums and means use fixed-order two-pass reduction. Large direct sum callers budget `maxReductionScratchBytes` for partial arrays, allowing partitioned reduction. Exact local sums can differ from float32 results. Local finite count reports 1 for selected, valid `[1,+Infinity,NaN]`, while published dataframe valid count reports 3. | Sparse and packed 64-bit keys, exact fixed-point roll-ups, overflow evidence, order statistics and higher moments. | local kernel |
-| `GPUHistogram` | `dataframe-analysis/column-profile/column-profile-kernels.ts`: histogram of `GPUColumnProfile` (`gpu-column-profile.ts`). | Profile fixtures do not qualify published alpha.16 equal-width literal/view domains. [Draft 02's runner](./upstream-drafts/02-histogram-edges-and-domains.md#minimal-reproduction-using-published-packages) includes immediate neighbors of 1; retain all bins and provenance as specified in Histogram qualification above. Alpha.12 observations are separate historical evidence. | Qualify edge and wide-domain arithmetic on alpha.16, then a second adapter; NaN-as-finite-extent policy remains separate. Masks, offsets, explicit edges and auto extent already exist. | local kernel (alpha.16 unverified pending readback) |
+| `GPUHistogram` | `dataframe-analysis/column-profile/column-profile-kernels.ts`: histogram of `GPUColumnProfile` (`gpu-column-profile.ts`). | Profile fixtures do not qualify published 10.0.0 equal-width literal/view domains. [Draft 02's runner](./upstream-drafts/02-histogram-edges-and-domains.md#minimal-reproduction-using-published-packages) includes immediate neighbors of 1; retain all bins and provenance as specified in the qualification notes above. | Qualify edge and wide-domain arithmetic on 10.0.0, then a second adapter; NaN-as-finite-extent policy remains separate. Masks, offsets, explicit edges and auto extent already exist. | local kernel (10.0.0 unverified pending readback) |
 | `GPUGridIndex` | `pointcloud-analysis/operations/pointcloud-grid-index.ts`: `createPointCloudGridIndex`. | The local lattice uses `origin + k * cellSize`. A point at the upper X boundary of a unit extent is invalid locally. `GPUPointCloudOctree` clamps it into the last Morton cell. | Cell size, half-open domain, ordered IDs, Z-ignoring mode and named limits (PN-03). Caller-provided offsets/object IDs already exist publicly. | local kernel |
 | `GPUCOOToCSR` (offsets kernel); also `GPUGallopingSearch`, `GPUSegmentOffsets` | `analysis-core/kernels/sorted-segment-offsets.ts`: `createSortedSegmentOffsetsNode`; `analysis-core/kernels/binary-search-wgsl.ts`: `getBinarySearchWGSL`. | The COO-to-CSR offsets match by inspection for sorted rows. On `[-0,+0]`, a raw-key lower bound for `+0` is 1, while a numeric lower bound is 0. | Offsets-only mode/64-bit keys; current CSR requires unused columns/values/copies, galloping search extra query/segment/validation views. | local kernel |
 | `GPUGraphAlgorithmsConnectedComponents` | `analysis-core/kernels/masked-weak-components.ts`: `createMaskedWeakComponentNodes`; `gpu-spatial-analysis/spatial-regionalization/gpu-azp-regions.ts`: `GPUAZPRegions`. | The caller-view helper accepts masks and sentinels and detects terminal offsets above slot capacity. It omits preflight workload and can collide with the caller’s `districts-converged` resource. Fixed-cap status can depend on invocation order. AZP still needs its separate per-region contiguity diagnostics. | Accurate workload, separate scratch IDs, stable capped status and an independent producer-loss view. | local kernel |
@@ -603,9 +265,9 @@ These kernels overlap published classes; comparisons distinguish parity specs fr
 
 ## 5. Upgrade procedure for each `@luma.gl` bump
 
-1. Record the installed candidate version for each `@luma.gl` package, its package root and the dated evidence obtained for that version. Read release notes and compare public entry-point exports/declarations. The audits above identify their installed versions. The 2026-11-18 Metal results qualify the stated alpha.16 grid and cost-distance probes.
-2. From the repository root, run the maintained [upstream inventory tools](../scripts/upstream/README.md): `node scripts/upstream/exports.mjs <node_modules/@luma.gl> <out.json>`, `node scripts/upstream/usage.mjs <exports.json> <usage.json> <report.json>` and `node scripts/upstream/diff.mjs <old.json> <new.json> <old @luma.gl root> <new @luma.gl root>` (quote roots containing spaces). Keep both inventories, installed roots and measured versions; exclude `_internal`. Usage counts the exact imported entry; `usedThroughOtherEntries` reports equivalent re-exports separately. With both roots, `CHANGED DECLARATIONS` identifies changed declaration-text hashes under shared names, and `CHANGED STRING VALUES` identifies changed exported strings or plain-object string properties, including WGSL. `UNLOADED ENTRY` means runtime comparison could not load that entry: inspect the error and leave its coverage unknown. No changed hash is a numerical parity result; names alone miss all these changes. Dated research scripts are historical snapshots, not upgrade dependencies.
-3. Select routes from actual downstream usage and adoption candidates, then inspect their public implementation and generated WGSL, including the paired builder/reader, packer/shader or producer/status consumer, even when both hash sections report zero. Declaration/string hashes do not inspect class methods or private generated WGSL: an implementation-only eligibility change in similarity search can change classifier votes while both hashes stay unchanged. Use changed hashes as additional inspection leads. Reading installed implementation files for evidence does not authorize importing private paths or copying upstream code. Check requested APIs against this candidate, including `GPUScatter` (public at alpha.16), raster validation, query shader-plan and predicate-pass helpers. Record exact entry, selected route, limits, contract differences and the source/Node/GPU evidence actually obtained, with unrun probes explicit. Delegate eligible rows only after non-trivial parity coverage; retire each adaptation separately. PCG requires compatible scheduling/status and continuation, and classifier search requires finite-score/tie/vote qualification.
+1. Record the installed candidate version for each `@luma.gl` package, its package root and the evidence obtained for that version. Read release notes and compare public entry-point exports/declarations. The audit above identifies its installed version.
+2. From the repository root, run the maintained [upstream inventory tools](../scripts/upstream/README.md): `node scripts/upstream/exports.mjs <node_modules/@luma.gl> <out.json>`, `node scripts/upstream/usage.mjs <exports.json> <usage.json> <report.json>` and `node scripts/upstream/diff.mjs <old.json> <new.json> <old @luma.gl root> <new @luma.gl root>` (quote roots containing spaces). Keep both inventories, installed roots and measured versions; exclude `_internal`. Usage counts the exact imported entry; `usedThroughOtherEntries` reports equivalent re-exports separately. With both roots, `CHANGED DECLARATIONS` identifies changed declaration-text hashes under shared names, and `CHANGED STRING VALUES` identifies changed exported strings or plain-object string properties, including WGSL. `UNLOADED ENTRY` means runtime comparison could not load that entry: inspect the error and leave its coverage unknown. No changed hash is a numerical parity result; names alone miss all these changes. 
+3. Select routes from actual downstream usage and adoption candidates, then inspect their public implementation and generated WGSL, including the paired builder/reader, packer/shader or producer/status consumer, even when both hash sections report zero. Declaration/string hashes do not inspect class methods or private generated WGSL: an implementation-only eligibility change in similarity search can change classifier votes while both hashes stay unchanged. Use changed hashes as additional inspection leads. Reading installed implementation files for evidence does not authorize importing private paths or copying upstream code. Check requested APIs against this candidate, including `GPUScatter`, raster validation, query shader-plan and predicate-pass helpers. Record exact entry, selected route, limits, contract differences and the source/Node/GPU evidence actually obtained, with unrun probes explicit. Delegate eligible rows only after non-trivial parity coverage; retire each adaptation separately. PCG requires compatible scheduling/status and continuation, and classifier search requires finite-score/tie/vote qualification.
 4. Coordinate exact pins and matching resolutions, all three package peer ranges, the `.yarnrc.yml` deck-core 9.4.0 package extension, and the website and example manifests listed in the [release package guide](./release-package.md). Include the splat analysis lab and regenerate the lockfile with the lead. Compare exported subpaths, including `@luma.gl/graph/gpu-project-crs`, `@luma.gl/graph/experimental-simulation`, `@luma.gl/graph/gpu-simple-graph-webgpu` and `@luma.gl/core/webgl-constants`. For math.gl, review the `core`, `geospatial`, `dggs` and `geometry` package pins and use their public subpaths, including `core/arrow`, `geospatial/web-mercator` and `geometry/polygon` for the folded packages. TWN-08 delegation has its own requirement: a published helper plus native sample, validity and parent readbacks from the original `sint32` input, and construction-time rejection of invalid declarations. See proposal 16 for the qualifying controls.
 5. Run `node scripts/check-upstream-first.mjs`; exported `_internal` paths remain forbidden.
 6. Run `yarn vitest run --project node modules/analysis/test/analysis-core/official-wgsl-copies.node.spec.ts` and its five standalone grid pins. Grid pins now check generated shaders include the public coordinate export verbatim exactly once; keep the builder/reader headless regression aligned with any arithmetic change. Remaining literal copies still need their registered text checks.
@@ -614,37 +276,20 @@ These kernels overlap published classes; comparisons distinguish parity specs fr
 
 ## 6. Shader-compiler behaviour that kernels work around
 
-These are dated Apple/Metal observations from the 2026-11-10 review and its follow-ups on headless Chromium WebGPU; see [shader-compiler-findings.md](./research/math-correctness-review-2026-11-10/shader-compiler-findings.md), [contributor-contract.md](./contributor-contract.md) section 11 and [upstream-proposals.md](./upstream-proposals.md). `modules/analysis/test/analysis-core/shader-compiler-fast-math.spec.ts` pins fast math. They motivate specific fixtures; they do not establish that every current adapter fails. Re-run after browser/OS/luma upgrades and record versions/device; safety is shader-specific.
+These are Apple/Metal observations on headless Chromium WebGPU; see [the findings](./findings.md), [contributor-contract.md](./contributor-contract.md) section 11 and [upstream-proposals.md](./upstream-proposals.md). `modules/analysis/test/analysis-core/shader-compiler-fast-math.spec.ts` pins fast math. They motivate specific fixtures; they do not establish that every current adapter fails. Re-run after browser/OS/luma upgrades and record versions/device; safety is shader-specific.
 
 | Behaviour on the test GPU | Measured | Local cure | Spec that pins it |
 | --- | --- | --- | --- |
 | Float compensation erased | Metal fast math can erase float compensation; a compensated sum can equal the plain float32 result. | Fixed point, sorted segments or `getAdditionRoundingError` in `analysis-core/kernels/addition-rounding-error-wgsl.ts`. | `modules/analysis/test/utils/addition-rounding-error-wgsl.spec.ts` |
 | Residual subtraction reassociated | Metal fast math can fold residual corrections into a large mean. GM residual reassociation lacks targeted coverage; lag-ML/2SLS high-fit residuals are covered by `math-review-lag-conditioning.spec.ts`. | Integer-bit barrier with runtime zero: `getRoundedDifference` in `gpu-spatial-analysis/spatial-regression/rounded-difference-wgsl.ts`; same technique in `dataframe-analysis/group-statistics/group-statistics-moments.ts`. | `modules/analysis/test/gpu-spatial-analysis/spatial-regression/math-review-restricted-regimes.spec.ts`, `math-review-error-ml-high-fit.spec.ts`; `modules/analysis/test/gpu-dataframe/group-statistics/gpu-group-statistics.spec.ts` |
-| Constant-loop integer-table stores lost | Apple Metal can lose constant-loop integer-table stores; no size is safe across shaders. Tint emits correct Metal; fast-math settings do not cure it. Bug reports are drafted, not filed, in [shader-compiler-findings.md](./research/math-correctness-review-2026-11-10/shader-compiler-findings.md), section 5. | Use literal/constant tables, runtime fills or no table: `gpu-network/network-optimization/gpu-network-louvain.ts`: `GPUNetworkLouvain`; `gpu-spatial-analysis/spatial-interpolation/gpu-natural-neighbor.ts`: `GPUNaturalNeighbor`; `raster-analysis/raster-time-series/gpu-raster-phenology-metrics.ts`: `GPURasterPhenologyMetrics`. Safety is shader-specific. | `modules/analysis/test/analysis-core/shader-compiler-table-fill.spec.ts`, `shader-compiler-table-shapes.spec.ts`, `table-audit/*.spec.ts`; `modules/analysis/test/utils/function-scope-table-readback.spec.ts`; `modules/analysis/test/gpu-network/network-optimization/gpu-network-louvain-visit-order.spec.ts` |
+| Constant-loop integer-table stores lost | Apple Metal can lose constant-loop integer-table stores; no size is safe across shaders. Tint emits correct Metal; fast-math settings do not cure it. Bug reports are drafted, not filed, in [the findings](./findings.md). | Use literal/constant tables, runtime fills or no table: `gpu-network/network-optimization/gpu-network-louvain.ts`: `GPUNetworkLouvain`; `gpu-spatial-analysis/spatial-interpolation/gpu-natural-neighbor.ts`: `GPUNaturalNeighbor`; `raster-analysis/raster-time-series/gpu-raster-phenology-metrics.ts`: `GPURasterPhenologyMetrics`. Safety is shader-specific. | `modules/analysis/test/analysis-core/shader-compiler-table-fill.spec.ts`, `shader-compiler-table-shapes.spec.ts`, `table-audit/*.spec.ts`; `modules/analysis/test/utils/function-scope-table-readback.spec.ts`; `modules/analysis/test/gpu-network/network-optimization/gpu-network-louvain-visit-order.spec.ts` |
 | Float division and loop-sum rounding | WGSL division permits 2.5 ULP error; Metal float loop sums can differ from IEEE serial sums. | Use tolerances for quotients/sums and products/comparisons for bin or cell boundaries. | `modules/analysis/test/gpu-spatial-analysis/spatial-regionalization/gpu-region-partition-evaluation-nonfinite.spec.ts` documents division tolerance; `modules/analysis/test/utils/addition-rounding-error-wgsl.spec.ts` pins loop sums. |
 
 ## Retired
 
-- Private bitmap font atlas (10.0.0): Kepler's resident and streamed point-label runtimes use public `buildBrowserFontAtlas` from `@luma.gl/engine/text-fonts` without a `cacheKey`. Each runtime gets its own bitmap atlas. The mipmapped GPU text resource workaround remains in section 2.
-- Contributor operations in `GPUGraph` (10.0.0): public `GPUCommandOperation` supplies named-port lowering. `GPUContributorOperation` retains the contributor checks and owns the contributor it builds.
-- Grid cell-coordinate copies (alpha.16, LR-22): the five encounter/region/interpolation/density/flow readers now include public `GPU_GRID_COORDINATE_WGSL` from `@luma.gl/graph/gpu-core`. The official registry and all five standalone checks remain as generated-source pins, with no second `getCoordinate`. CPU references and the historical 30-case headless `GPUGridIndex` builder/reader regression (30 of 30 on the GPU) cover changed arithmetic for that pairing; production density's separate literal-formatting regression passed the lead's v2-2 run, with its later caller-mutation extension still pending as recorded above. The original grid-helper replacement added, removed or renamed no production command nodes. The later literal-formatting adaptation adds one conditional `-grid-bounds` compute node.
-- Sparse resistance assembly only (EC03): sorting and CSR assembly delegate to public `GPUSort`/`GPUCOOToCSR`. The local grounded Jacobi-PCG solver remains active in section 2; alpha.16 `GPUJacobiPCG` does not satisfy its schedule, residual/status and continuation contract.
-- Histogram-cube / skip-cube crossfilter local implementation: consumers use published `GPUCrossfilter`. This closes the local implementation item, not the live external-mask, invalidation or skip-cube feature requests.
-- Local CPU-operation adaptation: stages use public `GPUCPUOperation` in `GPUGraph`. Local typed kernel/accessor composition stays active separately.
-- Completion fence adaptation: `KeplerComputeSession.readResidentDomains` and `GPUKeplerTableInspector.releaseSortProgram` use public `Device.createFence()`, wait for completion/device loss and destroy the fence. No missing `waitForSubmittedWork` capability remains.
-- Compaction signature adaptation: call sites omit unsupported `GPUCompaction.strategy`; optional block-compaction strategy remains a dated performance request in section 3.
-- Scan signature adaptation: call sites omit unsupported `GPUScan.algorithm`; optional look-back strategy remains separate from the completed adaptation.
-- Sort digit-width adaptation: call sites omit unsupported `GPUSort.digitBits`; multi-key/64-bit sorting remains active in section 2.
-- Sort algorithm adaptation: call sites use published `'auto'`, `'bitonic'` or `'radix'`; optional Onesweep is a separate request.
-- Projection-origin signature adaptation: call sites use `destinationOrigin` rather than unsupported `prepareCRSProjection.targetFrame`; actual-origin fit validation remains active separately.
-- Voxel signature adaptation: call sites omit unsupported `centroids`/`attribute`; weighted centroid/attribute merging remains local in section 4.
-- Graph-recording signature adaptation: call sites omit unsupported graph `recording` and use local recorder opt-in. Public metadata adoption has landed with field-wise explicit/factory/public precedence and independent WGSL retention; incomplete per-node coverage, resource-information limits, formula/provenance/loop semantics and intermediate capture contracts remain active separately. Measured `gpuTimeMs` duration is retained in milliseconds, including zero without endpoints; this timing behavior is distinct from the retired signature.
-- SMRF diamonds (alpha.10): `pointcloud-analysis/operations/pointcloud-diamond-morphology.ts`: `getPointCloudDiamondMorphologyNodes` delegates its diamond erosion and dilation as repeated radius-one passes to `GPURasterErosion`/`GPURasterDilation`.
-- Cast topology: `gpu-terrain/terrain-decode/gpu-terrain-spike-repair.ts`: `GPUTerrainSpikeRepair` uses `createMaskedWeakComponentNodes`; its remaining gap is in section 4.
-- Internal-import guard: `scripts/check-upstream-first.mjs` rejects every `_internal` segment. The 10.0.0 declaration baseline also rejects new imports of exports tagged `@internal` and stale allowances.
-- Uint32 gathers (alpha.13, LUM-04): group/key-join and topology/order helpers use `GPUUint32Gather`, including `createStableLexicographicIndexSortNodes` in `analysis-core/kernels/stable-lexicographic-index-sort.ts`.
-- Float32 gathers (alpha.13, LUM-05): `getSortedSegmentSumNodes`, `GPUFlowAggregation`, `GPUHealpixCellAggregation` and `GPUArealInterpolation` delegate to `GPUGather`.
-- Spatial-join collect total (alpha.13, LUM-06): `gpu-spatial-analysis/spatial-join/spatial-join-passes.ts`: `createCollectMatchNodes` uses `GPUFlagOffsets`.
-- Scan-statistic prefix (alpha.13, LUM-06): `gpu-spatial-analysis/scan-statistics/gpu-spatial-scan-statistic.ts`: `GPUSpatialScanStatistic` uses saturating uint64-backed count scans (`createSaturatedCountScanNodes` over `GPUScanUint64`) with an inclusive conversion for the cumulative tables, plus local total nodes.
-- Catchment ranges (alpha.13, LUM-08): `gpu-terrain/terrain-processing/gpu-terrain-catchment-summary.ts`: `GPUTerrainCatchmentSummary` uses `GPUSort` including excluded key `basinCount`, then `createSortedSegmentOffsetsNode`; fixed-point reductions remain local.
-- Time-word split (alpha.13, LUM-07): `dataframe-analysis/time-window-filter/time-window-parameters.ts`: `getGPUTimeWindowFilterParameterValues`, `splitTimestamps` use published `fp64ify`.
+- Grid cell-coordinate copies: the five readers include public `GPU_GRID_COORDINATE_WGSL` from `@luma.gl/graph/gpu-core`; the official registry and five standalone pins stay.
+- Contributor operations in `GPUGraph`: public `GPUCommandOperation` supplies named-port generic lowering; `GPUContributorOperation` keeps the contributor checks and ownership contract.
+- Private bitmap font atlas: Kepler's label runtimes use public `buildBrowserFontAtlas` from `@luma.gl/engine/text-fonts`.
+- Sparse resistance assembly: sorting and CSR assembly delegate to `GPUSort`/`GPUCOOToCSR`; the local grounded Jacobi-PCG solver stays active in section 2.
+- Histogram-cube crossfilter, completion fences, gathers, flag offsets and fp64 time-word splits use published `GPUCrossfilter`, `Device.createFence()`, `GPUGather`/`GPUUint32Gather`, `GPUFlagOffsets` and `fp64ify`.
+- Internal-import guard: `scripts/check-upstream-first.mjs` rejects every `_internal` segment and new imports of exports tagged `@internal`.

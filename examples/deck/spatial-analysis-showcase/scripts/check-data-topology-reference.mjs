@@ -10,7 +10,7 @@ import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-pla
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputFile = process.argv[3] ?? '/tmp/data-topology-reference.json';
 const selectedScene = process.argv[4] ?? 'both';
-const referenceRoot = new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/', import.meta.url);
+const referenceRoot = new URL('../reference/', import.meta.url);
 const reference = JSON.parse(await readFile(new URL('fire-topology-reference.json', referenceRoot), 'utf8'));
 const extended = JSON.parse(await readFile(new URL('fire-topology-extended-reference.json', referenceRoot), 'utf8'));
 const reports = [];

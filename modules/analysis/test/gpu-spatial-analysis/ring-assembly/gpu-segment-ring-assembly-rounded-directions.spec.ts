@@ -4,7 +4,7 @@
 
 // The continuation at a vertex that two rings share only within the tolerance, when the float32
 // differences `end - start` of the segments round. Finding frc-geometry-06 of
-// `dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-geometry.md`.
+// `dev-docs/findings.md#fix-review-closing-geometry`.
 //
 // `GPUSegmentRingAssembly` orders the candidates at such a vertex by the directions of the
 // segments. It took the directions from float32 differences, which are not the directions when

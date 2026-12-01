@@ -10,7 +10,7 @@ import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-pla
 const oracle = JSON.parse(
   await readFile(
     new URL(
-      '../../../../dev-docs/research/showcase-overhaul-2026-10-25/aviation-capacity-flow-reference.json',
+      '../reference/aviation-capacity-flow-reference.json',
       import.meta.url
     ),
     'utf8'

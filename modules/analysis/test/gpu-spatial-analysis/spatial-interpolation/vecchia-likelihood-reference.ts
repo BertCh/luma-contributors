@@ -4,7 +4,7 @@
 
 // Binary64 CPU reference of the Vecchia (nearest-neighbour Gaussian process) log-likelihood,
 // written from the formulas of Datta et al. 2016 and Guinness 2018, independently of the WGSL under
-// test. Same arithmetic as dev-docs/research/spatiotemporal-review-2026-11-09/experiments/vecchia-float32.mjs:
+// test. Same arithmetic as scripts/experiments/vecchia-float32.mjs:
 // a Cholesky of the (k+1) by (k+1) covariance with the site last. GpGp is R-only and stays pending.
 
 export type ReferenceVecchiaKernel = 'exponential' | 'matern-3/2' | 'matern-5/2' | 'gaussian';

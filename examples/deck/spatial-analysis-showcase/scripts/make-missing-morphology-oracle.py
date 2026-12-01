@@ -67,7 +67,7 @@ for element in ['square', 'cross']:
         reconstruction.append({'mode': mode, 'connectivity': 4 if element == 'cross' else 8,
                                'changingRounds': changingRounds, 'probe': float(current[31, 31])})
 
-referencePath = Path('dev-docs/research/showcase-overhaul-2026-10-25/earth-source-oracles.json')
+referencePath = Path('examples/deck/spatial-analysis-showcase/reference/earth-source-oracles.json')
 reference = json.loads(referencePath.read_text())
 reference['missingObservations']['morphology'] = morphology
 reference['missingObservations']['reconstruction'] = reconstruction

@@ -11,7 +11,7 @@ Consumed by
 test/gpu-spatial-analysis/polygon-triangulation/gpu-polygon-triangulation-touching-rings.spec.ts.
 
 Review fixes of the closing pass of the math correctness review (2026-11-11,
-dev-docs/research/math-correctness-review-2026-11-10/fix-review-closing-geometry.md, findings
+dev-docs/findings.md#fix-review-closing-geometry, findings
 frc-geometry-01 to 04). A hole may touch the shell or another hole at single points and the
 polygon stays valid (OGC, Shapely `is_valid`) as long as its interior stays connected. The touch
 can be vertex to vertex, or a vertex of one ring inside an edge of another.

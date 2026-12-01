@@ -6,7 +6,7 @@ import {chromium} from 'playwright';
 import {getPlaywrightLaunchOptions} from '../../../../scripts/playwright/get-playwright-launch-options.mjs';
 const baseUrl = process.argv[2] ?? 'http://127.0.0.1:5313/';
 const outputFile = process.argv[3] ?? '/tmp/chicago-route-reference.json';
-const reference = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/chicago-route-reference.json', import.meta.url), 'utf8'));
+const reference = JSON.parse(await readFile(new URL('../reference/chicago-route-reference.json', import.meta.url), 'utf8'));
 const browser = await chromium.launch(getPlaywrightLaunchOptions({headless: true, backend: 'webgpu-core'}));
 const reports = [], errors = []; let page;
 let passed = false;
@@ -58,7 +58,7 @@ try {
   await page.locator('#all-option-turnRestriction').selectOption('hypothetical-ban');
   await page.waitForFunction(() => [...document.querySelectorAll('.readout')].find(row => row.querySelector('dt')?.textContent === 'Expanded-state route status')?.querySelector('dd')?.textContent === 'Hypothetical rule active · expanded-state route converged', null, {timeout: 30_000});
   const restricted = await readValues();
-  const turnReference = JSON.parse(await readFile(new URL('../../../../dev-docs/research/showcase-overhaul-2026-10-25/chicago-restriction-reference.json', import.meta.url), 'utf8')).restriction;
+  const turnReference = JSON.parse(await readFile(new URL('../reference/chicago-restriction-reference.json', import.meta.url), 'utf8')).restriction;
   const comparison = restricted['Baseline vs turn-rule arrival'].match(/Baseline ([\d.]+) min · rule ([\d.]+) min · \+([\d.]+) min/);
   assert.ok(comparison, 'Restricted route comparison must be numeric');
   [turnReference.baselineArrivalMinuteAfter0800, turnReference.hypotheticalArrivalMinuteAfter0800, turnReference.addedMinutes].forEach((expected, index) => assert.ok(Math.abs(Number(comparison[index + 1]) - expected) <= .051));

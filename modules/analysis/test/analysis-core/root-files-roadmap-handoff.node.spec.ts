@@ -12,16 +12,19 @@ function readRepositoryFile(path: string): string {
   return readFileSync(resolve(REPOSITORY_ROOT, path), 'utf8');
 }
 
+const ROADMAP_SECTIONS: Record<string, string> = {
+  'LR-02': 'Spatiotemporal and platform',
+  'LR-17': 'Contributor contracts and GPU-scale designs',
+  'LR-19': 'Release, repository and gates',
+  'LR-26': 'Contributor contracts and GPU-scale designs'
+};
+
 function readRoadmapRow(
   identity: string,
-  markdown = readRepositoryFile('dev-docs/roadmap.md')
+  markdown = readRepositoryFile('dev-docs/roadmap.md'),
+  section = ROADMAP_SECTIONS[identity]
 ): string {
-  const rows = findRoadmapRows(
-    markdown,
-    identity,
-    'Library review 2026-11-17 (LR)',
-    'implementation'
-  );
+  const rows = findRoadmapRows(markdown, identity, section, 'implementation');
   expect(rows, `exact LR implementation record ${identity}`).toHaveLength(1);
   return rows[0].text;
 }
@@ -164,6 +167,10 @@ it('W2-02 selects the exact implementation row after repeated summary and decisi
 | --- | --- | --- |
 | LR-19 | Decision | Decision |
 `;
-  expect(readRoadmapRow('LR-19', markdown)).toContain('Implementation');
-  expect(readRoadmapRow('LR-20 / LR-19', markdown)).toContain('Compound record');
+  expect(readRoadmapRow('LR-19', markdown, 'Library review 2026-11-17 (LR)')).toContain(
+    'Implementation'
+  );
+  expect(readRoadmapRow('LR-20 / LR-19', markdown, 'Library review 2026-11-17 (LR)')).toContain(
+    'Compound record'
+  );
 });
