@@ -55,7 +55,8 @@ fit the device binding limit. For example, two eight-slot input chunks can use `
 capacities with a 32-byte binding limit. Summing all input capacities into each output chunk would
 request a 64-byte binding and defeat this route's chunking.
 
-After submission, first read `outputWeights.status.candidateOverflow`: any inherited input loss
+After submission, read `outputWeights.status.candidateOverflow` for inherited capacity loss and
+read `outputWeights.status.complete` when supplied. A zero input certificate
 must be repaired at its producer and retried before the transpose's requirements certify sizing.
 Then read each `output.chunks[index].weights.status.overflow` and `requiredCount`. Grow only an
 overflowing chunk to its certified requirement, or repartition its rows if that capacity cannot
@@ -91,16 +92,17 @@ sorted unique neighbor IDs in each row.
 The described `outputWeights` retains the output layout and spatial context. For chunked output it
 aggregates loss at matrix level, as chunked algebra does: `status.overflow` is one when any output
 chunk dropped slots, and `status.candidateOverflow` is one when the input reported `overflow` or
-`candidateOverflow`, or any root/child positive `complete` certificate is zero (a larger output
-cannot recover that loss). Certificates are read with their positive polarity on every submission,
-so repairing a producer from `complete = 0` to `complete = 1` clears inherited loss. Its chunk
-descriptions keep `count`
-and `requiredCount` but no loss flags, so local Moran, hot spot, the additional and global
-statistics and another chunked transpose accept it; before this they refused it at construction.
+`candidateOverflow`. If any input supplies a certificate, `outputWeights.status.complete` is zero
+when any input certificate is zero or when any inherited or destination capacity loss occurred.
+Optional `output.status.inputIncomplete` is a caller-owned uint32 row set to one when any root or
+chunk input certificate is zero on this submission. Its chunk
+descriptions keep `count` and `requiredCount` and omit local loss flags. Local Moran, hot spot
+and the additional and global statistics accept certificate-free results. Results carrying a
+matrix certificate require a completeness-aware consumer, such as another chunked transpose.
 Packed output forwards matrix-level input status except `count` and `requiredCount`. When child
 loss flags or completeness certificates are present, its `candidateOverflow` aggregates all
-inherited loss, including `complete == 0`. The original root `complete` view is forwarded only
-for packed output without child loss evidence.
+inherited capacity loss. Packed output forwards the root certificate by identity when it is the
+only input evidence that needs checking. Otherwise it writes a derived certificate.
 
 An input `requiredCount` must travel with the producer's final overflow flag for those slots.
 For a child chunk, the flag can be on that chunk or aggregated at the matrix root by the producer.
@@ -121,10 +123,9 @@ symmetry metadata is also `unknown` because capacity can truncate it.
 The packed output API remains supported: pass `offsets`, `neighbors`, `weights`, optional
 `distances` and optional `asymmetricSlots` directly in `output`. Its capacity must still be at least
 the sum of input capacities.
-Packed output does not accept destination `status` ports: it preserves input loss and cannot
-truncate at that capacity. It omits input `count` and `requiredCount`, which can change when
-out-of-range columns are dropped; read the terminal output offset for the retained count.
-Omit `output.status`, or use chunked output for destination diagnostics.
+Packed output accepts `output.status.inputIncomplete`. It omits input `count` and
+`requiredCount`, which can change when out-of-range columns are dropped. Read the terminal
+output offset for the retained count. Use chunked output for destination capacity diagnostics.
 
 ## Limits and work
 
@@ -164,7 +165,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUChunkedSpati
 - Packer: `getGPUSpatialWeightsTransposeParameterValues(settings?)`, writes `GPU_SPATIAL_WEIGHTS_TRANSPOSE_PARAMETER_LENGTH` (1) `float32` values.
   - Input port: `symmetryTolerance`.
 
-Settings of `getGPUSpatialWeightsTransposeParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialWeightsTransposeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

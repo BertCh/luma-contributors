@@ -417,13 +417,13 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUHotSpotAnaly
 - Packer: `getGPUSpatialAutocorrelationParameterValues(settings?)`, writes `GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH` (8) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUHotSpotAnalysisParameterValues`:
+Parameter-buffer settings packed by `getGPUHotSpotAnalysisParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
 | `selfWeight` (optional) | `number` | Non-negative focal weight. Zero selects Gi, a positive value selects Gi*. Positive weights must round to a normal float32 (at least 2^-126); smaller values are rejected rather than silently switching statistics. Defaults to 1. |
 
-Settings of `getGPUSpatialAutocorrelationParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialAutocorrelationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -441,7 +441,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULocalMoran`.
 - Packer: `getGPUSpatialAutocorrelationParameterValues(settings?)`, writes `GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH` (8) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUSpatialAutocorrelationParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialAutocorrelationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -520,7 +520,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULocalSpatial
 
 - Packer: `getGPULocalSpatialHeteroscedasticityParameterValues(settings?)`, writes `GPU_LOCAL_SPATIAL_HETEROSCEDASTICITY_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPULocalSpatialHeteroscedasticityParameterValues`:
+Parameter-buffer settings packed by `getGPULocalSpatialHeteroscedasticityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -587,7 +587,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMultivariate
 
 - Packer: `getGPUMultivariateLocalGearyPermutationTestParameterValues(settings?)`, writes `GPU_MULTIVARIATE_LOCAL_GEARY_PERMUTATION_TEST_PARAMETER_LENGTH` (3) `uint32` values.
 
-Settings of `getGPUMultivariateLocalGearyPermutationTestParameterValues`:
+Parameter-buffer settings packed by `getGPUMultivariateLocalGearyPermutationTestParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -929,7 +929,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURasterFalseD
 
 - Packer: `getGPURasterFalseDiscoveryRateMaskParameterValues(settings)`, writes `GPU_RASTER_FALSE_DISCOVERY_RATE_MASK_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPURasterFalseDiscoveryRateMaskParameterValues`:
+Parameter-buffer settings packed by `getGPURasterFalseDiscoveryRateMaskParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1142,11 +1142,20 @@ final weights capacity loss. `candidateOverflow` reports inherited candidate cap
 significance cutoff. `invalidCount` counts analysis rows with negative values rejected by
 Getis–Ord inference.
 
-Optional `complete` is one when the nonempty analysis population was tested in full and the
-supplied weights evidence permits inference. In the local test every row in `analysisCount`
-must have an exceedance count. In the global test the summary must contain a finite pseudo
-p-value. A zero weights certificate on its own clears `complete` and leaves both inherited
-capacity flags clear. Each requested word is overwritten on every submission.
+| Optional status word | Meaning |
+| --- | --- |
+| `complete` | For local inference, one when the analysis population is nonempty and every eligible row was tested without weights loss, invalid settings, neighbor-capacity loss or rejected values. If every analysis row is ineligible by design and the run has no failure, the certificate is one. Global inference requires a finite pseudo p-value for its nonempty analysis population. |
+| `ineligibleCount` | Local inference only. Counts kept islands, rows with no surviving neighbor, rows with zero observed local joins, rows with intrinsically undefined normalization, and rows unable to draw the required number of distinct others. |
+
+Exact equality of eligible source values distinguishes zero variance by design from a nonconstant
+population whose moments underflow. For Getis–Ord, an exact nonzero count determines whether
+the denominator population is all zero. Arithmetic failures that suppress eligible tests clear
+`complete`.
+
+A supplied zero weights certificate clears `complete` and leaves both inherited capacity flags
+clear when the only failure was the upstream certificate. To identify tests row by row, use an
+exceedance count other than `GPU_LOCAL_PERMUTATION_NOT_TESTED`. Each supplied status word is
+overwritten every submission.
 
 ```ts
 import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
@@ -1172,7 +1181,10 @@ F is the number of requested scalar cause-fold passes: for `weightsOverflow`,
 `max(1,ceil(distinctOverflowViews/7))`; for `candidateOverflow`,
 `max(1,ceil(distinctCandidateOverflowViews/7))`; plus one if `invalidInput` is requested.
 Absent cause outputs add zero. N is `C+1` if `neighborOverflow` is requested, otherwise zero.
-K is 2 if `complete` is requested, otherwise zero. Each polarity-aware loss check contributes
+K is zero when both `complete` and `ineligibleCount` are omitted. Otherwise it is `C+2` for clearing,
+row classification and publication, plus one if `complete` is requested. Centered statistics add
+two nodes for exact equality evidence. Getis–Ord adds one node for its nonzero count.
+Each polarity-aware loss check contributes
 preparation and weights-loss status work. Count opposite meanings separately even when they
 share storage.
 
@@ -1357,7 +1369,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGlobalPermut
   - `options` (`{maximumPermutations?: number}`)
 - Packer: `instance.getParameterValues(settings)`, writes the `uint32` parameter view.
 
-Settings of `getGPUPermutationParameterValues`:
+Parameter-buffer settings packed by `getGPUPermutationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1378,7 +1390,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULocalPermuta
   - `options` (`{maximumPermutations?: number}`)
 - Packer: `instance.getParameterValues(settings)`, writes the `uint32` parameter view.
 
-Settings of `getGPUPermutationParameterValues`:
+Parameter-buffer settings packed by `getGPUPermutationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1606,7 +1618,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUAZPRegions`.
 
 - Packer: `getGPUAZPRegionsParameterValues(settings?)`, writes `GPU_AZP_REGIONS_PARAMETER_LENGTH` (1) `uint32` values.
 
-Settings of `getGPUAZPRegionsParameterValues`:
+Parameter-buffer settings packed by `getGPUAZPRegionsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1690,7 +1702,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUWardRegions`
 
 - Packer: `getGPUWardRegionsParameterValues(settings?)`, writes `GPU_WARD_REGIONS_PARAMETER_LENGTH` (1) `uint32` values.
 
-Settings of `getGPUWardRegionsParameterValues`:
+Parameter-buffer settings packed by `getGPUWardRegionsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1783,7 +1795,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMaxPRegions`
 
 - Packer: `getGPUMaxPRegionsParameterValues(settings?)`, writes `GPU_MAX_P_REGIONS_PARAMETER_LENGTH` (1) `uint32` values.
 
-Settings of `getGPUMaxPRegionsParameterValues`:
+Parameter-buffer settings packed by `getGPUMaxPRegionsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2232,7 +2244,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUDBSCAN`.
 - Packer: `getGPUDBSCANParameterValues(settings)`, writes `GPU_DBSCAN_PARAMETER_LENGTH` (8) `float32` values.
 - Packer: `instance.getParameterValues(settings)`, writes the `float32` parameter view.
 
-Settings of `getGPUDBSCANParameterValues`:
+Parameter-buffer settings packed by `getGPUDBSCANParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2359,7 +2371,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialKMean
 
 - Packer: `getGPUSpatialKMeansParameterValues(settings?)`, writes `GPU_SPATIAL_KMEANS_PARAMETER_LENGTH` (2) `uint32` values.
 
-Settings of `getGPUSpatialKMeansParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialKMeansParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2434,7 +2446,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUHDBSCAN`.
 
 - Packer: `getGPUHDBSCANParameterValues(settings)`, writes `GPU_HDBSCAN_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUHDBSCANParameterValues`:
+Parameter-buffer settings packed by `getGPUHDBSCANParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2706,7 +2718,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSkaterRegion
 
 - Packer: `getGPUSkaterRegionsParameterValues(settings)`, writes `GPU_SKATER_REGIONS_PARAMETER_LENGTH` (2) `uint32` values.
 
-Settings of `getGPUSkaterRegionsParameterValues`:
+Parameter-buffer settings packed by `getGPUSkaterRegionsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2783,7 +2795,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGroupGeometr
 - Packer: `getGPUGeographicDistributionParameterValues(settings?)`, writes `GPU_GEOGRAPHIC_DISTRIBUTION_PARAMETER_LENGTH` (8) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUGeographicDistributionParameterValues`:
+Parameter-buffer settings packed by `getGPUGeographicDistributionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3302,7 +3314,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUEmergingHotS
   - `id` (`unknown`): Error-message identity, supplied by the contributor for instance-specific diagnostics.
 - Packer: `instance.getParameterValues(settings)`, writes the `float32` parameter view.
 
-Settings of `getGPUEmergingHotSpotsParameterValues`:
+Parameter-buffer settings packed by `getGPUEmergingHotSpotsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3378,9 +3390,8 @@ Optional `timeZone: GPUCalendarBucketsTimeZone` forwards a transition table from
 It is mutually exclusive with `utcOffsets`; setting both throws. With an `'hour'` step, local
 slices on transition days are 0 h or 2 h long, so use UTC for hourly cubes.
 
-Cyclic fields (month of year, weekday, hour of day, day of year) are no longer accepted: `month = 1`
-would pool every January of a multi-year range, and a trend over hour or weekday is meaningless.
-Cyclic profiles belong in a non-trend summary such as `GPUCalendarBuckets` `hourWeekdayCounts`.
+A trend requires consecutive time slices. For cyclic profiles such as hour of day or weekday,
+use a non-trend summary such as `GPUCalendarBuckets` `hourWeekdayCounts`.
 
 `multipleTesting` (default `'benjamini-hochberg'`) and `finalSlice` (default `'require'`) pass through
 to `GPUEmergingHotSpots`. The per-frame `settings` (`GPUSpaceTimeHotSpotsRecipeSettings`: the emerging
@@ -3540,7 +3551,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGeographicDi
 
 - Packer: `getGPUGeographicDistributionParameterValues(settings?)`, writes `GPU_GEOGRAPHIC_DISTRIBUTION_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUGeographicDistributionParameterValues`:
+Parameter-buffer settings packed by `getGPUGeographicDistributionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3945,7 +3956,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUFocalStatist
 
 - Packer: `getGPUFocalStatisticsParameterValues(settings)`, writes `GPU_FOCAL_STATISTICS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUFocalStatisticsParameterValues`:
+Parameter-buffer settings packed by `getGPUFocalStatisticsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -4012,7 +4023,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSimilarLocat
 - Packer: `getGPUSimilarLocationsParameterValues(settings, columnCount)`, writes `getGPUSimilarLocationsParameterLength(...)` `float32` values.
   - `columnCount` (`number`): Number of attributes of the contributor.
 
-Settings of `getGPUSimilarLocationsParameterValues`:
+Parameter-buffer settings packed by `getGPUSimilarLocationsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -4086,7 +4097,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULocalOutlier
 
 - Packer: `getGPULocalOutlierFactorParameterValues(settings?)`, writes `GPU_LOCAL_OUTLIER_FACTOR_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPULocalOutlierFactorParameterValues`:
+Parameter-buffer settings packed by `getGPULocalOutlierFactorParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

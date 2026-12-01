@@ -207,19 +207,19 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudNei
   - Input port: `gridParameters`.
 - Packer: `getGPUPointCloudNeighborhoodsParameterValues(settings)`, writes `GPU_POINT_CLOUD_NEIGHBORHOODS_PARAMETER_LENGTH` (9) `float32` values.
 
-Settings of `getGPUPointCloudGridParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudGridParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `origin` | `readonly [number, number] \| readonly [number, number, number]` | - |
-| `cellSize` | `number` | - |
+| `origin` | `readonly [number, number] \| readonly [number, number, number]` | Grid corner at the minimum coordinates in the local point-cloud frame, with omitted Z packed as zero. |
+| `cellSize` | `number` | Positive cell width along each grid axis, in local point-cloud coordinate units. |
 
-Settings of `getGPUPointCloudNeighborhoodsParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudNeighborhoodsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `radius` | `number` | - |
-| `supportBounds` (optional) | `{ minimum: readonly [number, number, number]; maximum: readonly [number, number, number]; }` | - |
+| `radius` | `number` | Inclusive Euclidean search radius in local point-cloud units, with a finite nonzero float32 square. |
+| `supportBounds` (optional) | `{ minimum: readonly [number, number, number]; maximum: readonly [number, number, number]; }` | Certified complete extent in the local point-cloud frame, with omission disabling the boundary check. |
 
 {/* /parameters */}
 
@@ -250,7 +250,7 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudFea
 
 - Packer: `getGPUPointCloudFeaturesParameterValues(settings?)`, writes `GPU_POINT_CLOUD_FEATURES_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUPointCloudFeaturesParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudFeaturesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -285,7 +285,7 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudSta
 
 - Packer: `getGPUPointCloudStatisticalFilterParameterValues(settings?)`, writes `GPU_POINT_CLOUD_STATISTICAL_FILTER_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUPointCloudStatisticalFilterParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudStatisticalFilterParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -317,14 +317,14 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudSur
   - Input port: `gridParameters`.
 - Packer: `getGPUPointCloudSurfacesParameterValues(settings?)`, writes `GPU_POINT_CLOUD_SURFACES_PARAMETER_LENGTH` (1) `uint32` values.
 
-Settings of `getGPUPointCloudGridParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudGridParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `origin` | `readonly [number, number] \| readonly [number, number, number]` | - |
-| `cellSize` | `number` | - |
+| `origin` | `readonly [number, number] \| readonly [number, number, number]` | Grid corner at the minimum coordinates in the local point-cloud frame, with omitted Z packed as zero. |
+| `cellSize` | `number` | Positive cell width along each grid axis, in local point-cloud coordinate units. |
 
-Settings of `getGPUPointCloudSurfacesParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudSurfacesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -425,19 +425,19 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudHei
 - Packer: `getGPUPointCloudHeightParameterValues(settings, grid)`, writes `GPU_POINT_CLOUD_HEIGHT_PARAMETER_LENGTH` (5) `uint32` values.
   - `grid` (`PointCloudRasterGrid`)
 
-Settings of `getGPUPointCloudGridParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudGridParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `origin` | `readonly [number, number] \| readonly [number, number, number]` | - |
-| `cellSize` | `number` | - |
+| `origin` | `readonly [number, number] \| readonly [number, number, number]` | Grid corner at the minimum coordinates in the local point-cloud frame, with omitted Z packed as zero. |
+| `cellSize` | `number` | Positive cell width along each grid axis, in local point-cloud coordinate units. |
 
-Settings of `getGPUPointCloudHeightParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudHeightParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `coverageBit` (optional) | `number` | - |
-| `interpolation` (optional) | `{ method: 'bilinear'; } \| { method: 'idw'; radius: number; power?: number; minimumSupport?: number; }` | - |
+| `coverageBit` (optional) | `number` | Mask of accepted terrain coverage bits, defaulting to all 32 bits. |
+| `interpolation` (optional) | `{ method: 'bilinear'; } \| { method: 'idw'; radius: number; power?: number; minimumSupport?: number; }` | Supplies numeric settings for inverse-distance weighting, with radius in grid coordinate units and the method fixed at construction. |
 
 {/* /parameters */}
 
@@ -465,14 +465,14 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudGro
   - `grid` (`PointCloudRasterGrid`): The contributor's compile-time grid.
   - `radii` (`readonly number[]`): The contributor's compile-time radii, in cells.
 
-Settings of `getGPUPointCloudGridParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudGridParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `origin` | `readonly [number, number] \| readonly [number, number, number]` | - |
-| `cellSize` | `number` | - |
+| `origin` | `readonly [number, number] \| readonly [number, number, number]` | Grid corner at the minimum coordinates in the local point-cloud frame, with omitted Z packed as zero. |
+| `cellSize` | `number` | Positive cell width along each grid axis, in local point-cloud coordinate units. |
 
-Settings of `getGPUPointCloudGroundParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudGroundParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -513,7 +513,7 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudSMR
   - `grid` (`PointCloudRasterGrid`): The contributor's compile-time grid.
   - `maximumRadius` (`number`): The contributor's compile-time maximumRadius, in cells.
 
-Settings of `getGPUPointCloudSMRFParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudSMRFParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -554,7 +554,7 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudICP
 - Packer: `getGPUPointCloudICPParameterValues(settings, origin?)`, writes `GPU_POINT_CLOUD_ICP_PARAMETER_LENGTH` (22) `float32` values.
   - `origin` (`readonly [number, number, number]`): The contributor's compile-time local origin, when present.
 
-Settings of `getGPUPointCloudICPParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudICPParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -684,11 +684,11 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudCha
 
 - Packer: `getGPUPointCloudChangeParameterValues(settings?)`, writes `GPU_POINT_CLOUD_CHANGE_PARAMETER_LENGTH` (12) `uint32` values.
 
-Settings of `getGPUPointCloudChangeParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudChangeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `minimumSupport` (optional) | `number` | - |
+| `minimumSupport` (optional) | `number` | Minimum points required in each epoch's cylinder, an integer of at least 2 that defaults to 3. |
 | `registrationError` (optional) | `number` | Nonnegative registration uncertainty in coordinate units, added to the sampling standard error. |
 | `registrationCovariance` (optional) | `readonly [number, number, number, number, number, number]` | Optional aligned-frame translation covariance [xx,xy,xz,yy,yz,zz]; projected along each normal. |
 | `confidenceMultiplier` (optional) | `number` | Dimensionless two-sided normal quantile, default 1.96 (95%); must remain finite and strictly positive in float32. |
@@ -1399,14 +1399,14 @@ Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPUPointCloudNor
   - Input port: `gridParameters`.
 - Packer: `getGPUPointCloudNormalScaleParameterValues(settings?)`, writes `GPU_POINT_CLOUD_NORMAL_SCALE_PARAMETER_LENGTH` (5) `float32` values.
 
-Settings of `getGPUPointCloudGridParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudGridParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `origin` | `readonly [number, number] \| readonly [number, number, number]` | - |
-| `cellSize` | `number` | - |
+| `origin` | `readonly [number, number] \| readonly [number, number, number]` | Grid corner at the minimum coordinates in the local point-cloud frame, with omitted Z packed as zero. |
+| `cellSize` | `number` | Positive cell width along each grid axis, in local point-cloud coordinate units. |
 
-Settings of `getGPUPointCloudNormalScaleParameterValues`:
+Parameter-buffer settings packed by `getGPUPointCloudNormalScaleParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -11,12 +11,16 @@ input/output figures where available. For example, open [point density](/fn/poin
 recorded GPU computation on a small real dataset. Entries without a recording remain discoverable
 in the catalog.
 
-For an operator you know by entry point and export name, see [qualified lookup and task search](#forms-task-search-and-output-plans).
+The package root, `@luma-contributors/analysis`, exports the lookup functions
+`searchGPUAnalysisTasks`, `queryGPUAnalysisOperators`, `getGPUAnalysisOperator`, and
+`getGPUAnalysisOperatorForms`, along with their argument and result types. Use
+`@luma-contributors/analysis/catalog` for the full operator and capability catalogs, data ontology,
+analysis advice, and audit helpers.
 
 Look up one operator by its package entry point and export name.
 
 ```ts
-import {getGPUAnalysisOperator} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {getGPUAnalysisOperator} from '@luma-contributors/analysis';
 
 const pointDensity = getGPUAnalysisOperator({
   package: '@luma-contributors/analysis/gpu-spatial-analysis',
@@ -253,7 +257,7 @@ every kind. For example:
 import {
   getGPUAnalysisOperator,
   queryGPUAnalysisOperators
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 
 // Unaudited: the recording contract describes copies, but its catalog status is not audited.
 getGPUAnalysisOperator({
@@ -321,13 +325,13 @@ Publisher and forwarding examples use different port scopes:
   `GPUCellRollup` publishes the same final-output fields and `candidateOverflow` for inherited
   source loss. `GPUCellPyramid` publishes them under `output.levels[i].status`; coarser levels
   carry inherited `candidateOverflow`. A scalar table count is distinct from the packed level-count array.
-- `GPUSpatialWeightsTransform` and `GPUSpatialWeightsTranspose` preserve supplied whole weights
-  flags under `outputWeights.status`. `GPUChunkedSpatialWeightsTransform` preserves supplied
-  outer flags there and per-chunk flags at `outputWeights.chunks[i].weights.status` independently;
-  it synthesizes no combined scalar. Discovery includes these optional forwarded kinds.
-  Packed transpose excludes input `count` and `requiredCount`: out-of-range columns can be
-  dropped. Read `outputWeights.offsets[columnCount]` for the retained slot count. Forwarded
-  loss flags describe input completeness, not destination cardinality.
+- `GPUSpatialWeightsTransform` and `GPUSpatialWeightsTranspose` preserve capacity flags under
+  `outputWeights.status`. `GPUChunkedSpatialWeightsTransform` also preserves chunk-local capacity
+  flags at `outputWeights.chunks[i].weights.status`. When an input supplies `complete`, these
+  operators publish the derived matrix-level certificate at `outputWeights.status.complete`.
+  Optional `output.status.inputIncomplete` reports a failed input certificate on the current
+  submission. Packed transpose excludes input `count` and `requiredCount` because out-of-range
+  columns can be dropped. Read `outputWeights.offsets[columnCount]` for the retained slot count.
 - `GPUSegmentSnap` has per-line `output.status.candidateOverflow` diagnostics, so its audited
   scalar status list remains `[]`; it is excluded from scalar `candidateOverflow` discovery.
 - `GPUEmergingHotSpots` advertises optional `count`: `output.count` aliases `includedCount`, the
@@ -456,14 +460,11 @@ tie rules and device limits can differ. `forms.variants` describes prepared or c
 `forms.recipeStages` qualifies each stage and its `appliesWhen` condition. Missing metadata means
 undeclared, rather than no alternative or guaranteed parity.
 
-Import the task search and output planner helpers from the public ontology entry:
+Import task search and operator lookup from the package root and output planning from the catalog.
 
 ```ts
-import {
-  describeOutputs,
-  getGPUAnalysisOperator,
-  searchGPUAnalysisTasks
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+import {getGPUAnalysisOperator, searchGPUAnalysisTasks} from '@luma-contributors/analysis';
+import {describeOutputs} from '@luma-contributors/analysis/catalog';
 
 const similarPixels = searchGPUAnalysisTasks('find similar pixels');
 const changed = searchGPUAnalysisTasks('change point', {question: 'what-changed'});
@@ -590,7 +591,7 @@ import {
   getGPUAnalysisOperator,
   getGPUAnalysisOperatorCatalog,
   queryGPUAnalysisOperators
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 
 // Everything that is limited to small inputs.
 queryGPUAnalysisOperators({tier: 'reference'});
@@ -630,7 +631,7 @@ documentation, with `status: 'partial'` and `contract: 'unaudited'` until a cont
 ## Public class reference targets
 
 Use the entry suffix and export name together. An entry suffix below means
-`@luma-contributors/analysis/<entry>`; `.` means the package root. These links supplement the
+`@luma-contributors/analysis/<entry>`. The package root provides operator lookup. These links supplement the
 existing class headings, including producers documented in family sections. They are documentation
 navigation targets, separate from the catalog's repository-relative `evidence.documentation`
 file paths, which remain suitable for file-existence checks. Same-name exports stay qualified;
@@ -713,9 +714,6 @@ Parameters heading alone is not a reference target. Recording taps use the recor
 
 | Entry | Exports | Reference |
 | --- | --- | --- |
-| `.` | `GPUSnapshotArena` | [Contract](./computation-record.md#snapshots) |
-| `.` | `GPUSnapshotTap` | [Contract](./computation-record.md#snapshots) |
-| `.` | `GPUComputationRecorder` | [Contract](./computation-record.md#recording-a-command-graph) |
 | `computation-record` | `GPUSnapshotArena` | [Contract](./computation-record.md#snapshots) |
 | `computation-record` | `GPUSnapshotTap` | [Contract](./computation-record.md#snapshots) |
 | `computation-record` | `GPUComputationRecorder` | [Contract](./computation-record.md#recording-a-command-graph) |
@@ -760,12 +758,10 @@ independent numerical operator. Recording infrastructure uses the same recording
 
 | Entry | Exports | Reference |
 | --- | --- | --- |
-| `.` | `GPUSnapshotArena` | [Contract](./computation-record.md#snapshots) |
-| `.` | `GPUComputationRecorder` | [Contract](./computation-record.md#recording-a-command-graph) |
 | `computation-record` | `GPUSnapshotArena` | [Contract](./computation-record.md#snapshots) |
 | `computation-record` | `GPUComputationRecorder` | [Contract](./computation-record.md#recording-a-command-graph) |
 | `gpu-spatial-analysis` | `GPURegionStatisticsReadback` | [Contract](#gpuregionstatisticsreadback) |
-| `gpu-spatial-analysis/ontology` | `AnalysisGeographicExtentAccumulator` | [Contract](#analysisgeographicextentaccumulator) |
+| `catalog` | `AnalysisGeographicExtentAccumulator` | [Contract](#analysisgeographicextentaccumulator) |
 | `raster-analysis` | `FlowFieldViewportTracker` | [Contract](#flowfieldviewporttracker) |
 | `analysis-core` | `AnalysisValidationError` | [Contract](#analysisvalidationerror) |
 | `analysis-core` | `GPUParameterBuffer` | [Contract](#gpuparameterbuffer) |
@@ -806,7 +802,7 @@ Call `destroy()` when done. See [region summary layout](./gpu-spatial-analysis/o
 
 #### `AnalysisGeographicExtentAccumulator`
 
-From `gpu-spatial-analysis/ontology`,
+From `@luma-contributors/analysis/catalog`,
 `AnalysisGeographicExtentAccumulator` accepts longitude/latitude with `add`, or literal edge paths
 with `addPath(positions, close)`. `getPlain()` returns source bounds and `getCovering()` returns a
 covering longitude arc, possibly with west greater than east across the antimeridian. Both return
@@ -1406,8 +1402,8 @@ the operation forms reference above.
 
 ## Browse by data and task
 
-These chooser links mirror the sidebar records. All existing page URLs, fragments and capability
-IDs remain available. Coverage and recordings stay with their related task groups.
+These chooser links mirror the sidebar and point to the task guides. Coverage and recordings stay
+with their related task groups.
 
 ### Start and choose
 
@@ -1511,10 +1507,6 @@ IDs remain available. Coverage and recordings stay with their related task group
 - [Geospatial coverage expansion](./gpu-spatial-analysis/coverage-expansion.md)
 - [Local variability, point patterns and spatial regression extensions](./gpu-spatial-analysis/statistical-expansion.md)
 
-#### Spatial analysis: Compatibility URLs
-
-- [Home ranges and recursion (compatibility URL)](./gpu-spatial-analysis/home-range-and-recursion-mob07.md)
-
 ### Network chooser
 
 #### Network: Start and choose
@@ -1548,12 +1540,6 @@ IDs remain available. Coverage and recordings stay with their related task group
 #### Network: Inspect recorded outputs and status
 
 - ["Network status and count checks"](./gpu-network/status-oracles.md)
-
-#### Network: Compatibility URLs
-
-- [Network time geography (compatibility URL)](./gpu-network/network-time-geography-mob09.md)
-- [Origin-destination flow models (compatibility URL)](./gpu-network/flow-models-mob10.md)
-- [Map-matched edge volumes (compatibility URL)](./gpu-network/map-matched-edge-volumes-mob05.md)
 
 ### Terrain chooser
 
@@ -1613,10 +1599,6 @@ IDs remain available. Coverage and recordings stay with their related task group
 - [Raster time series](./gpu-raster/raster-time-series.md)
 - [Raster change monitoring](./gpu-raster/raster-change-monitoring.md)
 - [Raster EOF analysis and lagged correlation](./gpu-raster/raster-eof-analysis.md)
-
-#### Raster analysis: Compatibility URLs
-
-- [Lagrangian diagnostics (compatibility URL)](./gpu-raster/lagrangian-diagnostics-mob06.md)
 
 ### Dataframe analysis chooser
 

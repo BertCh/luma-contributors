@@ -189,8 +189,8 @@ convenience function, and public parameter helpers. The
 `./pair-statistics/index`. Keep internal node builders and validators internal. Consumers import
 from `@luma-contributors/analysis/dataframe-analysis`; do not re-export luma.gl APIs.
 
-The catalog is assembled from several records. Follow all of these connections when changing
-the contributor:
+The public catalog at `@luma-contributors/analysis/catalog` draws on several records. Follow these
+connections when changing the contributor:
 
 - [Entry details](../modules/analysis/src/gpu-spatial-analysis/ontology/all-entry-points/entry-point-operator-details.ts#L1607):
   public entry point, summary, spec and documentation path.

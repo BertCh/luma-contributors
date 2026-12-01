@@ -22,7 +22,9 @@ The **LIB entry point** column names the directory under `modules/analysis/src` 
 
 | Directory | Import path |
 | --- | --- |
-| `analysis-core` | `@luma-contributors/analysis/analysis-core` (re-exports `graph-support`; the root entry exports only `computation-record`) |
+| Source root | `@luma-contributors/analysis` (task search, operator lookup and execution forms) |
+| `gpu-spatial-analysis/ontology` | `@luma-contributors/analysis/catalog` |
+| `analysis-core` | `@luma-contributors/analysis/analysis-core` (re-exports `graph-support`) |
 | `computation-record` | `@luma-contributors/analysis/computation-record` |
 | `gpu-spatial-analysis` | `@luma-contributors/analysis/gpu-spatial-analysis` |
 | `gpu-network` | `@luma-contributors/analysis/gpu-network` |

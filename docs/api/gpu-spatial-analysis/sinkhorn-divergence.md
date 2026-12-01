@@ -105,7 +105,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSinkhornDive
 - Packer: `getGPUSinkhornDivergenceParameterValues(settings)`, writes `GPU_SINKHORN_DIVERGENCE_PARAMETER_LENGTH` (6) `float32` values.
 - Packer: `instance.getParameterValues(settings)`, writes the `float32` parameter view.
 
-Settings of `getGPUSinkhornDivergenceParameterValues`:
+Parameter-buffer settings packed by `getGPUSinkhornDivergenceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

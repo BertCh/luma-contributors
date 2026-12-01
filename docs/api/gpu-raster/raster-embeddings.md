@@ -101,7 +101,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterEmbeddingSi
 
 - Packer: `getGPURasterEmbeddingSimilarityParameterValues(settings)`, writes `GPU_RASTER_EMBEDDING_SIMILARITY_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPURasterEmbeddingSimilarityParameterValues`:
+Parameter-buffer settings packed by `getGPURasterEmbeddingSimilarityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -138,7 +138,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterEmbeddingCh
 
 - Packer: `getGPURasterEmbeddingChangeParameterValues(settings)`, writes `GPU_RASTER_EMBEDDING_CHANGE_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPURasterEmbeddingChangeParameterValues`:
+Parameter-buffer settings packed by `getGPURasterEmbeddingChangeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -257,7 +257,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterEmbeddingPr
 
 - Packer: `getGPURasterEmbeddingProjectionParameterValues(settings)`, writes `GPU_RASTER_EMBEDDING_PROJECTION_PARAMETER_LENGTH` (6) `float32` values.
 
-Settings of `getGPURasterEmbeddingProjectionParameterValues`:
+Parameter-buffer settings packed by `getGPURasterEmbeddingProjectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

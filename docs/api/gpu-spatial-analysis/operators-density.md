@@ -427,7 +427,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUKernelDensit
 - Packer: `getGPUKernelDensityParameterValues(settings, grid)`, writes `GPU_KERNEL_DENSITY_PARAMETER_LENGTH` (9) `float32` values.
   - `grid` (`GPURasterMetadata`): The output grid: axis-aligned, with a nonzero finite cell size; its width and height must match the contributor's.
 
-Settings of `getGPUKernelDensityParameterValues`:
+Parameter-buffer settings packed by `getGPUKernelDensityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -559,7 +559,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUInverseDista
 - Packer: `instance.getParameterValues(settings, grid?)`, writes the `float32` parameter view.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUInverseDistanceWeightingParameterValues`:
+Parameter-buffer settings packed by `getGPUInverseDistanceWeightingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -707,7 +707,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUKriging`.
 - Packer: `getGPUKrigingParameterValues(settings, grid)`, writes `GPU_KRIGING_PARAMETER_LENGTH` (12) `float32` values.
   - `grid` (`GPURasterMetadata`): The output grid: axis-aligned; its width and height must match the contributor's.
 
-Settings of `getGPUKrigingParameterValues`:
+Parameter-buffer settings packed by `getGPUKrigingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -750,7 +750,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULocalKriging
 - Packer: `getGPULocalKrigingParameterValues(settings)`, writes `GPU_LOCAL_KRIGING_PARAMETER_LENGTH` (8) `float32` values.
 - Packer: `getGPULocalKrigingParameterValues(settings)`, writes `GPU_LOCAL_KRIGING_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPULocalKrigingParameterValues(settings)` for `LocalKrigingSettingsOptions & { covariance: GPUPredictionCovariance; }`:
+Parameter-buffer settings packed by `getGPULocalKrigingParameterValues(settings)` for `LocalKrigingSettingsOptions & { covariance: GPUPredictionCovariance; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -759,7 +759,7 @@ Settings of `getGPULocalKrigingParameterValues(settings)` for `LocalKrigingSetti
 | `coregionalizationModels` (optional) | `readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]` | One to four covariance structures with row-major square loading factors. |
 | `variableCount` (optional) | `number` | Co-kriging variables, 2..4. Defaults to 2 when loadings are supplied. |
 
-Settings of `getGPULocalKrigingParameterValues(settings)` for `LocalKrigingSettingsOptions & { coregionalizationModels: readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]; }`:
+Parameter-buffer settings packed by `getGPULocalKrigingParameterValues(settings)` for `LocalKrigingSettingsOptions & { coregionalizationModels: readonly { covariance: GPUPredictionCovariance; loadings: readonly number[]; }[]; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -792,7 +792,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpaceTimeKri
 
 - Packer: `getGPUSpaceTimeKrigingParameterValues(settings)`, writes `GPU_SPACE_TIME_KRIGING_PARAMETER_LENGTH` (28) `float32` values.
 
-Settings of `getGPUSpaceTimeKrigingParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeKrigingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -959,7 +959,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUDotDensity`.
 
 - Packer: `getGPUDotDensityParameterValues(settings)`, writes `GPU_DOT_DENSITY_PARAMETER_LENGTH` (8) `uint32` values.
 
-Settings of `getGPUDotDensityParameterValues`:
+Parameter-buffer settings packed by `getGPUDotDensityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -979,7 +979,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURandomPoints
   - Input port: `parameters`.
   - This consumer reads only `seed`; other settings in the shared layout are ignored.
 
-Settings of `getGPUDotDensityParameterValues`:
+Parameter-buffer settings packed by `getGPUDotDensityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

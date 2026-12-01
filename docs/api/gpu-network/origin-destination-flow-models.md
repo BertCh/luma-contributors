@@ -1,7 +1,5 @@
 # Flow models on origin-destination aggregation
 
-This is the canonical task guide. The [legacy URL](./flow-models-mob10.md) remains available.
-
 Import from `@luma-contributors/analysis/gpu-network`.
 
 Two contributors that work on zone-level flows: a parameter-free model that predicts flows from
@@ -114,7 +112,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUKernelFlowSmoothing`.
 
 - Packer: `getGPUKernelFlowSmoothingParameterValues(settings)`, writes `GPU_KERNEL_FLOW_SMOOTHING_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUKernelFlowSmoothingParameterValues`:
+Parameter-buffer settings packed by `getGPUKernelFlowSmoothingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -27,7 +27,7 @@ A `GPUSpatialWeights` is a first-class object, not only buffers. Every producer 
 `GPUSpatialWeightsAlgebra`, `GPUSpatialWeightsTranspose`) exposes `outputWeights`: the caller-owned
 views with `information` (`rowCount`, `transform` state `'raw' | 'binary' | 'row' | 'double' | 'variance' |
 'kernel' | 'symmetric' | 'unknown'`, `symmetric` as `true | false | 'unknown'` only where
-guaranteed, `hasSelfWeights`, `provenance` with source, criterion, `k`, `radius` and `order`) and
+guaranteed, `hasSelfWeights`, `provenance` with source, criterion, `neighborCount`, `radius` and `order`) and
 `status` (`overflow` and, where the producer computes it exactly, `requiredCount`) attached. Pass
 `outputWeights` to consumers: statistics read `information.transform` (a `'row'` W is
 re-standardized over the neighbors that remain after masking) and gate on both loss flags.
@@ -42,13 +42,20 @@ loss views whenever the input carries `complete`, including when the description
 certificate. When supplying a new certificate, include the loss views it accounts for in the same
 map. An absent certificate provides no completeness guarantee.
 
+Algebra, transforms and transpose preserve capacity loss and publish `outputWeights.status.complete`
+whenever any input supplies a certificate. The derived certificate is zero if a supplied certificate
+is zero or a capacity loss occurred. `candidateOverflow` reports capacity loss only, including
+inherited capacity loss. Supply a separate one-row uint32 `output.status.inputIncomplete` to read
+whether any input certificate was zero on the current submission. Consumers of the derived
+weights use `outputWeights.status.complete`.
+
 The optional `spatialContext` describes the coordinates and metric used to build the weights;
 `distances` and `information.provenance.radius` use its length unit. `GPUNeighborSearch` sets it;
 `GPUNearestFeatureWeights` sets it from the producing join's context passed to the adapter.
-Transforms, transpose and algebra propagate the spatial context. Transforms and whole-input
-transpose forward the input certificate by view identity. Chunked transpose and weights algebra
-account for `complete == 0` in aggregate `candidateOverflow` on routes that combine loss evidence.
-Algebra checks declared input contexts with `assertCompatibleGPUSpatialContexts`. Topology-only producers and uploaded weights may omit it.
+Transforms, transpose and algebra propagate the spatial context. Transforms and packed transpose
+can forward a single matrix certificate by view identity when it is the only evidence that needs
+checking. Algebra checks declared input contexts with `assertCompatibleGPUSpatialContexts`.
+Topology-only producers and uploaded weights may omit the spatial context.
 
 For weighted statistics, a slot is an active neighbor when its weight is
 positive, its neighbor ID is below the row count and it is not the row itself. A zero-weight slot is
@@ -320,7 +327,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULatticeWeigh
 
 - Packer: `getGPULatticeWeightsParameterValues(settings?)`, writes `GPU_LATTICE_WEIGHTS_PARAMETER_LENGTH` (2) `float32` values.
 
-Settings of `getGPULatticeWeightsParameterValues`:
+Parameter-buffer settings packed by `getGPULatticeWeightsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -396,8 +403,10 @@ operation, kernel profile and adaptive-versus-fixed choice are compile-time opti
 `bandwidth` also accepts a packed float32 view from `getGPUSpatialWeightsTransformParameterValues`;
 write new values through its `GPUParameterBuffer` between encodings. Numeric bandwidths remain
 supported as uploaded defaults. Updating bandwidth changes only existing slots; it does not
-rebuild the neighbor set or update a previously supplied numeric provenance radius. `output`, when given, must have exactly
-`weights.neighbors.length` values.
+rebuild the neighbor set or update a previously supplied numeric provenance radius. The writable
+float view can be supplied directly as `output` or as `output.weights` with
+`output.status.inputIncomplete`. It must have exactly `weights.neighbors.length` values. Omit
+the view to write in place.
 
 `outputWeights.information.transform` is the operation (`'average-reciprocal'` gives `'symmetric'`). `symmetric`
 is kept only where it is guaranteed: `'binary'`, `'double'` and `'average-reciprocal'` keep a `true`
@@ -433,7 +442,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialWeigh
 
 - Packer: `getGPUSpatialWeightsTransformParameterValues(settings)`, writes `GPU_SPATIAL_WEIGHTS_TRANSFORM_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUSpatialWeightsTransformParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialWeightsTransformParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -637,7 +646,7 @@ optional compile-time `weightTransform`, else `'unknown'`, because weight kind a
 are per-frame parameters; derive it from the same parameters with
 `getGPUNeighborSearchWeightTransform`), `symmetric` (true only for a planar radius self join
 without `queryMask` and a declared non-row transform; otherwise `'unknown'`), `provenance`
-(`criterion` `'knn'` or `'distance-band'`, and `k`) and `status` (`overflow`, `requiredCount`,
+(`criterion` `'knn'` or `'distance-band'`, with `neighborCount` for kNN) and `status` (`overflow`, `requiredCount`,
 `invalidCount`, and optional `candidateOverflow`). A requested candidateOverflow is overwritten
 with 0 on every submission, since neighbor search has no bounded intermediate candidate list.
 The inherited `count`, `uncertainCount`, `iterationCount`, `converged`,
@@ -738,7 +747,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUNeighborSear
 - Packer: `getGPUNeighborSearchParameterValues(settings)`, writes `GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH` (12; without `timeRadius`) or `GPU_NEIGHBOR_SEARCH_TEMPORAL_PARAMETER_LENGTH` (15; with `timeRadius` and `timeBounds`) `float32` values.
 - Packer: `getGPUNeighborSearchParameterValues(settings)`, writes `GPU_NEIGHBOR_SEARCH_PARAMETER_LENGTH` (12; without `timeRadius`) or `GPU_NEIGHBOR_SEARCH_TEMPORAL_PARAMETER_LENGTH` (15; with `timeRadius` and `timeBounds`) `float32` values.
 
-Settings of `getGPUNeighborSearchParameterValues(settings)` for `GPUNeighborSearchSettings & { mode: "radius"; searchRadius: number; maximumDistance?: undefined; }`:
+Parameter-buffer settings packed by `getGPUNeighborSearchParameterValues(settings)` for `GPUNeighborSearchSettings & { mode: "radius"; searchRadius: number; maximumDistance?: undefined; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -753,9 +762,9 @@ Settings of `getGPUNeighborSearchParameterValues(settings)` for `GPUNeighborSear
 | `rowStandardize` (optional) | `boolean` | Divides each row's weights by their sum (zero-sum rows stay zero). Defaults to false. |
 | `timeRadius` (optional) | `number` | Time window of a space-time search, in the `temporalContext` unit: a neighbor satisfies `\|t_target - t_query\| <= timeRadius`. Non-positive or non-finite makes every row empty. Required with `times`, and selects the `GPU_NEIGHBOR_SEARCH_TEMPORAL_PARAMETER_LENGTH`-word layout. |
 | `timeBounds` (optional) | `readonly [number, number]` | `[minimumTime, maximumTime]` covered by the index. Rows outside it are invalid, like rows outside `bounds`. Required with `timeRadius`. |
-| `mode` | `'radius'` | - |
+| `mode` | `'radius'` | Validates a required finite search radius for the radius-search contributor. |
 
-Settings of `getGPUNeighborSearchParameterValues(settings)` for `GPUNeighborSearchSettings & { mode: "knn"; searchRadius?: undefined; maximumDistance?: number | undefined; }`:
+Parameter-buffer settings packed by `getGPUNeighborSearchParameterValues(settings)` for `GPUNeighborSearchSettings & { mode: "knn"; searchRadius?: undefined; maximumDistance?: number | undefined; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -770,9 +779,9 @@ Settings of `getGPUNeighborSearchParameterValues(settings)` for `GPUNeighborSear
 | `rowStandardize` (optional) | `boolean` | Divides each row's weights by their sum (zero-sum rows stay zero). Defaults to false. |
 | `timeRadius` (optional) | `number` | Time window of a space-time search, in the `temporalContext` unit: a neighbor satisfies `\|t_target - t_query\| <= timeRadius`. Non-positive or non-finite makes every row empty. Required with `times`, and selects the `GPU_NEIGHBOR_SEARCH_TEMPORAL_PARAMETER_LENGTH`-word layout. |
 | `timeBounds` (optional) | `readonly [number, number]` | `[minimumTime, maximumTime]` covered by the index. Rows outside it are invalid, like rows outside `bounds`. Required with `timeRadius`. |
-| `mode` | `'knn'` | - |
+| `mode` | `'knn'` | Validates an optional distance cutoff for the nearest-neighbor contributor. |
 
-Settings of `getGPUNeighborSearchParameterValues(settings)` for `GPUNeighborSearchSettings & { mode?: undefined; }`:
+Parameter-buffer settings packed by `getGPUNeighborSearchParameterValues(settings)` for `GPUNeighborSearchSettings & { mode?: undefined; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -841,9 +850,10 @@ Chunked algebra applies these rules to each matching row chunk using local decla
 matrix defaults. The matrix excludes self slots only when every output chunk excludes them;
 a single excluded chunk does not establish a whole-matrix guarantee.
 
-Algebra carries operand `overflow != 0`, `candidateOverflow != 0` or `complete == 0` into
+Algebra carries operand `overflow != 0` and `candidateOverflow != 0` into
 `outputWeights.status.candidateOverflow`, regardless of whether the retained input fits the new
-destination. The direct packed and chunked contributors reject operand `iterationLimitReached`
+destination. An operand's `complete == 0` clears the derived `complete` certificate and sets
+`output.status.inputIncomplete` when requested. The direct packed and chunked contributors reject operand `iterationLimitReached`
 and `converged` views at construction. The chunked contributor checks each operand's root and
 chunks. The named GPU and CPU operation forms accept only `overflow` and `candidateOverflow`
 in operand status. Higher-order work scratch loss also sets
@@ -854,8 +864,9 @@ always require both output loss names; their candidate scratch is bounded. Corre
 as well as loss introduced by that order, and incomplete orders suppress global Moran inference.
 The CPU twin honors an explicit higher-order workCapacity at every intermediate frontier and
 visited union. When omitted, its frontiers are unbounded. `computeSpatialWeightsAlgebraOnCPU`
-returns the CSR arrays with its one-word uint32 diagnostics under `status.overflow`,
-`status.requiredCount` and `status.candidateOverflow`. After candidate loss, `requiredCount`
+returns the CSR arrays with one-word uint32 `status.overflow`, `status.requiredCount`,
+`status.candidateOverflow` and `status.inputIncomplete`. It also returns `status.complete`
+when any used operand supplies a certificate. After candidate loss, `requiredCount`
 in the raw algebra destination counts retained work. Correlogram `intermediates.orderWeights`
 uses the algebra's described output and omits `requiredCount` for orders above one, preserving
 `candidateOverflow` through row standardization.
@@ -940,7 +951,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialWeigh
 
 - Packer: `getGPUSpatialWeightsSummaryParameterValues(settings?)`, writes `GPU_SPATIAL_WEIGHTS_SUMMARY_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUSpatialWeightsSummaryParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialWeightsSummaryParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -985,8 +996,8 @@ stay compile-time. The tolerance is unused when `asymmetricSlots` is omitted.
 `outputWeights` carries the input loss flags (a truncated `W` gives a truncated `W'`) and the
 input `symmetric` flag for square output. Packed transpose omits input `count` and `requiredCount`:
 dropping columns can change those cardinalities. Read the terminal output offset for the retained
-count. Destination `output.status` ports are refused because packed transpose does not write them;
-use chunked output for destination capacity diagnostics. Requested distances require source
+count. Packed transpose accepts `output.status.inputIncomplete`. Use chunked output for
+destination capacity diagnostics. Requested distances require source
 distances on every input chunk. Writable output fields must have disjoint logical bytes, with
 disjoint aligned ranges for fields bound together. A `'row'` or `'variance'` state becomes `'unknown'`;
 `'double'` also becomes `'unknown'` unless the output is square and the input declares
@@ -1009,7 +1020,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialWeigh
 
 - Packer: `getGPUSpatialWeightsTransposeParameterValues(settings?)`, writes `GPU_SPATIAL_WEIGHTS_TRANSPOSE_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUSpatialWeightsTransposeParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialWeightsTransposeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1134,19 +1145,19 @@ graph.add(new GPUChunkedSpatialWeightsValidation(inputs));
 
 Reverse every link of chunked CSR weights into packed or chunked CSR.
 
-Keep the input's child and outer loss metadata: a larger transpose destination cannot recover
-omitted source neighbors. When child loss metadata exists, packed `candidateOverflow` combines
-root and child nonzero `overflow`/`candidateOverflow` flags and zero `complete` certificates.
-Removing a child port can conceal incomplete input. Packed output forwards matrix-level
-input status except `count` and `requiredCount`. When it aggregates child loss evidence, it
-publishes inherited completeness failure in `candidateOverflow` and omits the root `complete` view.
+A larger transpose destination cannot recover omitted source neighbors. When any child supplies
+capacity or completeness evidence, packed `candidateOverflow` combines root and child
+nonzero `overflow` and `candidateOverflow` flags. Packed output forwards other matrix-level
+input status except `count` and `requiredCount`. Both output layouts publish `complete` when
+any root or chunk certificate is supplied. The certificate accounts for all input certificates
+and capacity flags, including destination truncation for chunked output.
 An input `requiredCount` needs its producer's final overflow flag, either at the same scope or
 at the root when it covers that chunk. Verify completeness before omitting `converged`,
 `iterationLimitReached` or `unresolvedCount` and passing the CSR.
 Read `offsets[columnCount]` for the retained slot count. Packed output writes CSR offsets,
-neighbors, weights, optional measured distances and optional `asymmetricSlots`; it refuses
-destination `output.status` because it has no writer for those ports. Use independently chunked
-output when destination capacity diagnostics are needed. Requested distances require measured
+neighbors, weights, optional measured distances, optional `asymmetricSlots` and optional
+`output.status.inputIncomplete`. Use independently chunked output when destination capacity
+diagnostics are needed. Requested distances require measured
 distances on every input chunk. Writable destinations must have disjoint logical bytes and,
 when bound together, disjoint aligned binding ranges. The packed neighbor/weight/distance
 bindings and `columnCount + 1` offsets must each fit the device limit; chunked input alone does
@@ -1197,7 +1208,10 @@ chunk-only kNN declarations also survive a binary transform before an adaptive k
 
 A chunk information or provenance field that is present but undefined does not erase the matrix
 value; a defined chunk field takes precedence.
-Chunk layout and destination-array entries are captured once at construction. Replacing a caller
+Supply the destination array directly as `output` or as `output.weights` with
+`output.status.inputIncomplete`. The matrix's published certificate includes certificates and
+capacity flags from the root and every chunk. Chunk layout and destination-array entries are
+captured once at construction. Replacing a caller
 array entry later does not redirect row-local, global-normalization or symmetrization writes;
 `outputWeights` names the views actually written. Their GPU contents remain per-frame data.
 Symmetrization accepts local loss-status ports on complete chunks. Its private transpose reads
@@ -1242,7 +1256,9 @@ Resolution accumulates explicit declarations: an omitted outer unit cannot hide 
 two chunk units, and compatible chunk units remain explicit on the returned matrix.
 
 The producer's outputWeights adds aggregate matrix overflow for destination truncation across output
-chunks and candidateOverflow for either operand loss cause or intermediate loss. Writable output
+chunks and `candidateOverflow` for inherited or intermediate capacity loss. If any root or
+chunk supplies a certificate, the derived matrix publishes `complete`. The optional caller-owned
+`output.status.inputIncomplete` reports a failed operand certificate. Writable output
 ranges, including diagnostics, must be disjoint across chunks. Its chunks omit local loss fields so it can feed statistics directly; callers
 retain per-chunk diagnostics in their original output allocation. Aggregate words are overwritten
 on every submission, including recovery. Lattice and fuzzy-contiguity producers, which have no
@@ -1354,7 +1370,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMapColoring`
 
 - Packer: `getGPUMapColoringParameterValues(settings?)`, writes `GPU_MAP_COLORING_PARAMETER_LENGTH` (1) `uint32` values.
 
-Settings of `getGPUMapColoringParameterValues`:
+Parameter-buffer settings packed by `getGPUMapColoringParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -122,10 +122,14 @@ while `1/32` is significant at the exactly representable `.03125`. The same deci
 Before presenting inference, check that `invalidQuantile`, `status.overflow`,
 `status.weightsOverflow`, `status.candidateOverflow` and `status.invalidInput` are zero.
 A zero `weights.status.complete` at root or child-chunk scope suppresses inference and writes
-`analysisCount = 0` even if both inherited capacity flags are clear. Optional
-`output.status.complete = 1` certifies that the nonempty analysis population was tested in full.
-A zero certificate can also reflect rows with no positive observed join count. Use `tested` to
-identify tested rows when presenting a partial population.
+`analysisCount = 0` even if both inherited capacity flags are clear.
+
+| Optional status word | Meaning |
+| --- | --- |
+| `output.status.complete` | One when the analysis population is nonempty and every eligible row was tested without weights loss, invalid settings or neighbor-capacity loss. A valid nonempty population with zero eligible rows is complete. |
+| `output.status.ineligibleCount` | Counts analysis rows untested by design, including rows outside the selected class and members with zero observed joins. |
+
+Use `tested = 1` to identify each row with inference.
 
 Every terminal output must be a distinct packed caller-owned view to permit readback. Internal
 scratch is graph-owned. Inputs and outputs must not alias. Destruction follows normal graph and
@@ -175,7 +179,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUQuantileLISA
   - Input port: `parameters`.
   - `options` (`{maximumPermutations?: number}`)
 
-Settings of `getGPUPermutationParameterValues`:
+Parameter-buffer settings packed by `getGPUPermutationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

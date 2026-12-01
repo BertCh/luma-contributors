@@ -1,9 +1,5 @@
 # Home ranges and recursions
 
-The [historical MOB07 URL](./home-range-and-recursion-mob07.md) retains contributor and parameter
-fragments as anchors and links. This canonical page owns the generated parameter references and
-lens slots; capability IDs and recording associations are unchanged. Use this task URL for new links.
-
 Brownian bridge utilization distributions with volume isopleths, and recursion analysis (revisits,
 residence time, first passage time) of trajectories. Planar only. Out of scope: continuous-time
 movement models and autocorrelated kernel density estimation (ctmm).
@@ -117,7 +113,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUBrownianBrid
 
 - Packer: `getGPUBrownianBridgeUtilizationParameterValues(settings)`, writes `GPU_BROWNIAN_BRIDGE_UTILIZATION_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUBrownianBridgeUtilizationParameterValues`:
+Parameter-buffer settings packed by `getGPUBrownianBridgeUtilizationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -153,7 +149,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUUtilizationV
 
 - Packer: `getGPUUtilizationVolumeIsoplethsParameterValues(settings)`, writes `GPU_UTILIZATION_VOLUME_ISOPLETHS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUUtilizationVolumeIsoplethsParameterValues`:
+Parameter-buffer settings packed by `getGPUUtilizationVolumeIsoplethsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -76,11 +76,11 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUVecchiaLogLi
 
 - Packer: `getGPUVecchiaLogLikelihoodParameterValues(covariance)`, writes the `float32` parameter view.
 
-Settings of `getGPUVecchiaLogLikelihoodParameterValues`:
+Parameter-buffer settings packed by `getGPUVecchiaLogLikelihoodParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `model` | `GPUVecchiaCovarianceModel` | - |
+| `model` | `GPUVecchiaCovarianceModel` | Correlation family applied to the spatial lag scaled by the range. |
 | `range` | `number` | Effective range, positive. |
 | `sill` | `number` | Partial sill, at least 0. |
 | `nugget` (optional) | `number` | Process microscale variance. Matern 3/2 needs at least `VECCHIA_NUGGET_FLOOR_FRACTION * sill`. |
@@ -127,51 +127,51 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUVecchiaSpace
   - `target` (`Float32Array`): Optional destination of at least 28 elements.
   - `searchAnisotropy` (`number`): Space units per unit of time, needed when the model has none.
 
-Settings of `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "separable"; sill: number; spatial: SpaceTimeVariogramStructure; temporal: SpaceTimeVariogramStructure; }`:
+Parameter-buffer settings packed by `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "separable"; sill: number; spatial: SpaceTimeVariogramStructure; temporal: SpaceTimeVariogramStructure; }`:
 
 | Field | Type | Description |
 |---|---|---|
-| `type` | `'separable'` | - |
-| `sill` | `number` | - |
-| `spatial` | `SpaceTimeVariogramStructure` | - |
-| `temporal` | `SpaceTimeVariogramStructure` | - |
+| `type` | `'separable'` | Selects the product of spatial and temporal correlations. |
+| `sill` | `number` | Total variance in squared observation units, nonnegative for fits and strictly positive for GPU kriging and Vecchia packing. |
+| `spatial` | `SpaceTimeVariogramStructure` | Spatial structure in distance units, with nugget plus sill equal to one. |
+| `temporal` | `SpaceTimeVariogramStructure` | Temporal structure in time-lag units, with nugget plus sill equal to one. |
 
-Settings of `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "product-sum"; k: number; spatial: SpaceTimeVariogramStructure; temporal: SpaceTimeVariogramStructure; }`:
-
-| Field | Type | Description |
-|---|---|---|
-| `type` | `'product-sum'` | - |
-| `k` | `number` | - |
-| `spatial` | `SpaceTimeVariogramStructure` | - |
-| `temporal` | `SpaceTimeVariogramStructure` | - |
-
-Settings of `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "metric"; joint: SpaceTimeVariogramStructure; anisotropy: number; }`:
+Parameter-buffer settings packed by `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "product-sum"; k: number; spatial: SpaceTimeVariogramStructure; temporal: SpaceTimeVariogramStructure; }`:
 
 | Field | Type | Description |
 |---|---|---|
-| `type` | `'metric'` | - |
-| `joint` | `SpaceTimeVariogramStructure` | - |
-| `anisotropy` | `number` | - |
+| `type` | `'product-sum'` | Selects the sum of the marginal covariances plus their scaled product. |
+| `k` | `number` | Nonnegative weight on the product of the marginal covariances, in inverse variance units. |
+| `spatial` | `SpaceTimeVariogramStructure` | Spatial structure with range in distance units and variance in squared observation units. |
+| `temporal` | `SpaceTimeVariogramStructure` | Temporal structure with range in time-lag units and variance in squared observation units. |
 
-Settings of `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "sum-metric"; spatial: SpaceTimeVariogramStructure; temporal: SpaceTimeVariogramStructure; joint: SpaceTimeVariogramStructure; anisotropy: number; }`:
-
-| Field | Type | Description |
-|---|---|---|
-| `type` | `'sum-metric'` | - |
-| `spatial` | `SpaceTimeVariogramStructure` | - |
-| `temporal` | `SpaceTimeVariogramStructure` | - |
-| `joint` | `SpaceTimeVariogramStructure` | - |
-| `anisotropy` | `number` | - |
-
-Settings of `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "gneiting"; nugget: number; sill: number; spatialRange: number; temporalRange: number; alpha: number; gamma: number; beta: number; tau: number; }`:
+Parameter-buffer settings packed by `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "metric"; joint: SpaceTimeVariogramStructure; anisotropy: number; }`:
 
 | Field | Type | Description |
 |---|---|---|
-| `type` | `'gneiting'` | - |
-| `nugget` | `number` | - |
-| `sill` | `number` | - |
-| `spatialRange` | `number` | - |
-| `temporalRange` | `number` | - |
+| `type` | `'metric'` | Selects a single structure on the joint space-time distance. |
+| `joint` | `SpaceTimeVariogramStructure` | Joint structure with range in spatial distance units after scaling the time lag. |
+| `anisotropy` | `number` | Positive scale converting time lag to spatial distance in the joint metric. |
+
+Parameter-buffer settings packed by `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "sum-metric"; spatial: SpaceTimeVariogramStructure; temporal: SpaceTimeVariogramStructure; joint: SpaceTimeVariogramStructure; anisotropy: number; }`:
+
+| Field | Type | Description |
+|---|---|---|
+| `type` | `'sum-metric'` | Selects the sum of spatial, temporal and joint structures. |
+| `spatial` | `SpaceTimeVariogramStructure` | Spatial structure with range in distance units and variance in squared observation units. |
+| `temporal` | `SpaceTimeVariogramStructure` | Temporal structure with range in time-lag units and variance in squared observation units. |
+| `joint` | `SpaceTimeVariogramStructure` | Joint structure with range in spatial distance units after scaling the time lag. |
+| `anisotropy` | `number` | Positive scale converting time lag to spatial distance in the joint metric. |
+
+Parameter-buffer settings packed by `getGPUVecchiaSpaceTimeLogLikelihoodParameterValues(model, target?, searchAnisotropy?)` for `{ type: "gneiting"; nugget: number; sill: number; spatialRange: number; temporalRange: number; alpha: number; gamma: number; beta: number; tau: number; }`:
+
+| Field | Type | Description |
+|---|---|---|
+| `type` | `'gneiting'` | Selects the Gneiting correlation with space-time interaction controlled by `beta`. |
+| `nugget` | `number` | Nonnegative microscale covariance in squared observation units, added only at zero spatial and temporal lag. |
+| `sill` | `number` | Partial sill in squared observation units, nonnegative for fits and strictly positive for GPU kriging and Vecchia packing. |
+| `spatialRange` | `number` | Positive distance at which the structured covariance at zero time lag is `sill * exp(-3)`. |
+| `temporalRange` | `number` | Positive time lag at which the structured covariance at zero spatial distance is `sill * exp(-3)`. |
 | `alpha` | `number` | Temporal smoothness, in (0, 1]. |
 | `gamma` | `number` | Spatial smoothness, in (0, 1]. |
 | `beta` | `number` | Space-time interaction, in [0, 1]; 0 is separable. |

@@ -403,7 +403,7 @@ Evidence: declaration reading; `modules/analysis/test/gpu-raster/isolines/gpu-is
 
 Problem: packed uint32 join keys and dense uint32 aggregation keys below `output.length` (`gpu-core/gpu-hash-join.d.ts`, `gpu-group-aggregation.d.ts`). H3 `0x8928308280fffff`, Quadbin and Arrow Int64 do not fit. Keys 7 and 4,000,000,000 require four billion output rows. Dense float grouped sums in 10.0.0 are fixed-order and still round. Low-level hash join has no row mask.
 
-Change: `uint32x2` keys, low word first in storage, for hash index/join/grouping; compact sparse `(key, statistic)` output with count/overflow; left mask and 1:n aggregates over repeated right keys. Retires `GPUKeyLookup` in `dataframe-analysis/key-join/gpu-key-join.ts`, count/sum/mean/min/max of `GPUGroupStatistics` in `dataframe-analysis/group-statistics/gpu-group-statistics.ts` (moments/order statistics remain), and table build of `GPUCellAggregation` in `gpu-spatial-analysis/cell-aggregation/gpu-cell-aggregation.ts`. Evidence: declaration reading.
+Change: `uint32x2` keys, low word first in storage, for hash index/join/grouping; compact sparse `(key, statistic)` output with count/overflow; left mask and 1:n aggregates over repeated right keys. Retires `GPUKeyLookup` in `dataframe-analysis/key-join/gpu-key-lookup.ts`, count/sum/mean/min/max of `GPUGroupStatistics` in `dataframe-analysis/group-statistics/gpu-group-statistics.ts` (moments/order statistics remain), and table build of `GPUCellAggregation` in `gpu-spatial-analysis/cell-aggregation/gpu-cell-aggregation.ts`. Evidence: declaration reading.
 
 ### 10. Exact point-in-ring fallback
 

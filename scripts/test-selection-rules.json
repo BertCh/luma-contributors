@@ -161,7 +161,7 @@
       "reason": "Recorded lens inputs are enumerated or read by computed path"
     },
     {
-      "glob": ["docs/**/*.md", "modules/*/docs/**", "dev-docs/**", "README.md", "AGENTS.md", "CHANGELOG.md"],
+      "glob": ["docs/**/*.md", "dev-docs/**", "README.md", "AGENTS.md", "CHANGELOG.md"],
       "when": "always",
       "specs": [
         "modules/analysis/test/analysis-core/doc-parameters.node.spec.ts",

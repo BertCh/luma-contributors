@@ -69,7 +69,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSnapshotCov
 - Packer: `getGPURasterSnapshotCovarianceParameterValues(settings, cellCount)`, writes `GPU_RASTER_SNAPSHOT_COVARIANCE_PARAMETER_LENGTH` (2) `float32` values.
   - `cellCount` (`number`)
 
-Settings of `getGPURasterSnapshotCovarianceParameterValues`:
+Parameter-buffer settings packed by `getGPURasterSnapshotCovarianceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -109,7 +109,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterEOFProjecti
   - Input port: `parameters`.
   - `cellCount` (`number`)
 
-Settings of `getGPURasterSnapshotCovarianceParameterValues`:
+Parameter-buffer settings packed by `getGPURasterSnapshotCovarianceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -138,7 +138,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterLaggedCorre
 
 - Packer: `getGPURasterLaggedCorrelationParameterValues(settings?)`, writes `GPU_RASTER_LAGGED_CORRELATION_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPURasterLaggedCorrelationParameterValues`:
+Parameter-buffer settings packed by `getGPURasterLaggedCorrelationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

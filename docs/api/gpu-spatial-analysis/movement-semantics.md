@@ -129,7 +129,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectorySt
 
 - Packer: `getGPUTrajectoryStaypointsParameterValues(settings)`, writes `GPU_TRAJECTORY_STAYPOINTS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTrajectoryStaypointsParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectoryStaypointsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -198,7 +198,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectoryLo
 
 - Packer: `getGPUTrajectoryLocationsParameterValues(settings)`, writes `GPU_TRAJECTORY_LOCATIONS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTrajectoryLocationsParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectoryLocationsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -252,7 +252,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectorySe
 
 - Packer: `getGPUTrajectorySegmentsParameterValues(settings)`, writes `GPU_TRAJECTORY_SEGMENTS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTrajectorySegmentsParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectorySegmentsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -354,7 +354,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectoryOu
 
 - Packer: `getGPUTrajectoryOutlierFlagsParameterValues(settings)`, writes `GPU_TRAJECTORY_OUTLIER_FLAGS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTrajectoryOutlierFlagsParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectoryOutlierFlagsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -380,7 +380,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectoryHa
 
 - Packer: `getGPUTrajectoryHampelParameterValues(settings)`, writes `GPU_TRAJECTORY_HAMPEL_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTrajectoryHampelParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectoryHampelParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -409,7 +409,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectorySp
 
 - Packer: `getGPUTrajectorySplitParameterValues(settings)`, writes `GPU_TRAJECTORY_SPLIT_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTrajectorySplitParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectorySplitParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -436,7 +436,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectoryTh
 
 - Packer: `getGPUTrajectoryThinningParameterValues(settings)`, writes `GPU_TRAJECTORY_THINNING_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTrajectoryThinningParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectoryThinningParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

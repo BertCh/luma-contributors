@@ -368,7 +368,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULISAMarkov`.
 - Packer: `getGPUSpatialAutocorrelationParameterValues(settings?)`, writes `GPU_SPATIAL_AUTOCORRELATION_PARAMETER_LENGTH` (8) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUSpatialAutocorrelationParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialAutocorrelationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -557,7 +557,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUKnoxTest`.
 - Packer: `getGPUSpaceTimeParameterValues(settings)`, writes `GPU_SPACE_TIME_PARAMETER_LENGTH` (4) `uint32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUSpaceTimeParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -576,7 +576,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUMantelTest`.
 - Packer: `getGPUSpaceTimeParameterValues(settings)`, writes `GPU_SPACE_TIME_PARAMETER_LENGTH` (4) `uint32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUSpaceTimeParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -681,7 +681,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUJacquezTest`
 - Packer: `getGPUSpaceTimeParameterValues(settings)`, writes `GPU_SPACE_TIME_PARAMETER_LENGTH` (4) `uint32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUSpaceTimeParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -700,7 +700,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULocalKnox`.
 - Packer: `getGPUSpaceTimeParameterValues(settings)`, writes `GPU_SPACE_TIME_PARAMETER_LENGTH` (4) `uint32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUSpaceTimeParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -719,7 +719,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUNearRepeatKn
 - Packer: `getGPUSpaceTimeParameterValues(settings)`, writes `GPU_SPACE_TIME_PARAMETER_LENGTH` (4) `uint32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUSpaceTimeParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -931,7 +931,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialScanS
 
 - Packer: `getGPUSpatialScanStatisticParameterValues(settings)`, writes `GPU_SPATIAL_SCAN_STATISTIC_PARAMETER_LENGTH` (8) `uint32` values.
 
-Settings of `getGPUSpatialScanStatisticParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialScanStatisticParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -70,15 +70,15 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSpectralFil
 
 - Packer: `getGPURasterSpectralFilterParameterValues(settings?)`, writes `GPU_RASTER_SPECTRAL_FILTER_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPURasterSpectralFilterParameterValues`:
+Parameter-buffer settings packed by `getGPURasterSpectralFilterParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
 | `cutoff` (optional) | `number` | Low-pass includes this radius; high-pass excludes it. Default 0.25 cycles/pixel. |
-| `lowerCutoff` (optional) | `number` | - |
-| `upperCutoff` (optional) | `number` | - |
+| `lowerCutoff` (optional) | `number` | Inclusive inner radius of the band-pass filter, defaulting to 0 cycles/pixel. |
+| `upperCutoff` (optional) | `number` | Inclusive outer radius of the band-pass filter, defaulting to 0.25 cycles/pixel. |
 | `sigma` (optional) | `number` | Gaussian standard deviation in frequency space, default 0.1 cycles/pixel. |
 | `notchCenter` (optional) | `readonly [number, number]` | Notch center (column,row) frequency in [-0.5,0.5]; its conjugate is also removed. |
-| `notchRadius` (optional) | `number` | - |
+| `notchRadius` (optional) | `number` | Inclusive radius of the rejected disk around each notch center, defaulting to 0.05 cycles/pixel. |
 
 {/* /parameters */}

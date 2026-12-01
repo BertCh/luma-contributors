@@ -382,7 +382,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUTimeWindowFilt
 - Packer: `getGPUTimeWindowFilterParameterValues(settings)`, writes `GPU_TIME_WINDOW_FILTER_PARAMETER_LENGTH` (8) `float32` values.
 - Packer: `getGPUTimeWindowFilterWordParameterValues(settings)`, writes `GPU_TIME_WINDOW_FILTER_WORD_PARAMETER_LENGTH` (8) `uint32` values.
 
-Settings of `getGPUTimeWindowFilterParameterValues`:
+Parameter-buffer settings packed by `getGPUTimeWindowFilterParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -391,7 +391,7 @@ Settings of `getGPUTimeWindowFilterParameterValues`:
 | `startFadeDuration` (optional) | `number` | Fade weight ramps 0 to 1 over `[start, start + startFadeDuration]`. 0 (default) disables the ramp. |
 | `endFadeDuration` (optional) | `number` | Fade weight ramps 1 to 0 over `[end - endFadeDuration, end]`. 0 (default) disables the ramp. |
 
-Settings of `getGPUTimeWindowFilterWordParameterValues`:
+Parameter-buffer settings packed by `getGPUTimeWindowFilterWordParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -840,7 +840,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUBivariateClass
 
 - Packer: `getGPUBivariateClassificationParameterValues(settings)`, writes `GPU_BIVARIATE_CLASSIFICATION_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUBivariateClassificationParameterValues`:
+Parameter-buffer settings packed by `getGPUBivariateClassificationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -877,7 +877,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUClassBreaks`.
 - Packer: `getGPUClassBreaksParameterValues(settings, maximumClassCount)`, writes `getGPUClassBreaksParameterLength(...)` `float32` values.
   - `maximumClassCount` (`number`): Compile-time class capacity of the contributor.
 
-Settings of `getGPUClassBreaksParameterValues`:
+Parameter-buffer settings packed by `getGPUClassBreaksParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -927,11 +927,11 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUScalarScale`.
 
 - Packer: `getGPUScalarScaleParameterValues(settings)`, writes `GPU_SCALAR_SCALE_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUScalarScaleParameterValues`:
+Parameter-buffer settings packed by `getGPUScalarScaleParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `scale` | `'linear' \| 'sqrt' \| 'log' \| 'identity' \| 'point'` | - |
+| `scale` | `'linear' \| 'sqrt' \| 'log' \| 'identity' \| 'point'` | Selects linear, square-root, logarithmic, identity or point-domain mapping. |
 | `domainCount` | `number` | Numeric modes require exactly two entries. Point accepts zero through the capacity. |
 | `nullValue` (optional) | `number` | A finite value written for nulls, unknown categories and invalid numerical results. |
 | `invert` (optional) | `boolean` | Reverse the GPU domain as the output range of the native fixed (identity) scale only. |
@@ -977,7 +977,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUColorScale`.
 - Packer: `getGPUColorScaleParameterValues(settings)`, writes `GPU_COLOR_SCALE_PARAMETER_LENGTH` (9) `float32` values.
 - Packer: `getGPUColorScaleParameterValues(settings)`, writes `GPU_COLOR_SCALE_PARAMETER_LENGTH` (9) `float32` values.
 
-Settings of `getGPUColorScaleParameterValues(settings)` for `GPUColorScaleSettings`:
+Parameter-buffer settings packed by `getGPUColorScaleParameterValues(settings)` for `GPUColorScaleSettings`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -992,7 +992,7 @@ Settings of `getGPUColorScaleParameterValues(settings)` for `GPUColorScaleSettin
 | `logFloor` (optional) | `number` | Value that replaces `v <= 0` (and non-positive domain entries) on the `log` scale, as kepler does with a small positive floor. `NaN` treats such rows as no-data. Default `1e-5`. |
 | `exponent` (optional) | `number` | Exponent of the `pow` scale. Default `1`. |
 
-Settings of `getGPUColorScaleParameterValues(settings)` for `GPUColorScaleResidentThresholdSettings`:
+Parameter-buffer settings packed by `getGPUColorScaleParameterValues(settings)` for `GPUColorScaleResidentThresholdSettings`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1004,7 +1004,7 @@ Settings of `getGPUColorScaleParameterValues(settings)` for `GPUColorScaleReside
 | `noDataColor` (optional) | `number` | Packed `rgba8` colour (`r \| g << 8 \| b << 16 \| a << 24`) for no-data rows. Default `0`. |
 | `logFloor` (optional) | `number` | Value that replaces `v <= 0` (and non-positive domain entries) on the `log` scale, as kepler does with a small positive floor. `NaN` treats such rows as no-data. Default `1e-5`. |
 | `exponent` (optional) | `number` | Exponent of the `pow` scale. Default `1`. |
-| `scale` | `'threshold'` | - |
+| `scale` | `'threshold'` | Selects threshold lookup, which derives `k + 1` edges from a positive class count `k` in the GPU `classCount` view. |
 | `domainCount` (optional) | `never` | Forbidden for this settings branch. |
 
 {/* /parameters */}
@@ -1049,7 +1049,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUColumnQuantile
 
 - Packer: `getGPUColumnQuantilesParameterValues(settings)`, writes `getGPUColumnQuantilesParameterLength(...)` `float32` values.
 
-Settings of `getGPUColumnQuantilesParameterValues`:
+Parameter-buffer settings packed by `getGPUColumnQuantilesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1896,7 +1896,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUPointPatternIn
 
 - Packer: `getGPUPointPatternIndicesParameterValues(settings)`, writes `GPU_POINT_PATTERN_INDICES_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUPointPatternIndicesParameterValues`:
+Parameter-buffer settings packed by `getGPUPointPatternIndicesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1931,7 +1931,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPURipley`.
 
 - Packer: `getGPURipleyParameterValues(settings)`, writes `GPU_RIPLEY_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPURipleyParameterValues`:
+Parameter-buffer settings packed by `getGPURipleyParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1965,7 +1965,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPURipleyDistance
 
 - Packer: `getGPURipleyDistanceFunctionsParameterValues(settings)`, writes `GPU_RIPLEY_DISTANCE_FUNCTIONS_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPURipleyDistanceFunctionsParameterValues`:
+Parameter-buffer settings packed by `getGPURipleyDistanceFunctionsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2003,7 +2003,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPURipleyEnvelope
 - Packer: `getGPURipleyParameterValues(settings)`, writes `GPU_RIPLEY_PARAMETER_LENGTH` (8) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPURipleyParameterValues`:
+Parameter-buffer settings packed by `getGPURipleyParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2037,7 +2037,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUSpatialCorrelo
 
 - Packer: `getGPUSpatialCorrelogramParameterValues(settings)`, writes `GPU_SPATIAL_CORRELOGRAM_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUSpatialCorrelogramParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialCorrelogramParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2070,7 +2070,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUVariogram`.
 
 - Packer: `getGPUVariogramParameterValues(settings)`, writes `GPU_VARIOGRAM_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUVariogramParameterValues`:
+Parameter-buffer settings packed by `getGPUVariogramParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2184,7 +2184,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUCompositeScore
 
 - Packer: `getGPUCompositeScoreParameterValues(settings)`, writes `GPU_COMPOSITE_SCORE_PARAMETER_LENGTH` `float32` values.
 
-Settings of `getGPUCompositeScoreParameterValues`:
+Parameter-buffer settings packed by `getGPUCompositeScoreParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2294,7 +2294,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUInequality`.
 
 - Packer: `getGPUInequalityParameterValues(settings?)`, writes `GPU_INEQUALITY_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUInequalityParameterValues`:
+Parameter-buffer settings packed by `getGPUInequalityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2936,7 +2936,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUSpaceTimeVario
 
 - Packer: `getGPUSpaceTimeVariogramParameterValues(settings)`, writes `GPU_SPACE_TIME_VARIOGRAM_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUSpaceTimeVariogramParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeVariogramParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

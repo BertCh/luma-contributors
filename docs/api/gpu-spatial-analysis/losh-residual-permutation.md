@@ -71,8 +71,8 @@ Untested rows have NaN p-values, exceedances `GPU_LOCAL_PERMUTATION_NOT_TESTED`,
 zero significance. Invalid draw requests and incomplete upstream weights suppress inference.
 The inference status reports an exceeded neighbor limit in `overflow`, and affected rows are
 untested. Optional `invalidInput` reports a draw count outside `[1, maximumPermutations]`
-or an invalid significance cutoff. Optional `weightsOverflow`, `candidateOverflow` and
-`complete` follow the [local permutation test contract](./operators-statistics.md#gpulocalpermutationtest-and-gpuglobalpermutationtest).
+or an invalid significance cutoff. Optional `weightsOverflow`, `candidateOverflow`,
+`complete` and `ineligibleCount` follow the [local permutation test contract](./operators-statistics.md#gpulocalpermutationtest-and-gpuglobalpermutationtest).
 All output views must be mutually disjoint and disjoint from input views.
 
 `multipleTesting` uses the shared adjustment contributor; its family is every finite

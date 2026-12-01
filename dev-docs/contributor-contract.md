@@ -58,7 +58,7 @@ allowances and citations of enforced bounds.
 - A numeric prop that does not change a buffer shape or a loop bound is read from a parameters view filled by a `getGPU<Name>ParameterValues` packer (hosted in a `GPUParameterBuffer`), so changing it does not recompile.
 - Row counts, capacities, slice counts, and which optional views exist are compile-time. The class documentation lists each prop under "per-frame" or "compile-time".
 - Snapshot compile-time scalars, options and nested port maps before validating them at construction. Keep the identities of GPU views and buffers so their contents remain per-frame inputs; later mutation of the caller's props must not change validated shapes or bindings. The chunk-contributor authoring fixture in `modules/analysis/test/analysis-core/graph-chunk-dispatch.test-utils.ts` demonstrates this for options.
-- For new field selections, pass a literal tuple of keys to the internal `captureConstructionFields` helper. The inferred return type exposes only the selected keys. Keep that type through validation and deferred graph factories. Select and copy nested option and output maps explicitly. Retain graph views and buffers by identity.
+- Pass a literal tuple of keys (or a key constant declared `as const`) to the internal `captureConstructionFields` helper. The inferred return type exposes only the selected keys. When the key list is genuinely computed at run time, use `captureConstructionFieldSubset`, whose result types every selected field as optional. Never cast a selection back to the whole props type. Keep that type through validation and deferred graph factories. Select and copy nested option and output maps explicitly. Retain graph views and buffers by identity.
 
 ## 6. Declared context
 
@@ -89,6 +89,7 @@ allowances and citations of enforced bounds.
 - The shared bounded-result vocabulary does not promise a writer for every optional word. Concrete writable status types select only supported fields and reject unsupported requested views before snapshotting; every accepted output word has a writer on every route.
 - `uncertainCount` is the exact number of classifications resolved through the documented fallback. `unresolvedCount` counts work still unresolved after the named stage; these counts describe different outcomes.
 - An intermediate capacity that was too small is `candidateOverflow`. It is not folded into `overflow`.
+- For derived spatial weights, `candidateOverflow` reports inherited or intermediate capacity loss. The result publishes `complete` whenever an input supplies a certificate. A zero input certificate clears `complete` and sets the optional caller-owned one-row uint32 `output.status.inputIncomplete` for that submission (maintainer decision of 2026-12-01, reversing CPL-03).
 - A consumer of a supplied incomplete-result status propagates it in its own status, suppresses dependent results, or refuses/falls back; it never ignores the flag. Compact `requiredCount` counts accepted rows reaching the final stage, before output truncation; it is a lower bound after candidate loss or uint32 saturation.
 - A deliberate approximation sets `approximation`.
 - Per-row status words document every bit in the output type.
@@ -136,7 +137,7 @@ allowances and citations of enforced bounds.
 
 ## 12. Registry
 
-- Every exported contributor has an entry in the operator catalog (`gpu-spatial-analysis/ontology`) with its package, tier, limits, coordinate model and reference.
+- Every exported contributor has an entry in the operator catalog (`@luma-contributors/analysis/catalog`, source in `gpu-spatial-analysis/ontology`) with its package, tier, limits, coordinate model and reference.
 - Catalog registration identifies both the public package entry point and export name, including barrel aliases. Same-name exports in different entry points require separate records.
 - A new contributor adds its catalog entry, a docs heading and a kernel-audit case in the same change.
 
@@ -163,7 +164,8 @@ a contributor can have a CPU twin that takes its place in the graph. See the
 measurements and candidates, and the roadmap for open work (CPU items). Import
 `GPUContributorOperation` and the `getCPUOperation<Type>Rows` helpers from
 `@luma-contributors/analysis/analysis-core`. Graph compilation lowers contributor operations
-directly. `GPU_CONTRIBUTOR_OPERATION_LOWERING.lower` remains available for direct invocation.
+through luma.gl's built-in command-operation lowerer. Read input ports with `getView(port, format)` or a readonly tuple of accepted
+formats; the one-argument overload reads output ports and checks their declared format.
 
 - **Operation form.** `GPU<Name>Operation extends GPUContributorOperation`, in
   `gpu-<name>-operation.ts` beside the contributor. Where `GPU<Name>Operation` is already an

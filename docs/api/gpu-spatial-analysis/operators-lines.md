@@ -214,7 +214,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGreatCircleA
 
 - Packer: `getGPUGreatCircleArcsParameterValues(settings)`, writes `GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUGreatCircleArcsParameterValues`:
+Parameter-buffer settings packed by `getGPUGreatCircleArcsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -232,7 +232,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULineChunk`.
 
 - Packer: `getGPULineChunkParameterValues(settings?)`, writes `GPU_LINE_CHUNK_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPULineChunkParameterValues`:
+Parameter-buffer settings packed by `getGPULineChunkParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -251,7 +251,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULineSegmenti
 
 - Packer: `getGPULineSegmentizeParameterValues(settings)`, writes `GPU_LINE_SEGMENTIZE_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPULineSegmentizeParameterValues`:
+Parameter-buffer settings packed by `getGPULineSegmentizeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -268,7 +268,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULineSmooth`.
 
 - Packer: `getGPULineSmoothParameterValues(settings?)`, writes `GPU_LINE_SMOOTH_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPULineSmoothParameterValues`:
+Parameter-buffer settings packed by `getGPULineSmoothParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -765,7 +765,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULineLocate`.
 
 - Packer: `getGPULineLocateParameterValues(settings?)`, writes `GPU_LINE_LOCATE_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPULineLocateParameterValues`:
+Parameter-buffer settings packed by `getGPULineLocateParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1165,7 +1165,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULineSimplifi
 
 - Packer: `getGPULineSimplificationParameterValues(settings)`, writes `GPU_LINE_SIMPLIFICATION_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPULineSimplificationParameterValues`:
+Parameter-buffer settings packed by `getGPULineSimplificationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1289,7 +1289,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUCoverageSimp
 - Packer: `getGPULineSimplificationParameterValues(settings)`, writes `GPU_LINE_SIMPLIFICATION_PARAMETER_LENGTH` (4) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPULineSimplificationParameterValues`:
+Parameter-buffer settings packed by `getGPULineSimplificationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1439,7 +1439,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectoryMe
 
 - Packer: `getGPUTrajectoryMetricsParameterValues(settings)`, writes `GPU_TRAJECTORY_METRICS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTrajectoryMetricsParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectoryMetricsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1641,7 +1641,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectoryPl
 - Packer: `getGPUTrajectoryPlayheadParameterValues(playhead)`, writes `GPU_TRAJECTORY_PLAYHEAD_PARAMETER_LENGTH` (4) `float32` values.
 - Packer: `getGPUTrajectoryPlayheadWordParameterValues(playhead)`, writes `GPU_TRAJECTORY_PLAYHEAD_PARAMETER_LENGTH` (4) `uint32` values.
 
-Settings of `getGPUTrajectoryPlayheadParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectoryPlayheadParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1661,7 +1661,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUTrajectoryRe
 - Packer: `getGPUTrajectoryClockWordParameterValues(clock)`, writes `GPU_TRAJECTORY_CLOCK_PARAMETER_LENGTH` (4) `uint32` values.
   - Input port: `clock`.
 
-Settings of `getGPUTrajectoryClockParameterValues`:
+Parameter-buffer settings packed by `getGPUTrajectoryClockParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

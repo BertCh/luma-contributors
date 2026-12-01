@@ -293,7 +293,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGeometryPred
 
 - Packer: `getGPUGeometryPredicatesParameterValues(settings?)`, writes `GPU_GEOMETRY_PREDICATES_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUGeometryPredicatesParameterValues`:
+Parameter-buffer settings packed by `getGPUGeometryPredicatesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -408,7 +408,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUCoverageVali
 
 - Packer: `getGPUCoverageValidityParameterValues(parameters)`, writes `GPU_COVERAGE_VALIDITY_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUCoverageValidityParameterValues`:
+Parameter-buffer settings packed by `getGPUCoverageValidityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

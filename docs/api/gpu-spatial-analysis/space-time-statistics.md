@@ -53,18 +53,26 @@ certificate is zero. Every p-value and observed statistic is NaN, and optional
 `output.status.complete` is zero. The permutation test's `output.status.overflow` reports its
 own neighbor limit. `weightsOverflow` and `candidateOverflow` report inherited final and candidate
 capacity loss independently. Clearing the input loss restores inference on the same graph.
+For a nonempty analysis, `output.status.complete = 1` certifies every eligible row. Optional
+`output.status.ineligibleCount` counts local tests skipped by design, including kept islands.
 
 The Knox, Mantel and Jacquez contributors also suppress inference on either pair/neighborhood
 loss word: their entire float summary is NaN, float statistics are NaN, integer count statistics
-are zero, and an optional permutations-used output is zero. The Mantel operation and CPU twin
-accept `pairs.status: {overflow?, candidateOverflow?}` graph-value names; the pure CPU function
-accepts the corresponding Uint32Array words in `input.status`. These conditions are read afresh
-on each submission; the two input loss meanings remain distinct.
+are zero, and an optional permutations-used output is zero. The named GPU and CPU Mantel operation
+routes accept `overflow` and `candidateOverflow` graph-value names in `pairs.status`. They refuse
+any supplied `complete` graph-value name at construction. The capacity flags are read afresh on
+each submission.
+
+Direct calls to `computeMantelTestOnCPU` accept `overflow`, `candidateOverflow` and `complete` as
+optional `Uint32Array` words in `input.status`. Either nonzero capacity flag or a supplied
+certificate with `complete[0] === 0` suppresses inference. A nonzero certificate permits inference
+when the capacity flags are clear and the data meet the test's other requirements. Capacity metadata
+such as `requiredCount` is ignored.
+
 Suppression writes only the published layout: `GPU_SPACE_TIME_SUMMARY_LENGTH` summary words,
 `maximumPermutations + 1` statistic words and one permutations-used word. Larger caller views
 retain their spare words on complete, suppressed and recovered submissions.
-Only `overflow` and `candidateOverflow` suppress CPU Mantel; capacity metadata such as
-`requiredCount` is ignored. The decoder represents a suppressed zero-draw frame with
+The decoder represents a suppressed zero-draw frame with
 `permutationCount: 0, available: false`; positive draw counts retain their existing lower bounds.
 
 Mantel correlations for exactly two nonconstant listed pairs use the ordering of their transformed

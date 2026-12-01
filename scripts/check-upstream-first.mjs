@@ -136,7 +136,7 @@ function collectNamedLumaImports(sourceText, file, parseJSDoc, candidates, check
     scanner.scan();
     sourceToParse = sourceText.slice(0, scanner.getTextPos());
   }
-  // In JavaScript, a JSDoc import needs the closing comment and the node it attaches to.
+  // In JavaScript, JSDoc imports and import types need the closing comment and the node it attaches to.
   const sourceFile = typeScript.createSourceFile(file, sourceToParse, {
     languageVersion: typeScript.ScriptTarget.Latest,
     jsDocParsingMode: parseJSDoc
@@ -144,27 +144,47 @@ function collectNamedLumaImports(sourceText, file, parseJSDoc, candidates, check
       : typeScript.JSDocParsingMode.ParseNone
   });
   const relativeFile = path.relative(process.cwd(), path.resolve(file)).split(path.sep).join('/');
-  const collect = ({importClause, moduleSpecifier}, jsdoc) => {
+  const collectNames = (entry, names) => {
+    if (!getPublicDeclarationPath(entry)) return;
+    for (const name of names) {
+      const site = {file: relativeFile, name, entry};
+      candidates.set(getSiteKey(site), site);
+    }
+  };
+  const collectImportBindings = ({importClause, moduleSpecifier}, jsdoc) => {
     if (!typeScript.isStringLiteral(moduleSpecifier)) return;
     const entry = moduleSpecifier.text;
     if (jsdoc && !checkSpecifier(entry)) return;
     if (!candidates) return;
     const bindings = importClause?.namedBindings;
     if (!bindings || !typeScript.isNamedImports(bindings)) return;
-    if (!getPublicDeclarationPath(entry)) return;
-    for (const element of bindings.elements) {
-      const name = (element.propertyName ?? element.name).text;
-      const site = {file: relativeFile, name, entry};
-      candidates.set(getSiteKey(site), site);
-    }
+    collectNames(
+      entry,
+      bindings.elements.map(element => (element.propertyName ?? element.name).text)
+    );
   };
-  const visit = node => {
-    if (typeScript.isImportDeclaration(node)) collect(node, false);
-    if (typeScript.isJSDocImportTag(node)) collect(node, true);
+  const collectImportType = node => {
+    if (
+      !typeScript.isLiteralTypeNode(node.argument) ||
+      !typeScript.isStringLiteral(node.argument.literal)
+    ) {
+      return;
+    }
+    const entry = node.argument.literal.text;
+    if (!checkSpecifier(entry) || !candidates || !node.qualifier) return;
+    let qualifier = node.qualifier;
+    while (typeScript.isQualifiedName(qualifier)) qualifier = qualifier.left;
+    collectNames(entry, [qualifier.text]);
+  };
+  const visit = (node, inJSDoc = false) => {
+    if (typeScript.isImportDeclaration(node)) collectImportBindings(node, false);
+    if (typeScript.isJSDocImportTag(node)) collectImportBindings(node, true);
+    if (inJSDoc && typeScript.isImportTypeNode(node)) collectImportType(node);
     if (parseJSDoc) {
       // getChildren includes all parsed JSDoc blocks. getJSDocTags can omit an import
       // block when it is followed by another block, such as @type on a declaration.
-      for (const child of node.getChildren(sourceFile)) visit(child);
+      const childInJSDoc = inJSDoc || typeScript.isJSDoc(node);
+      for (const child of node.getChildren(sourceFile)) visit(child, childInJSDoc);
     } else if (
       typeScript.isSourceFile(node) ||
       typeScript.isModuleDeclaration(node) ||

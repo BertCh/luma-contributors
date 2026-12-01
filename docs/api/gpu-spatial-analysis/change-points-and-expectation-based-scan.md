@@ -77,7 +77,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULocationChan
 
 - Packer: `instance.getParameterValues(settings)`, writes the `float32` parameter view.
 
-Settings of `instance.getParameterValues`:
+Parameter-buffer settings packed by `instance.getParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

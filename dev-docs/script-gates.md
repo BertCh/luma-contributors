@@ -225,7 +225,7 @@ upstream-first checks pass.
 The contributor checker derives public family roots from every entry in
 `modules/analysis/package.json`, including `analysis-core` and nested entries. The exact-entry
 exceptions are the package forwarding barrel, `computation-record` and
-`gpu-spatial-analysis/ontology`. A published child entry under `computation-record` is still checked.
+`catalog`. A published child entry under `computation-record` is still checked.
 Root directories come from emitted file targets under `./dist/`, including non-index targets,
 native module suffixes and wildcard targets expanded against concrete source files. Unsupported
 targets and patterns with no source matches fail with an explicit diagnostic (exit 2). An

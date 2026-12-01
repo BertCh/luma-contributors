@@ -140,7 +140,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUForestInferenc
 
 - Packer: `getGPUForestInferenceParameterValues(settings)`, writes `getGPUForestInferenceParameterLength(...)` `float32` values.
 
-Settings of `getGPUForestInferenceParameterValues`:
+Parameter-buffer settings packed by `getGPUForestInferenceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

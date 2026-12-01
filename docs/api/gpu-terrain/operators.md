@@ -311,7 +311,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainDerivatives`.
 - Packer: `getGPUTerrainDerivativesParameterValues(settings, grid)`, writes `GPU_TERRAIN_DERIVATIVES_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainDerivativesParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainDerivativesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -363,7 +363,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainViewshed`.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 - Packer: `getGPUTerrainViewshedToleranceParameterValues(settings?)`, writes `GPU_TERRAIN_VIEWSHED_TOLERANCE_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUTerrainViewshedParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainViewshedParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -373,7 +373,7 @@ Settings of `getGPUTerrainViewshedParameterValues`:
 | `maximumDistance` (optional) | `number` | Ground radius in meters; `<= 0` means unlimited. Defaults to 0. |
 | `curvatureCoefficient` (optional) | `number` | Drop coefficient `c` in 1/meters: terrain at distance `d` is lowered by `c * d^2`. Defaults to 0. |
 
-Settings of `getGPUTerrainViewshedToleranceParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainViewshedToleranceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -408,7 +408,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainLineOfSight`.
 - Packer: `getGPUTerrainLineOfSightParameterValues(settings, grid)`, writes `GPU_TERRAIN_LINE_OF_SIGHT_PARAMETER_LENGTH` (12) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainLineOfSightParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainLineOfSightParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -448,7 +448,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainCumulativeView
   - Input port: `parameters`.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainLineOfSightParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainLineOfSightParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -576,7 +576,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUPointHorizonProfile`.
 - Packer: `getGPUPointHorizonProfileParameterValues(settings, grid)`, writes `GPU_POINT_HORIZON_PROFILE_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUPointHorizonProfileParameterValues`:
+Parameter-buffer settings packed by `getGPUPointHorizonProfileParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -610,7 +610,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUPointHorizonVisibilit
 - Packer: `getGPUPointHorizonVisibilityParameterValues(settings, grid)`, writes `GPU_POINT_HORIZON_VISIBILITY_PARAMETER_LENGTH` (12) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUPointHorizonVisibilityParameterValues`:
+Parameter-buffer settings packed by `getGPUPointHorizonVisibilityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -990,7 +990,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainSummits`.
 - Packer: `getGPUTerrainSummitsParameterValues(settings, grid)`, writes `GPU_TERRAIN_SUMMITS_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainSummitsParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainSummitsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1023,7 +1023,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainPeakSnap`.
 - Packer: `getGPUTerrainPeakSnapParameterValues(settings, grid)`, writes `GPU_TERRAIN_PEAK_SNAP_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainPeakSnapParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainPeakSnapParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1070,7 +1070,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUProfilePeaks`.
 
 - Packer: `getGPUProfilePeaksParameterValues(settings)`, writes `GPU_PROFILE_PEAKS_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUProfilePeaksParameterValues`:
+Parameter-buffer settings packed by `getGPUProfilePeaksParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1165,7 +1165,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainCurvature`.
 - Packer: `getGPUTerrainCurvatureParameterValues(settings, grid)`, writes `GPU_TERRAIN_CURVATURE_PARAMETER_LENGTH` (12) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainCurvatureParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainCurvatureParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1221,7 +1221,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUGeomorphons`.
 - Packer: `getGPUGeomorphonsParameterValues(settings, grid)`, writes `GPU_GEOMORPHONS_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUGeomorphonsParameterValues`:
+Parameter-buffer settings packed by `getGPUGeomorphonsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1277,7 +1277,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainVectorRuggedne
 - Packer: `getGPUTerrainVectorRuggednessParameterValues(settings, grid)`, writes `GPU_TERRAIN_VECTOR_RUGGEDNESS_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainVectorRuggednessParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainVectorRuggednessParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1385,7 +1385,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainWeissLandforms
 - Packer: `getGPUTerrainWeissLandformsParameterValues(settings, grid)`, writes `GPU_TERRAIN_WEISS_LANDFORMS_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainWeissLandformsParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainWeissLandformsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1813,7 +1813,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainHorizon`.
 - Packer: `getGPUTerrainHorizonParameterValues(settings, grid)`, writes `GPU_TERRAIN_HORIZON_PARAMETER_LENGTH` (8) for base settings; `GPU_TERRAIN_HORIZON_ANISOTROPIC_PARAMETER_LENGTH` (12) with any anisotropy field or a target of at least 12 elements; `GPU_TERRAIN_HORIZON_SWEEP_PARAMETER_LENGTH` (24) with explicit sweep settings `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainHorizonParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainHorizonParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1852,7 +1852,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUSolarShadowMask`.
 
 - Packer: `getGPUSolarShadowMaskParameterValues(settings)`, writes `GPU_SOLAR_SHADOW_MASK_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUSolarShadowMaskParameterValues`:
+Parameter-buffer settings packed by `getGPUSolarShadowMaskParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1912,7 +1912,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainCastShadow`.
 - Packer: `getGPUTerrainCastShadowParameterValues(settings, grid)`, writes `GPU_TERRAIN_CAST_SHADOW_PARAMETER_LENGTH` (16) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainCastShadowParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainCastShadowParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1951,7 +1951,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUSolarIrradiance`.
 
 - Packer: `getGPUSolarIrradianceParameterValues(settings)`, writes `GPU_SOLAR_IRRADIANCE_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUSolarIrradianceParameterValues`:
+Parameter-buffer settings packed by `getGPUSolarIrradianceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1985,7 +1985,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUReliefShading`.
 - Packer: `getGPUReliefShadingParameterValues(settings, grid)`, writes `GPU_RELIEF_SHADING_PARAMETER_LENGTH` (80) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUReliefShadingParameterValues`:
+Parameter-buffer settings packed by `getGPUReliefShadingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2031,7 +2031,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTextureShading`.
 
 - Packer: `getGPUTextureShadingParameterValues(settings?)`, writes `GPU_TEXTURE_SHADING_PARAMETER_LENGTH` (12) `float32` values.
 
-Settings of `getGPUTextureShadingParameterValues`:
+Parameter-buffer settings packed by `getGPUTextureShadingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2067,7 +2067,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUSolarPosition`.
 
 - Packer: `getGPUSolarPositionParameterValues(settings)`, writes `GPU_SOLAR_POSITION_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUSolarPositionParameterValues`:
+Parameter-buffer settings packed by `getGPUSolarPositionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2152,7 +2152,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUSimpleLocalRelief`.
 
 - Packer: `getGPUSimpleLocalReliefParameterValues(settings?)`, writes `GPU_SIMPLE_LOCAL_RELIEF_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUSimpleLocalReliefParameterValues`:
+Parameter-buffer settings packed by `getGPUSimpleLocalReliefParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2184,7 +2184,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUMultiScaleRelief`.
 
 - Packer: `getGPUMultiScaleReliefParameterValues(settings?)`, writes `GPU_MULTI_SCALE_RELIEF_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUMultiScaleReliefParameterValues`:
+Parameter-buffer settings packed by `getGPUMultiScaleReliefParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2215,7 +2215,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPULocalDominance`.
 
 - Packer: `getGPULocalDominanceParameterValues(settings?)`, writes `GPU_LOCAL_DOMINANCE_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPULocalDominanceParameterValues`:
+Parameter-buffer settings packed by `getGPULocalDominanceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2512,7 +2512,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainFlow`.
 - Packer: `getGPUTerrainFlowParameterValues(settings, grid)`, writes `GPU_TERRAIN_FLOW_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainFlowParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainFlowParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2785,7 +2785,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainHydrologicIndi
 - Packer: `getGPUTerrainHydrologicIndicesParameterValues(settings, grid)`, writes `GPU_TERRAIN_HYDROLOGIC_INDICES_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainHydrologicIndicesParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainHydrologicIndicesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2881,7 +2881,7 @@ Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainFlowField`.
 - Packer: `getGPUTerrainFlowFieldParameterValues(settings, grid)`, writes `GPU_TERRAIN_FLOW_FIELD_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUTerrainFlowFieldParameterValues`:
+Parameter-buffer settings packed by `getGPUTerrainFlowFieldParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

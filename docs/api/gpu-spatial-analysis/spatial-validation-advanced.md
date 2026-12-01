@@ -219,7 +219,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUConformalPre
 - Packer: `getGPUConformalPredictionParameterValues(settings)`, writes `GPU_CONFORMAL_PREDICTION_PARAMETER_LENGTH` (4) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUConformalPredictionParameterValues`:
+Parameter-buffer settings packed by `getGPUConformalPredictionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

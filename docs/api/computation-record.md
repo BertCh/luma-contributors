@@ -442,7 +442,8 @@ with these differences visible.
 with empty arrays. Captures contain caller-supplied values, component counts, key spaces, and readback or
 replay provenance. This helper performs no readback or replay.
 
-The `polygons` capture kind draws one closed exterior ring per polygon and does not carry holes.
+The `single-ring-polygons` capture kind draws single-ring polygons (one closed exterior ring per row,
+holes not carried).
 The `offsetsCapture` names the capture containing one starting vertex offset per polygon plus
 the final end offset.
 

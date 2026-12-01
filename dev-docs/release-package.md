@@ -177,11 +177,12 @@ those two float32 chunks, two feature rows, one feature and a sums destination, 
 `sumOrder: 'atomic'`, and declares accumulation nodes that read each value chunk and update the
 supplied sums buffer on the owning graph. Preparation nodes alone do not qualify. An empty
 vector remains a separate zero-chunk control. A recorder retrieves the opposite-format kernel's
-actual node ID, WGSL and dispatch. Operation lowering receives a genuine opposite-format
-operation with a selected float32 input and uint32 output; its factory requests both ports and
-checks their formats and exact backing-view identities. The resolver returns real single-chunk
-graph vectors, including format and length, and accepts either port lookup order. The context
-receives its contributor once, and a type-string-only impostor is rejected. These declaration checks use a null device.
+actual node ID, WGSL and dispatch. In each direction, the worker creates a contributor operation
+from one module condition and compiles and runs it with `GPUGraph` from the other. It checks that
+the factory runs once and resolves the selected float32 input and uint32 output with their
+nonzero byte offsets. The encoded copy checks both backing buffers. The worker reads the entire
+destination and verifies that the selected word contains the input bytes and the surrounding
+words are intact. These checks use a null device.
 Native `.mts` and `.cts` consumers check the public family props/output types and reject unsupported
 deep source and testing imports. These checks are covered by archive fixtures, including
 reverse-only zonal and selected-port defects. They have not yet qualified a newly built package in

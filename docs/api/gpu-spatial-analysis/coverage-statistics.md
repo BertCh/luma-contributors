@@ -1025,11 +1025,11 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSeeminglyUnr
 
 - Packer: `getGPUSeeminglyUnrelatedRegressionParameterValues(settings?)`, writes `GPU_SUR_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUSeeminglyUnrelatedRegressionParameterValues`:
+Parameter-buffer settings packed by `getGPUSeeminglyUnrelatedRegressionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `tolerance` (optional) | `number` | - |
+| `tolerance` (optional) | `number` | Relative coefficient-change threshold, a positive normal float32 defaulting to 1e-5. |
 
 {/* /parameters */}
 

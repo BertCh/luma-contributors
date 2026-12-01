@@ -42,7 +42,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterHarmonicReg
 
 - Packer: `getGPURasterHarmonicRegressionParameterValues(settings)`, writes `GPU_RASTER_HARMONIC_REGRESSION_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPURasterHarmonicRegressionParameterValues`:
+Parameter-buffer settings packed by `getGPURasterHarmonicRegressionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -168,7 +168,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterCOLDMonitor
 
 - Packer: `getGPURasterCOLDMonitorParameterValues(settings)`, writes `GPU_RASTER_COLD_MONITOR_BASE_PARAMETER_LENGTH` (6) `float32` values.
 
-Settings of `getGPURasterCOLDMonitorParameterValues`:
+Parameter-buffer settings packed by `getGPURasterCOLDMonitorParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -210,7 +210,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterBFASTMonito
 
 - Packer: `getGPURasterBFASTMonitorParameterValues(settings)`, writes `GPU_RASTER_BFAST_MONITOR_PARAMETER_LENGTH` (3) `float32` values.
 
-Settings of `getGPURasterBFASTMonitorParameterValues`:
+Parameter-buffer settings packed by `getGPURasterBFASTMonitorParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

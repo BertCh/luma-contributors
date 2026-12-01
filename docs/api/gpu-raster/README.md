@@ -255,5 +255,3 @@ Fractional coverage also feeds [weighted distributions](./fractional-zonal-distr
 missing area separate. [Focal band pairs](./focal-pairs.md) provide paired-valid covariance,
 correlation and local regression; [calibrated spectral indices](./spectral-indices.md) provide
 explicit NDWI conventions, NBR, EVI and SAVI.
-
-Historical route: [Lagrangian diagnostics](./lagrangian-diagnostics-mob06.md).

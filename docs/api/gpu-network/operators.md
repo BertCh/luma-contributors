@@ -842,7 +842,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkStatistics`.
 
 - Packer: `getGPUNetworkStatisticsParameterValues(settings?)`, writes `GPU_NETWORK_STATISTICS_PARAMETER_LENGTH` (2) `uint32` values.
 
-Settings of `getGPUNetworkStatisticsParameterValues`:
+Parameter-buffer settings packed by `getGPUNetworkStatisticsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -914,7 +914,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkSubgraphFilter
 - Packer: `getGPUNetworkSubgraphFilterParameterValues(layout, state?)`, writes `getGPUNetworkSubgraphFilterParameterLength(...)` `float32` values.
   - `state` (`GPUNetworkSubgraphFilterState`)
 
-Settings of `getGPUNetworkSubgraphFilterParameterValues`:
+Parameter-buffer settings packed by `getGPUNetworkSubgraphFilterParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1031,7 +1031,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUAdjacencyMatrix`.
 
 - Packer: `getGPUAdjacencyMatrixParameterValues(settings)`, writes `GPU_ADJACENCY_MATRIX_PARAMETER_LENGTH` (4) `uint32` values.
 
-Settings of `getGPUAdjacencyMatrixParameterValues`:
+Parameter-buffer settings packed by `getGPUAdjacencyMatrixParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1412,7 +1412,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkAccessibility`
 - Packer: `getGPUNetworkAccessibilityParameterValues(settings)`, writes `GPU_NETWORK_ACCESSIBILITY_PARAMETER_LENGTH` (4) `float32` values.
 - Packer: `getGPUNetworkAccessibilityParameterValues(settings)`, writes `GPU_NETWORK_ACCESSIBILITY_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUNetworkAccessibilityParameterValues(settings)` for `{ threshold: number; minimumCost?: number | undefined; } & { decay?: "none" | undefined; beta?: number | undefined; }`:
+Parameter-buffer settings packed by `getGPUNetworkAccessibilityParameterValues(settings)` for `{ threshold: number; minimumCost?: number | undefined; } & { decay?: "none" | undefined; beta?: number | undefined; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1421,7 +1421,7 @@ Settings of `getGPUNetworkAccessibilityParameterValues(settings)` for `{ thresho
 | `decay` (optional) | `'none'` | - |
 | `beta` (optional) | `number` | - |
 
-Settings of `getGPUNetworkAccessibilityParameterValues(settings)` for `{ threshold: number; minimumCost?: number | undefined; } & { decay: GPUNetworkAccessibilityDecay; beta: number; }`:
+Parameter-buffer settings packed by `getGPUNetworkAccessibilityParameterValues(settings)` for `{ threshold: number; minimumCost?: number | undefined; } & { decay: GPUNetworkAccessibilityDecay; beta: number; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1576,7 +1576,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkCostWeights`.
 - Packer: `getGPUNetworkCostWeightsParameterValues(settings)`, writes `GPU_NETWORK_COST_WEIGHTS_PARAMETER_LENGTH` (4) `float32` values.
 - Packer: `getGPUNetworkCostWeightsParameterValues(settings)`, writes `GPU_NETWORK_COST_WEIGHTS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUNetworkCostWeightsParameterValues(settings)` for `{ costLimit: number; minimumCost?: number | undefined; } & { decay?: "none" | "gaussian" | undefined; beta?: number | undefined; }`:
+Parameter-buffer settings packed by `getGPUNetworkCostWeightsParameterValues(settings)` for `{ costLimit: number; minimumCost?: number | undefined; } & { decay?: "none" | "gaussian" | undefined; beta?: number | undefined; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1585,7 +1585,7 @@ Settings of `getGPUNetworkCostWeightsParameterValues(settings)` for `{ costLimit
 | `decay` (optional) | `'none' \| 'gaussian'` | - |
 | `beta` (optional) | `number` | - |
 
-Settings of `getGPUNetworkCostWeightsParameterValues(settings)` for `{ costLimit: number; minimumCost?: number | undefined; } & { decay: GPUNetworkCostWeightsDecay; beta: number; }`:
+Parameter-buffer settings packed by `getGPUNetworkCostWeightsParameterValues(settings)` for `{ costLimit: number; minimumCost?: number | undefined; } & { decay: GPUNetworkCostWeightsDecay; beta: number; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1821,7 +1821,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkIsochrones`.
 
 - Packer: `getGPUNetworkIsochronesParameterValues(settings)`, writes `GPU_NETWORK_ISOCHRONES_PARAMETER_LENGTH` (12) `float32` values.
 
-Settings of `getGPUNetworkIsochronesParameterValues`:
+Parameter-buffer settings packed by `getGPUNetworkIsochronesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1995,7 +1995,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkLineGraph`.
 
 - Packer: `getGPUNetworkLineGraphParameterValues(settings?)`, writes `GPU_NETWORK_LINE_GRAPH_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUNetworkLineGraphParameterValues`:
+Parameter-buffer settings packed by `getGPUNetworkLineGraphParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2302,7 +2302,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUMapMatching`.
 
 - Packer: `getGPUMapMatchingParameterValues(settings)`, writes `GPU_MAP_MATCHING_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUMapMatchingParameterValues`:
+Parameter-buffer settings packed by `getGPUMapMatchingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2417,7 +2417,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkKFunction`.
   - `id` (`string`): Instance ID for validation diagnostics.
 - Packer: `instance.getParameterValues(settings)`, writes the `uint32` parameter view.
 
-Settings of `getGPUNetworkKFunctionParameterValues`:
+Parameter-buffer settings packed by `getGPUNetworkKFunctionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2538,7 +2538,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUEdgeBundling`.
 - Packer: `getGPUEdgeBundlingParameterValues(settings, format)`, writes `GPU_EDGE_BUNDLING_PARAMETER_LENGTH` (5) `uint32 | float32` values.
   - `format` (`'uint32' | 'float32'`)
 
-Settings of `getGPUEdgeBundlingParameterValues(settings, format)` for `GPUEdgeBundlingSettings`:
+Parameter-buffer settings packed by `getGPUEdgeBundlingParameterValues(settings, format)` for `GPUEdgeBundlingSettings`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2645,7 +2645,7 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUFlowAggregation`.
   - Import `getGPUTimeWindowFilterWordParameterValues` from `@luma-contributors/analysis/dataframe-analysis`.
   - Input port: `timeWindow.window`.
 
-Settings of `getGPUTimeWindowFilterParameterValues`:
+Parameter-buffer settings packed by `getGPUTimeWindowFilterParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2654,7 +2654,7 @@ Settings of `getGPUTimeWindowFilterParameterValues`:
 | `startFadeDuration` (optional) | `number` | Fade weight ramps 0 to 1 over `[start, start + startFadeDuration]`. 0 (default) disables the ramp. |
 | `endFadeDuration` (optional) | `number` | Fade weight ramps 1 to 0 over `[end - endFadeDuration, end]`. 0 (default) disables the ramp. |
 
-Settings of `getGPUTimeWindowFilterWordParameterValues`:
+Parameter-buffer settings packed by `getGPUTimeWindowFilterWordParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

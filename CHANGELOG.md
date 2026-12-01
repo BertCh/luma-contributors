@@ -25,19 +25,23 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   reduction. The new addition order can change rounding, including zero/nonzero results after
   cancellation. For one group with three one-row Float32 chunks `[16777216]`, `[1]` and
   `[-16777216]`, the alpha.16 update order gives `0` and the 10.0.0 combine order gives `1`.
-  Luma.gl lowers contributor operations directly, so callers can omit
-  `GPU_CONTRIBUTOR_OPERATION_LOWERING`. Custom lowerers registered under
-  `GPU_CONTRIBUTOR_OPERATION_TYPE` receive no calls for these operations. For tracing, instrument
+  Luma.gl's built-in command-operation lowerer resolves contributor ports. For tracing, instrument
   `createContributor` or inspect the lowering report by operation ID. In the HEALPix fixture,
   the report goes from four entries to three and `hp-keys-0-iteration-1` becomes `hp-keys-0`.
   Both versions schedule three commands.
 - Fixed resident SQL kernels that read nonempty, word-aligned slices from the start of the backing
-  buffer. Values, validity and other operands now use their own view offsets on that route.
+  buffer. Values, validity and other operands now use their own view offsets on that route. Queries
+  that reference a non-word-aligned value or validity view fall back to DuckDB where supported.
 - Fixed weighted rectangular Kepler grid keys that could place points on interior boundaries one
   cell below their count-route keys. Both routes now use the published grid coordinate formula.
 - Fixed resident SQL `SELECT *` failing when nullable `x` and a column named `x-validity` shared
   a resource ID. Private gather IDs now let both columns be returned.
-- Fixed Kepler column profiles that read strided padding as values. They now pack the logical rows.
+- Fixed Kepler column profiles that read strided padding as values. The GPU profile packs up to
+  65,536 logical rows from a supported strided column. Larger strided profiles use the bounded CPU
+  route where available.
+- Exact resident GPU sorts for Float64, Int64 and Uint64 columns use one GPU SQL query with lower
+  scratch requirements. At the published sort budget, the previous route first refused at
+  2,080,769 source rows, which the SQL route can admit within device and registry limits.
 - Fixed Kepler's attribute memory meter, which reported zero for a retained owned buffer under an
   external binding. The meter now counts the owned allocation once.
 - Fixed computation records that inferred dependencies across disjoint texture subresources and
@@ -175,6 +179,78 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
 - Documentation moved from `docs/api-reference/experimental` to `docs/api`. Release notes from the
   luma.gl era are in git history (`dev-docs/archive/luma-era-release-notes.md` at `d9d56f0f`).
 
+### Breaking changes before the alpha (maintainer decisions 2026-12-01)
+
+- Local conditional permutation tests (and Quantile LISA, LOSH and recipes built on them):
+  `status.complete = 1` now certifies that every row the design makes eligible was tested in a
+  nonempty, failure-free analysis. Rows untested by design (kept islands, rows without a surviving
+  neighbour, zero observed joins, a genuinely constant population, rows that cannot draw enough
+  distinct others) no longer clear it; request the new optional one-row `status.ineligibleCount` to
+  count them. Weights loss, invalid settings, `maximumNeighbors` overflow, rejected values and
+  arithmetic failures still clear `complete`. The global test refuses `ineligibleCount`. Read
+  `output.tested` (Quantile LISA) for individual rows.
+- Derived spatial weights reserve `candidateOverflow` for intermediate and inherited capacity loss,
+  reversing the decision of 2026-11-20 (CPL-03). Packed and chunked algebra, transforms and transpose
+  publish `outputWeights.status.complete` when any input (root or chunk) supplies a certificate; read
+  it to detect incomplete weights. The optional caller-owned one-row `output.status.inputIncomplete`
+  identifies a zero input certificate on the current submission. Direct CPU algebra provides the same
+  distinction. Map colouring and space-time routes without certificate support refuse a supplied
+  `complete` certificate. Named CPU and GPU Mantel operations refuse any supplied `complete`
+  graph-value name at construction. Direct `computeMantelTestOnCPU` calls suppress inference when
+  either capacity flag is nonzero or a supplied certificate has `complete[0] === 0`.
+- **Construction props and destination checks (DR-06).** Migrated contributors expose readonly
+  `.props` projections of their captured construction fields. Set options such as `sumScale`
+  before construction. Assigning `lookup.props.sumScale` on a `GPUKeyLookup` is now a TypeScript
+  error. Request only the status destinations the producer writes. Nearest-feature weights and
+  spatial predicate join reject `output.status.complete` and `output.status.unresolvedCount`.
+  Spatial regression and space-time hot spots reject destinations that alias input `neighborCounts`.
+  Spatial regression validates `weights.status.unresolvedCount` as a one-row scalar. Near-repeat
+  Knox rejects unsupported `complete` certificates and checks `unresolvedCount` against its scalar
+  layout. Neighbor search validates supplied output metadata, including `information.rowCount`,
+  against the output layout.
+- Gaussian splats: projection-precision culls are no longer reported as capacity loss.
+  `GPUSplatFrame` `status.overflow` and Depth/Coverage `status.candidateOverflow` now report capacity
+  only; the new `status.precisionCullCount` (an optional caller destination, always present on the
+  readable ports and required on hand-built `GPUSplatFramePort` and fusion observation status maps)
+  counts projections culled for precision. TSDF fusion rejects an observation with either cause,
+  keeps `candidateOverflow` capacity-only and reports the precision count on request; mesh
+  extraction forwards it and clears `complete`. Other frame consumers keep a combined loss word.
+  Pass the Coverage instance's readable `status` (not its `output.status`) as fusion `weightStatus`.
+- **Package entry points.** The catalog moves from `@luma-contributors/analysis/gpu-spatial-analysis/ontology`
+  to `@luma-contributors/analysis/catalog`; the old subpath is removed, not aliased. The package root
+  no longer re-exports `computation-record` (import the recorder from
+  `@luma-contributors/analysis/computation-record`); it now exports the catalog lookup functions
+  `searchGPUAnalysisTasks`, `queryGPUAnalysisOperators`, `getGPUAnalysisOperator` and
+  `getGPUAnalysisOperatorForms` with their argument and result types.
+- **Contributor operations.** Removed `GPU_CONTRIBUTOR_OPERATION_LOWERING` and
+  `GPU_CONTRIBUTOR_OPERATION_TYPE`. Add contributor operations to `GPUGraph` and compile it with the
+  built-in command-operation lowerer.
+- **Documentation routes.** Removed the five compatibility pages for home ranges, network time
+  geography, origin-destination flows, map-matched edge volumes and Lagrangian diagnostics, and the
+  ten link-only pointer pages under `modules/analysis/docs`; the API catalog links to the canonical
+  guides.
+- **Removed-prop diagnostics and unchecked input reads.** Constructors, packers and operation forms
+  no longer carry "x was removed; use y" checks for retired prop, option and output names (TypeScript
+  rejects them; plain JavaScript callers no longer get a migration message). Kepler rejects
+  undeclared topology cost and one-way settings as unknown parameters instead of discarding them, and
+  catalog parameter `aliasFor` resolution is removed. Contributor operations must read input ports
+  with a format (`getView(port, format)` or a readonly tuple); the one-argument `getView(port)` reads
+  output ports only.
+- **Renamed (DR-13).**
+  - Splat frame and ray-grid ports: `pairRows` → `sceneRows` (one value per candidate slot, indexing
+    scene rows), with `pairRowsOffset` and byte-length helpers to match.
+  - `GPUSplatToMesh` output `sourceCells` → `extractionCellIndices` (one value per triangle, indexing
+    extraction cells).
+  - Splat depth descriptors: `port.<product>.statistic` is now the hyphenated
+    `GPUSplatDepthStatistic` value (`'expected'`, `'median'`, `'first-surface'`, `'maximum-weight'`),
+    shared with raycast `hitMode`; `GPUSplatRaycastHitMode` is removed and `GPUSplatToDSMSurface` is
+    `GPUSplatDepthStatistic | 'last-surface'`. Product keys (`firstSurface`, ...) are unchanged.
+  - `GPUSplatDensitySettings.k`, `GPUSplatOutlierDetectionSettings.k` and
+    `GPUSpatialWeightsProvenance.k` → `neighborCount`.
+  - `GPU_JACQUEZ_MAXIMUM_K` → `GPU_JACQUEZ_MAXIMUM_NEIGHBOR_COUNT`.
+  - Capture geometry kind `'polygons'` → `'single-ring-polygons'` (each row is one closed, filled
+    ring; no shell-to-hole relationship). Committed lens records still need recapture with the new kind.
+
 ### Breaking changes before the alpha (design review 2026-11-30)
 
 - **Spatial (`gpu-spatial-analysis`)**
@@ -193,6 +269,9 @@ First standalone version, split on 2026-11-07 from the luma.gl `map-contributors
   - `GPUSplatRaycastProps`' mixed ray input shape → `directions` for the default or explicit `origin-direction` form, or `targets` for `segment-endpoints`.
   - `GPUSplatDepthOutput` with all raster products optional → at least one of `expected`, `median`, `firstSurface` or `maximumWeight` alongside `status`. A statically selected product has a required descriptor on `GPUSplatDepth.port`.
   - `validateSplatCamera` → validate through the camera builders or `getGPUSplatCameraParameterValues`.
+  - `validateSplatNeighborsPort` → construct a consumer such as `GPUSplatOverlap`.
+    `validateSplatRayGridPort` → use `GPUSplatRayGrid.port` or construct a consumer such as `GPUSplatRaycast`.
+    `validateSplatVoxelGrid` → check a grid before allocation with `getGPUSplatToVoxelGridParameterValues({}, grid)`, or construct a contributor such as `GPUSplatToVoxelGrid` or `GPUSplatToMesh`.
   - `validateSplatRasterGrid` → validate through `getRasterGridAffineFromSplatGrid`.
   - `validateSplatImageSize` → use `GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS` for image-size preflight.
 - **Core (`analysis-core`)**

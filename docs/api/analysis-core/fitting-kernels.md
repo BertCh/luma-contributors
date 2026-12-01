@@ -112,16 +112,16 @@ Import from `@luma-contributors/analysis/analysis-core`: `GPUAdamStep`.
 
 - Packer: `getGPUAdamStepParameterValues(settings?)`, writes `GPU_ADAM_STEP_PARAMETER_LENGTH` (6) `float32` values.
 
-Settings of `getGPUAdamStepParameterValues`:
+Parameter-buffer settings packed by `getGPUAdamStepParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `learningRate` (optional) | `number` | - |
-| `beta1` (optional) | `number` | - |
-| `beta2` (optional) | `number` | - |
-| `epsilon` (optional) | `number` | - |
+| `learningRate` (optional) | `number` | Positive multiplier on the bias-corrected weight update, defaulting to 0.001. |
+| `beta1` (optional) | `number` | First-moment decay coefficient in [0, 1), defaulting to 0.9. |
+| `beta2` (optional) | `number` | Second-moment decay coefficient in [0, 1), defaulting to 0.999. |
+| `epsilon` (optional) | `number` | Stabilizer added to the square-root denominator, at least 1e-30 and defaulting to 1e-8. |
 | `tolerance` (optional) | `number` | Relative loss plateau threshold; zero disables early convergence. |
-| `skipZeroGradient` (optional) | `boolean` | - |
+| `skipZeroGradient` (optional) | `boolean` | True to skip weight and moment updates for exactly zero gradients, defaulting to false. |
 
 {/* /parameters */}
 

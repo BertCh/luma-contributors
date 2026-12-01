@@ -174,7 +174,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSieve`.
 
 - Packer: `getGPURasterSieveParameterValues(settings)`, writes `GPU_RASTER_SIEVE_PARAMETER_LENGTH` (4) `uint32` values.
 
-Settings of `getGPURasterSieveParameterValues`:
+Parameter-buffer settings packed by `getGPURasterSieveParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

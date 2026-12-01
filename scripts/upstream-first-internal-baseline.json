@@ -12,7 +12,7 @@
       "modules/analysis/src/gpu-network/flow-aggregation/gpu-flow-aggregation.ts",
       "modules/analysis/src/gpu-network/network-coarsening/gpu-network-coarsening.ts",
       "modules/analysis/src/gpu-spatial-analysis/point-process/gpu-spatial-balanced-sample.ts",
-      "modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hierarchical-density-clustering.ts",
+      "modules/analysis/src/gpu-spatial-analysis/spatial-clustering/gpu-hdbscan.ts",
       "modules/analysis/src/gpu-spatial-analysis/spatial-join/spatial-join-passes.ts",
       "modules/analysis/src/gpu-spatial-analysis/spatial-weights/gpu-fuzzy-contiguity.ts",
       "modules/analysis/src/gpu-spatial-analysis/spatial-weights/gpu-island-attachment.ts",

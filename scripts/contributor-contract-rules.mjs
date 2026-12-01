@@ -27,7 +27,7 @@ export function runContributorContract({implementationFingerprint, readImplement
   const ROOT_FILE_EXCEPTIONS = new Map([
     ['.', 'Package-wide forwarding barrel; source-root placement is checked by upstream-first.'],
     ['./computation-record', 'Recording infrastructure, not an operator family.'],
-    ['./gpu-spatial-analysis/ontology', 'Shared catalog infrastructure, not an operator family.']
+    ['./catalog', 'Shared catalog infrastructure, not an operator family.']
   ]);
   const manifestBytes = fs.readFileSync('modules/analysis/package.json');
   const analysisManifest = JSON.parse(manifestBytes.toString('utf8'));

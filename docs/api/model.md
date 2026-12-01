@@ -62,13 +62,16 @@ stage views into one packed destination. [Shared status](./gpu-spatial-analysis/
 
 `describeGPUSpatialWeights` preserves inherited completeness and loss views. A supplied zero
 weights certificate suppresses permutation inference even when both inherited capacity flags are
-clear. The permutation tests use `invalidInput` for invalid draw counts.
+clear. Derived weights use `candidateOverflow` for capacity loss. A failed input certificate
+clears `outputWeights.status.complete` and sets the optional caller-owned
+`output.status.inputIncomplete`. The permutation tests use `invalidInput` for invalid draw counts.
 [Spatial weights](./gpu-spatial-analysis/operators-weights.md#spatial-weights)
 · [Permutation tests](./gpu-spatial-analysis/operators-statistics.md#gpulocalpermutationtest-and-gpuglobalpermutationtest)
 
-Splat fusion reports upstream capacity loss in `candidateOverflow` and invalid live settings in
-`invalidParameters`. `nonfiniteDepthCount` counts voxel lookups that find a nonfinite depth at a
-pixel marked valid. Fusion's `complete` certifies only the current submission.
+Splat fusion reports upstream capacity loss in `candidateOverflow`, projection precision culls in
+`precisionCullCount` and invalid live settings in `invalidParameters`. `nonfiniteDepthCount` counts
+voxel lookups that find a nonfinite depth at a pixel marked valid. Fusion's `complete` certifies only
+the current submission.
 [Splat fusion](./splat-analysis.md#gpusplattsdffusion)
 
 ## Supply the context

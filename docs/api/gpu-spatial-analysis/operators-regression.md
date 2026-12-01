@@ -258,7 +258,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUOrdinaryLeas
 
 - Packer: `getGPUOrdinaryLeastSquaresParameterValues(settings?)`, writes `GPU_ORDINARY_LEAST_SQUARES_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUOrdinaryLeastSquaresParameterValues`:
+Parameter-buffer settings packed by `getGPUOrdinaryLeastSquaresParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -523,7 +523,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGeographical
 - Packer: `getGPUGeographicallyWeightedRegressionParameterValues(settings, maximumBandwidthCount?)`, writes `getGPUGeographicallyWeightedRegressionParameterLength(...)` `float32` values.
   - `maximumBandwidthCount` (`number`): Ladder capacity of the contributor (its `maximumBandwidthCount`).
 
-Settings of `getGPUGeographicallyWeightedRegressionParameterValues`:
+Parameter-buffer settings packed by `getGPUGeographicallyWeightedRegressionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -596,7 +596,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGeographical
   - Input port: `parameters`.
   - `options` (`{maximumPermutations?: number}`)
 
-Settings of `getGPUGeographicallyWeightedRegressionParameterValues`:
+Parameter-buffer settings packed by `getGPUGeographicallyWeightedRegressionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -606,7 +606,7 @@ Settings of `getGPUGeographicallyWeightedRegressionParameterValues`:
 | `bandwidths` | `ArrayLike<number>` | Candidate bandwidths: distances (`'fixed'`) or neighbour counts `k` (`'adaptive'`, rounded to integers). One value is a fixed bandwidth; several are searched by AICc (and refined, see `refinementPassCount`). With `bandwidthSearch: 'golden-section'` the first two values are the search bounds `[minimum, maximum]` (a value of 0 or less takes mgwr's default for that bound); further values are ignored. |
 | `significanceLevel` (optional) | `number` | Two-sided significance level of the adjusted alpha and critical t value. Its float32 representation must be in (0, 1). Defaults to 0.05. Per frame. |
 
-Settings of `getGPUPermutationParameterValues`:
+Parameter-buffer settings packed by `getGPUPermutationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1141,7 +1141,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpatialWeigh
 
 - Packer: `getGPUSpatialWeightsTracesParameterValues(settings?)`, writes `GPU_SPATIAL_WEIGHTS_TRACES_PARAMETER_LENGTH` (1) `uint32` values.
 
-Settings of `getGPUSpatialWeightsTracesParameterValues`:
+Parameter-buffer settings packed by `getGPUSpatialWeightsTracesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -357,7 +357,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterFractionalC
 - Packer: `getGPURasterFractionalCoverageParameterValues(grid, options)`, writes `GPU_RASTER_FRACTIONAL_COVERAGE_LOCAL_PARAMETER_LENGTH` (10) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPURasterFractionalCoverageParameterValues(grid, options)` for `GPURasterFractionalCoverageParameterOptions`:
+Parameter-buffer settings packed by `getGPURasterFractionalCoverageParameterValues(grid, options)` for `GPURasterFractionalCoverageParameterOptions`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -412,7 +412,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterWalkingCost
 - Packer: `getGPURasterWalkingCostParameterValues(settings, grid)`, writes `GPU_RASTER_WALKING_COST_PARAMETER_LENGTH` (16) `float32` values.
   - `grid` (`GPURasterMetadata`): Grid whose georeference is packed. Its width and height must match the compiled one.
 
-Settings of `getGPURasterWalkingCostParameterValues`:
+Parameter-buffer settings packed by `getGPURasterWalkingCostParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -521,12 +521,12 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterReprojectio
 
 - Packer: `getGPURasterReprojectionParameterValues(settings)`, writes `GPU_RASTER_REPROJECTION_PARAMETER_LENGTH` (20) `float32` values.
 
-Settings of `getGPURasterReprojectionParameterValues`:
+Parameter-buffer settings packed by `getGPURasterReprojectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `sourceGrid` | `GPURasterMetadata` | - |
-| `destinationGrid` | `GPURasterMetadata` | - |
+| `sourceGrid` | `GPURasterMetadata` | Input grid whose affine maps source pixel coordinates into its CRS. |
+| `destinationGrid` | `GPURasterMetadata` | Output grid whose affine maps destination pixel coordinates into its CRS. |
 | `inverseProjection` (optional) | `CompiledProjection` | Same compiled inverse projection used by the contributor. |
 
 {/* /parameters */}

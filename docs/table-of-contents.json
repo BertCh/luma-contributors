@@ -144,13 +144,6 @@
               "api/gpu-spatial-analysis/coverage-expansion",
               "api/gpu-spatial-analysis/statistical-expansion"
             ]
-          },
-          {
-            "type": "category",
-            "label": "Compatibility URLs",
-            "items": [
-              "api/gpu-spatial-analysis/home-range-and-recursion-mob07"
-            ]
           }
         ]
       },
@@ -201,15 +194,6 @@
             "label": "Inspect recorded outputs and status",
             "items": [
               "api/gpu-network/status-oracles"
-            ]
-          },
-          {
-            "type": "category",
-            "label": "Compatibility URLs",
-            "items": [
-              "api/gpu-network/network-time-geography-mob09",
-              "api/gpu-network/flow-models-mob10",
-              "api/gpu-network/map-matched-edge-volumes-mob05"
             ]
           }
         ]
@@ -300,13 +284,6 @@
               "api/gpu-raster/raster-change-monitoring",
               "api/gpu-raster/raster-eof-analysis",
               "api/gpu-raster/flow-map-and-particle-diagnostics"
-            ]
-          },
-          {
-            "type": "category",
-            "label": "Compatibility URLs",
-            "items": [
-              "api/gpu-raster/lagrangian-diagnostics-mob06"
             ]
           }
         ]

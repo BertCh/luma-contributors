@@ -221,7 +221,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpaceTimeKer
   - `grid` (`GPURasterMetadata`): The output grid, as for `getGPUKernelDensityParameterValues`.
   - `sliceCount` (`number`): Number of slices (a positive integer), to default the time window.
 
-Settings of `getGPUSpaceTimeKernelDensityParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeKernelDensityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -267,7 +267,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpaceTimeRel
   - `grid` (`GPURasterMetadata`): The output grid, as for `getGPUKernelDensityParameterValues`.
   - `sliceCount` (`number`): Number of slices (a positive integer), to default the time window.
 
-Settings of `getGPUSpaceTimeKernelDensityParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeKernelDensityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -439,7 +439,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUSpaceTimeKFunc
 
 - Packer: `getGPUSpaceTimeKFunctionParameterValues(settings)`, writes `GPU_SPACE_TIME_K_FUNCTION_PARAMETER_LENGTH` (11) `float32` values.
 
-Settings of `getGPUSpaceTimeKFunctionParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeKFunctionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -544,7 +544,7 @@ Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUSpaceTimeDiggl
 - Packer: `getGPUSpaceTimeKFunctionParameterValues(settings)`, writes `GPU_SPACE_TIME_K_FUNCTION_PARAMETER_LENGTH` (11) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUSpaceTimeKFunctionParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeKFunctionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

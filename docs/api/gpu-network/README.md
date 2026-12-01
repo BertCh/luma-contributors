@@ -54,14 +54,6 @@ for the bounded expansion APIs, their result contracts and reference checks.
 
 - [Network status and count checks](./status-oracles.md)
 
-### Compatibility URLs
-
-These links preserve older routes; the task chooser above uses the canonical guides.
-
-- [Flow models on origin-destination aggregation (legacy URL)](./flow-models-mob10.md)
-- [Edge volumes of map-matched tracks (legacy URL)](./map-matched-edge-volumes-mob05.md)
-- [Network time geography (legacy URL)](./network-time-geography-mob09.md)
-
 See also the [sidebar-backed network chooser](../analysis-catalog.md#network-chooser).
 
 ## When to use it

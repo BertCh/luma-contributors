@@ -130,7 +130,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSpaceTimeHaw
 
 - Packer: `getGPUSpaceTimeHawkesParameterValues(settings)`, writes `GPU_SPACE_TIME_HAWKES_PARAMETER_LENGTH` (9) `float32` values.
 
-Settings of `getGPUSpaceTimeHawkesParameterValues`:
+Parameter-buffer settings packed by `getGPUSpaceTimeHawkesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

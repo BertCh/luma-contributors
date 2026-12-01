@@ -30,8 +30,8 @@ const WORKSPACE_DIRECTORY = fileURLToPath(new URL('../', import.meta.url));
 const EXPECTED_ANALYSIS_EXPORT_KEYS = [
   '.',
   './computation-record',
+  './catalog',
   './gpu-spatial-analysis',
-  './gpu-spatial-analysis/ontology',
   './gpu-network',
   './gpu-terrain',
   './dataframe-analysis',
@@ -409,12 +409,24 @@ function checkPackedDeclarations(consumerDirectory, manifest) {
     const specifier = key === '.' ? manifest.name : `${manifest.name}/${key.slice(2)}`;
     return `import * as entry${index} from ${JSON.stringify(specifier)}; void entry${index};`;
   });
+  const catalogContract = `
+import {
+  getGPUAnalysisOperator,
+  getGPUAnalysisOperatorForms,
+  queryGPUAnalysisOperators,
+  searchGPUAnalysisTasks
+} from ${JSON.stringify(manifest.name)};
+void [getGPUAnalysisOperator, getGPUAnalysisOperatorForms, queryGPUAnalysisOperators, searchGPUAnalysisTasks];
+
+// @ts-expect-error The catalog is public at /catalog; the ontology subpath was retired.
+import type * as retiredOntology from ${JSON.stringify(`${manifest.name}/gpu-spatial-analysis/ontology`)};
+`;
   // The same entries from an ES module and from a CommonJS module: `require` consumers resolve
   // their types through the `require` condition and must type-check on their own.
   const consumerPaths = ['mts', 'cts'].map(extension => {
     const source = readFileSync(new URL(`./packed-consumer.${extension}`, import.meta.url), 'utf8');
     const consumerPath = join(consumerDirectory, `native-consumer.${extension}`);
-    writeFileSync(consumerPath, `${source}\n${imports.join('\n')}\n`);
+    writeFileSync(consumerPath, `${source}\n${imports.join('\n')}\n${catalogContract}`);
     return consumerPath;
   });
   const options = {
@@ -537,30 +549,9 @@ async function checkCrossFormatContracts(manifest) {
   const requiredData = require('@luma.gl/graph/gpu-data');
   const importedDevice = await import('@luma.gl/core/test-utils');
   const requiredDevice = require('@luma.gl/core/test-utils');
-  for (const [label, producer, reader, records, spatial, graphEntry, dataEntry, deviceEntry] of [
-    [
-      'import-to-require',
-      imported,
-      required,
-      requiredRecords,
-      requiredSpatial,
-      importedGraph,
-      importedData,
-      importedDevice
-    ],
-    [
-      'require-to-import',
-      required,
-      imported,
-      importedRecords,
-      importedSpatial,
-      requiredGraph,
-      requiredData,
-      requiredDevice
-    ]
-  ]) {
+  function createDevice(deviceEntry) {
     const device = new deviceEntry.NullDevice({});
-    // The null device supports declaration and borrowed buffers; no pipeline or GPU execution.
+    // The null device supports declaration and buffer copies without a GPU or compute pipeline.
     Object.defineProperty(device, 'type', {value: 'webgpu'});
     Object.defineProperty(device, 'limits', {
       value: {
@@ -572,7 +563,51 @@ async function checkCrossFormatContracts(manifest) {
         maxStorageBufferBindingSize: 134217728
       }
     });
+    return device;
+  }
+  for (const [
+    label,
+    producer,
+    reader,
+    records,
+    spatial,
+    graphEntry,
+    dataEntry,
+    deviceEntry,
+    consumerGraph,
+    consumerData,
+    consumerDevice
+  ] of [
+    [
+      'import-to-require',
+      imported,
+      required,
+      requiredRecords,
+      requiredSpatial,
+      importedGraph,
+      importedData,
+      importedDevice,
+      requiredGraph,
+      requiredData,
+      requiredDevice
+    ],
+    [
+      'require-to-import',
+      required,
+      imported,
+      importedRecords,
+      importedSpatial,
+      requiredGraph,
+      requiredData,
+      requiredDevice,
+      importedGraph,
+      importedData,
+      importedDevice
+    ]
+  ]) {
+    const device = createDevice(deviceEntry);
     const buffers = [];
+    let operationDevice;
     try {
       const graph = new graphEntry.GPUCommandGraph(device);
       const chunks = [3, 7].map(value => {
@@ -678,9 +713,31 @@ async function checkCrossFormatContracts(manifest) {
       assert.deepEqual(record.workgroupSize, [2, 1, 1]);
       assert.deepEqual(record.workgroups, [1, 1, 1]);
 
-      const selectedInput = importPackedVector('selected-input', 'float32', Float32Array.of(3));
-      const selectedOutput = importPackedVector('selected-output', 'uint32', Uint32Array.of(0));
-      const contributor = {getCommandNodes: () => []};
+      // The operation comes from producer; graph planning and compilation use the other condition.
+      operationDevice = createDevice(consumerDevice);
+      const inputWords = Float32Array.of(7, 3, 11);
+      const outputWords = Uint32Array.of(17, 19, 23, 29);
+      const wordByteLength = Uint32Array.BYTES_PER_ELEMENT;
+      const inputWord = 1;
+      const outputWord = 2;
+      const inputByteOffset = inputWord * wordByteLength;
+      const outputByteOffset = outputWord * wordByteLength;
+      const expectedOutput = outputWords.slice();
+      expectedOutput[outputWord] = new Uint32Array(inputWords.buffer, inputByteOffset, 1)[0];
+      const inputBuffer = operationDevice.createBuffer({
+        data: inputWords,
+        usage: Buffer.STORAGE | Buffer.COPY_SRC
+      });
+      buffers.push(inputBuffer);
+      const outputBuffer = operationDevice.createBuffer({
+        data: outputWords,
+        usage: Buffer.STORAGE | Buffer.COPY_DST
+      });
+      buffers.push(outputBuffer);
+      const createVector = (name, format, buffer, byteOffset) =>
+        new consumerData.GPUVector({type: 'buffer', name, format, buffer, byteOffset, length: 1});
+      const selectedInput = createVector('input-value', 'float32', inputBuffer, inputByteOffset);
+      const selectedOutput = createVector('output-value', 'uint32', outputBuffer, outputByteOffset);
       let factoryCalls = 0;
       const operation = new producer.GPUContributorOperation({
         id: `operation-${label}`,
@@ -692,53 +749,67 @@ async function checkCrossFormatContracts(manifest) {
           const output = getView('selectedOutput', 'uint32');
           assert.equal(input.format, 'float32', `${label}: selected input format`);
           assert.equal(output.format, 'uint32', `${label}: selected output format`);
-          assert.equal(input, selectedInput.data[0], `${label}: selected input identity`);
-          assert.equal(output, selectedOutput.data[0], `${label}: selected output identity`);
-          return contributor;
+          assert.equal(input.byteOffset, inputByteOffset, `${label}: selected input offset`);
+          assert.equal(output.byteOffset, outputByteOffset, `${label}: selected output offset`);
+          return {
+            getCommandNodes: () => [
+              {
+                id: 'selected-port-copy',
+                type: 'copy',
+                resources: [
+                  {buffer: input, usage: 'copy-source'},
+                  {buffer: output, usage: 'copy-destination'}
+                ],
+                compile: () => ({
+                  encode: ({commandEncoder, getBuffer}) => {
+                    const sourceBuffer = getBuffer(input);
+                    const destinationBuffer = getBuffer(output);
+                    assert.ok(sourceBuffer === inputBuffer, `${label}: selected input buffer`);
+                    assert.ok(
+                      destinationBuffer === outputBuffer,
+                      `${label}: selected output buffer`
+                    );
+                    commandEncoder.copyBufferToBuffer({
+                      sourceBuffer,
+                      sourceOffset: input.byteOffset,
+                      destinationBuffer,
+                      destinationOffset: output.byteOffset,
+                      size: wordByteLength
+                    });
+                  }
+                })
+              }
+            ]
+          };
         }
       });
-      const lowered = [];
-      const resolvedValues = [];
-      const context = {
-        lower: value => lowered.push(value),
-        resolveVector: value => {
-          resolvedValues.push(value);
-          assert.ok(
-            ['input-value', 'output-value'].includes(value),
-            `${label}: selected graph value`
-          );
-          return value === 'input-value' ? selectedInput : selectedOutput;
-        }
-      };
-      reader.GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(operation, context);
-      assert.equal(factoryCalls, 1, `${label}: genuine operation reaches its factory`);
-      assert.deepEqual(
-        [...new Set(resolvedValues)].sort(),
-        ['input-value', 'output-value'],
-        `${label}: selected port resolution`
-      );
-      assert.deepEqual(lowered, [contributor]);
-      assert.equal(lowered[0], contributor, `${label}: lower receives the operation's contributor`);
-      assert.throws(
-        () =>
-          reader.GPU_CONTRIBUTOR_OPERATION_LOWERING.lower(
-            {
-              id: 'type-string-impostor',
-              type: operation.type,
-              inputs: {},
-              outputs: {},
-              createContributor: () => contributor,
-              destroy() {}
-            },
-            context
-          ),
-        /not a GPUContributorOperation/
-      );
-      assert.equal(lowered.length, 1, `${label}: impostor must not reach lower`);
-      operation.destroy();
+      const program = new consumerGraph.GPUGraph();
+      program.addInput('input-value', consumerGraph.gpuGraph.vector('float32', {length: 1}));
+      program.add(operation);
+      let compiled;
+      try {
+        compiled = program.compile(operationDevice, {outputs: ['output-value']});
+        await compiled.run({
+          inputs: {'input-value': selectedInput},
+          outputTargets: {'output-value': selectedOutput}
+        });
+        assert.equal(factoryCalls, 1, `${label}: genuine operation reaches its factory`);
+        // Compare the entire destination, including the words outside the selected view.
+        assert.deepEqual(
+          await outputBuffer.readAsync(),
+          new Uint8Array(expectedOutput.buffer),
+          `${label}: cross-format operation copies the selected bytes`
+        );
+      } finally {
+        compiled?.destroy();
+        operation.destroy();
+        selectedOutput.destroy();
+        selectedInput.destroy();
+      }
       process.stdout.write(`native cross-format ${label} passed\n`);
     } finally {
       for (const buffer of buffers) buffer.destroy();
+      operationDevice?.destroy();
       device.destroy();
     }
   }

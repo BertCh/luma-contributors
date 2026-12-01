@@ -212,7 +212,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterContrastEqu
 
 - Packer: `getGPURasterContrastEqualizationParameterValues(settings?)`, writes `GPU_RASTER_CONTRAST_EQUALIZATION_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPURasterContrastEqualizationParameterValues`:
+Parameter-buffer settings packed by `getGPURasterContrastEqualizationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -123,7 +123,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPULagrangianFlowMap
 
 - Packer: `getGPULagrangianFlowMapParameterValues(settings)`, writes `GPU_LAGRANGIAN_FLOW_MAP_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPULagrangianFlowMapParameterValues`:
+Parameter-buffer settings packed by `getGPULagrangianFlowMapParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -163,7 +163,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUFiniteTimeLyapuno
 
 - Packer: `getGPUFiniteTimeLyapunovExponentParameterValues(settings)`, writes `GPU_FINITE_TIME_LYAPUNOV_EXPONENT_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUFiniteTimeLyapunovExponentParameterValues`:
+Parameter-buffer settings packed by `getGPUFiniteTimeLyapunovExponentParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -228,7 +228,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUScalarFieldRidges
 - Packer: `getGPUScalarFieldRidgesParameterValues(settings, grid)`, writes `GPU_SCALAR_FIELD_RIDGES_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): Grid affine; update these parameters when the affine changes.
 
-Settings of `getGPUScalarFieldRidgesParameterValues`:
+Parameter-buffer settings packed by `getGPUScalarFieldRidgesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

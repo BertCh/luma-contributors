@@ -1,7 +1,5 @@
 # Network time geography
 
-This is the canonical task guide. The [legacy URL](./network-time-geography-mob09.md) remains available.
-
 Import from `@luma-contributors/analysis/gpu-network`.
 
 Two contributors on top of the routing already in the package.

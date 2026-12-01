@@ -467,8 +467,8 @@ external analytical table validity maps are not implicitly attached to a bare nu
 
 | Entry | Use it for |
 | --- | --- |
-| [`@luma-contributors/analysis`](/docs/api/computation-record) | Root (`.`): alias of `computation-record`; recording APIs. |
-| [`@luma-contributors/analysis/gpu-spatial-analysis/ontology`](/docs/api/analysis-catalog) | Catalog import: operator records and analysis ontology. |
+| [`@luma-contributors/analysis`](/docs/api/analysis-catalog) | Find an operation by task, query, or qualified export identity and look up its execution forms. |
+| [`@luma-contributors/analysis/catalog`](/docs/api/analysis-catalog) | Browse full operator and capability catalogs, the data ontology, and analysis advice. |
 | [`@luma-contributors/analysis/gpu-spatial-analysis`](/docs/api/gpu-spatial-analysis) | Spatial weights and statistics, joins, density, cells, lines, geometry, trajectories, and regression. |
 | [`@luma-contributors/analysis/gpu-network`](/docs/api/gpu-network) | CSR network analysis: reachability, service areas, accessibility, flow aggregation, and edge bundling. |
 | [`@luma-contributors/analysis/gpu-terrain`](/docs/api/gpu-terrain) | Elevation-tile analysis: slope, contours, viewshed, hydrology, solar shadows, and relief shading. |

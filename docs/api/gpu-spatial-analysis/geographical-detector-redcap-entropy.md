@@ -180,7 +180,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURedcapSingle
 
 - Packer: `getGPURedcapSingleLinkageParameterValues(settings)`, writes `GPU_REDCAP_SINGLE_LINKAGE_PARAMETER_LENGTH` (1) `uint32` values.
 
-Settings of `getGPURedcapSingleLinkageParameterValues`:
+Parameter-buffer settings packed by `getGPURedcapSingleLinkageParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

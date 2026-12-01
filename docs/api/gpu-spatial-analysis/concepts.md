@@ -9,12 +9,12 @@ description: "Ontology, shared ports, conventions, coordinate precision and how 
 
 ## Ontology and capability catalogue
 
-The entry point exports a small ontology over the flat contributor API. It gives applications,
-documentation tools and future planners stable names for the data flowing between contributors:
-points, lines, polygons, trajectories, DGGS cells, spatial weights, feature pairs, regions, sampled
-surfaces, summaries and render geometry. Capabilities then group public exports by domain and
-pipeline stage and state their logical inputs, outputs, coordinate assumptions and output-bounding
-contract.
+`@luma-contributors/analysis/catalog` exports a small ontology over the flat contributor API.
+It gives applications, documentation tools and future planners stable names for data flowing
+between contributors, including points, lines, polygons, trajectories, DGGS cells, spatial
+weights, feature pairs, regions, sampled surfaces, summaries and render geometry. Capabilities
+group public exports by domain and pipeline stage and state their logical inputs, outputs,
+coordinate assumptions and output-bounding contract.
 
 The catalogue stores export names, not constructor references, so using it for discovery does not
 eagerly retain every implementation in a bundle. Every public `GPU...` contributor and `add...`
@@ -25,7 +25,7 @@ have no operators, which makes coverage and missing connective tissue queryable 
 import {
   getGPUSpatialAnalysisCapabilityForOperator,
   queryGPUSpatialAnalysisCapabilities
-} from '@luma-contributors/analysis/gpu-spatial-analysis/ontology';
+} from '@luma-contributors/analysis/catalog';
 
 const producers = queryGPUSpatialAnalysisCapabilities({
   status: 'available',

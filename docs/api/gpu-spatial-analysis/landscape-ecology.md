@@ -515,14 +515,13 @@ source or target. `POPULATION_SUPPORT_ALIGNMENT_CODES` exports `MATCHED`, `MISSI
 `matchedMask` is `1` only for a unique match and `0` otherwise. Pass it as a downstream `mask`
 (for example, to column quantiles); diagnostic codes must not select rows. The old `validity`
 output has been removed. A matched row certifies its IDs only, not finite population values.
-The recipe rejects any supplied `output.validity` override with migration guidance. The contributor
-requires all four output views and rejects outputs sharing a graph handle or a known imported
-physical buffer, naming both conflicting ports. Distinct imports of one buffer do not isolate writes.
+The contributor requires all four output views and rejects outputs sharing a graph handle or a
+known imported physical buffer, naming both conflicting ports. Distinct imports of one buffer do not isolate writes.
 Alignment recipes validate input layouts and all supplied output layouts, graph ownership and
 aliases before allocating transient outputs, so a corrected override can retry with the same ID
 on the same graph after a validation error.
 Only the four declared output keys participate in layout, ownership and alias validation;
-metadata on an override variable is ignored. The retired `validity` key is still rejected.
+metadata on an override variable is ignored.
 The contributor and operation forms use
 `[complete, missingTargetRows, ambiguousTargetRows, excludedSourceRows]` for their packed status.
 Excluded rows are counted individually even if they share an ID. Every uint32 identifier, including

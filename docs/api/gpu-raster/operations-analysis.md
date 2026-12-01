@@ -365,7 +365,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUCostDistance`.
 - Packer: `getGPUCostDistanceParameterValues(settings, grid)`, writes `GPU_COST_DISTANCE_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPUCostDistanceParameterValues`:
+Parameter-buffer settings packed by `getGPUCostDistanceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -703,7 +703,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUDistanceField`.
 - Packer: `getGPUDistanceFieldParameterValues(settings, grid)`, writes `GPU_DISTANCE_FIELD_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): The frame's grid; its width and height must match the contributor's.
 
-Settings of `getGPUDistanceFieldParameterValues`:
+Parameter-buffer settings packed by `getGPUDistanceFieldParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1032,7 +1032,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterArithmetic`
 
 - Packer: `getGPURasterArithmeticParameterValues(settings)`, writes `GPU_RASTER_ARITHMETIC_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPURasterArithmeticParameterValues`:
+Parameter-buffer settings packed by `getGPURasterArithmeticParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1070,7 +1070,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterCellStatist
 
 - Packer: `getGPURasterCellStatisticsParameterValues(settings?)`, writes `GPU_RASTER_CELL_STATISTICS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPURasterCellStatisticsParameterValues`:
+Parameter-buffer settings packed by `getGPURasterCellStatisticsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1104,7 +1104,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterConditional
 
 - Packer: `getGPURasterConditionalParameterValues(settings?)`, writes `GPU_RASTER_CONDITIONAL_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPURasterConditionalParameterValues`:
+Parameter-buffer settings packed by `getGPURasterConditionalParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1139,7 +1139,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterReclassify`
 
 - Packer: `getGPURasterReclassifyParameterValues(settings)`, writes `GPU_RASTER_RECLASSIFY_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPURasterReclassifyParameterValues`:
+Parameter-buffer settings packed by `getGPURasterReclassifyParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1173,7 +1173,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUWeightedOverlay`.
   - `target` (`Float32Array`): Optional destination of at least `getGPUWeightedOverlayParameterLength(layers)`.
   - `options` (`{hasTables?: boolean}`): `hasTables: false` declares that the overlay was built without remap tables, so a `'table'` layer throws here instead of scoring NaN (nodata) on every cell. Defaults to true.
 
-Settings of `getGPUWeightedOverlayParameterValues`:
+Parameter-buffer settings packed by `getGPUWeightedOverlayParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1288,7 +1288,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterStretch`.
 
 - Packer: `getGPURasterStretchParameterValues(settings?)`, writes `GPU_RASTER_STRETCH_PARAMETER_LENGTH` (16) `float32` values.
 
-Settings of `getGPURasterStretchParameterValues`:
+Parameter-buffer settings packed by `getGPURasterStretchParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1491,7 +1491,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUIsolines`.
 - Packer: `getGPUIsolinesParameterValues(settings, grid)`, writes `GPU_ISOLINES_PARAMETER_LENGTH` (8) `float32` values.
   - `grid` (`GPURasterMetadata`): Frame raster grid; its width and height give the cell sizes and must match the contributor's unless `GPUIsolinesProps.tile` is set: then pass the DOMAIN grid and extent, and reuse identical parameters (including localOrigin) for all tiles. Tile offsets are applied in domain sample coordinates by the contributor, before interpolation.
 
-Settings of `getGPUIsolinesParameterValues`:
+Parameter-buffer settings packed by `getGPUIsolinesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1525,7 +1525,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUIsobands`.
 - Packer: `getGPUIsobandsParameterValues(settings, grid)`, writes `GPU_ISOBANDS_PARAMETER_LENGTH` (12) `float32` values.
   - `grid` (`GPURasterMetadata`): Frame raster grid; its width and height give the cell sizes and must match the contributor's.
 
-Settings of `getGPUIsobandsParameterValues`:
+Parameter-buffer settings packed by `getGPUIsobandsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1689,7 +1689,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterSampling`.
 - Packer: `getGPURasterSamplingParameterValues(settings, grid)`, writes `GPU_RASTER_SAMPLING_PARAMETER_LENGTH` (12) `float32` values.
   - `grid` (`GPURasterMetadata`): The frame's grid; its width and height must match the contributor's.
 
-Settings of `getGPURasterSamplingParameterValues`:
+Parameter-buffer settings packed by `getGPURasterSamplingParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1723,7 +1723,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterProfile`.
 - Packer: `getGPURasterProfileParameterValues(settings, grid)`, writes `GPU_RASTER_PROFILE_PARAMETER_LENGTH` (12) `float32` values.
   - `grid` (`GPURasterMetadata`): The frame's grid; its width and height must match the contributor's.
 
-Settings of `getGPURasterProfileParameterValues`:
+Parameter-buffer settings packed by `getGPURasterProfileParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1825,7 +1825,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUParticleAdvection
   - `fieldSize` (`readonly [number, number]`): `[width, height]` of the field in cells, used for the default spawn bounds.
 - Packer: `getGPUParticleAdvectionUint32ParameterValues(settings)`, writes `GPU_PARTICLE_ADVECTION_UINT32_PARAMETER_LENGTH` (4) `uint32` values.
 
-Settings of `getGPUParticleAdvectionParameterValues`:
+Parameter-buffer settings packed by `getGPUParticleAdvectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1837,7 +1837,7 @@ Settings of `getGPUParticleAdvectionParameterValues`:
 | `minimumSpeed` (optional) | `number` | Particles slower than this (world units per time unit, after `speedScale`) respawn. Defaults to 0. |
 | `spawnBounds` (optional) | `readonly [number, number, number, number]` | Respawn rectangle `[minX, minY, maxX, maxY]`. Defaults to the field bounds. Particles spawned outside the field respawn again on the next frame. |
 
-Settings of `getGPUParticleAdvectionUint32ParameterValues`:
+Parameter-buffer settings packed by `getGPUParticleAdvectionUint32ParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1947,7 +1947,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPULineIntegralConvo
 - Packer: `getGPULineIntegralConvolutionParameterValues(settings)`, writes `GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH` (12) `float32` values.
 - Packer: `getGPULineIntegralConvolutionUint32ParameterValues(settings?)`, writes `GPU_LINE_INTEGRAL_CONVOLUTION_UINT32_PARAMETER_LENGTH` (4) `uint32` values.
 
-Settings of `getGPULineIntegralConvolutionParameterValues`:
+Parameter-buffer settings packed by `getGPULineIntegralConvolutionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1960,7 +1960,7 @@ Settings of `getGPULineIntegralConvolutionParameterValues`:
 | `period` (optional) | `number` | Ripple period in steps. `0` disables the animated ripple (static LIC). Defaults to 0. |
 | `seed` (optional) | `number` | Seed of the white noise. Defaults to 0. |
 
-Settings of `getGPULineIntegralConvolutionUint32ParameterValues`:
+Parameter-buffer settings packed by `getGPULineIntegralConvolutionUint32ParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2070,7 +2070,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUStreamlines`.
 - Packer: `getGPUStreamlinesParameterValues(settings)`, writes `GPU_STREAMLINES_PARAMETER_LENGTH` (12) `float32` values.
 - Packer: `getGPUStreamlinesUint32ParameterValues(settings?)`, writes `GPU_STREAMLINES_UINT32_PARAMETER_LENGTH` (4) `uint32` values.
 
-Settings of `getGPUStreamlinesParameterValues`:
+Parameter-buffer settings packed by `getGPUStreamlinesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2082,7 +2082,7 @@ Settings of `getGPUStreamlinesParameterValues`:
 | `seed` (optional) | `number` | Seed of the jittered seed lattice and the line priorities. Defaults to 0. |
 | `minimumPoints` (optional) | `number` | Streamlines with fewer points after trimming are rejected. Defaults to 2. |
 
-Settings of `getGPUStreamlinesUint32ParameterValues`:
+Parameter-buffer settings packed by `getGPUStreamlinesUint32ParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2183,7 +2183,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPUChangeDetection`.
 
 - Packer: `getGPUChangeDetectionParameterValues(settings)`, writes `GPU_CHANGE_DETECTION_PARAMETER_LENGTH` (5) `float32` values.
 
-Settings of `getGPUChangeDetectionParameterValues`:
+Parameter-buffer settings packed by `getGPUChangeDetectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

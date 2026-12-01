@@ -102,7 +102,11 @@ stages took about 0.5 ms with the twin versus 1.6–2.5 ms with the GPU contribu
 measurements of that setup, not a portable crossover rule or an automatic choice made by the API.
 
 The operation bridge requires exactly one chunk per resolved port and passes through its existing
-layout. Contributors validate the layouts they require. Mixed execution uses `float32`,
+layout. Contributors validate the layouts they require. In the contributor factory, pass a format
+when reading an input port, as in `getView('positions', 'float32x2')`. For an input that accepts
+multiple formats, pass a readonly tuple such as `getView('values', ['float32', 'uint32'] as const)`.
+Output reads can omit the format because the bridge checks the view against the output descriptor.
+Mixed execution uses `float32`,
 `sint32` or `uint32` vectors with one to four components; it does not support textures, state
 vectors, or CPU input null bitmaps and list offsets. Each GPU operation in a mixed graph has
 its own submission. Use asynchronous `compiled.run()`, rather than `prepare()`/`encode()`.

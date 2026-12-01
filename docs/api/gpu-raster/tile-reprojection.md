@@ -156,12 +156,12 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterTileReproje
 - Packer: `getGPURasterReprojectionParameterValues(settings)`, writes `GPU_RASTER_REPROJECTION_PARAMETER_LENGTH` (20) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPURasterReprojectionParameterValues`:
+Parameter-buffer settings packed by `getGPURasterReprojectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `sourceGrid` | `GPURasterMetadata` | - |
-| `destinationGrid` | `GPURasterMetadata` | - |
+| `sourceGrid` | `GPURasterMetadata` | Input grid whose affine maps source pixel coordinates into its CRS. |
+| `destinationGrid` | `GPURasterMetadata` | Output grid whose affine maps destination pixel coordinates into its CRS. |
 | `inverseProjection` (optional) | `CompiledProjection` | Same compiled inverse projection used by the contributor. |
 
 {/* /parameters */}

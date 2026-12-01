@@ -207,25 +207,25 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterStreamingAc
 - Packer: `getGPURasterStreamingAccumulatorParameterValues(plan, frame)`, writes `GPU_RASTER_STREAMING_ACCUMULATOR_PARAMETER_LENGTH` (5) `float32` values.
   - `frame` (`GPURasterStreamFrameSettings`)
 
-Settings of `getGPURasterStreamingAccumulatorParameterValues(settings, chunkSliceCount)` for `GPURasterStreamingAccumulatorSettings`:
+Parameter-buffer settings packed by `getGPURasterStreamingAccumulatorParameterValues(settings, chunkSliceCount)` for `GPURasterStreamingAccumulatorSettings`:
 
 | Field | Type | Description |
 |---|---|---|
 | `reset` | `boolean` | True on the first chunk of a stream, which clears the state first. |
 | `activeSliceCount` (optional) | `number` | Slices of this chunk that hold data; defaults to the whole chunk. |
-| `maximumValueMagnitude` | `number` | Largest absolute sample the stream can hold. It sets the fixed-point unit of the sums: declare it tightly, because a sample above it is treated as missing, and the unit is about `maximumValueMagnitude * 2^-70` at the default stream length. |
+| `maximumValueMagnitude` | `number` | Absolute sample bound in input value units, above which the streaming accumulator skips samples when building its state. It sets the fixed-point unit of the sums, about `maximumValueMagnitude * 2^-70` at the default stream length. |
 | `maximumStreamSliceCount` (optional) | `number` | Longest stream in slices, for the fixed-point headroom. Defaults to 2^24. |
 
-Settings of `getGPURasterStreamingAccumulatorParameterValues(plan, frame)` for `Readonly<{ kind: "raster-streaming-accumulator"; chunkSliceCount: number; maximumValueMagnitude: number; maximumStreamSliceCount: number; sumUnitExponent: number; momentUnitExponent: number; }>`:
+Parameter-buffer settings packed by `getGPURasterStreamingAccumulatorParameterValues(plan, frame)` for `Readonly<{ kind: "raster-streaming-accumulator"; chunkSliceCount: number; maximumValueMagnitude: number; maximumStreamSliceCount: number; sumUnitExponent: number; momentUnitExponent: number; }>`:
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `'raster-streaming-accumulator'` | - |
-| `chunkSliceCount` | `number` | - |
-| `maximumValueMagnitude` | `number` | - |
-| `maximumStreamSliceCount` | `number` | - |
-| `sumUnitExponent` | `number` | - |
-| `momentUnitExponent` | `number` | - |
+| `kind` | `'raster-streaming-accumulator'` | Identifies the streaming accumulator encoding plan. |
+| `chunkSliceCount` | `number` | Slices allocated per chunk, from 1 to 256. |
+| `maximumValueMagnitude` | `number` | Absolute sample bound in input value units, above which the streaming accumulator skips samples when building its state. |
+| `maximumStreamSliceCount` | `number` | Declared maximum number of slices in the stream, with zero reserved for an empty reset. |
+| `sumUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the sample sum, in input value units. |
+| `momentUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the sum of squared deviations, in squared input value units. |
 
 {/* /parameters */}
 
@@ -254,25 +254,25 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterRollingMean
   - Input port: `parameters`.
   - `frame` (`GPURasterStreamFrameSettings`)
 
-Settings of `getGPURasterStreamingAccumulatorParameterValues(settings, chunkSliceCount)` for `GPURasterStreamingAccumulatorSettings`:
+Parameter-buffer settings packed by `getGPURasterStreamingAccumulatorParameterValues(settings, chunkSliceCount)` for `GPURasterStreamingAccumulatorSettings`:
 
 | Field | Type | Description |
 |---|---|---|
 | `reset` | `boolean` | True on the first chunk of a stream, which clears the state first. |
 | `activeSliceCount` (optional) | `number` | Slices of this chunk that hold data; defaults to the whole chunk. |
-| `maximumValueMagnitude` | `number` | Largest absolute sample the stream can hold. It sets the fixed-point unit of the sums: declare it tightly, because a sample above it is treated as missing, and the unit is about `maximumValueMagnitude * 2^-70` at the default stream length. |
+| `maximumValueMagnitude` | `number` | Absolute sample bound in input value units, above which the streaming accumulator skips samples when building its state. It sets the fixed-point unit of the sums, about `maximumValueMagnitude * 2^-70` at the default stream length. |
 | `maximumStreamSliceCount` (optional) | `number` | Longest stream in slices, for the fixed-point headroom. Defaults to 2^24. |
 
-Settings of `getGPURasterStreamingAccumulatorParameterValues(plan, frame)` for `Readonly<{ kind: "raster-streaming-accumulator"; chunkSliceCount: number; maximumValueMagnitude: number; maximumStreamSliceCount: number; sumUnitExponent: number; momentUnitExponent: number; }>`:
+Parameter-buffer settings packed by `getGPURasterStreamingAccumulatorParameterValues(plan, frame)` for `Readonly<{ kind: "raster-streaming-accumulator"; chunkSliceCount: number; maximumValueMagnitude: number; maximumStreamSliceCount: number; sumUnitExponent: number; momentUnitExponent: number; }>`:
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `'raster-streaming-accumulator'` | - |
-| `chunkSliceCount` | `number` | - |
-| `maximumValueMagnitude` | `number` | - |
-| `maximumStreamSliceCount` | `number` | - |
-| `sumUnitExponent` | `number` | - |
-| `momentUnitExponent` | `number` | - |
+| `kind` | `'raster-streaming-accumulator'` | Identifies the streaming accumulator encoding plan. |
+| `chunkSliceCount` | `number` | Slices allocated per chunk, from 1 to 256. |
+| `maximumValueMagnitude` | `number` | Absolute sample bound in input value units, above which the streaming accumulator skips samples when building its state. |
+| `maximumStreamSliceCount` | `number` | Declared maximum number of slices in the stream, with zero reserved for an empty reset. |
+| `sumUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the sample sum, in input value units. |
+| `momentUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the sum of squared deviations, in squared input value units. |
 
 {/* /parameters */}
 
@@ -314,7 +314,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterWhittakerSm
 
 - Packer: `getGPURasterWhittakerSmootherParameterValues(settings)`, writes `GPU_RASTER_WHITTAKER_SMOOTHER_PARAMETER_LENGTH` (2) `float32` values.
 
-Settings of `getGPURasterWhittakerSmootherParameterValues`:
+Parameter-buffer settings packed by `getGPURasterWhittakerSmootherParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -347,7 +347,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterHANTS`.
 
 - Packer: `getGPURasterHANTSParameterValues(settings)`, writes `GPU_RASTER_HANTS_PARAMETER_LENGTH` (3) `float32` values.
 
-Settings of `getGPURasterHANTSParameterValues`:
+Parameter-buffer settings packed by `getGPURasterHANTSParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -392,12 +392,12 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterTemporalRes
 
 - Packer: `getGPURasterTemporalResampleParameterValues(settings)`, writes `GPU_RASTER_TEMPORAL_RESAMPLE_PARAMETER_LENGTH` (3) `float32` values.
 
-Settings of `getGPURasterTemporalResampleParameterValues`:
+Parameter-buffer settings packed by `getGPURasterTemporalResampleParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `gridStart` | `number` | - |
-| `gridStep` | `number` | - |
+| `gridStart` | `number` | First regular grid coordinate in the source date axis's centred fractional years. |
+| `gridStep` | `number` | Nonnegative interval between regular grid coordinates, in fractional years. |
 | `maximumGap` (optional) | `number` | Largest allowed span between the bracketing observations; defaults to no limit. |
 
 {/* /parameters */}
@@ -579,7 +579,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterGeometricMe
 
 - Packer: `getGPURasterGeometricMedianCompositeParameterValues(settings?)`, writes `GPU_RASTER_GEOMETRIC_MEDIAN_COMPOSITE_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPURasterGeometricMedianCompositeParameterValues`:
+Parameter-buffer settings packed by `getGPURasterGeometricMedianCompositeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -609,7 +609,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterBestAvailab
 
 - Packer: `getGPURasterBestAvailablePixelParameterValues(settings)`, writes `GPU_RASTER_BEST_AVAILABLE_PIXEL_PARAMETER_LENGTH` (9) `float32` values.
 
-Settings of `getGPURasterBestAvailablePixelParameterValues`:
+Parameter-buffer settings packed by `getGPURasterBestAvailablePixelParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -651,7 +651,7 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterPhenologyMe
 
 - Packer: `getGPURasterPhenologyMetricsParameterValues(settings)`, writes `GPU_RASTER_PHENOLOGY_METRICS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPURasterPhenologyMetricsParameterValues`:
+Parameter-buffer settings packed by `getGPURasterPhenologyMetricsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -740,12 +740,12 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterStandardize
 - Packer: `getGPURasterStandardizedIndexParameterValues(settings, chunkSliceCount)`, writes `GPU_RASTER_STANDARDIZED_INDEX_PARAMETER_LENGTH` (2) `float32` values.
   - `chunkSliceCount` (`number`)
 
-Settings of `getGPURasterStandardizedIndexParameterValues`:
+Parameter-buffer settings packed by `getGPURasterStandardizedIndexParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `activeSliceCount` (optional) | `number` | - |
-| `location` (optional) | `number` | - |
+| `activeSliceCount` (optional) | `number` | Number of leading slices to evaluate, defaulting to the full chunk. |
+| `location` (optional) | `number` | Fixed distribution location in input value units, defaulting to zero and matching calibration. |
 
 {/* /parameters */}
 
@@ -760,28 +760,28 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterStandardize
 - Packer: `getGPURasterStandardizedIndexCalibrationParameterValues(plan, frame)`, writes `GPU_RASTER_STANDARDIZED_CALIBRATION_PARAMETER_LENGTH` (7) `float32` values.
   - `frame` (`GPURasterStreamFrameSettings`)
 
-Settings of `getGPURasterStandardizedIndexCalibrationParameterValues(settings, chunkSliceCount)` for `GPURasterStandardizedIndexCalibrationSettings`:
+Parameter-buffer settings packed by `getGPURasterStandardizedIndexCalibrationParameterValues(settings, chunkSliceCount)` for `GPURasterStandardizedIndexCalibrationSettings`:
 
 | Field | Type | Description |
 |---|---|---|
-| `reset` | `boolean` | - |
-| `activeSliceCount` (optional) | `number` | - |
-| `location` (optional) | `number` | - |
-| `maximumValueMagnitude` | `number` | - |
-| `maximumStreamSliceCount` (optional) | `number` | - |
+| `reset` | `boolean` | True to clear retained counts and moments before processing the chunk. |
+| `activeSliceCount` (optional) | `number` | Number of leading slices to process, defaulting to the full chunk. |
+| `location` (optional) | `number` | Fixed distribution location subtracted from samples in input value units, defaulting to zero. |
+| `maximumValueMagnitude` | `number` | Positive upper bound on the shifted continuous observation in input value units, with zero-atom observations counted toward zero probability regardless of the bound. |
+| `maximumStreamSliceCount` (optional) | `number` | Stream length bound for fixed-point headroom, defaulting to 2^24 slices. |
 
-Settings of `getGPURasterStandardizedIndexCalibrationParameterValues(plan, frame)` for `Readonly<{ kind: "raster-standardized-index-calibration"; chunkSliceCount: number; maximumStreamSliceCount: number; location: number; maximumValueMagnitude: number; sumUnitExponent: number; logarithmUnitExponent: number; momentUnitExponent: number; }>`:
+Parameter-buffer settings packed by `getGPURasterStandardizedIndexCalibrationParameterValues(plan, frame)` for `Readonly<{ kind: "raster-standardized-index-calibration"; chunkSliceCount: number; maximumStreamSliceCount: number; location: number; maximumValueMagnitude: number; sumUnitExponent: number; logarithmUnitExponent: number; momentUnitExponent: number; }>`:
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `'raster-standardized-index-calibration'` | - |
-| `chunkSliceCount` | `number` | - |
-| `maximumStreamSliceCount` | `number` | - |
-| `location` | `number` | - |
-| `maximumValueMagnitude` | `number` | - |
-| `sumUnitExponent` | `number` | - |
-| `logarithmUnitExponent` | `number` | - |
-| `momentUnitExponent` | `number` | - |
+| `kind` | `'raster-standardized-index-calibration'` | Identifies the standardized-index calibration encoding plan. |
+| `chunkSliceCount` | `number` | Slices allocated per chunk, from 1 to 256. |
+| `maximumStreamSliceCount` | `number` | Declared maximum number of slices in the stream, with zero reserved for an empty reset. |
+| `location` | `number` | Fixed distribution location subtracted from samples in input value units. |
+| `maximumValueMagnitude` | `number` | Positive upper bound on the shifted continuous observation in input value units, with zero-atom observations counted toward zero probability regardless of the bound. |
+| `sumUnitExponent` | `number` | Base-2 exponent of one fixed-point unit in the sum of positive shifted samples. |
+| `logarithmUnitExponent` | `number` | Base-2 exponent of one fixed-point unit in the sum of natural logs of positive shifted samples. |
+| `momentUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the sum of squared deviations, in squared input value units. |
 
 {/* /parameters */}
 
@@ -803,26 +803,26 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterClimateRunA
 - Packer: `getGPURasterClimateRunAccumulatorParameterValues(plan, frame)`, writes `GPU_RASTER_CLIMATE_RUN_ACCUMULATOR_PARAMETER_LENGTH` (4) `float32` values.
   - `frame` (`GPURasterStreamFrameSettings`)
 
-Settings of `getGPURasterClimateRunAccumulatorParameterValues(settings, chunkSliceCount)` for `GPURasterClimateRunAccumulatorSettings`:
+Parameter-buffer settings packed by `getGPURasterClimateRunAccumulatorParameterValues(settings, chunkSliceCount)` for `GPURasterClimateRunAccumulatorSettings`:
 
 | Field | Type | Description |
 |---|---|---|
-| `reset` | `boolean` | - |
-| `activeSliceCount` (optional) | `number` | - |
-| `threshold` | `number` | - |
-| `maximumIncrement` | `number` | - |
-| `maximumStreamSliceCount` (optional) | `number` | - |
+| `reset` | `boolean` | True to clear the retained run and degree-day state before processing the chunk. |
+| `activeSliceCount` (optional) | `number` | Number of leading slices to process, defaulting to the full chunk. |
+| `threshold` | `number` | Threshold in input value units for the run test and degree-day difference. |
+| `maximumIncrement` | `number` | Positive upper bound on one degree-day term in input value units, used to set the fixed-point unit. |
+| `maximumStreamSliceCount` (optional) | `number` | Stream length bound for fixed-point headroom, defaulting to 2^24 slices. |
 
-Settings of `getGPURasterClimateRunAccumulatorParameterValues(plan, frame)` for `Readonly<{ kind: "raster-climate-run-accumulator"; chunkSliceCount: number; maximumStreamSliceCount: number; threshold: number; maximumIncrement: number; degreeDayUnitExponent: number; }>`:
+Parameter-buffer settings packed by `getGPURasterClimateRunAccumulatorParameterValues(plan, frame)` for `Readonly<{ kind: "raster-climate-run-accumulator"; chunkSliceCount: number; maximumStreamSliceCount: number; threshold: number; maximumIncrement: number; degreeDayUnitExponent: number; }>`:
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `'raster-climate-run-accumulator'` | - |
-| `chunkSliceCount` | `number` | - |
-| `maximumStreamSliceCount` | `number` | - |
-| `threshold` | `number` | - |
-| `maximumIncrement` | `number` | - |
-| `degreeDayUnitExponent` | `number` | - |
+| `kind` | `'raster-climate-run-accumulator'` | Identifies the climate-run accumulator encoding plan. |
+| `chunkSliceCount` | `number` | Slices allocated per chunk, from 1 to 256. |
+| `maximumStreamSliceCount` | `number` | Declared maximum number of slices in the stream, with zero reserved for an empty reset. |
+| `threshold` | `number` | Fixed threshold in input value units for the run test and degree-day difference. |
+| `maximumIncrement` | `number` | Positive upper bound on one degree-day term in input value units, used to set the fixed-point unit. |
+| `degreeDayUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the accumulated degree-day sum. |
 
 {/* /parameters */}
 
@@ -858,24 +858,24 @@ Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterClimateAnom
   - Input port: `accumulatorParameters`.
   - `frame` (`GPURasterStreamFrameSettings`)
 
-Settings of `getGPURasterStreamingAccumulatorParameterValues(settings, chunkSliceCount)` for `GPURasterStreamingAccumulatorSettings`:
+Parameter-buffer settings packed by `getGPURasterStreamingAccumulatorParameterValues(settings, chunkSliceCount)` for `GPURasterStreamingAccumulatorSettings`:
 
 | Field | Type | Description |
 |---|---|---|
 | `reset` | `boolean` | True on the first chunk of a stream, which clears the state first. |
 | `activeSliceCount` (optional) | `number` | Slices of this chunk that hold data; defaults to the whole chunk. |
-| `maximumValueMagnitude` | `number` | Largest absolute sample the stream can hold. It sets the fixed-point unit of the sums: declare it tightly, because a sample above it is treated as missing, and the unit is about `maximumValueMagnitude * 2^-70` at the default stream length. |
+| `maximumValueMagnitude` | `number` | Absolute sample bound in input value units, above which the streaming accumulator skips samples when building its state. It sets the fixed-point unit of the sums, about `maximumValueMagnitude * 2^-70` at the default stream length. |
 | `maximumStreamSliceCount` (optional) | `number` | Longest stream in slices, for the fixed-point headroom. Defaults to 2^24. |
 
-Settings of `getGPURasterStreamingAccumulatorParameterValues(plan, frame)` for `Readonly<{ kind: "raster-streaming-accumulator"; chunkSliceCount: number; maximumValueMagnitude: number; maximumStreamSliceCount: number; sumUnitExponent: number; momentUnitExponent: number; }>`:
+Parameter-buffer settings packed by `getGPURasterStreamingAccumulatorParameterValues(plan, frame)` for `Readonly<{ kind: "raster-streaming-accumulator"; chunkSliceCount: number; maximumValueMagnitude: number; maximumStreamSliceCount: number; sumUnitExponent: number; momentUnitExponent: number; }>`:
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | `'raster-streaming-accumulator'` | - |
-| `chunkSliceCount` | `number` | - |
-| `maximumValueMagnitude` | `number` | - |
-| `maximumStreamSliceCount` | `number` | - |
-| `sumUnitExponent` | `number` | - |
-| `momentUnitExponent` | `number` | - |
+| `kind` | `'raster-streaming-accumulator'` | Identifies the streaming accumulator encoding plan. |
+| `chunkSliceCount` | `number` | Slices allocated per chunk, from 1 to 256. |
+| `maximumValueMagnitude` | `number` | Absolute sample bound in input value units, above which the streaming accumulator skips samples when building its state. |
+| `maximumStreamSliceCount` | `number` | Declared maximum number of slices in the stream, with zero reserved for an empty reset. |
+| `sumUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the sample sum, in input value units. |
+| `momentUnitExponent` | `number` | Base-2 exponent of one fixed-point unit of the sum of squared deviations, in squared input value units. |
 
 {/* /parameters */}

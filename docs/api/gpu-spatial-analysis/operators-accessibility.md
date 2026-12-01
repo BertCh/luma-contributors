@@ -243,7 +243,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUHuffTradeAre
 
 - Packer: `getGPUHuffTradeAreasParameterValues(settings?)`, writes `GPU_HUFF_TRADE_AREAS_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUHuffTradeAreasParameterValues`:
+Parameter-buffer settings packed by `getGPUHuffTradeAreasParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -618,11 +618,11 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUSegregation`
 - Packer: `getGPUSegregationParameterValues(settings?, id?)`, writes `GPU_SEGREGATION_PARAMETER_LENGTH` (2) `float32` values.
   - `id` (`unknown`)
 
-Settings of `getGPUSegregationParameterValues`:
+Parameter-buffer settings packed by `getGPUSegregationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `selfWeight` (optional) | `number` | - |
-| `atkinsonInequalityAversion` (optional) | `number` | - |
+| `selfWeight` (optional) | `number` | Nonnegative weight of a unit in its own environment, defaulting to 1 with zero excluding it. |
+| `atkinsonInequalityAversion` (optional) | `number` | Atkinson inequality-aversion parameter in (0, 1), defaulting to 0.5. |
 
 {/* /parameters */}

@@ -103,7 +103,7 @@ The composition packs its internal search bounds itself; there is no caller para
 ::lens{scenario=gpu-spatial-analysis.analysis-spacing rung=formula caption="The connectivity floor is the maximum nearest-other-row distance across the full population."}
 ::lens{scenario=gpu-spatial-analysis.analysis-spacing rung=graph caption="Trace indexed searches, duplicate handling and reductions into one bounded summary."}
 
-`@luma-contributors/analysis/gpu-spatial-analysis/ontology` exports a host-neutral vocabulary for getting from
+`@luma-contributors/analysis/catalog` exports a host-neutral vocabulary for getting from
 "this is my data" to "this is a suitable analysis, with sensible settings, read correctly". It is plain
 TypeScript: types, tables and pure functions on the CPU. The optional `GPUAnalysisSpacing`
 contributor described above computes resident statistics for this vocabulary. The
@@ -161,8 +161,9 @@ A frame's `port` feeds Depth or Coverage through `frame`. A requested Depth prod
 can feed Fusion's `pixelWeights` when it aligns with the depth raster's camera and pixels. This
 connection also needs a camera-z `depthRaster`. Fusion's `output.distances` feeds Mesh's `field`,
 and its `output.weights` can feed Mesh's `weights`. Use the same voxel grid for both. To carry loss
-evidence, pass Coverage's `output.status` as `weightStatus`. Pass Fusion's `candidateOverflow` and
-`complete` status views as `fieldStatus` and allocate the corresponding Mesh status destinations.
+evidence, pass the Coverage instance's readable `status` as `weightStatus`. Allocate Fusion's
+`output.status.precisionCullCount` destination, pass `candidateOverflow`, `precisionCullCount` and
+`complete` as Mesh's `fieldStatus`, and allocate the corresponding Mesh status destinations.
 
 ## What a column measures
 

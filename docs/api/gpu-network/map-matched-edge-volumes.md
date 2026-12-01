@@ -1,7 +1,5 @@
 # Edge volumes of map-matched tracks
 
-This is the canonical task guide. The [legacy URL](./map-matched-edge-volumes-mob05.md) remains available.
-
 `GPUMapMatchedEdgeVolumes` turns the `output.traversedEdges` of `GPUMapMatching` into traversal
 counts per network edge and, optionally, the busiest edge-to-edge movements.
 

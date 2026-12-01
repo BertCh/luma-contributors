@@ -163,6 +163,7 @@ declare const permutationWeightsOverflow: GraphDataView<'uint32'>;
 declare const permutationCandidateOverflow: GraphDataView<'uint32'>;
 declare const permutationInvalidInput: GraphDataView<'uint32'>;
 declare const permutationComplete: GraphDataView<'uint32'>;
+declare const permutationIneligibleCount: GraphDataView<'uint32'>;
 declare const events: GPUEmpiricalBayesRatesProps['events'];
 declare const populations: GPUEmpiricalBayesRatesProps['populations'];
 declare const smoothedRates: GraphDataView<'float32'>;
@@ -179,7 +180,8 @@ const bivariate = new GPULocalPermutationTest({
       weightsOverflow: permutationWeightsOverflow,
       candidateOverflow: permutationCandidateOverflow,
       invalidInput: permutationInvalidInput,
-      complete: permutationComplete
+      complete: permutationComplete,
+      ineligibleCount: permutationIneligibleCount
     }}
 });
 // Supply smoothedRates as a float32 output view, then read that view after execution.
@@ -190,9 +192,10 @@ const smoothing = new GPUEmpiricalBayesRates({
 
 Add these contributors to the graph before compiling. Before interpreting inference, check that
 the permutation neighbor-capacity flag, both inherited weights capacity flags and the invalid
-input flag are zero. Require `permutationComplete = 1` when presenting inference for the full
-tested population. A supplied zero weights certificate suppresses inference even when both
-inherited capacity flags are clear.
+input flag are zero. Require `permutationComplete = 1` to certify inference for every eligible
+row. `permutationIneligibleCount` counts analysis rows left untested by design. Read an exceedance
+count other than `GPU_LOCAL_PERMUTATION_NOT_TESTED` to identify a tested row. A supplied zero
+weights certificate suppresses inference even when both inherited capacity flags are clear.
 
 For **univariate** permutation-gated
 quadrants, run `GPULocalMoran` with `quadrantGating: 'none'` and a separate

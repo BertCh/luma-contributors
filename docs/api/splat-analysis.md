@@ -111,8 +111,10 @@ have weights 0.30, 0.525 and 0.0875. They give **5.40 m expected depth**, **6 m 
 **91.3% accumulated opacity** and **2.03 m weighted standard deviation**. The maximum
 contribution and the default first surface are both at 6 m. The example treats the given
 opacities as the alphas at the sampled pixel. A typed depth port names the output coordinate
-(`depthKind: 'z'` or perspective `'range'`) and the `statistic` (`expected`, `median`,
-`firstSurface`, or `maximumWeight`).
+(`depthKind: 'z'` or perspective `'range'`) and the `statistic`. Depth descriptors and raycast
+share `GPUSplatDepthStatistic`, whose values are `'expected'`, `'median'`, `'first-surface'`, and
+`'maximum-weight'`. DSM also accepts `'last-surface'`. The depth output and port members are
+`expected`, `median`, `firstSurface`, and `maximumWeight`.
 
 ### Neighbour lists
 
@@ -215,25 +217,28 @@ projected covariance and support unchanged.
 | --- | --- |
 | `port.records` | Eight float32 words per scene row. The words are mean x, mean y, camera depth, conic A, B and C, amplitude, and integer-valued support radius. A zero radius means the row was culled. Negative zero identifies unresolved projection support or precision and can be read with `Object.is(radius, -0)`. |
 | `port.tileOffsets` | One uint32 offset per row-major tile plus a terminator. |
-| `port.pairRows` | Uint32 scene rows for each tile. Within each tile, depth sorts ascending and equal depths sort by scene row. The readable prefix ends at `status.count`. |
-| `status.count` | Pairs written, clamped to `pairRows.length`. |
+| `port.sceneRows` | Packed `uint32`, one value per candidate slot, indexing scene rows. Within each tile, depth sorts ascending and equal depths sort by scene row. The readable prefix ends at `status.count`. |
+| `status.count` | Pairs written, clamped to `sceneRows.length`. |
 | `status.requiredCount` | Pairs needed for representable projections, saturated at 4,294,967,295. |
-| `status.overflow` | One when capacity drops pairs or a precision cull may omit contributions. The retained pairs are selected in ascending scene row and row-major tile order before sorting. |
+| `status.overflow` | One when pair capacity drops pairs. The retained pairs are selected in ascending scene row and row-major tile order before sorting. |
+| `status.precisionCullCount` | Number of unmasked rows marked with a negative-zero radius for projection precision. Supply an optional one-row uint32 destination. The frame port always exposes the count and uses graph-owned storage when the destination is omitted. |
 | `status.invalidCount` | Optional number of unmasked rows with nonfinite scene values, a nonpositive scale, zero-length quaternion, or opacity outside `[0, 1]`. |
 
 Call `getGPUSplatFrameCapacityPlan({rowCount, width, height, tileSize})` before allocating the
 frame outputs. Allocate `layout.tileCount + 1` offsets and use `capacity` as the starting length
-of `pairRows`. It budgets up to 16 tiles per row, capped by the grid's tile count and the frame's
+of `sceneRows`. It budgets up to 16 tiles per row, capped by the grid's tile count and the frame's
 pair limit. For enough slots to retain every representable pair, use `worstCasePairCapacity` when
 numeric. It is `null` when `estimatedRequiredCount` (`rowCount * layout.tileCount`) exceeds the pair
 limit. Pass `pairCapacity` to size a chosen allocation and `invalidCount: true` when allocating the
 optional status word. The returned byte lengths cover the logical output views and the frame's pair
-and rectangle scratch bindings. `estimatedPeakTransientBytes` totals the frame's graph-owned
-transient buffers and is zero for an empty scene. By default it includes the literal settings buffer
-on a nonempty frame. Pass `callerParameters: true` when supplying a `parameters` view. Device
-alignment, the literal settings upload source, and primitive scan, reduction and sort scratch
-require additional space. After submission, compare `status.requiredCount` with `pairRows.length` to
-see if more pair slots are needed. `status.overflow` also reports potential loss from projection precision.
+and rectangle scratch bindings. `estimatedPeakTransientBytes` includes graph-owned precision
+status storage, even for an empty frame. Pass `precisionCullCount: true` when allocating that
+destination yourself. The estimate also includes the literal settings buffer for a nonempty
+frame unless you pass `callerParameters: true`. Device alignment, the literal settings upload
+source, and primitive scan, reduction and sort scratch require additional space. After
+submission, compare `status.requiredCount` with `sceneRows.length` to size more pair slots.
+`status.overflow` reports pair capacity loss and `status.precisionCullCount` counts
+projections culled for precision.
 
 `GPU_SPLAT_MAXIMUM_IMAGE_AXIS_PIXELS` (8192) and `GPU_SPLAT_MAXIMUM_TILE_SIZE` (64) bound the
 pixel grid and tile edge. `GPU_SPLAT_FRAME_MAXIMUM_TILE_COUNT` (33,554,431),
@@ -292,7 +297,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatFrame`.
 - Packer: `getGPUSplatFrameParameterValues(settings?, id?)`, writes `GPU_SPLAT_FRAME_PARAMETER_LENGTH` (2) `float32` values.
   - `id` (`string`)
 
-Settings of `getGPUSplatFrameParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatFrameParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -332,7 +337,8 @@ excluded by the frame.
 | `alphaSum` | Optional float32 sum of capped contributing alphas. Values can exceed one. For uncapped Gaussian field density on a slice, use `GPUSplatCrossSection`. A centred unit-opacity splat gives `alphaSum = 0.99` and uncapped field density `1`. |
 | `count` | Optional uint32 count of contributing rows before termination. |
 | `validity` | Optional uint32, one when a positive weight contributed and accumulated opacity reaches `minimumOpacity` before rounding the output raster. An empty walk or a walk with only zero-weight visits is invalid. |
-| `status.candidateOverflow` | Required single uint32. One when the frame reports pair or projection loss or a tile exceeds the walk cap. The contributor writes the bounded raster and rewrites the status every submission. Other canonical frame status fields, including `complete`, `candidateOverflow` and `unresolvedCount`, are refused. |
+| `status.candidateOverflow` | Required single uint32. One when the frame dropped pairs for capacity or a tile exceeded the walk cap. The contributor writes the bounded raster and rewrites the status every submission. |
+| `status.precisionCullCount` | Optional one-row uint32 destination for the frame's precision cull count. The contributor's readable `status` always exposes it and uses graph-owned storage when omitted. |
 
 Each image axis is limited to 8192 pixels and the tile edge to 64 pixels. The walk cap is at most
 65536 rows. Bound views must also fit the device's storage binding limit.
@@ -344,6 +350,9 @@ import {
   getGPUSplatCoverageParameterValues
 } from '@luma-contributors/analysis/splat-analysis';
 import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPURasterZonalStatistics, makeGPURasterBand, type GPURasterZonalStatisticsProps
+} from '@luma-contributors/analysis/raster-analysis';
 import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';
 import type {GPUSplatFrame} from '@luma-contributors/analysis/splat-analysis';
 
@@ -352,6 +361,11 @@ declare const frameProducer: GPUSplatFrame;
 declare const opacity: GraphDataView<'float32'>;
 declare const validity: GraphDataView<'uint32'>;
 declare const candidateOverflow: GraphDataView<'uint32'>;
+declare const grid: GPURasterZonalStatisticsProps['grid']; // Original north-up nadir grid.
+declare const zones: GraphDataView<'uint32'>; // Zone IDs in the same row order.
+declare const zoneCapacity: number;
+declare const opacityMeans: GraphDataView<'float32'>;
+declare const incomplete: GraphDataView<'uint32'>;
 
 // frameProducer and the caller-owned opacity, validity and status views belong to graph.
 const coverageParameters = new GPUParameterBuffer(graph.device, {
@@ -361,18 +375,26 @@ const coverageParameters = new GPUParameterBuffer(graph.device, {
   values: getGPUSplatCoverageParameterValues({minimumOpacity: 0.2})
 });
 graph.add(frameProducer);
-graph.add(new GPUSplatCoverage({
+const coverage = new GPUSplatCoverage({
   frame: frameProducer.port,
   parameters: coverageParameters.importToGraph(graph),
   output: {opacity, validity, status: {candidateOverflow}}
+});
+graph.add(coverage);
+graph.add(new GPURasterZonalStatistics({
+  grid, zones, zoneCapacity,
+  values: makeGPURasterBand(opacity, grid, {validity}),
+  incompleteSources: [coverage.status.candidateOverflow, coverage.status.precisionCullCount],
+  output: {means: opacityMeans, status: {incomplete}}
 }));
 ```
 
-Coverage and depth or elevation products can consume the same frame. For a north-up nadir frame,
-pair opacity or `alphaSum` and its validity with the original grid as a raster band for
-`GPURasterProfile` or `GPURasterZonalStatistics`. Label the latter band as capped alpha sum in
-raster handoffs. Terrain contributors that need elevations should use the DSM derived from the
-same frame.
+A pixel can stay valid after a splat was dropped. Zonal statistics uses the two readable loss
+views to mark the submission incomplete and suppress partial summaries. Coverage and depth or
+elevation products can consume the same frame. Pass the opacity band to `GPURasterProfile` for
+transect samples and check Coverage's readable status alongside the samples. To use `alphaSum`
+as a raster band, label it as capped alpha sum and carry its validity. Terrain contributors that
+need elevations should use the DSM derived from the same frame.
 
 {/* parameters: GPUSplatCoverage generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
 
@@ -382,7 +404,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatCoverage`.
 
 - Packer: `getGPUSplatCoverageParameterValues(settings?)`, writes `GPU_SPLAT_COVERAGE_PARAMETER_LENGTH` (2) `float32` values.
 
-Settings of `getGPUSplatCoverageParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatCoverageParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -401,7 +423,7 @@ transmittance before each splat. All depths use float32 scene length units. See
 
 | Prop | Meaning |
 | --- | --- |
-| `frame` | `GPUSplatFrame.port` from a perspective or orthographic frame. Convey frame loss through `frame.status.overflow`. Depth rejects unsupported status fields such as `complete`, `candidateOverflow`, and `unresolvedCount` at construction. |
+| `frame` | `GPUSplatFrame.port` from a perspective or orthographic frame. Frame loss is conveyed by `frame.status.overflow` and `frame.status.precisionCullCount`. Depth rejects unsupported status fields such as `complete`, `candidateOverflow`, and `unresolvedCount` at construction. |
 | `splatDepth` | Compile-time sample definition. `'center'` uses centre camera z and is the default. `'ray-maximum'` uses the position of peak density along the pixel ray and falls back to centre depth when the float32 quotient is unusable. |
 | `scene` | Required with `'ray-maximum'`. Pass the original packed scene in the same row order as the frame. |
 | `depthKind` | Compile-time `'z'` camera depth, the default, or perspective-only `'range'` for signed distance along the pixel ray. Forward peaks have positive range. |
@@ -420,8 +442,9 @@ transmittance before each splat. All depths use float32 scene length units. See
 | `firstSurface` | Depth of the first contributing row where accumulated opacity reaches `firstSurfaceOpacity`. |
 | `maximumWeight` | Depth of the largest positive blending weight. A two-word tie keeps the earlier row in frame order. |
 | Each product's `depth` and `validity` | Packed float32 depth and uint32 validity, each with `width * height` rows, row zero at the top. An invalid pixel has depth and validity zero. A valid pixel has validity one. |
-| `port.<product>` | Typed descriptor for each requested product. Carries the same views, the product's `statistic`, `depthKind`, `splatDepth`, `cameraKind`, `cameraParameters`, `width`, `height`, and the shared `status`. |
-| `status.candidateOverflow` | Required uint32 scalar. One when the frame reported candidate loss or a tile exceeded the walk cap, zero otherwise. |
+| `port.<product>` | Typed descriptor for each requested product. Carries the same views, the product's `statistic` of type `GPUSplatDepthStatistic`, `depthKind`, `splatDepth`, `cameraKind`, `cameraParameters`, `width`, `height`, and the shared `status`. |
+| `status.candidateOverflow` | Required uint32 scalar. One when the frame dropped pairs for capacity or a tile exceeded the walk cap, zero otherwise. |
+| `status.precisionCullCount` | Optional one-row uint32 destination for the frame's precision cull count. Depth ports always expose the count and use graph-owned storage when omitted. |
 | `status.invalidCount` | Optional uint32 scalar. Copies the frame's count of invalid unmasked splats. Requires `frame.status.invalidCount`. |
 
 A depth product known to be present in `output` has a required descriptor on `port`. For example,
@@ -487,7 +510,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatDepth`.
 - Packer: `getGPUSplatDepthParameterValues(settings?, id?)`, writes `GPU_SPLAT_DEPTH_PARAMETER_LENGTH` (3) `float32` values.
   - `id` (`unknown`)
 
-Settings of `getGPUSplatDepthParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatDepthParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -509,27 +532,24 @@ vectors.
 | --- | --- |
 | `method` | Fixed `'covariance'` or `'depth'`. |
 | `space` | Fixed `'camera'` or `'scene'`. Camera axes are x right, y down and z forward. Scene space uses the transpose of the view rotation. |
-| `frame`, `scene` | Covariance inputs. Pass `frameProducer.port` and the same packed scene used to create it. Perspective and orthographic projection kinds are accepted. Supply frame loss through `frame.status.overflow`. The constructor rejects unsupported status fields, including inherited ones. |
+| `frame`, `scene` | Covariance inputs. Pass `frameProducer.port` and the same packed scene used to create it. Perspective and orthographic projection kinds are accepted. Frame loss is conveyed by `frame.status.overflow` and `frame.status.precisionCullCount`. The constructor rejects unsupported status fields, including inherited ones. |
 | `maximumTileSplats` | Fixed covariance walk cap, integer in [1, 65536]. Defaults to 4096. |
 | `minimumAlpha`, `minimumOpacity` | Literal covariance cutoffs in [0, 1]. Both default to 1 / 255. Opacity validity compares the unrounded accumulation and requires a positive-weight visit. |
 | `maximumSphericity` | Literal covariance eligibility cutoff for the ratio of shortest to longest scale, in [0, 1]. Defaults to 1. More spherical splats still affect opacity. |
-| `depthRaster` | Depth-method input. Pass a `GPUSplatDepthRasterPort` such as `depthProducer.port.expected` after requesting that product. The port supplies z/range units, the live camera, dimensions, validity and candidate loss. A z port requires an output `status.candidateOverflow` view. Range is rejected. |
+| `depthRaster` | Depth-method input. Pass a `GPUSplatDepthRasterPort` such as `depthProducer.port.expected` after requesting that product. The port supplies z/range units, the live camera, dimensions and validity. Its status must include `candidateOverflow` and `precisionCullCount`. A z port requires an output `status.candidateOverflow` view. Range is rejected. |
 | `depth`, `validity`, `depthKind` | Raw alternative to `depthRaster`. Supply packed float32 camera z, a uint32 sample mask and explicit `depthKind: 'z'`. A nonzero mask marks a candidate sample. Perspective observations require positive z. Signed orthographic z is accepted. |
 | `width`, `height`, `cameraKind`, `cameraParameters` | Raw depth metadata. Fixed raster dimensions and projection kind, with per-frame packed camera numbers from `getGPUSplatCameraParameterValues`. |
 | `discontinuityThreshold` | Literal depth cutoff on absolute depth change divided by absolute centre depth. A finite nonnegative value enables the test. Omission disables it. |
-| `depthStatus` | Optional upstream status map for raw depth. Nonzero `overflow` or `candidateOverflow`, or zero `complete`, signals loss. Supply an output `status.candidateOverflow` view when passing a loss view. The constructor rejects a separate `depthStatus` alongside a typed `depthRaster`. Put loss views in `depthRaster.status` on that route. |
+| `depthStatus` | Optional upstream status map for raw depth. Nonzero `overflow`, `candidateOverflow` or `precisionCullCount`, or zero `complete`, signals loss. Supply an output `status.candidateOverflow` view when passing a loss view. The constructor rejects a separate `depthStatus` alongside a typed `depthRaster`. Put loss views in `depthRaster.status` on that route. |
 | `parameters` | Optional packed four-word float32 view from `getGPUSplatNormalsParameterValues`. Write new settings before encoding again. Its values take precedence over literal settings. |
 | `output` | Caller-owned raster and status views. Give each output a separate buffer disjoint from all input buffers. |
 | `id`, `spatialContext` | Optional node prefix and local planar spatial context. |
-
-The constructor rejects the retired `depthCandidateOverflow` prop. Use
-`depthStatus.candidateOverflow` on the raw depth route.
 
 | Output | Meaning |
 | --- | --- |
 | `normals` | Packed float32x3, one row per pixel, row 0 on top. Invalid entries contain (0, 0, 0). |
 | `validity` | Packed uint32, one per valid normal and zero elsewhere. Covariance requires positive contributed weight, sufficient opacity and a non-cancelling blend. Depth needs a usable centre and at least one usable neighbour on each axis. |
-| `status.candidateOverflow` | One uint32 row, rewritten every run. Covariance reports frame overflow or tile-cap loss. The depth route checks nonzero `overflow` or `candidateOverflow` and zero `complete` on the descriptor's status or the raw `depthStatus`. A requested output flag is zero when no supplied evidence indicates loss. |
+| `status.candidateOverflow` | One uint32 row, rewritten every run. Covariance reports frame capacity, projection precision or tile-cap loss. The depth route checks nonzero `overflow`, `candidateOverflow` or `precisionCullCount`, and zero `complete` on the descriptor's status or the raw `depthStatus`. A requested output flag is zero when no supplied evidence indicates loss. |
 
 Limits are 8192 pixels on each axis, 64 pixels on each tile edge and 65536 listed rows per
 covariance walk. Packed inputs, outputs and the temporary oriented-normal column must fit the
@@ -572,7 +592,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatNormals`.
 - Packer: `getGPUSplatNormalsParameterValues(settings?, id?)`, writes `GPU_SPLAT_NORMALS_PARAMETER_LENGTH` (4) `float32` values.
   - `id` (`string`)
 
-Settings of `getGPUSplatNormalsParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatNormalsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -604,7 +624,7 @@ samples, reordering visits can change the count and the layer-based ambiguity fl
 
 | Prop | Meaning |
 | --- | --- |
-| `frame` | Required `GPUSplatFrame.port` from a perspective or orthographic camera in a local Cartesian scene. Its shape and views are fixed and their contents may change. Convey frame loss through `frame.status.overflow`. Construction rejects unsupported status fields, including `complete`, `candidateOverflow` and `unresolvedCount`. |
+| `frame` | Required `GPUSplatFrame.port` from a perspective or orthographic camera in a local Cartesian scene. Its shape and views are fixed and their contents may change. Frame loss is conveyed by `frame.status.overflow` and `frame.status.precisionCullCount`. Construction rejects unsupported status fields, including `complete`, `candidateOverflow` and `unresolvedCount`. |
 | `splatDepth` | Compile-time `'center'` (default) or `'ray-maximum'`. Ray maximum uses the Gaussian peak along the pixel ray. An unresolved positive-weight sample makes the pixel invalid and sets `NUMERICAL_FAILURE`. |
 | `scene` | Original packed scene in frame row order. Required for ray maximum and omitted for centre sampling. |
 | `depthKind` | Compile-time `'z'` (default) or perspective-only `'range'`. Range scales each signed z sample by the length of the z-normalized pixel ray. |
@@ -635,7 +655,7 @@ excludes masked, invalid and culled rows. Slice frames are rejected.
 | `ambiguity` | `uint32` | `LOW_OPACITY` (1), `FLOATER` (2), `MULTIPLE_SURFACES` (4), `HIGH_DISPERSION` (8), `TRUNCATED` (16) and `NUMERICAL_FAILURE` (32), combined as a bit set. Both dispersion comparisons are strict, and either can set the bit. |
 | `validity` | `uint32` | Required. One for positive weight and usable statistics at or above minimum opacity. Invalid samples write zero to statistics and layer count while ambiguity reports the flags. |
 | `status.ambiguousCount` | One `uint32` | Number of pixels with any ambiguity flag besides `LOW_OPACITY`. |
-| `status.candidateOverflow` | One `uint32` | One if `frame.status.overflow` reports pair capacity or projection precision loss, or if a tile exceeded the walk cap. A pixel gets `TRUNCATED` if its walk would have continued beyond the cap. |
+| `status.candidateOverflow` | One `uint32` | One if the frame reports pair capacity loss or precision culls, or if a tile exceeded the walk cap. A pixel gets `TRUNCATED` if its walk would have continued beyond the cap. |
 | `port` | Frozen descriptor | Carries the raster views, validity, status, `depthKind`, `splatDepth`, `cameraKind`, `cameraParameters`, `width` and `height`. With `output.variance`, the type is `GPUSplatDepthVariancePort` and `variance` is a float32 view. Otherwise the descriptor has `variance: null`. |
 
 Rasters are single packed `width * height` views in row-major order, with row 0 at the top. The
@@ -688,7 +708,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatDepthVariance
 
 - Packer: `getGPUSplatDepthVarianceParameterValues(settings?)`, writes `GPU_SPLAT_DEPTH_VARIANCE_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUSplatDepthVarianceParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatDepthVarianceParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -721,7 +741,7 @@ For slice density, `GPUSplatCoverage.output.alphaSum` sums capped alphas.
 
 | Prop | Meaning |
 | --- | --- |
-| `frame` | `GPUSplatFramePort`. The camera kind, image dimensions, tile edge, row count and view identities are compile-time. Frame contents are per-frame. Supply candidate loss through `frame.status.overflow`. Construction rejects unsupported status views such as `complete`, `candidateOverflow` and `unresolvedCount`, including inherited views. |
+| `frame` | `GPUSplatFramePort`. The camera kind, image dimensions, tile edge, row count and view identities are compile-time. Frame contents are per-frame. Frame loss is conveyed by `frame.status.overflow` and `frame.status.precisionCullCount`. Construction rejects unsupported status views such as `complete`, `candidateOverflow` and `unresolvedCount`, including inherited views. |
 | `attribute`, `components` | Optional packed attribute with one tuple per scene row, paired with `output.values`. Tuple width is one to four, default one, and is compile-time. Contents are per-frame. |
 | `normalization` | Fixed mode. `'opacity'` gives a weighted mean and `'none'` gives a premultiplied sum. Default `'opacity'`. |
 | `scene` | Required when writing `dominantSemanticIds`. Only the packed per-row uint32 `semanticIds` column is read. Its contents are per-frame. |
@@ -790,7 +810,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatAttributeRast
 
 - Packer: `getGPUSplatAttributeRasterParameterValues(settings?)`, writes `GPU_SPLAT_ATTRIBUTE_RASTER_PARAMETER_LENGTH` (2) `float32` values.
 
-Settings of `getGPUSplatAttributeRasterParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatAttributeRasterParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -815,7 +835,7 @@ identical bits.
 
 | Prop | Meaning |
 | --- | --- |
-| `frame` | Required `GPUSplatFramePort` of the scene. View identities, camera kind, image and tile shape, and row count are fixed. View contents may change each submission. Frame loss goes in `frame.status.overflow`. Construction rejects unsupported status fields such as `complete`, `candidateOverflow`, and `unresolvedCount`, including inherited fields. |
+| `frame` | Required `GPUSplatFramePort` of the scene. View identities, camera kind, image and tile shape, and row count are fixed. View contents may change each submission. Frame loss is conveyed by `frame.status.overflow` and `frame.status.precisionCullCount`. Construction rejects unsupported status fields such as `complete`, `candidateOverflow`, and `unresolvedCount`, including inherited fields. |
 | `scene` | Required packed `GPUSplatScene` shared by all frames, in the same row order. Its mask and Gaussian columns determine row eligibility. |
 | `spatialContext` | Optional local Cartesian context. Defaults to planar coordinates and native units. |
 | `accumulate`, `additionalFrames` | Fixed settings. Enable `accumulate` and supply the additional frame ports for a batch. Dimensions and cameras may vary by frame. |
@@ -834,7 +854,7 @@ identical bits.
 | `maximumWeights` | Float32 per row, greatest weight of any visit. |
 | `mask` | Uint32 per row. With complete candidates, 1 for eligible rows whose sum and maximum both meet their thresholds. With candidate loss, 1 for every eligible row. |
 | `status.keptCount` | One uint32, number of ones in `mask`. All columns remain in scene order. |
-| `status.candidateOverflow` | One uint32. 1 if any input `frame.status.overflow` is nonzero or any tile exceeds the walk cap, and 0 otherwise. Frame overflow includes pair capacity loss and projection precision loss. Scores describe only the visited candidates. |
+| `status.candidateOverflow` | One uint32. One if any frame reports pair capacity loss or precision culls, or any tile exceeds the walk cap. Scores describe only the visited candidates. |
 
 The three metrics are zero for rows without a visit. The mask and all metrics are zero for masked
 or invalid scene rows. With complete candidates, a valid row with no visits is kept only when both
@@ -895,7 +915,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatContribution`
 - Packer: `getGPUSplatContributionParameterValues(settings?, id?)`, writes `GPU_SPLAT_CONTRIBUTION_PARAMETER_LENGTH` (3) `float32` values.
   - `id` (`unknown`)
 
-Settings of `getGPUSplatContributionParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatContributionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -909,8 +929,12 @@ Settings of `getGPUSplatContributionParameterValues`:
 
 The 3D field producers and mesh share a `GPUSplatVoxelGrid` with minimum-corner origin,
 cubic cell size and fixed dimensions. The host helper `getSplatVoxelCellIndex(dimensions, x, y, z)`
-computes the x-fastest index. Use `validateSplatVoxelGrid` to check the grid and obtain the
-cell count before allocation.
+computes the x-fastest index. To check a grid before allocating its fields, call
+`getGPUSplatToVoxelGridParameterValues({}, grid)`: it runs the full grid validation (origin, cell
+size, dimensions and the `GPU_SPLAT_MAXIMUM_VOXEL_AXIS_CELLS` and `GPU_SPLAT_MAXIMUM_VOXEL_CELLS`
+per-axis and total limits) and throws on an invalid grid. Then multiply the three dimensions to get
+the cell count. The contributor that accepts the grid, such as `GPUSplatToVoxelGrid` or
+`GPUSplatToMesh`, validates it again at construction.
 
 ### `GPUSplatDepthToPointCloud`
 
@@ -925,9 +949,9 @@ finite float32.
 | Prop | Meaning |
 | --- | --- |
 | `id`, `spatialContext` | Optional graph identifier and local linear Cartesian context. Defaults to native planar coordinates. |
-| `depthRaster` | A requested z product from `GPUSplatDepth.port`. Carries the sampling mode, original live camera, dimensions, depth, validity, and loss. Its `status` requires `candidateOverflow` and accepts optional `overflow` and `complete`. |
+| `depthRaster` | A requested z product from `GPUSplatDepth.port`. Carries the sampling mode, original live camera, dimensions, depth, validity, and loss. Its readable `status` must include `candidateOverflow` and `precisionCullCount` and accepts optional `overflow` and `complete`. |
 | `cameraKind`, `cameraParameters`, `width`, `height`, `depth`, `validity`, `depthKind` | Alternative raw route. Supply a perspective or orthographic camera packed by `getGPUSplatCameraParameterValues`, the matching raster dimensions, packed row-major float32 depth and uint32 validity, and explicit `depthKind: 'z'`. Both routes reject range. |
-| `depthStatus` | Optional status map for raw depth. Accepts `overflow`, `candidateOverflow`, and `complete` independently. Nonzero overflow or zero completeness signals loss. The constructor rejects a separate map alongside `depthRaster`. |
+| `depthStatus` | Optional status map for raw depth. Accepts `overflow`, `candidateOverflow`, `precisionCullCount`, and `complete` independently. Nonzero overflow or precision counts and zero completeness signal loss. The constructor rejects a separate map alongside `depthRaster`. |
 | `stride` | Compile-time integer subsampling along both axes from pixel zero. Default 1. |
 | `normals`, `normalSpace` | Optional float32x3 normal raster. Supply `output.normals`. `normalSpace` defaults to `scene`. `camera` applies `Rᵀ`. |
 | `colors` | Optional float32x4 RGBA raster. Supply `output.colors`. |
@@ -1058,7 +1082,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatToPointCloud`
 
 - Packer: `getGPUSplatToPointCloudParameterValues(settings?)`, writes `GPU_SPLAT_TO_POINT_CLOUD_PARAMETER_LENGTH` (3) `uint32` values.
 
-Settings of `getGPUSplatToPointCloudParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatToPointCloudParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1153,7 +1177,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatToVoxelGrid`.
 - Packer: `getGPUSplatToVoxelGridParameterValues(settings, grid)`, writes `GPU_SPLAT_TO_VOXEL_GRID_PARAMETER_LENGTH` (6) `float32` values.
   - `grid` (`GPUSplatVoxelGrid`)
 
-Settings of `getGPUSplatToVoxelGridParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatToVoxelGridParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1176,8 +1200,8 @@ w)` and stores `min(W + w, maximumWeight)`.
 | `depthRaster` | One product from `GPUSplatDepth.port`, carrying depth and validity, the shared camera view, raster shape, sampling and producer status. Fusion accepts camera z and rejects a signed range descriptor. | Contents per run |
 | `depthKind`, `depth`, `validity`, `width`, `height` | Raw raster route. Pass `depthKind: 'z'` explicitly. Packed rows run top to bottom. Zero validity masks the depth sample. | Raster contents per run, shape and kind at construction |
 | `camera` or `cameraKind` and `cameraParameters` | Raw raster route. Supply a literal perspective or orthographic camera, or a live 24-word camera view packed by `getGPUSplatCameraParameterValues`. The descriptor route uses its own camera. | Kind at construction, contents of the shared view per run |
-| `depthStatus` | Optional upstream loss evidence for a raw depth raster. The constructor rejects a separate map alongside `depthRaster`. Use `depthRaster.status` on that route. Both `depthStatus` and `weightStatus` accept `overflow`, `candidateOverflow`, and `complete` independently. | Contents per run |
-| `pixelWeights`, `weightStatus` | Optional packed float32 confidence raster and its optional producer status. Omit the raster for unit weights. Nonfinite, nonpositive or subnormal weights skip the update. | Contents per run |
+| `depthStatus` | Optional upstream loss evidence for a raw depth raster. The constructor rejects a separate map alongside `depthRaster`. Use `depthRaster.status` on that route. When supplied, `depthStatus` and `weightStatus` require `precisionCullCount` and accept optional `overflow`, `candidateOverflow`, and `complete`. | Contents per run |
+| `pixelWeights`, `weightStatus` | Optional packed float32 confidence raster and its optional producer status. Omit the raster for unit weights. Use the coverage contributor's readable `status` when the weights come from its opacity raster. Nonfinite, nonpositive or subnormal weights skip the update. | Contents per run |
 | `grid` | Local Cartesian voxel grid with minimum-corner origin and cubic cells. | Dimensions at construction. Keep the affine fixed while accumulating. |
 | `truncation`, `maximumWeight` | Positive normal float32 band width in scene units and cap on accumulated weight. | Per run through `parameters` |
 | `parameters` | Optional float32 view of six words from `getGPUSplatTSDFFusionParameterValues(settings, grid)`. Literal settings are uploaded if omitted. | Contents per run |
@@ -1191,12 +1215,13 @@ w)` and stores `min(W + w, maximumWeight)`.
 | `weights` | Packed float32 accumulated weights. Zero means unobserved. Both fields use `x + nx * (y + ny * z)`. |
 | `status.count` | One uint32 word with the number of voxels updated this run. |
 | `status.nonfiniteDepthCount` | One uint32 word with the number of voxel lookups that found a nonfinite depth at a nonzero-validity pixel. A pixel may be looked up several times. |
-| `status.candidateOverflow` | Required one-row uint32. Set by nonzero `overflow` or `candidateOverflow` from the depth or weight producer. The frame also signals projection-precision culls through upstream raster `candidateOverflow`. |
+| `status.candidateOverflow` | Required one-row uint32. Set by nonzero `overflow` or `candidateOverflow` from the depth or weight producer. |
+| `status.precisionCullCount` | Optional one-row uint32. Sum of distinct depth and weight precision count views, saturated at the uint32 maximum. Any nonzero upstream precision count skips integration. |
 | `status.invalidParameters` | Required one-row uint32. One when invalid live fusion settings suppress reset and integration. |
 | `status.complete` | Required one-row uint32. One when the submission processes the observation under the skip rules without upstream loss, invalid settings or nonfinite depth under nonzero validity. |
 
-A supplied nonzero `candidateOverflow` or `overflow`, or a zero `complete`, skips integration
-and writes zero counts. A live truncation, maximum weight or cell size outside the positive normal
+A supplied nonzero `candidateOverflow`, `overflow` or `precisionCullCount`, or a zero `complete`,
+skips integration and writes zero integration and nonfinite-depth counts. A live truncation, maximum weight or cell size outside the positive normal
 float32 range, or a nonfinite grid origin, sets `invalidParameters` and leaves both voxel fields
 untouched, including with `reset: true`. Every submission rewrites all status words. The certificate
 applies to the current submission.
@@ -1217,7 +1242,7 @@ declare const width: number;
 declare const height: number;
 declare const cameraDepth: GraphDataView<'float32'>;
 declare const depthValidity: GraphDataView<'uint32'>;
-declare const depthStatus: import('@luma-contributors/analysis/splat-analysis').GPUSplatDepthOutput['status'];
+declare const depthStatus: import('@luma-contributors/analysis/splat-analysis').GPUSplatDepthRasterPort['status'];
 declare const camera: NonNullable<Props['camera']>;
 declare const grid: GPUSplatVoxelGrid;
 declare const distances: GraphDataView<'float32'>;
@@ -1225,6 +1250,7 @@ declare const weights: GraphDataView<'float32'>;
 declare const count: GraphDataView<'uint32'>;
 declare const candidateOverflow: GraphDataView<'uint32'>;
 declare const nonfiniteDepthCount: GraphDataView<'uint32'>;
+declare const precisionCullCount: GraphDataView<'uint32'>;
 declare const invalidParameters: GraphDataView<'uint32'>;
 declare const complete: GraphDataView<'uint32'>;
 
@@ -1241,17 +1267,22 @@ graph.add(
     truncation: 0.15,
     maximumWeight: 32,
     reset: true,
-    output: {distances, weights, status: {count, nonfiniteDepthCount, candidateOverflow, invalidParameters, complete}}
+    output: {
+      distances,
+      weights,
+      status: {count, nonfiniteDepthCount, candidateOverflow, precisionCullCount, invalidParameters, complete}
+    }
   })
 );
 ```
 
 The example resets the volume and integrates its first view. Initialize a persistent volume once,
 then disable reset for accumulation. When using `GPUSplatCoverage` opacity for confidence, pass
-its `output.status` as `weightStatus`. Pass `distances` as `field` and `weights` as `weights` to
-`GPUSplatToMesh`, with the same `grid`, `isovalue: 0`, `minimumWeight: 0` and `orientation:
-'increasing'`. Pass `fieldStatus: {candidateOverflow, complete}` to the mesh for diagnostics on
-the current submission and allocate both mesh status scalars. Inspect the fusion status for
+the Coverage instance's readable `status` as `weightStatus`. Pass `distances` as `field` and
+`weights` as `weights` to `GPUSplatToMesh`, with the same `grid`, `isovalue: 0`,
+`minimumWeight: 0` and `orientation: 'increasing'`. Use the fusion precision destination
+and pass `fieldStatus: {candidateOverflow, precisionCullCount, complete}` to the mesh.
+Allocate the matching mesh status destinations. Inspect the fusion status for
 every submission that contributed to a volume. Keep earlier status views when the application
 needs a history of rejected observations.
 
@@ -1264,7 +1295,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatTSDFFusion`.
 - Packer: `getGPUSplatTSDFFusionParameterValues(settings, grid)`, writes `GPU_SPLAT_TSDF_FUSION_PARAMETER_LENGTH` (6) `float32` values.
   - `grid` (`GPUSplatVoxelGrid`)
 
-Settings of `getGPUSplatTSDFFusionParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatTSDFFusionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1284,7 +1315,7 @@ faces. Grid boundaries and cells excluded by missing samples can also leave an o
 | Prop | Meaning |
 | --- | --- |
 | `field` | Packed `float32` samples, in `x + nx * (y + ny * z)` order. Contents are per-frame. |
-| `fieldStatus` | Optional producer evidence in one-row uint32 views. Supply mesh `status.candidateOverflow` for field `overflow` or `candidateOverflow`, and the matching mesh destination for each supplied `approximation`, `unresolvedCount`, and `complete`. Contents are per-frame. |
+| `fieldStatus` | Optional producer evidence in one-row uint32 views. Supply mesh `status.candidateOverflow` for field `overflow` or `candidateOverflow`, and the matching mesh destination for each supplied `approximation`, `unresolvedCount`, `precisionCullCount`, and `complete`. Contents are per-frame. |
 | `weights` | Optional packed `float32` view of the same length. All eight cell corners need finite field values and, if supplied, finite weights strictly above `minimumWeight`. Contents are per-frame. |
 | `grid` | Minimum-corner `origin`, positive normal float32 `cellSize` and voxel `dimensions`. Numeric affine values can change via `parameters`. Dimensions are fixed at construction. |
 | `isovalue` | Initial surface value, default 0. |
@@ -1299,14 +1330,15 @@ faces. Grid boundaries and cells excluded by missing samples can also leave an o
 | --- | --- |
 | `positions` | Packed `float32x3`, three rows per triangle. Its length divided by 3 defines capacity. |
 | `normals` | Optional packed `float32x3`, one unit vector per position. Uses interpolated finite differences. The oriented face normal replaces a zero, unrepresentable or back-facing gradient. |
-| `sourceCells` | Optional packed `uint32`, one extraction-cell index per triangle in x-fastest order. |
+| `extractionCellIndices` | Optional packed `uint32`, one value per triangle, indexing extraction cells (cubes between voxel samples) in x-fastest order. |
 | `status.count` | One `uint32` row. Number of whole triangles written. |
 | `status.requiredCount` | One `uint32` row. Unclamped triangle count on the supplied field. A clipped input field can add or remove crossings, so this count does not estimate the complete field's triangle count. |
 | `status.overflow` | One `uint32` row. One if the capacity dropped triangles, zero otherwise. |
 | `status.candidateOverflow` | Optional one-row uint32. One for reported field capacity loss. |
 | `status.approximation` | Optional one-row uint32. One when the field producer reports intentional approximation. |
 | `status.unresolvedCount` | Optional one-row uint32. Preserves the producer's tally of unresolved field work. |
-| `status.complete` | Optional one-row uint32. Zero for reported field capacity loss, unresolved work, a zero field certificate, invalid live mesh settings on a grid with extraction cells, or triangle capacity loss. Approximation alone permits a complete extraction. Meshing uses the supplied field. |
+| `status.precisionCullCount` | Optional one-row uint32. Preserves the field producer's projection precision cull count. |
+| `status.complete` | Optional one-row uint32. Zero for reported field capacity loss, unresolved work, projection precision culls, a zero field certificate, invalid live mesh settings on a grid with extraction cells, or triangle capacity loss. Approximation alone permits a complete extraction. Meshing uses the supplied field. |
 
 Read only the written triangle prefix. Geometry is emitted in extraction-cell order, followed by
 table order. The limits are 8,192 voxel samples per axis, 33,554,432 samples in total and 3,728,270
@@ -1351,7 +1383,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatToMesh`.
 - Packer: `getGPUSplatToMeshParameterValues(settings, grid)`, writes `GPU_SPLAT_TO_MESH_PARAMETER_LENGTH` (6) `float32` values.
   - `grid` (`GPUSplatVoxelGrid`)
 
-Settings of `getGPUSplatToMeshParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatToMeshParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1377,7 +1409,7 @@ collect rounding errors recovered from the float32 encodings.
 
 | Prop | Timing | Meaning |
 | --- | --- | --- |
-| `frame` | Compile-time port, per-frame contents | `GPUSplatFrame.port` built with `cameraKind: 'slice'`. Convey frame loss through `frame.status.overflow`. Construction rejects unsupported status fields, including `complete`, `candidateOverflow`, and `unresolvedCount`. |
+| `frame` | Compile-time port, per-frame contents | `GPUSplatFrame.port` built with `cameraKind: 'slice'`. Frame loss is conveyed by `frame.status.overflow` and `frame.status.precisionCullCount`. Construction rejects unsupported status fields, including `complete`, `candidateOverflow`, and `unresolvedCount`. |
 | `scene` | Compile-time port, per-frame contents | The scene used by the frame. Supply it when requesting `colors` or `dominantFieldSemanticIds`. The requested attributes must be present. |
 | `parameters` | Compile-time view, per-frame contents | Two packed float32 words from `getGPUSplatCrossSectionParameterValues`. Overrides literal thresholds. |
 | `minimumAlpha` | Graph-owned initial value without `parameters` | Minimum capped contribution in [0, 1]. Defaults to 1/255. |
@@ -1450,7 +1482,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatCrossSection`
 
 - Packer: `getGPUSplatCrossSectionParameterValues(settings?)`, writes `GPU_SPLAT_CROSS_SECTION_PARAMETER_LENGTH` (2) `float32` values.
 
-Settings of `getGPUSplatCrossSectionParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatCrossSectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1559,7 +1591,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatOrthomosaic`.
 
 - Packer: `getGPUSplatOrthomosaicParameterValues(settings?)`, writes `GPU_SPLAT_ORTHOMOSAIC_PARAMETER_LENGTH` (2) `float32` values.
 
-Settings of `getGPUSplatOrthomosaicParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatOrthomosaicParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1762,7 +1794,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatToDSM`.
 
 - Packer: `getGPUSplatToDSMParameterValues(settings?)`, writes `GPU_SPLAT_TO_DSM_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUSplatToDSMParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatToDSMParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1869,7 +1901,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatViewshed`.
 - Packer: `getGPUSplatViewshedParameterValues(settings?, id?)`, writes `GPU_SPLAT_VIEWSHED_PARAMETER_LENGTH` (3) `float32` values.
   - `id` (`string`)
 
-Settings of `getGPUSplatViewshedParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatViewshedParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1992,7 +2024,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatElevationProf
 - Packer: `getGPUSplatElevationProfileParameterValues(settings?, id?)`, writes `GPU_SPLAT_ELEVATION_PROFILE_PARAMETER_LENGTH` (3) `float32` values.
   - `id` (`unknown`)
 
-Settings of `getGPUSplatElevationProfileParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatElevationProfileParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2020,7 +2052,7 @@ signed clamp.
 | `id?` | Compile-time graph identifier. |
 | `width`, `height` | Compile-time pixel dimensions. |
 | `surfaceKind` | Compile-time `'elevation'` or `'depth'`. Only elevation supports volume outputs. |
-| `before`, `after` | Compile-time port maps and per-frame contents. Supply `surface` (float32) and `validity` (uint32, nonzero is present), or `depthRaster` for a typed Depth product. Raw depth requires `depthKind: 'z'`, `cameraKind` and `splatDepth`. Range is rejected. Optional inputs are a raw `variance` in squared surface units or a variance-bearing `varianceRaster`, plus `opacity` and `colors`. With an elevation surface and a typed `varianceRaster`, give the DSM's `splatDepth` explicitly. Pass auxiliary masks as `varianceValidity`, `opacityValidity` and `colorValidity`. Pass producer evidence as `surfaceStatus`, `varianceStatus`, `opacityStatus` and `colorStatus` or the single-source shorthand `status`. A typed raster supplies its own validity and status. |
+| `before`, `after` | Compile-time port maps and per-frame contents. Supply `surface` (float32) and `validity` (uint32, nonzero is present), or `depthRaster` for a typed Depth product. Raw depth requires `depthKind: 'z'`, `cameraKind` and `splatDepth`. Range is rejected. Optional inputs are a raw `variance` in squared surface units or a variance-bearing `varianceRaster`, plus `opacity` and `colors`. With an elevation surface and a typed `varianceRaster`, give the DSM's `splatDepth` explicitly. Pass auxiliary masks as `varianceValidity`, `opacityValidity` and `colorValidity`. Pass producer evidence as `surfaceStatus`, `varianceStatus`, `opacityStatus` and `colorStatus` or the single-source shorthand `status`. A typed raster supplies its own validity and status. Typed depth status must include `candidateOverflow` and `precisionCullCount`. |
 | `parameters` | A packed five-word float32 view. `getGPUSplatChangeDetectionParameterValues` packs per-frame `confidenceMultiplier` (1.96), `registrationError` (standard deviation in scene units, default 0), `minimumLevelOfDetection` (0), `colorChangeThreshold` (0.05), and `cellArea` (0, squared scene units). |
 | `output` | Caller-owned views. Keep optional output presence fixed and use distinct backing buffers for writable views. |
 
@@ -2033,7 +2065,7 @@ signed clamp.
 | `colorChanged?` | Uint32 raster with value 1 when class 0 exceeds the color threshold, 0 elsewhere. Both color outputs require RGBA from both epochs. |
 | `status.changedCount`, `gainCount`, `lossCount` | One-row uint32 totals for classes 1–4, class 1, and class 2 respectively. |
 | `status.nonfinitePixelCount` | One-row uint32 total of class-5 pixels with a nonfinite raster value in an unmasked epoch. |
-| `status.candidateOverflow?` | One-row uint32 flag required when any epoch, band or typed descriptor supplies `candidateOverflow`, `overflow` or `complete`. It is 1 for any nonzero loss flag or any supplied `complete` other than 1. |
+| `status.candidateOverflow?` | One-row uint32 flag required when any epoch, band or typed descriptor supplies `candidateOverflow`, `overflow`, `precisionCullCount` or `complete`. It is 1 for any nonzero overflow or precision count or any supplied `complete` other than 1. |
 | `status.gainVolume?`, `lossVolume?` | One-row float32 elevation volumes, summed over classes 1 and 2 respectively. Loss is negative. Zero cell area writes zero volume. Out-of-range volume yields signed infinity. |
 
 Each axis accepts 1–8192 pixels. The total cannot exceed 4,194,304 pixels and each binding must
@@ -2100,9 +2132,10 @@ sample can leave a measured difference available while withholding its statistic
 
 For camera-z depth, pass `{depthRaster: depth.port.firstSurface, varianceRaster: dispersion.port}`
 when both were requested and have matching sampling and projection. Select the same named
-depth product in both epochs, such as `firstSurface` for both. Change Detection rejects two typed
-depth descriptors with different `statistic` values. Use the same camera geometry within
-and across epochs and the same walk settings for surface and dispersion.
+depth product in both epochs. The `firstSurface` port member carries the `'first-surface'`
+statistic. Change Detection rejects two typed depth descriptors with different `statistic`
+values. Use the same camera geometry within and across epochs and the same walk settings for
+surface and dispersion.
 A nonpositive perspective z is absent. Signed orthographic z is permitted. With raw bands, the
 caller also supplies matching units and sampling.
 
@@ -2136,7 +2169,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatChangeDetecti
 
 - Packer: `getGPUSplatChangeDetectionParameterValues(settings?)`, writes `GPU_SPLAT_CHANGE_DETECTION_PARAMETER_LENGTH` (5) `float32` values.
 
-Settings of `getGPUSplatChangeDetectionParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatChangeDetectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2227,7 +2260,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatTransform`.
 
 - Packer: `getGPUSplatTransformParameterValues(settings)`, writes `GPU_SPLAT_TRANSFORM_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUSplatTransformParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatTransformParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2310,7 +2343,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatSelection`.
 - Packer: `getGPUSplatSelectionParameterValues(criteria, settings)`, writes `GPU_SPLAT_SELECTION_PARAMETER_LENGTH` `uint32` values.
   - `criteria` (`GPUSplatSelectionCriteria`)
 
-Settings of `getGPUSplatSelectionParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatSelectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2408,7 +2441,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatVoxelMerge`.
 - Packer: `getGPUSplatVoxelMergeParameterValues(settings, grid)`, writes `GPU_SPLAT_VOXEL_MERGE_PARAMETER_LENGTH` (5) `float32` values.
   - `grid` (`GPUSplatVoxelGrid`)
 
-Settings of `getGPUSplatVoxelMergeParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatVoxelMergeParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2508,7 +2541,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatSimplify`.
 - Packer: `getGPUSplatSimplifyParameterValues(settings?, voxel?)`, writes `GPU_SPLAT_SIMPLIFY_PARAMETER_LENGTH` (6) `float32` values.
   - `voxel` (`GPUSplatVoxelGrid`)
 
-Settings of `getGPUSplatSimplifyParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatSimplifyParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2594,7 +2627,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatShapeStatisti
 
 - Packer: `getGPUSplatShapeStatisticsParameterValues(settings?)`, writes `GPU_SPLAT_SHAPE_STATISTICS_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUSplatShapeStatisticsParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatShapeStatisticsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2680,7 +2713,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatPrincipalAxes
 
 - Packer: `getGPUSplatPrincipalAxesParameterValues(settings?)`, writes `GPU_SPLAT_PRINCIPAL_AXES_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUSplatPrincipalAxesParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatPrincipalAxesParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2770,7 +2803,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatOverlap`.
 
 - Packer: `getGPUSplatOverlapParameterValues(settings?)`, writes `GPU_SPLAT_OVERLAP_PARAMETER_LENGTH` (1) `float32` values.
 
-Settings of `getGPUSplatOverlapParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatOverlapParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -2791,10 +2824,10 @@ The geometric and eligible radius densities divide their respective counts by `4
 | `scene` | Compile-time layout, per-frame contents | Packed Gaussian centres, scales, quaternions, opacities and optional mask in local Cartesian coordinates. |
 | `neighbors` | Compile-time layout and capacity, per-frame contents | Pass `producer.outputNeighbors` from an identity-order search on the scene positions, or provide fixed-stride views and capacity in scene order. Kth outputs require squared distances. |
 | `radius` | Per-frame with parameters, otherwise fixed | For external lists, supply the positive radius in scene units used to build them. With a producer result, the radius comes from that result, including a live radius from the producer parameter view. |
-| `k` | Per-frame with parameters, otherwise fixed | One-based usable neighbor rank. Defaults to 1. |
+| `neighborCount` | Per-frame with parameters, otherwise fixed | One-based usable neighbor rank. Defaults to 1. |
 | `minimumAlpha` | Per-frame with parameters, otherwise fixed | Individual term threshold for support counts. Defaults to 1/255. |
 | `includeSelf` | Per-frame with parameters, otherwise fixed | Adds the query opacity to the field. Defaults to false. Keep it false for a surrounding-field handoff to outlier detection. |
-| `parameters` | Compile-time view, per-frame contents | Four float32 words for radius, k, minimumAlpha and includeSelf. For a producer result, call `getGPUSplatDensityParameterValues({radius: 'neighbors', k, minimumAlpha, includeSelf}, neighbors.capacity)` to reserve the radius word. The producer radius takes precedence. For external lists, pack a numeric radius. |
+| `parameters` | Compile-time view, per-frame contents | Four float32 words for `radius`, `neighborCount`, `minimumAlpha`, and `includeSelf`. For a producer result, call `getGPUSplatDensityParameterValues({radius: 'neighbors', neighborCount, minimumAlpha, includeSelf}, neighbors.capacity)` to reserve the radius word. The producer radius takes precedence. For external lists, pack a numeric radius. |
 | `output` | Compile-time | Packed caller-owned result views on distinct buffers disjoint from the inputs. |
 | `spatialContext` | Compile-time | Native planar coordinates in linear scene units. |
 | `id` | Compile-time | Graph and validation prefix, default `gpu-splat-density`. |
@@ -2882,11 +2915,11 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatDensity`.
 - Packer: `getGPUSplatDensityParameterValues(settings, capacity)`, writes `GPU_SPLAT_DENSITY_PARAMETER_LENGTH` (4) `float32` values.
   - `capacity` (`number`)
 
-Settings of `getGPUSplatDensityParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatDensityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `k` (optional) | `number` | One-based rank in the usable retained list, from 1 to capacity. Defaults to 1. |
+| `neighborCount` (optional) | `number` | One-based rank in the usable retained list, from 1 to capacity. Defaults to 1. |
 | `minimumAlpha` (optional) | `number` | A neighbor counts toward support when its field term is at least this value in [0, 1]. Defaults to 1 / 255. |
 | `includeSelf` (optional) | `boolean` | Add the query splat's opacity to its field density. Defaults to false. |
 | `radius` | `number \| 'neighbors'` | - |
@@ -2909,7 +2942,7 @@ exclude debris before estimating depth, elevation, or geometry.
 | `maximumOverlaps` | Unweighted per-row maximum from `GPUSplatOverlap`, required for NO_OVERLAP. |
 | `minimumOverlap`, `overlapParameters` | Minimum overlap in [0, 1], default 0.01, or an overriding one-word per-frame view packed by `getGPUSplatOutlierOverlapParameterValues`. |
 | `parameters` | Optional eight-word float32 view packed by `getGPUSplatOutlierDetectionParameterValues`. Its contents can change between submissions. |
-| Numeric settings | `minimumNeighbors` (1), `k` (4), `multiplier` (2), `minimumFieldDensity` (0.01), `maximumScale` (largest finite float32), `scaleMultiplier` (8), `minimumOpacity` (0.05), and `minimumAxisRatio` (0.1). Supply through the parameters view for replay or directly on props for fixed settings. |
+| Numeric settings | `minimumNeighbors` (1), `neighborCount` (4), `multiplier` (2), `minimumFieldDensity` (0.01), `maximumScale` (largest finite float32), `scaleMultiplier` (8), `minimumOpacity` (0.05), and `minimumAxisRatio` (0.1). Supply through the parameters view for replay or directly on props for fixed settings. |
 | `spatialContext`, `id` | Optional construction settings for planar/native scene coordinates and graph resource names. |
 | `output` | Caller-owned row views and scalar status views on distinct buffers. |
 
@@ -2925,19 +2958,20 @@ exclude debris before estimating depth, elevation, or geometry.
 
 ISOLATED checks the eligible radius count and accounts for potential omitted neighbors. NO_OVERLAP
 compares the largest Bhattacharyya coefficient with its threshold. The distance statistic averages
-up to the first `k` usable retained distances after taking their square roots. SPARSE checks
+up to the first `neighborCount` usable retained distances after taking their square roots. SPARSE checks
 whether the result exceeds the population mean plus `multiplier` times population standard
 deviation. UNSUPPORTED checks whether the sum of source-opacity-weighted Gaussian responses at the
 query center is below `minimumFieldDensity`. OVERSIZED checks the largest one-sigma length against
 the absolute limit and, when available, the relative distance limit. NEEDLE compares the
 middle-to-largest scale ratio with `minimumAxisRatio`.
 
-The maximum scene size is 524,288 rows, and each list can retain up to 64 entries. Use `1 <= k <=
-64` and `0 <= minimumNeighbors <= 524288`. All data columns are single packed views, calculations
-use float32, and device binding limits also apply. Invalid and masked queries get zero reasons,
-scores, and keep flags. Incomplete coverage suppresses list-dependent decisions. If candidate loss
-leaves a distance mean unavailable, available scores still rank their partial population and no
-SPARSE reason is emitted from it. Carry `candidateOverflow` beside downstream status. For example,
+The maximum scene size is 524,288 rows, and each list can retain up to 64 entries.
+Use `1 <= neighborCount <= 64` and `0 <= minimumNeighbors <= 524288`. All data columns are single
+packed views, calculations use float32, and device binding limits also apply. Invalid and masked
+queries get zero reasons, scores, and keep flags. Incomplete coverage suppresses list-dependent
+decisions. If candidate loss leaves a distance mean unavailable, available scores still rank
+their partial population and no SPARSE reason is emitted from it. Carry `candidateOverflow`
+beside downstream status. For example,
 voxel `complete` certifies the supplied masked scene, while outlier `candidateOverflow` qualifies
 how the mask was derived.
 
@@ -2963,7 +2997,7 @@ const contributor = new GPUSplatOutlierDetection({
   neighbors,
   criteria: {isolated: true, sparse: true},
   minimumNeighbors: 3,
-  k: 4,
+  neighborCount: 4,
   multiplier: 2,
   output: {reasons, mask, scores, rowStatus, status: {flaggedCount, invalidCount, candidateOverflow}}
 });
@@ -2986,12 +3020,12 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatOutlierDetect
 
 - Packer: `getGPUSplatOutlierDetectionParameterValues(settings?)`, writes `GPU_SPLAT_OUTLIER_DETECTION_PARAMETER_LENGTH` (8) `float32` values.
 
-Settings of `getGPUSplatOutlierDetectionParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatOutlierDetectionParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
 | `minimumNeighbors` (optional) | `number` | Minimum eligible radius count for ISOLATED. Defaults to 1. |
-| `k` (optional) | `number` | How many usable retained neighbors to average. Defaults to 4. |
+| `neighborCount` (optional) | `number` | How many usable retained neighbors to average. Defaults to 4. |
 | `multiplier` (optional) | `number` | Nonnegative population standard-deviation multiplier. Defaults to 2. |
 | `minimumFieldDensity` (optional) | `number` | Minimum field of the other Gaussians. Defaults to 0.01. |
 | `maximumScale` (optional) | `number` | Largest allowed one-sigma length in scene units. Defaults to the largest finite float32. |
@@ -3092,7 +3126,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatClustering`.
 
 - Packer: `getGPUSplatClusteringParameterValues(settings?)`, writes `GPU_SPLAT_CLUSTERING_PARAMETER_LENGTH` (6) `float32` values.
 
-Settings of `getGPUSplatClusteringParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatClusteringParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3129,7 +3163,7 @@ recentered with `GPUSplatTransform`.
 | Output | Meaning |
 | --- | --- |
 | `cellOffsets` | `nx * ny * nz + 1` packed uint32 words. Cell `x + nx * (y + ny * z)` has the half-open span between its offset and the next offset. The last offset equals `count`. |
-| `pairRows` | Packed uint32 source-row indices, ascending within each cell. Its length is capacity. The prefix of length `count` is live. |
+| `sceneRows` | Packed `uint32`, one value per candidate slot, indexing scene rows. Rows ascend within each cell. Its length is capacity. The prefix of length `count` is live. |
 | `status.count` | Pairs written. |
 | `status.requiredCount` | Pairs after row filtering and before final truncation. Saturates at 4,294,967,295. Candidate loss can make this a lower bound on the full grid. |
 | `status.overflow` | One if final pair capacity clipped the result. Retained pairs are chosen first by scene row and then by ascending cell index. |
@@ -3163,7 +3197,7 @@ declare const scene: GPUSplatScene;
 declare const parameterBuffer: import('@luma-contributors/analysis/analysis-core').GPUParameterBuffer<'float32'>;
 declare const parameters: GraphDataView<'float32'>;
 declare const cellOffsets: GraphDataView<'uint32'>;
-declare const pairRows: GraphDataView<'uint32'>;
+declare const sceneRows: GraphDataView<'uint32'>;
 declare const count: GraphDataView<'uint32'>;
 declare const requiredCount: GraphDataView<'uint32'>;
 declare const overflow: GraphDataView<'uint32'>;
@@ -3178,7 +3212,7 @@ const rayGrid = new GPUSplatRayGrid({
   parameters,
   output: {
     cellOffsets, // 131073 uint32 words
-    pairRows,    // caller-chosen uint32 pair capacity
+    sceneRows,   // caller-chosen uint32 pair capacity
     status: {count, requiredCount, overflow, candidateOverflow}
   }
 });
@@ -3199,7 +3233,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatRayGrid`.
 - Packer: `getGPUSplatRayGridParameterValues(settings, id?)`, writes `GPU_SPLAT_RAY_GRID_PARAMETER_LENGTH` (8) `float32` values.
   - `id` (`string`): Contributor ID for validation messages.
 
-Settings of `getGPUSplatRayGridParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatRayGridParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3290,7 +3324,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatRaycast`.
 
 - Packer: `getGPUSplatRaycastParameterValues(settings?)`, writes `GPU_SPLAT_RAYCAST_PARAMETER_LENGTH` (5) `float32` values.
 
-Settings of `getGPUSplatRaycastParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatRaycastParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3410,7 +3444,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatSimulateLiDAR
 - Packer: `getGPUSplatSimulateLiDARParameterValues(settings)`, writes `GPU_SPLAT_SIMULATE_LIDAR_PARAMETER_LENGTH` (33) `float32` values.
 - Packer: `getGPUSplatSimulateLiDARParameterValues(settings)`, writes `GPU_SPLAT_SIMULATE_LIDAR_PARAMETER_LENGTH` (33) `float32` values.
 
-Settings of `getGPUSplatSimulateLiDARParameterValues(settings)` for `{ sensorToSceneMatrix: readonly number[]; minimumRange?: number | undefined; maximumRange?: number | undefined; minimumAlpha?: number | undefined; firstSurfaceOpacity?: number | undefined; lastReturnMinimumWeight?: number | undefined; layerGap?: number | undefined; layerMinimumWeight?: number | undefined; rangeFalloff?: boolean | undefined; referenceRange?: number | undefined; rangeNoiseStandardDeviation?: number | undefined; dropoutProbability?: number | undefined; seed?: number | undefined; } & { pattern: "spinning"; minimumElevationDegrees: number; maximumElevationDegrees: number; azimuthStartDegrees: number; azimuthEndDegrees: number; }`:
+Parameter-buffer settings packed by `getGPUSplatSimulateLiDARParameterValues(settings)` for `{ sensorToSceneMatrix: readonly number[]; minimumRange?: number | undefined; maximumRange?: number | undefined; minimumAlpha?: number | undefined; firstSurfaceOpacity?: number | undefined; lastReturnMinimumWeight?: number | undefined; layerGap?: number | undefined; layerMinimumWeight?: number | undefined; rangeFalloff?: boolean | undefined; referenceRange?: number | undefined; rangeNoiseStandardDeviation?: number | undefined; dropoutProbability?: number | undefined; seed?: number | undefined; } & { pattern: "spinning"; minimumElevationDegrees: number; maximumElevationDegrees: number; azimuthStartDegrees: number; azimuthEndDegrees: number; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3433,7 +3467,7 @@ Settings of `getGPUSplatSimulateLiDARParameterValues(settings)` for `{ sensorToS
 | `azimuthStartDegrees` | `number` | Azimuth at step zero, in degrees from +x toward +y. |
 | `azimuthEndDegrees` | `number` | Exclusive azimuth endpoint. The interval must span more than zero and at most 360 degrees. |
 
-Settings of `getGPUSplatSimulateLiDARParameterValues(settings)` for `{ sensorToSceneMatrix: readonly number[]; minimumRange?: number | undefined; maximumRange?: number | undefined; minimumAlpha?: number | undefined; firstSurfaceOpacity?: number | undefined; lastReturnMinimumWeight?: number | undefined; layerGap?: number | undefined; layerMinimumWeight?: number | undefined; rangeFalloff?: boolean | undefined; referenceRange?: number | undefined; rangeNoiseStandardDeviation?: number | undefined; dropoutProbability?: number | undefined; seed?: number | undefined; } & { pattern: "raster"; horizontalFieldOfViewDegrees: number; verticalFieldOfViewDegrees: number; }`:
+Parameter-buffer settings packed by `getGPUSplatSimulateLiDARParameterValues(settings)` for `{ sensorToSceneMatrix: readonly number[]; minimumRange?: number | undefined; maximumRange?: number | undefined; minimumAlpha?: number | undefined; firstSurfaceOpacity?: number | undefined; lastReturnMinimumWeight?: number | undefined; layerGap?: number | undefined; layerMinimumWeight?: number | undefined; rangeFalloff?: boolean | undefined; referenceRange?: number | undefined; rangeNoiseStandardDeviation?: number | undefined; dropoutProbability?: number | undefined; seed?: number | undefined; } & { pattern: "raster"; horizontalFieldOfViewDegrees: number; verticalFieldOfViewDegrees: number; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3454,7 +3488,7 @@ Settings of `getGPUSplatSimulateLiDARParameterValues(settings)` for `{ sensorToS
 | `horizontalFieldOfViewDegrees` | `number` | Full horizontal field of view in degrees, in (0, 180). |
 | `verticalFieldOfViewDegrees` | `number` | Full vertical field of view in degrees, in (0, 180). |
 
-Settings of `getGPUSplatSimulateLiDARParameterValues(settings)` for `{ sensorToSceneMatrix: readonly number[]; minimumRange?: number | undefined; maximumRange?: number | undefined; minimumAlpha?: number | undefined; firstSurfaceOpacity?: number | undefined; lastReturnMinimumWeight?: number | undefined; layerGap?: number | undefined; layerMinimumWeight?: number | undefined; rangeFalloff?: boolean | undefined; referenceRange?: number | undefined; rangeNoiseStandardDeviation?: number | undefined; dropoutProbability?: number | undefined; seed?: number | undefined; } & { pattern: "directions"; }`:
+Parameter-buffer settings packed by `getGPUSplatSimulateLiDARParameterValues(settings)` for `{ sensorToSceneMatrix: readonly number[]; minimumRange?: number | undefined; maximumRange?: number | undefined; minimumAlpha?: number | undefined; firstSurfaceOpacity?: number | undefined; lastReturnMinimumWeight?: number | undefined; layerGap?: number | undefined; layerMinimumWeight?: number | undefined; rangeFalloff?: boolean | undefined; referenceRange?: number | undefined; rangeNoiseStandardDeviation?: number | undefined; dropoutProbability?: number | undefined; seed?: number | undefined; } & { pattern: "directions"; }`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3557,7 +3591,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatSkyViewFactor
 
 - Packer: `getGPUSplatSkyViewFactorParameterValues(settings?)`, writes `GPU_SPLAT_SKY_VIEW_FACTOR_PARAMETER_LENGTH` (3) `float32` values.
 
-Settings of `getGPUSplatSkyViewFactorParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatSkyViewFactorParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3649,7 +3683,7 @@ Import from `@luma-contributors/analysis/splat-analysis`: `GPUSplatSolarExposure
 
 - Packer: `getGPUSplatSolarExposureParameterValues(settings?)`, writes `GPU_SPLAT_SOLAR_EXPOSURE_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUSplatSolarExposureParameterValues`:
+Parameter-buffer settings packed by `getGPUSplatSolarExposureParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -3850,9 +3884,10 @@ graph.add(new GPUSplatCrossSection({frame: frame.port, scene, output: sectionOut
 
 ### Voxel fields and fused depth to meshes
 
-Mesh a scene voxel field at a field-dependent isovalue. For survey depth sequences,
-integrate each camera-z view on the same voxel lattice, then mesh the zero crossing
-with weights so unobserved voxels exclude their cells.
+Mesh a scene voxel field at a field-dependent isovalue. After TSDF fusion, mesh the
+zero crossing with weights so unobserved voxels exclude their cells. For one depth
+observation, pass the integration's capacity, precision and completeness views
+to mesh extraction.
 
 ```ts
 import {
@@ -3870,9 +3905,14 @@ type MeshStatus = GPUSplatToMeshOutput['status'];
 declare const densityMesh: GPUSplatToMeshOutput & {
   status: MeshStatus & Required<Pick<MeshStatus, 'approximation' | 'unresolvedCount' | 'complete'>>;
 };
-declare const observations: readonly GPUSplatDepthRasterPort[];
-declare const fusedFields: GPUSplatTSDFFusionOutput;
-declare const fusedMesh: GPUSplatToMeshOutput;
+declare const depthRaster: GPUSplatDepthRasterPort;
+type FusionStatus = GPUSplatTSDFFusionOutput['status'];
+declare const fusedFields: GPUSplatTSDFFusionOutput & {
+  status: FusionStatus & Required<Pick<FusionStatus, 'precisionCullCount'>>;
+};
+declare const fusedMesh: GPUSplatToMeshOutput & {
+  status: MeshStatus & Required<Pick<MeshStatus, 'candidateOverflow' | 'precisionCullCount' | 'complete'>>;
+};
 
 graph.add(new GPUSplatToVoxelGrid({scene, grid, output: voxelOutput}));
 const {approximation, unresolvedCount, complete} = voxelOutput.status;
@@ -3881,26 +3921,45 @@ graph.add(new GPUSplatToMesh({
   isovalue: 0.15, output: densityMesh
 }));
 
-// Use distinct status buffers per observation to inspect every integration.
-declare const fusionStatuses: readonly GPUSplatTSDFFusionOutput['status'][];
-for (const [index, depthRaster] of observations.entries()) {
-  graph.add(new GPUSplatTSDFFusion({
-    id: `fusion-${index}`, depthRaster, grid, truncation: 0.15, maximumWeight: 32, reset: index === 0,
-    output: {...fusedFields, status: fusionStatuses[index]}
-  }));
-}
+graph.add(new GPUSplatTSDFFusion({
+  depthRaster, grid, truncation: 0.15, maximumWeight: 32, reset: true,
+  output: fusedFields
+}));
+const {candidateOverflow, precisionCullCount, complete: fusionComplete} = fusedFields.status;
 graph.add(new GPUSplatToMesh({
   id: 'fused-mesh', grid, field: fusedFields.distances, weights: fusedFields.weights,
+  fieldStatus: {candidateOverflow, precisionCullCount, complete: fusionComplete},
   isovalue: 0, orientation: 'increasing', output: fusedMesh
 }));
 ```
 
-The density mesh allocates separate outputs for approximation, unresolved work and extraction
-completeness. The TSDF example assumes at least one observation and gives each observation a
-status map. Read `complete` on each fusion status and inspect `candidateOverflow`,
-`invalidParameters` and `nonfiniteDepthCount` for the cause of rejection or incomplete integration.
-When accumulating across submissions, reset the field once and use `reset: false` on later
-submissions.
+For multiple observations, integrate every camera-z view on the same lattice. Reset the
+fields on the first submission and use `reset: false` on subsequent submissions. Each
+fusion writes status for its own integration. Use separate status destinations for the
+observations or read each result before reusing its buffers. Combine the words from every
+observation submitted for the volume, including rejected observations.
+
+```ts
+type FusionStatusWords = {candidateOverflow: number; precisionCullCount: number; complete: number};
+
+function combineFusionStatus(observations: readonly FusionStatusWords[]): FusionStatusWords {
+  const combined = {candidateOverflow: 0, precisionCullCount: 0, complete: 1};
+  for (const observation of observations) {
+    if (observation.candidateOverflow !== 0) combined.candidateOverflow = 1;
+    combined.precisionCullCount = Math.min(
+      0xffffffff, combined.precisionCullCount + observation.precisionCullCount
+    );
+    if (observation.complete !== 1) combined.complete = 0;
+  }
+  return combined;
+}
+```
+
+For a host reduction like this one, read back the three words per observation after fusion,
+upload the combined words to three one-row uint32 views, and pass those views as `fieldStatus`
+in the mesh submission. With `fieldStatus` omitted, mesh completeness covers extraction from
+the field it received. Inspect the per-observation `invalidParameters` and `nonfiniteDepthCount`
+words for additional detail on incomplete integration.
 The mesh capacity counts triangles, with three packed vertex rows per triangle.
 
 ### Coarser scene by voxel merge
@@ -4440,8 +4499,8 @@ to the count and mean.
 | Where | What to check |
 | --- | --- |
 | Scene rows | The mask is applied first. Unmasked nonfinite positions, scales, rotations or opacities, nonpositive scales, zero quaternions and out-of-range opacity are invalid. Contributors that write `status.invalidCount` document the domain they count. Numeric failures specific to an output use its own diagnostics. |
-| Frame pairs | `frame.port.status.count` is the readable pair prefix, bounded by the length of `pairRows`. `requiredCount` is the need before the capacity clamp for representable projections. Keep `overflow` with the port, including loss from projections that could not be represented. |
-| Tile walks | `GPU_SPLAT_DEFAULT_MAXIMUM_TILE_SPLATS` is 4096. The construction cap `GPU_SPLAT_MAXIMUM_TILE_SPLATS` is 65,536. An over-cap tile can produce a bounded result and sets `candidateOverflow`, as does loss in the frame. The tile edge is at most 64 pixels and each frame axis at most 8192 pixels. |
+| Frame pairs | `frame.port.status.count` is the readable pair prefix, bounded by the length of `sceneRows`. `requiredCount` is the need before the capacity clamp for representable projections. Keep `overflow` for pair capacity and `precisionCullCount` for projections that could not be represented. |
+| Tile walks | `GPU_SPLAT_DEFAULT_MAXIMUM_TILE_SPLATS` is 4096. The construction cap `GPU_SPLAT_MAXIMUM_TILE_SPLATS` is 65,536. An over-cap tile can produce a bounded result and sets `candidateOverflow`, as does pair capacity loss in the frame. Depth and coverage report projection precision separately. Other frame tile walks also set `candidateOverflow` for precision culls. The tile edge is at most 64 pixels and each frame axis at most 8192 pixels. |
 | Ray candidates | Check grid pair overflow, per-row box limits and any completeness evidence, then the query's cell, candidate and response budgets. A sparse grid or short segment can keep the query small even in a larger scene. |
 | Compact outputs | Consume the prefix `[0, status.count)` when a class documents compact output. `status.requiredCount` describes eligible work that reached the compact stage. Candidate loss can make it a lower bound. Compact scene producers reset the full-capacity mask and write NaN xyz in the suffix. Point extractors also write NaN xyz in fixed-layout holes. |
 | Fixed-layout tallies currently named `status.count` | `GPUSplatTSDFFusion` counts updated voxels and `GPUSplatToPointCloud` counts valid points in fixed layout. Keep the full grid or row domain and use voxel weights or point validity. These tallies do not bound a live prefix. |
@@ -4453,10 +4512,10 @@ to the count and mean.
 
 Consumers check upstream status field names before reading their values. They reject unsupported
 loss or certificate fields at construction, including fields with value `undefined`.
-For example, a frame consumer reads `frame.status.overflow`
-and refuses a frame status containing `complete`. The [mesh](#gpusplattomesh) accepts
-`approximation` and `unresolvedCount` from a voxel field, while [fusion](#gpusplattsdffusion)
-accepts only `overflow`, `candidateOverflow`, and `complete` as raster loss evidence. Keep
+A frame consumer requires `frame.status.overflow` and `frame.status.precisionCullCount`.
+[Meshing](#gpusplattomesh) forwards field capacity, precision, approximation, unresolved work
+and completeness. [Fusion](#gpusplattsdffusion) reads `overflow`, `candidateOverflow`,
+`precisionCullCount` and `complete` as raster loss evidence. Keep
 the producer's full status for interpretation whenever a hand-off cannot carry every field.
 View-valued diagnostics, including custom tallies, still participate in buffer ownership and
 alias checks. Change Detection, fusion, and depth unprojection read a shared status map once

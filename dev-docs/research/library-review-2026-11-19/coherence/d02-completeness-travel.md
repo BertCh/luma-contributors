@@ -113,6 +113,8 @@ With scoring threshold 2, accessibility is one in both scenarios. **GPU probe:**
 
 **Value and cost.** Every downstream weights consumer benefits from fixing the conversion once. M.
 
+Reversed by the maintainer's decision of 2026-12-01 (item 6): `candidateOverflow` is capacity only; inherited certificate failure is `complete = 0` plus `inputIncomplete`.
+
 ### CPL-04 — GeoConformal can report a narrower interval with no truncation bit
 
 **Where.** `gpu-spatial-analysis/spatial-validation/gpu-geo-conformal-prediction-intervals.ts:52,229,232,272`, also checked in KI. Compare `gpu-spatial-analysis/neighbor-search/gpu-neighbor-search.ts:347`, including KI. The localized prediction guide describes CSR from any neighbor search and says a truncated list sets the bit at `docs/api/gpu-spatial-analysis/spatial-validation-advanced.md:90`, KI line 172.

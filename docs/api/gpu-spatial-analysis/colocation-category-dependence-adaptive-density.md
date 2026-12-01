@@ -49,7 +49,7 @@ For a row `i` of category `a`, the neighbour share `f(i, b)` is the weight on ne
 - Neighbours are listed slots with a finite positive weight, to another row with a valid category. Rows with category `0xffffffff` (or at or above `categoryCount`) are left out. Results are NaN where a row has no neighbour or the chance share is 0.
 - Outputs: `globalQuotients` (`categoryCount^2`, entry `a * categoryCount + b`), optional `localQuotients` (`rows * categoryCount`) and `categoryRowCounts`.
 - At most 32 categories. The shares are summed in the shared fixed-point accumulator, so the global values do not depend on thread order.
-- Incomplete weights (nonzero `weights.status.overflow` or `weights.status.candidateOverflow`) make `globalQuotients` and `localQuotients` NaN; `categoryRowCounts` does not depend on the weights and is kept.
+- Incomplete weights (nonzero `weights.status.overflow` or `weights.status.candidateOverflow`, or a supplied `weights.status.complete` of zero) make `globalQuotients` and `localQuotients` NaN; `categoryRowCounts` does not depend on the weights and is kept.
 - Suppression writes exactly `categoryCount^2` global entries and `rows * categoryCount` local entries. Excess caller storage in these outputs and in `categoryRowCounts` is preserved.
 - Not implemented: the permutation test of the paper.
 
@@ -63,7 +63,7 @@ Reference: Boots (2003), "Developing local measures of spatial association for c
 
 This is not the output of `licd_multi` of the R package spdep, and no parity with it is claimed (R is not installed, so it cannot be checked here). spdep counts the focal row among its own neighbours (`k + 1` trials, the focal row always a like), reports the global share as `prop_i`, and its `pbinom_like_BW` is the lower tail `P(X <= like)`. Example: 4 neighbours, 3 of them like, share 0.5. This class gives `P(X >= 3) = 0.3125` on `Binomial(4, 0.5)`; spdep's `pbinom_like_BW` is `P(X <= 4) = 0.96875` on `Binomial(5, 0.5)`.
 
-Incomplete weights (nonzero `weights.status.overflow` or `weights.status.candidateOverflow`) make every column of `statistics` NaN, including both count columns. Exactly `rows * GPU_LOCAL_CATEGORY_DEPENDENCE_COLUMNS.length` entries (six per row) are suppressed. Independent `categoryRowCounts` and excess caller storage are preserved.
+Incomplete weights (nonzero `weights.status.overflow` or `weights.status.candidateOverflow`, or a supplied `weights.status.complete` of zero) make every column of `statistics` NaN, including both count columns. Exactly `rows * GPU_LOCAL_CATEGORY_DEPENDENCE_COLUMNS.length` entries (six per row) are suppressed. Independent `categoryRowCounts` and excess caller storage are preserved.
 
 Not implemented: the local configuration part (local join counts and the chi-square), the permutation p-values and the unlike-neighbour tails. The binomial test is checked against hand-computed tails (0.3125, 0.648) and a binary64 evaluation.
 
@@ -95,7 +95,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUAdaptiveBand
 - Packer: `getGPUAdaptiveBandwidthKernelDensityParameterValues(settings, grid)`, writes `GPU_ADAPTIVE_BANDWIDTH_KERNEL_DENSITY_PARAMETER_LENGTH` `float32` values.
   - `grid` (`GPURasterMetadata`): The output grid: axis-aligned with a nonzero finite cell size.
 
-Settings of `getGPUAdaptiveBandwidthKernelDensityParameterValues`:
+Parameter-buffer settings packed by `getGPUAdaptiveBandwidthKernelDensityParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

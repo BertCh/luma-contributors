@@ -161,11 +161,11 @@ Import from `@luma-contributors/analysis/gpu-network`: `GPUNetworkLouvain`.
 
 - Packer: `getGPUNetworkLouvainParameterValues(settings?)`, writes the `float32` parameter view.
 
-Settings of `getGPUNetworkLouvainParameterValues`:
+Parameter-buffer settings packed by `getGPUNetworkLouvainParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
-| `resolution` (optional) | `number` | - |
-| `minimumGain` (optional) | `number` | - |
+| `resolution` (optional) | `number` | Nonnegative multiplier on the modularity penalty, defaulting to 1. |
+| `minimumGain` (optional) | `number` | Nonnegative modularity gain a move must exceed, defaulting to zero. |
 
 {/* /parameters */}

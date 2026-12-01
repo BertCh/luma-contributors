@@ -83,9 +83,10 @@ loss history, or CPU twin: field evaluation is large data-parallel work.
 `conditioning` supplies observations on rows of the output domain: `indices` (uint32), `values`
 (float32), optional `mask` (uint32), fixed query-major `neighborhoods` (uint32), and
 `neighborCount` (1–32). For CSR supply `neighborhoodOffsets` (uint32, domain-row count + 1)
-and `neighborhoods` as the sample-row index array. Forward the search producer's optional
-`status: search.outputWeights.status`, containing uint32 scalar `overflow`/`candidateOverflow`.
-If the producer also supplies `complete`, include its failure-polarity `candidateOverflow` alias; complete-only input is rejected.
+and `neighborhoods` as the sample-row index array. For search producers that report capacity loss
+through scalar uint32 `overflow` and `candidateOverflow` flags, forward
+`status: search.outputWeights.status`. Construction rejects conditioning weights that supply
+`complete`, even when a capacity flag is also present.
 A nonzero producer loss suppresses the whole conditioned result to NaN with zero validity;
 optional `output.status.candidateOverflow` reports that loss separately from
 `status.approximation`, which also marks successful intentional local conditioning. Both flags
@@ -128,7 +129,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGaussianRand
 
 - Packer: `getGPUGaussianRandomFieldParameterValues(settings)`, writes `GPU_GAUSSIAN_RANDOM_FIELD_PARAMETER_LENGTH` (16) `float32` values.
 
-Settings of `getGPUGaussianRandomFieldParameterValues`:
+Parameter-buffer settings packed by `getGPUGaussianRandomFieldParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

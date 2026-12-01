@@ -56,7 +56,8 @@ line. The showcase prints the same error in place instead of failing.
 
 A rung the record cannot satisfy is shown disabled with its reason and the table view, never faked.
 
-The `polygons` capture kind draws one closed exterior ring per polygon and does not carry holes.
+The `single-ring-polygons` capture kind draws single-ring polygons (one closed exterior ring per row,
+holes not carried).
 Label the figure “exterior only” when the captured polygons omit holes used in the computation.
 
 Line and polygon results select features before sampling vertices. The renderer reserves drawable

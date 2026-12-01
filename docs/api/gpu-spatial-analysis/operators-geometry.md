@@ -88,7 +88,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUOutlineGeome
 
 - Packer: `getGPUOutlineGeometryParameterValues(settings)`, writes `GPU_OUTLINE_GEOMETRY_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUOutlineGeometryParameterValues`:
+Parameter-buffer settings packed by `getGPUOutlineGeometryParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -189,7 +189,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUOffsetCurve`
 
 - Packer: `getGPUOffsetCurveParameterValues(settings)`, writes `GPU_OFFSET_CURVE_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUOffsetCurveParameterValues`:
+Parameter-buffer settings packed by `getGPUOffsetCurveParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -206,7 +206,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUVertexSnap`.
 
 - Packer: `getGPUVertexSnapParameterValues(parameters)`, writes `GPU_VERTEX_SNAP_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUVertexSnapParameterValues`:
+Parameter-buffer settings packed by `getGPUVertexSnapParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -442,7 +442,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUBufferSurfac
 - Packer: `getGPUOffsetCurveParameterValues(settings)`, writes `GPU_OFFSET_CURVE_PARAMETER_LENGTH` (4) `float32` values.
   - Input port: `parameters`.
 
-Settings of `getGPUOffsetCurveParameterValues`:
+Parameter-buffer settings packed by `getGPUOffsetCurveParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -572,7 +572,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUAffineTransf
 
 - Packer: `getGPUAffineTransformParameterValues(settings?)`, writes `GPU_AFFINE_TRANSFORM_PARAMETER_LENGTH` (12) `float32` values.
 
-Settings of `getGPUAffineTransformParameterValues`:
+Parameter-buffer settings packed by `getGPUAffineTransformParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -593,7 +593,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGeometryClea
 
 - Packer: `getGPUGeometryCleanupParameterValues(settings?)`, writes `GPU_GEOMETRY_CLEANUP_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUGeometryCleanupParameterValues`:
+Parameter-buffer settings packed by `getGPUGeometryCleanupParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -611,7 +611,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGeometryOrie
 
 - Packer: `getGPUGeometryOrientationParameterValues(settings?)`, writes `GPU_GEOMETRY_ORIENTATION_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUGeometryOrientationParameterValues`:
+Parameter-buffer settings packed by `getGPUGeometryOrientationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1227,7 +1227,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUShapeDescrip
 
 - Packer: `getGPUShapeDescriptorsParameterValues(settings?)`, writes `GPU_SHAPE_DESCRIPTORS_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUShapeDescriptorsParameterValues`:
+Parameter-buffer settings packed by `getGPUShapeDescriptorsParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1353,7 +1353,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULineDensity`
 - Packer: `getGPULineDensityParameterValues(grid)`, writes `GPU_LINE_DENSITY_PARAMETER_LENGTH` (4) `float32` values.
   - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
 
-Settings of `getGPULineDensityParameterValues(settings)` for `GPULineDensitySettings`:
+Parameter-buffer settings packed by `getGPULineDensityParameterValues(settings)` for `GPULineDensitySettings`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1546,7 +1546,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUGridGenerato
 
 - Packer: `getGPUGridGeneratorParameterValues(settings)`, writes `GPU_GRID_GENERATOR_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUGridGeneratorParameterValues`:
+Parameter-buffer settings packed by `getGPUGridGeneratorParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1628,7 +1628,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUShapeGenerat
 
 - Packer: `getGPUShapeGeneratorParameterValues(settings)`, writes `GPU_SHAPE_GENERATOR_PARAMETER_LENGTH` (2) `float32` values.
 
-Settings of `getGPUShapeGeneratorParameterValues`:
+Parameter-buffer settings packed by `getGPUShapeGeneratorParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1792,7 +1792,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPULonLatPolygo
 - Packer: `getGPULonLatPolygonPreparationParameterValues(edgeModel, settings?)`, writes `GPU_LON_LAT_POLYGON_PREPARATION_PARAMETER_LENGTH` (4) `float32` values.
   - `edgeModel` (`GPUSpatialEdgeModel`)
 
-Settings of `getGPULonLatPolygonPreparationParameterValues`:
+Parameter-buffer settings packed by `getGPULonLatPolygonPreparationParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|
@@ -1878,7 +1878,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPURectangleCli
 
 - Packer: `getGPURectangleClipParameterValues(settings)`, writes `GPU_RECTANGLE_CLIP_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPURectangleClipParameterValues`:
+Parameter-buffer settings packed by `getGPURectangleClipParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

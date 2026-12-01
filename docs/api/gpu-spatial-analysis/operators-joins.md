@@ -1842,7 +1842,7 @@ Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUBoundsFilter
 
 - Packer: `getGPUBoundsFilterParameterValues(settings)`, writes `GPU_BOUNDS_FILTER_PARAMETER_LENGTH` (4) `float32` values.
 
-Settings of `getGPUBoundsFilterParameterValues`:
+Parameter-buffer settings packed by `getGPUBoundsFilterParameterValues`:
 
 | Field | Type | Description |
 |---|---|---|

@@ -151,5 +151,3 @@ Polygon rasterization and join reject overlapping writable result ranges, includ
 words and distinct handles importing one physical buffer. Import each physical buffer once.
 Aligned, disjoint outputs may share that handle when their dispatch bindings permit it; a join's
 point-zone input to aggregation cannot share a physical buffer with its writable count columns.
-
-Historical route: [Lagrangian diagnostics](./lagrangian-diagnostics-mob06.md).
