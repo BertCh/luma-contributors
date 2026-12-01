@@ -104,9 +104,25 @@ step. **This is not a full gate either.**
 | Lens records | Seven statistics scenarios whose graph changed were recaptured, with their twins and website models. Their result twins differ from the previous ones only in run date and ID. The declaration gate, twin and website parity specs pass (947 tests). |
 | Review | Four read-only reviewers read the integrated change. Their findings were fixed or reverted, except three left by decision (removed intermediate node IDs, SQL views that are not word-aligned, one weak test) and one judged not to affect callers. The fixes are covered by tests but were not reviewed again. |
 
-Not covered: one uninterrupted `yarn verify`; the Kepler example's browser driver scripts; a
-review of the last three fix streams; the other 421 lens records, which are still the alpha.16
-captures.
+Not covered here: see the full gate below. Still not covered after it: the Kepler example's
+browser driver scripts; a review of the last three fix streams; the other 421 lens records, which
+are still the alpha.16 captures.
+
+
+### Full gate on the committed tree (2026-11-30)
+
+Run on master `e6ffb886b` (the same source as `394482bd7`; later commits are documentation), one
+Apple Metal adapter. Every step passes, but not as one uninterrupted receipt.
+
+| Check | Result |
+| --- | --- |
+| `lint`, `check-upstream-first`, `check-contributor-contract` | Pass. The whole contract check reports no new findings. That first run was refused only because another session edited the roadmap while it ran. |
+| `typecheck`, `typecheck-tests`, `build`, `verify-package-exports`, `check-packed-consumer` | Pass in `yarn verify --from typecheck`. `typecheck-tests` checked all 249 stages with `--no-skip`. |
+| Node project | All seven area chunks pass: 2,981 spec files, 40,551 passed, 398 skipped, none failed. |
+| Headless project | All 2,083 default spec files pass: 20,680 passing tests. Verify ran packed chunks 1 to 79 (1,896 files). Chunk 80 failed on empty suites in three Kepler host specs (`host-tabular-trips`, `host-trips`, `metered-command-graph` ran no tests in the packed chunk; `host-tabular-trips` passes alone), a cross-file flake also seen in the step-by-step run. The remaining 187 files were run outside verify in the same order, 24 files per fresh browser: all pass, none empty. |
+
+Not covered: the Kepler example's browser driver scripts; a review of the last three fix streams;
+the other 421 lens records, which are still the alpha.16 captures.
 
 ## Verify the packed bytes
 

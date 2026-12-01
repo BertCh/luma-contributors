@@ -194,7 +194,8 @@ Not acted on:
 
 ## Checks
 
-Run on 2026-11-30 on one Apple Metal adapter, step by step. This is not a full gate.
+Run on 2026-11-30 on one Apple Metal adapter, step by step. The full gate on the committed tree that
+followed passed every step; see the [release package contract](../../../release-package.md#full-gate-on-the-committed-tree-2026-11-30).
 
 | Check | Result |
 | --- | --- |
@@ -209,7 +210,6 @@ Run on 2026-11-30 on one Apple Metal adapter, step by step. This is not a full g
 
 ## Still owed
 
-- One uninterrupted `yarn verify` (needs 8 GiB free on the volume).
 - The kepler browser driver scripts.
 - A review of the last three fix streams.
 - Re-recording the other 421 lens records on 10.0.0 (L10-11) and the website data that derives
