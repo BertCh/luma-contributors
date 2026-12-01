@@ -13,6 +13,7 @@ reports, the card interaction audit, the performance research). Those resolve in
 
 | Directory | What it holds | Feeds |
 | --- | --- | --- |
+| [design-review-2026-11-30](./design-review-2026-11-30/README.md) | The design of the analysis package as a whole: API, interfaces, implementation, code quality, information architecture and ontology. Thirteen area reports, one independent verification of each, thirty defects noticed in passing, a plan and eight decisions for the maintainer | roadmap DR |
 | [luma-10-upgrade-2026-11-29](./luma-10-upgrade-2026-11-29/README.md) | luma.gl 10.0.0 API audits, dependency migration, adoption decisions, and the deck.gl alpha.3 picker patch proposal | roadmap L10, release package, workarounds, upstream proposals |
 | [split-review-2026-11-08](./split-review-2026-11-08/README.md) | What the split from luma.gl dropped or changed without saying so: eighteen findings | roadmap, open findings |
 | [fork-comparison-2026-11-13](./fork-comparison-2026-11-13/README.md) | What the luma.gl fork changed in luma.gl-owned code (graph, core, engine, deck layers), whether published luma.gl has it, what stands in for it here, and the measurements the fork recorded | proposals, workarounds register, roadmap |
