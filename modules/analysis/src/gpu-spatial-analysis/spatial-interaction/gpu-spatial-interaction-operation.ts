@@ -38,7 +38,7 @@ export type SpatialInteractionOperationProps = Pick<
   };
 };
 
-/** GPU gravity operation. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING; all props compile-time. */
+/** GPU gravity operation. All props compile-time. */
 export class GPUSpatialInteractionOperation extends GPUContributorOperation {
   constructor(props: SpatialInteractionOperationProps) {
     props = {...props, coefficients: [...props.coefficients], output: {...props.output}};

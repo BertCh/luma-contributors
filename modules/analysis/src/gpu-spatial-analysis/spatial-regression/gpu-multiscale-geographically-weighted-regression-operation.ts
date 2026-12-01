@@ -48,7 +48,6 @@ export type MultiscaleGeographicallyWeightedRegressionOperationProps = Pick<
 /**
  * MGWR graph operation. All props are compile-time; packed
  * tolerance/bandwidth parameters, candidates, noise variance and data contents change per frame.
- * Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
  */
 export class GPUMultiscaleGeographicallyWeightedRegressionOperation extends GPUContributorOperation {
   constructor(props: MultiscaleGeographicallyWeightedRegressionOperationProps) {

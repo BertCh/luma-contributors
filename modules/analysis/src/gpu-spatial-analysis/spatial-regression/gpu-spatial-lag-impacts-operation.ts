@@ -24,7 +24,7 @@ export type SpatialLagImpactsOperationProps = Pick<
   output: {impacts: string};
 };
 
-/** GPU impacts as a graph operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU impacts as a graph operation. */
 export class GPUSpatialLagImpactsOperation extends GPUContributorOperation {
   constructor(props: SpatialLagImpactsOperationProps) {
     props = snapshotSpatialLagImpactsProps(props);

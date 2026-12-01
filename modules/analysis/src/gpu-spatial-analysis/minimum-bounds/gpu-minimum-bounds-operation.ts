@@ -56,7 +56,7 @@ export type MinimumBoundsOperationProps = {
 );
 
 /**
- * GPU minimum bounds operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * GPU minimum bounds operation.
  * At lowering, positions must contain exactly `rowCount` rows. On the polygon route,
  * featureOffsets must contain exactly `featureCount + 1` rows, including the terminal entry.
  */

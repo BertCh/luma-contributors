@@ -28,7 +28,7 @@ export type TerrainCatchmentSummaryOperationProps = Omit<
   };
 };
 
-/** GPU summary as a vector operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU summary as a vector operation. */
 export class GPUTerrainCatchmentSummaryOperation extends GPUContributorOperation {
   constructor(props: TerrainCatchmentSummaryOperationProps) {
     const count = props.grid.width * props.grid.height;

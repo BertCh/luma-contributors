@@ -33,7 +33,7 @@ export type KShortestPathsOperationProps = Omit<
   };
 };
 
-/** Vector graph operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector graph operation. */
 export class GPUKShortestPathsOperation extends GPUContributorOperation {
   constructor(props: KShortestPathsOperationProps) {
     const id = props.id ?? 'k-shortest-paths';

@@ -27,7 +27,7 @@ export type TrackSimilarityOperationProps = Omit<
 };
 
 /**
- * Vector operation form of GPUTrackSimilarity; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Vector operation form of GPUTrackSimilarity.
  * All props are compile-time; input vector contents can change on each run. Contributor validation
  * runs when the graph resolves its views. CPUTrackSimilarityOperation is the uncapped CPU twin.
  */

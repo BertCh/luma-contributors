@@ -23,7 +23,7 @@ export type NetworkPointRoutingOperationProps = {
   maximumRelaxations?: number;
   output: {costs: string; status: string; predecessorEdges: string};
 };
-/** Vector operation form. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUNetworkPointRoutingOperation extends GPUContributorOperation {
   constructor(props: NetworkPointRoutingOperationProps) {
     super({

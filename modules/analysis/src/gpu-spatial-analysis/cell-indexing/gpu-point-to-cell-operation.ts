@@ -30,7 +30,7 @@ export type PointToCellOperationProps = Omit<
   output: {cells: string; validity?: string};
 };
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUPointToCellOperation extends GPUContributorOperation {
   constructor(props: PointToCellOperationProps) {
     props = snapshotCellConstruction(props, [

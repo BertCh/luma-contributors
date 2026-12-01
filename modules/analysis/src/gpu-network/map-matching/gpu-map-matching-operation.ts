@@ -57,7 +57,7 @@ export type MapMatchingOperationProps = Pick<
   };
 };
 
-/** GPU map matching as a vector graph operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU map matching as a vector graph operation. */
 export class GPUMapMatchingOperation extends GPUContributorOperation {
   constructor(props: MapMatchingOperationProps) {
     props = snapshotMapMatchingConstructionProps(props);

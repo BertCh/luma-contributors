@@ -46,7 +46,7 @@ export function snapshotHawkesOperation(
   return snapshotSpaceTimeHawkesProps(props);
 }
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUSpaceTimeHawkesOperation extends GPUContributorOperation {
   constructor(props: SpaceTimeHawkesOperationProps) {
     props = snapshotHawkesOperation(props);

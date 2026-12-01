@@ -39,7 +39,7 @@ export type ClassBreaksOperationProps = {
 /** Named props alias for the public GPU operation class. */
 export type GPUClassBreaksOperationProps = ClassBreaksOperationProps;
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUClassBreaksOperation extends GPUContributorOperation {
   /** Capacity-compatible methods; resolved input layout is reflected in the contributor.methods. */
   readonly methods: readonly GPUClassBreaksMethod[];

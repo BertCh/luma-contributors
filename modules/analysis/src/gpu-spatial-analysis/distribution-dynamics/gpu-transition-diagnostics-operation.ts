@@ -115,7 +115,7 @@ export function getTransitionDiagnosticsOperationProps(
   };
 }
 
-/** Transition diagnostics operation; compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. */
+/** Transition diagnostics operation. */
 export class GPUTransitionDiagnosticsOperation extends GPUContributorOperation {
   constructor(props: TransitionDiagnosticsOperationProps) {
     props = captureTransitionDiagnosticsOperationProps(props);

@@ -47,7 +47,7 @@ export type SpatialTwoStageLeastSquaresOperationProps = Pick<
   output: {status: {code: string}; table: string; summary: string; residuals?: string};
 };
 
-/** Whole-CSR GPU IV operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+/** Whole-CSR GPU IV operation.
  * Compile-time: all props. Per-frame: contents of the input graph values.
  * Unused model weights metadata is omitted; HAC overflow and candidateOverflow are separate optional inputs.
  */

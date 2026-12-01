@@ -79,7 +79,7 @@ export function snapshotShapeDescriptorsOperation(
   return Object.freeze({...snapshot, spatialContext, output});
 }
 
-/** Operation form of GPUShapeDescriptors; uses GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Operation form of GPUShapeDescriptors. */
 export class GPUShapeDescriptorsOperation extends GPUContributorOperation {
   constructor(props: ShapeDescriptorsOperationProps) {
     props = snapshotShapeDescriptorsOperation(props);

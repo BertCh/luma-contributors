@@ -67,7 +67,7 @@ export function validateRestrictionInputNames(
 
 /**
  * Vector operation form of GPUTrajectoryRestriction, including word time and optional compaction.
- * Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. Numeric parameters remain a per-frame value.
+ * Numeric parameters remain a per-frame value.
  * The inherited empty-output adapter preserves zero-row tracks/pairs without padding graph values.
  */
 export class GPUTrajectoryRestrictionOperation extends GPUContributorOperation {

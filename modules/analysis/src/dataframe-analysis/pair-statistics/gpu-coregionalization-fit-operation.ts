@@ -65,7 +65,7 @@ export function snapshotCoregionalizationFitOperationProps(
 }
 
 /**
- * LMC fitter as a GPUGraph operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * LMC fitter as a GPUGraph operation.
  * Compile-time: shape and sweep budget. Per-frame: input graph values.
  */
 export class GPUCoregionalizationFitOperation extends GPUContributorOperation {

@@ -27,7 +27,7 @@ export type SpatialErrorGMOperationProps = Pick<
 };
 
 /**
- * Whole-CSR GM operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Whole-CSR GM operation.
  * Compile-time: all props. Per-frame: contents of the input graph values, including trace seed.
  * Chunked weights are outside this operation's packed-vector contract.
  */

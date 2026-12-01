@@ -90,7 +90,7 @@ export function snapshotSpatialPanelLagOperationProps(
   });
 }
 
-/** GPU panel lag ML operation. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+/** GPU panel lag ML operation.
  * Compile-time: all props. Per-frame: input graph values. Optional weights views are graph ports;
  * Port maps, information and spatialContext metadata are captured at construction, including
  * contributor validation; graph value contents remain per-frame inputs.

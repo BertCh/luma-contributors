@@ -37,7 +37,7 @@ export type NetworkRationalAccessOperationProps = Pick<
   };
 };
 
-/** GPU rational access as a graph operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU rational access as a graph operation. */
 export class GPUNetworkRationalAccessOperation extends GPUContributorOperation {
   constructor(props: NetworkRationalAccessOperationProps) {
     validateRationalAccessOptions(props.id ?? 'network-rational-access', props);

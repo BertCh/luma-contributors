@@ -88,7 +88,7 @@ export function snapshotNetworkServiceAreasOperationProps(
   });
 }
 
-/** Vector operation form. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUNetworkServiceAreasOperation extends GPUContributorOperation {
   constructor(props: NetworkServiceAreasOperationProps) {
     props = snapshotNetworkServiceAreasOperationProps(props);

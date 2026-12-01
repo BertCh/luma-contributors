@@ -44,7 +44,7 @@ export type SpatialErrorMaximumLikelihoodOperationProps = Pick<
 };
 
 /**
- * Whole-CSR spatial error likelihood operation. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Whole-CSR spatial error likelihood operation.
  * Compile-time: all props. Per-frame: contents of every input, including the packed Philox seed.
  * Chunked weights are omitted because the mixed executor requires one packed vector per value.
  * Main regression tiles default to max(64, ceil(rowCount / 4096)) rows: 4096 is a target.

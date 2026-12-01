@@ -70,8 +70,7 @@ export function snapshotVariogramModelFitOperationProps(
 }
 
 /**
- * `GPUVariogramModelFit` as a `GPUGraph` operation. Compile the graph with
- * `GPU_CONTRIBUTOR_OPERATION_LOWERING`. `CPUVariogramModelFitOperation` is its CPU twin.
+ * `GPUVariogramModelFit` as a `GPUGraph` operation. `CPUVariogramModelFitOperation` is its CPU twin.
  *
  * Compile-time: every property. Per-frame: none (the bins are graph values).
  */

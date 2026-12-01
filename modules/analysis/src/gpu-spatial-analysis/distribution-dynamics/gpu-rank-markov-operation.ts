@@ -29,7 +29,7 @@ export type RankMarkovOperationProps = {
 };
 
 /**
- * Vector operation form of GPURankMarkov. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Vector operation form of GPURankMarkov.
  * Homogeneity is unavailable: the contributor has one unconditional chain.
  */
 export class GPURankMarkovOperation extends GPUContributorOperation {

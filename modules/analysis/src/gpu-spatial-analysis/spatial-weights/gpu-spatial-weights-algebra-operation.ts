@@ -109,7 +109,7 @@ export type SpatialWeightsAlgebraOperationProps = {
 );
 
 /**
- * Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Vector operation form.
  * Every prop is compile-time except graph values. Optional operand loss ports are read and
  * propagated to candidateOverflow, which must have a named destination whenever input loss
  * ports or higher-order intermediate work are present. Overflow is destination truncation only.

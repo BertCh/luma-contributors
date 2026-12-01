@@ -15,7 +15,7 @@ export type S2CapCoveringOperationProps = Omit<GPUS2CapCoveringProps, 'caps' | '
   output: {cells: string; counts: string; status: string};
 };
 
-/** Operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Operation form. */
 export class GPUS2CapCoveringOperation extends GPUContributorOperation {
   constructor(props: S2CapCoveringOperationProps) {
     props = snapshotS2CapOperationProps(props);

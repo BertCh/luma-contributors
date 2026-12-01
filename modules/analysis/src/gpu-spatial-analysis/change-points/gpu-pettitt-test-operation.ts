@@ -19,7 +19,7 @@ export type PettittTestOperationProps = {
   output: {statistic: string; changeSlice: string; pValues: string};
 };
 
-/** Pettitt contributor operation. Compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. */
+/** Pettitt contributor operation. */
 export class GPUPettittTestOperation extends GPUContributorOperation {
   constructor(props: PettittTestOperationProps) {
     props = snapshotChangePointProps(props);

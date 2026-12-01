@@ -30,7 +30,7 @@ export type RasterFractionalZonalStatisticsOperationProps = Pick<
   output: {totals: string; means: string; coveredArea: string; validArea: string; validity: string};
 };
 
-/** Buffer operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Buffer operation form. */
 export class GPURasterFractionalZonalStatisticsOperation extends GPUContributorOperation {
   constructor(props: RasterFractionalZonalStatisticsOperationProps) {
     super({

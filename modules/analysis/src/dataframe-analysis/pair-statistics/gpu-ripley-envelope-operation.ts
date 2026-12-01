@@ -85,7 +85,7 @@ export function snapshotRipleyEnvelopeOperation(
 
 /**
  * Rectangle-only GPURipleyEnvelope operation. Polygon preparation owns GPU views outside graph
- * values, so that optional window port is omitted. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * values, so that optional window port is omitted.
  */
 export class GPURipleyEnvelopeOperation extends GPUContributorOperation {
   constructor(callerProps: RipleyEnvelopeOperationProps) {

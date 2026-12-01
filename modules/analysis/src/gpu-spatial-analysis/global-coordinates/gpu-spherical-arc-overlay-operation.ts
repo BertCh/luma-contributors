@@ -76,7 +76,7 @@ export function captureSphericalArcOverlayOperationProps(
   });
 }
 
-/** GPU spherical arrangement as a graph operation; use GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU spherical arrangement as a graph operation. */
 export class GPUSphericalArcOverlayOperation extends GPUContributorOperation {
   constructor(props: SphericalArcOverlayOperationProps) {
     props = captureSphericalArcOverlayOperationProps(props);

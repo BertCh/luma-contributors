@@ -32,7 +32,7 @@ export type TrajectoryThinningOperationProps = Pick<
 
 /**
  * GPU thinning operation. Bind `output.status.candidateOverflow` to a one-row uint32 value
- * for the search-loss flag. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * for the search-loss flag.
  */
 export class GPUTrajectoryThinningOperation extends GPUContributorOperation {
   constructor(props: TrajectoryThinningOperationProps) {

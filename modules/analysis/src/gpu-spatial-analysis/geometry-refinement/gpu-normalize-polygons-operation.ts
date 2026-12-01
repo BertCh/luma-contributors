@@ -19,7 +19,7 @@ export type NormalizePolygonsOperationProps = {
   output: {positions: string; ringOffsets: string; polygonOffsets: string};
 };
 
-/** GPU polygon normalization operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU polygon normalization operation. */
 export class GPUNormalizePolygonsOperation extends GPUContributorOperation {
   constructor(props: NormalizePolygonsOperationProps) {
     super({

@@ -27,7 +27,7 @@ export type CostDistancePathOperationProps = {
   };
 };
 
-/** Vector operation form; compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. */
+/** Vector operation form. */
 export class GPUCostDistancePathOperation extends GPUContributorOperation {
   constructor(props: CostDistancePathOperationProps) {
     props = snapshotConstructionFields(props, [

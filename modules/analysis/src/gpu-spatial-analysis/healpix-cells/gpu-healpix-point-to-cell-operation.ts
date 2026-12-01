@@ -26,7 +26,7 @@ export type HealpixPointToCellOperationProps = Pick<
   output: {cells: string; validity?: string};
 };
 
-/** HEALPix projection as a graph operation; use GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** HEALPix projection as a graph operation. */
 export class GPUHealpixPointToCellOperation extends GPUContributorOperation {
   constructor(props: HealpixPointToCellOperationProps) {
     props = snapshotCellConstruction(props, [

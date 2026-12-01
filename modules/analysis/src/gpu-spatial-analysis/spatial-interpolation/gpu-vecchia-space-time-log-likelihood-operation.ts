@@ -38,7 +38,7 @@ export type VecchiaSpaceTimeLogLikelihoodOperationProps = Pick<
 };
 
 /**
- * Vector operation form of GPUVecchiaSpaceTimeLogLikelihood; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Vector operation form of GPUVecchiaSpaceTimeLogLikelihood.
  * Counts and contexts are compile-time; the packed parameters graph value is per-frame.
  */
 export class GPUVecchiaSpaceTimeLogLikelihoodOperation extends GPUContributorOperation {

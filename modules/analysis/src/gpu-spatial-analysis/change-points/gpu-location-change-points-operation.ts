@@ -33,7 +33,7 @@ export type LocationChangePointsOperationProps = {
   };
 };
 
-/** Vector operation; enforces GPU slice/change capacities at construction. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation; enforces GPU slice/change capacities at construction. */
 export class GPULocationChangePointsOperation extends GPUContributorOperation {
   constructor(props: LocationChangePointsOperationProps) {
     props = snapshotChangePointProps(props);

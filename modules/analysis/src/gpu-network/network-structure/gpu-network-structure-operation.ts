@@ -35,7 +35,7 @@ export type NetworkStructureOperationProps = {
 /** Properties shared by GPU and CPU operation forms. */
 export type GPUNetworkStructureOperationProps = NetworkStructureOperationProps;
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUNetworkStructureOperation extends GPUContributorOperation {
   constructor(props: GPUNetworkStructureOperationProps) {
     const inputs: Record<string, string> = {

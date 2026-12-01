@@ -124,7 +124,7 @@ export function snapshotOPTICSOperationProps(props: OPTICSOperationProps): OPTIC
   });
 }
 
-/** OPTICS contributor operation. Compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. */
+/** OPTICS contributor operation. */
 export class GPUOPTICSOperation extends GPUContributorOperation {
   constructor(props: OPTICSOperationProps) {
     props = snapshotOPTICSOperationProps(props);

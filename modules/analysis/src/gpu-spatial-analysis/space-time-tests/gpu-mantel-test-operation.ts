@@ -133,7 +133,7 @@ export function validateMantelOperationProps(id: string, props: MantelTestOperat
 }
 
 /**
- * Vector operation form. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Vector operation form.
  * Optional pair loss ports are read on every execution, including CPU execution.
  */
 export class GPUMantelTestOperation extends GPUContributorOperation {

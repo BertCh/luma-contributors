@@ -33,7 +33,7 @@ export type PointPatternEnvelopeOperationProps = {
   };
 };
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUPointPatternEnvelopeOperation extends GPUContributorOperation {
   constructor(props: PointPatternEnvelopeOperationProps) {
     props = snapshotEnvelopeConstruction(props);

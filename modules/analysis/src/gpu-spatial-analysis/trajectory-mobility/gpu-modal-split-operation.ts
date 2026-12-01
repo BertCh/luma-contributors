@@ -92,7 +92,7 @@ export function snapshotModalSplitOperationProps(
       };
 }
 
-/** GPU modal aggregation operation. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU modal aggregation operation. */
 export class GPUModalSplitOperation extends GPUContributorOperation {
   constructor(props: ModalSplitOperationProps) {
     props = snapshotModalSplitOperationProps(props);

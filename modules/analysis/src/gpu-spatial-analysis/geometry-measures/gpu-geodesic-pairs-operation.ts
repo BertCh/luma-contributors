@@ -68,7 +68,7 @@ export function captureGeodesicPairsOperationProps(
   };
 }
 
-/** GPU geodesic pairs as an operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU geodesic pairs as an operation. */
 export class GPUGeodesicPairsOperation extends GPUContributorOperation {
   constructor(props: GeodesicPairsOperationProps) {
     props = captureGeodesicPairsOperationProps(props);

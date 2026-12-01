@@ -40,7 +40,7 @@ export type NetworkCentralityOperationProps = Pick<
   };
 };
 
-/** GPU centrality operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU centrality operation. */
 export class GPUNetworkCentralityOperation extends GPUContributorOperation {
   constructor(props: NetworkCentralityOperationProps) {
     validateRequirement(

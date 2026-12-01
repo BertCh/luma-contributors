@@ -33,7 +33,7 @@ export type TrajectorySplitOperationProps = Pick<
   };
 };
 
-/** GPU split operation. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU split operation. */
 export class GPUTrajectorySplitOperation extends GPUContributorOperation {
   constructor(props: TrajectorySplitOperationProps) {
     const {staypointStatus, output: destinations} = props;

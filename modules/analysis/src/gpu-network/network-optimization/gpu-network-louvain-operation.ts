@@ -29,7 +29,7 @@ export type NetworkLouvainOperationProps = Pick<
     | {weights?: never; topology: {offsets: string; neighbors: string; weights: string}}
   );
 
-/** GPU Louvain operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU Louvain operation. */
 export class GPUNetworkLouvainOperation extends GPUContributorOperation {
   constructor(props: NetworkLouvainOperationProps) {
     // An optional status port present with value undefined is absent (NET-114).

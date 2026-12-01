@@ -28,7 +28,7 @@ export type ConditionalGaussianSimulationOperationProps = Pick<
   output: {values: string; moments: string; status: string};
 };
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUConditionalGaussianSimulationOperation extends GPUContributorOperation {
   constructor(props: ConditionalGaussianSimulationOperationProps) {
     props = snapshotConditionalGaussianSimulationOperationProps(props);

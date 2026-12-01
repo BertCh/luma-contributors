@@ -93,7 +93,7 @@ export function snapshotWardOperationProps(
   });
 }
 
-/** Ward contributor operation. Compile with `GPU_CONTRIBUTOR_OPERATION_LOWERING`. */
+/** Ward contributor operation. */
 export class GPUWardRegionsOperation extends GPUContributorOperation {
   constructor(props: WardRegionsOperationProps) {
     props = snapshotWardOperationProps(props);

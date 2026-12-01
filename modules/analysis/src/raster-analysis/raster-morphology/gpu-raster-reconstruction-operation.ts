@@ -27,7 +27,7 @@ export type RasterReconstructionOperationProps = Pick<
   };
 };
 
-/** GPU reconstruction as a vector operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU reconstruction as a vector operation. */
 export class GPURasterReconstructionOperation extends GPUContributorOperation {
   constructor(props: RasterReconstructionOperationProps) {
     props = captureRasterMorphologyOperationProps(props, 'reconstruction');

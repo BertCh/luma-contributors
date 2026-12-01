@@ -76,7 +76,7 @@ export function snapshotPanelErrorOperationProps(
   });
 }
 
-/** Balanced fixed-effects error ML operation. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Balanced fixed-effects error ML operation. */
 export class GPUSpatialPanelErrorMaximumLikelihoodOperation extends GPUContributorOperation {
   constructor(props: SpatialPanelErrorMaximumLikelihoodOperationProps) {
     props = snapshotPanelErrorOperationProps(props);

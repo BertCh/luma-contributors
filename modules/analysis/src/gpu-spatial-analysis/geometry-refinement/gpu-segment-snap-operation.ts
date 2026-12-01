@@ -65,7 +65,7 @@ export function snapshotSegmentSnapOperationProps(
   ]);
 }
 
-/** GPU segment snap operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU segment snap operation. */
 export class GPUSegmentSnapOperation extends GPUContributorOperation {
   constructor(props: SegmentSnapOperationProps) {
     props = snapshotSegmentSnapOperationProps(props);

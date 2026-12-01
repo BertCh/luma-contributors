@@ -138,8 +138,7 @@ export function validateTerrainFlowOperationOutput(props: TerrainFlowOperationPr
 }
 
 /**
- * Buffer-backed terrain flow as a graph operation. Compile with
- * GPU_CONTRIBUTOR_OPERATION_LOWERING. Elevation, validity, parameters and runoff contents are
+ * Buffer-backed terrain flow as a graph operation. Elevation, validity, parameters and runoff contents are
  * per-frame; other props are compile-time. Texture bands and optional flatContinuation are
  * omitted: the mixed executor cannot represent textures or values read and written in one stage.
  */

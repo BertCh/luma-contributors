@@ -37,7 +37,7 @@ export type SpatialCrossValidationOperationProps = Pick<
   output: {folds: string; training: string; testing: string; counts: string; status: string};
 };
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUSpatialCrossValidationOperation extends GPUContributorOperation {
   constructor(props: SpatialCrossValidationOperationProps) {
     props = snapshotSpatialCrossValidationProps(props);

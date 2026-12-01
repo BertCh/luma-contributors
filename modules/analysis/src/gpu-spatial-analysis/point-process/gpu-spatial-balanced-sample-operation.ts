@@ -67,7 +67,7 @@ export function snapshotBalancedSampleOperation(
   });
 }
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUSpatialBalancedSampleOperation extends GPUContributorOperation {
   constructor(props: SpatialBalancedSampleOperationProps) {
     props = snapshotBalancedSampleOperation(props);

@@ -118,7 +118,7 @@ export function snapshotNetworkFlowOperationProps(
   });
 }
 
-/** GPU flow operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU flow operation. */
 export class GPUNetworkFlowOperation extends GPUContributorOperation {
   constructor(props: NetworkFlowOperationProps) {
     props = snapshotNetworkFlowOperationProps(props);

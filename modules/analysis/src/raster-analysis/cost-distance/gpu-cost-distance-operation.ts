@@ -38,7 +38,7 @@ export type CostDistanceOperationProps = Pick<
   };
 };
 
-/** Cost distance as a vector operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Cost distance as a vector operation. */
 export class GPUCostDistanceOperation extends GPUContributorOperation {
   constructor(props: CostDistanceOperationProps) {
     const length = props.grid.width * props.grid.height;

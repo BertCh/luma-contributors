@@ -20,7 +20,7 @@ export type LocalFrameProjectionOperationProps = Pick<
   validity?: string;
 };
 
-/** Operation form of GPULocalFrameProjection; uses GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Operation form of GPULocalFrameProjection. */
 export class GPULocalFrameProjectionOperation extends GPUContributorOperation {
   constructor(props: LocalFrameProjectionOperationProps) {
     const id = props.id ?? 'gpu-local-frame-projection';

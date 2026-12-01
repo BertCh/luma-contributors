@@ -36,7 +36,7 @@ export type VecchiaFisherScoringOperationProps = Pick<
 };
 
 /**
- * Vector operation form of GPUVecchiaFisherScoring; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Vector operation form of GPUVecchiaFisherScoring.
  * Counts and contexts are compile-time; the packed parameters graph value is per-frame.
  */
 export class GPUVecchiaFisherScoringOperation extends GPUContributorOperation {

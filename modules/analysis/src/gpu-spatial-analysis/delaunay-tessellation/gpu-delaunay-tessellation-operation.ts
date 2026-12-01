@@ -44,7 +44,7 @@ export type DelaunayTessellationOperationProps = Pick<
 };
 
 /**
- * GPU Delaunay as a graph operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * GPU Delaunay as a graph operation.
  * Capacity zero reports demand through mandatory scalar status without triangle payload.
  */
 export class GPUDelaunayTessellationOperation extends GPUContributorOperation {

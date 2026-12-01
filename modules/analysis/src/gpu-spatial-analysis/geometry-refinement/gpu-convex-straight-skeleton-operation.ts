@@ -37,7 +37,7 @@ export type ConvexStraightSkeletonOperationProps = Pick<
   };
 };
 
-/** GPU wavefront operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU wavefront operation. */
 export class GPUConvexStraightSkeletonOperation extends GPUContributorOperation {
   constructor(props: ConvexStraightSkeletonOperationProps) {
     props = snapshotRefinementOperationProps(props, 'convex');

@@ -49,7 +49,7 @@ export type NetworkReachabilityOperationProps = {
   };
 };
 
-/** Vector operation form. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUNetworkReachabilityOperation extends GPUContributorOperation {
   constructor(props: NetworkReachabilityOperationProps) {
     props = snapshotNetworkReachabilityConstructionProps(props);

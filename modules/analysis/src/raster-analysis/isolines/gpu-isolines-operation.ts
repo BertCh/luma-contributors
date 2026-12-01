@@ -32,7 +32,7 @@ export type IsolinesOperationProps = Pick<
   };
 };
 
-/** Isolines with optional stitching; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Isolines with optional stitching. */
 export class GPUIsolinesOperation extends GPUContributorOperation {
   constructor(props: IsolinesOperationProps) {
     const {segmentCapacity, output} = props;

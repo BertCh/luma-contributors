@@ -26,7 +26,7 @@ export type BrownianBridgeUtilizationOperationProps = Pick<
   output: {density: string};
 };
 
-/** GPU bridge density as a graph operation; use GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU bridge density as a graph operation. */
 export class GPUBrownianBridgeUtilizationOperation extends GPUContributorOperation {
   constructor(props: BrownianBridgeUtilizationOperationProps) {
     const id = props.id ?? 'brownian-bridge-utilization';

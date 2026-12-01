@@ -98,7 +98,7 @@ export function snapshotTrajectoryStaypointsOperationProps(
 
 /**
  * GPU staypoints operation. Bind `output.status.candidateOverflow` to a one-row uint32 value
- * for the search-loss flag. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * for the search-loss flag.
  */
 export class GPUTrajectoryStaypointsOperation extends GPUContributorOperation {
   constructor(props: TrajectoryStaypointsOperationProps) {

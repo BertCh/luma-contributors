@@ -144,8 +144,7 @@ export function snapshotNetworkPathExtractionOperationProps(
 }
 
 /**
- * GPU path extraction as a vector operation, including optional edge extraction. Compile with
- * GPU_CONTRIBUTOR_OPERATION_LOWERING. Input contents are per-frame. Output capacities must be
+ * GPU path extraction as a vector operation, including optional edge extraction. Input contents are per-frame. Output capacities must be
  * nonnegative; zero payload capacity retains required scalar diagnostics.
  */
 export class GPUNetworkPathExtractionOperation extends GPUContributorOperation {

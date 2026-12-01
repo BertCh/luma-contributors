@@ -45,7 +45,7 @@ export type SpatialWeightsTracesOperationProps = Pick<
   };
 };
 
-/** GPU trace operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU trace operation. */
 export class GPUSpatialWeightsTracesOperation extends GPUContributorOperation {
   constructor(props: SpatialWeightsTracesOperationProps) {
     props = snapshotRegressionOperationProps(props, ['approximation']);

@@ -57,7 +57,7 @@ export function snapshotRadiationFlowModelOperationProps(
 }
 
 /**
- * Operation form of GPURadiationFlowModel. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Operation form of GPURadiationFlowModel.
  * All properties are compile-time; input graph contents are per-frame.
  */
 export class GPURadiationFlowModelOperation extends GPUContributorOperation {

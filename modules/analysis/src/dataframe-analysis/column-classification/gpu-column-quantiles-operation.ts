@@ -54,7 +54,7 @@ export function snapshotColumnQuantilesOperationProps(
   });
 }
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUColumnQuantilesOperation extends GPUContributorOperation {
   constructor(inputProps: ColumnQuantilesOperationProps) {
     const props = snapshotColumnQuantilesOperationProps(inputProps);

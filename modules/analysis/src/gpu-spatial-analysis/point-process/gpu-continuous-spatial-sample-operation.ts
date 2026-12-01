@@ -72,7 +72,7 @@ export function snapshotContinuousSampleOperation(
   });
 }
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUContinuousSpatialSampleOperation extends GPUContributorOperation {
   constructor(props: ContinuousSpatialSampleOperationProps) {
     props = snapshotContinuousSampleOperation(props);

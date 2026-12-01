@@ -24,7 +24,7 @@ export type CellMeasuresOperationProps = Pick<
   }[keyof GPUCellMeasuresOutput];
 };
 
-/** GPU cell measures as a graph operation; use GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU cell measures as a graph operation. */
 export class GPUCellMeasuresOperation extends GPUContributorOperation {
   constructor(props: CellMeasuresOperationProps) {
     props = snapshotCellConstruction(props, [

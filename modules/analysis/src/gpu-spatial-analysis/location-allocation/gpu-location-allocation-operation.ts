@@ -37,7 +37,7 @@ export type LocationAllocationOperationProps = {
   };
 };
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+/** Vector operation form.
  * Lowering requires costs.length = demandCount * facilityCount, or sparse offsets.length =
  * demandCount + 1. Direct-contributor padded outputs do not change these declared input shapes.
  */

@@ -30,7 +30,7 @@ export type MaximumInscribedCircleOperationProps = Pick<
   };
 };
 
-/** Operation form of GPUMaximumInscribedCircle; uses GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Operation form of GPUMaximumInscribedCircle. */
 export class GPUMaximumInscribedCircleOperation extends GPUContributorOperation {
   constructor(props: MaximumInscribedCircleOperationProps) {
     props = snapshotRefinementOperationProps(props, 'circle');

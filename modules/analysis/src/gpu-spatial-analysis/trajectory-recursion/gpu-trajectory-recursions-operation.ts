@@ -112,7 +112,7 @@ function snapshotRecursionAxis(axis: GPUTemporalAxis): GPUTemporalAxis {
   });
 }
 
-/** GPU recursion analysis as a graph operation; use GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU recursion analysis as a graph operation. */
 export class GPUTrajectoryRecursionsOperation extends GPUContributorOperation {
   constructor(props: TrajectoryRecursionsOperationProps) {
     props = snapshotTrajectoryRecursionsOperationProps(props);

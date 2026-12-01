@@ -81,7 +81,7 @@ export function snapshotTrajectoryLocationsOperationProps(
 
 /**
  * GPU locations operation. Bind `output.status.iterationLimitReached` to a one-row uint32
- * value for solver exhaustion. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * value for solver exhaustion.
  */
 export class GPUTrajectoryLocationsOperation extends GPUContributorOperation {
   constructor(props: TrajectoryLocationsOperationProps) {

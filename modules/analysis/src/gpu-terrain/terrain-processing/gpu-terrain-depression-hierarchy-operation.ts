@@ -33,7 +33,7 @@ export type TerrainDepressionHierarchyOperationProps = Omit<
   };
 };
 
-/** Vector hierarchy operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector hierarchy operation. */
 export class GPUTerrainDepressionHierarchyOperation extends GPUContributorOperation {
   constructor(props: TerrainDepressionHierarchyOperationProps) {
     const {output} = props;

@@ -20,7 +20,7 @@ export type TerrainBranchingFlowOperationProps = Omit<
   output: {values: string; status: string; unresolvedCount: string};
 };
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUTerrainBranchingFlowOperation extends GPUContributorOperation {
   constructor(props: TerrainBranchingFlowOperationProps) {
     const length = props.grid.width * props.grid.height;

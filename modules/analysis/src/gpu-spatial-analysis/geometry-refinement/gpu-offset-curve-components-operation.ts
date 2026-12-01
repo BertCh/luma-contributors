@@ -23,7 +23,7 @@ export type OffsetCurveComponentsOperationProps = Pick<
   output: {positions: string; components: string; sourceEdges: string; status: string};
 };
 
-/** GPU component operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU component operation. */
 export class GPUOffsetCurveComponentsOperation extends GPUContributorOperation {
   constructor(props: OffsetCurveComponentsOperationProps) {
     const snapshot = snapshotConstructionFields(props, [

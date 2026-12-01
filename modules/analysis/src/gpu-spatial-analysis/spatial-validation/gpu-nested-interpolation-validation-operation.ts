@@ -36,7 +36,7 @@ export type NestedInterpolationValidationOperationProps = Pick<
   };
 };
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUNestedInterpolationValidationOperation extends GPUContributorOperation {
   constructor(props: NestedInterpolationValidationOperationProps) {
     props = snapshotNestedValidationProps(props);

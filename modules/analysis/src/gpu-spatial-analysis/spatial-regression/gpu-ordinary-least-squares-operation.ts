@@ -67,7 +67,7 @@ export function snapshotOrdinaryLeastSquaresOperationProps(
   });
 }
 
-/** GPU OLS as a graph operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU OLS as a graph operation. */
 export class GPUOrdinaryLeastSquaresOperation extends GPUContributorOperation {
   constructor(props: OrdinaryLeastSquaresOperationProps) {
     props = snapshotOrdinaryLeastSquaresOperationProps(props);

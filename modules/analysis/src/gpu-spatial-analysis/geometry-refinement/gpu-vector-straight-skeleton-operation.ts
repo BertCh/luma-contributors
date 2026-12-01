@@ -41,7 +41,7 @@ export type VectorStraightSkeletonOperationProps = Pick<
   };
 };
 
-/** GPU linked wavefront; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU linked wavefront. */
 export class GPUVectorStraightSkeletonOperation extends GPUContributorOperation {
   constructor(props: VectorStraightSkeletonOperationProps) {
     props = snapshotRefinementOperationProps(props, 'vector');

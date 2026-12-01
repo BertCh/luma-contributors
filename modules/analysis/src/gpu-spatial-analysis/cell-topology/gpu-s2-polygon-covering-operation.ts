@@ -24,7 +24,7 @@ export type S2PolygonCoveringOperationProps = Omit<
   output: {cells: string; counts: string; status: string; visitedCount?: string};
 };
 
-/** Operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Operation form. */
 export class GPUS2PolygonCoveringOperation extends GPUContributorOperation {
   constructor(props: S2PolygonCoveringOperationProps) {
     props = snapshotS2PolygonOperationProps(props);

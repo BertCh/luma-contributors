@@ -18,7 +18,7 @@ export type NormalizeGeometryOperationProps = {
   output: {positions: string; children: string; status: string};
 };
 
-/** GPU tree normalization operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU tree normalization operation. */
 export class GPUNormalizeGeometryOperation extends GPUContributorOperation {
   constructor(props: NormalizeGeometryOperationProps) {
     super({

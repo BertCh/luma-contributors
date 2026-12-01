@@ -16,7 +16,7 @@ export type PopulationSupportAlignmentOperationProps = {
   output: {populations: string; alignmentCode: string; matchedMask: string; status: string};
 };
 
-/** GPU support-ID join in a mixed GPUGraph; use GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU support-ID join in a mixed GPUGraph. */
 export class GPUPopulationSupportAlignmentOperation extends GPUContributorOperation {
   constructor(props: PopulationSupportAlignmentOperationProps) {
     super({

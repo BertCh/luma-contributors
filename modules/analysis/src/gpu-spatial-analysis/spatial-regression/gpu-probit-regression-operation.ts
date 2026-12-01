@@ -71,7 +71,7 @@ export type ProbitRegressionOperationProps = Pick<
   };
 };
 
-/** GPU probit as a graph operation. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+/** GPU probit as a graph operation.
  * Compile-time: all props. Per-frame: contents of the input graph values.
  * Optional spatial diagnostics support whole CSR; unused weights metadata is omitted.
  */

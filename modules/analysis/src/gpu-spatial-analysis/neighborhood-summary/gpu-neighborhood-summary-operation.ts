@@ -89,7 +89,7 @@ export function snapshotNeighborhoodSummaryOperationProps(
   };
 }
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUNeighborhoodSummaryOperation extends GPUContributorOperation {
   constructor(props: NeighborhoodSummaryOperationProps) {
     props = snapshotNeighborhoodSummaryOperationProps(props);

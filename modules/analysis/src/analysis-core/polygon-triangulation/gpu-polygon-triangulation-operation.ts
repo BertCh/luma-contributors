@@ -75,7 +75,7 @@ export function snapshotPolygonTriangulationOperationProps(
 }
 
 /**
- * Polygon triangulation as a graph operation. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING.
+ * Polygon triangulation as a graph operation.
  * Every numeric property is compile-time; all input contents are per-frame graph values.
  * The output retains the contributor's polygon slices, including degenerate padding.
  * The shared operation base requires polygonCount and indexCapacity to be at least one;

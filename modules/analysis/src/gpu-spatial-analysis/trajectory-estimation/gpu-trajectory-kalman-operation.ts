@@ -28,7 +28,7 @@ export type TrajectoryKalmanOperationProps = Omit<
   );
 
 /**
- * Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. Inputs are per-frame
+ * Vector operation form. Inputs are per-frame
  * vectors; all other props are compile-time. CPUTrajectoryKalmanOperation is its float64 twin.
  * Contributor validation runs when the graph resolves its views.
  */

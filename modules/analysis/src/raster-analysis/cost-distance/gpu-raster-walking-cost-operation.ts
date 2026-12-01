@@ -37,7 +37,7 @@ export type RasterWalkingCostOperationProps = Pick<
   };
 };
 
-/** GPU directed walking cost as a vector operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU directed walking cost as a vector operation. */
 export class GPURasterWalkingCostOperation extends GPUContributorOperation {
   constructor(props: RasterWalkingCostOperationProps) {
     props = snapshotConstructionFields(props, [

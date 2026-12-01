@@ -114,7 +114,7 @@ export function snapshotSpaceTimeDiggleOperationProps(
   };
 }
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUSpaceTimeDiggleTestOperation extends GPUContributorOperation {
   constructor(inputProps: SpaceTimeDiggleTestOperationProps) {
     const props = snapshotSpaceTimeDiggleOperationProps(inputProps);

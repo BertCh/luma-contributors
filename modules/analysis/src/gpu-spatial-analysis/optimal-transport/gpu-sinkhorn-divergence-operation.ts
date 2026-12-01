@@ -35,7 +35,7 @@ export type SinkhornDivergenceOperationProps = {
   };
 };
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUSinkhornDivergenceOperation extends GPUContributorOperation {
   constructor(props: SinkhornDivergenceOperationProps) {
     validateSinkhornTransportRadiusOption(props.id ?? 'sinkhorn-divergence', props);

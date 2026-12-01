@@ -26,7 +26,7 @@ export type TerrainBreachOperationProps = Omit<
   };
 };
 
-/** Vector breach operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector breach operation. */
 export class GPUTerrainBreachOperation extends GPUContributorOperation {
   constructor(props: TerrainBreachOperationProps) {
     const count = props.grid.width * props.grid.height;

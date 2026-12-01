@@ -33,7 +33,7 @@ export type LineLoopRemovalOperationProps = Pick<
   };
 };
 
-/** GPU loop erasure operation; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** GPU loop erasure operation. */
 export class GPULineLoopRemovalOperation extends GPUContributorOperation {
   constructor(props: LineLoopRemovalOperationProps) {
     props = snapshotLineLoopRemovalOperationProps(props);

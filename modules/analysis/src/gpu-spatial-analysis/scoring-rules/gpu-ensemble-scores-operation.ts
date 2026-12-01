@@ -73,7 +73,7 @@ export type EnsembleScoresOperationOutputs<Output extends EnsembleScoresOutputSe
       }
     : never;
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUEnsembleScoresOperation<
   const Output extends EnsembleScoresOutputSelection = EnsembleScoresOutputSelection
 > extends GPUContributorOperation<EnsembleScoresOperationOutputs<Output>> {

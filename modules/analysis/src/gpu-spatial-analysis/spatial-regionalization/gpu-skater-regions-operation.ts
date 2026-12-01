@@ -75,7 +75,7 @@ export function snapshotSkaterOperationProps(
   });
 }
 
-/** Vector operation form; compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUSkaterRegionsOperation extends GPUContributorOperation {
   constructor(props: SkaterRegionsOperationProps) {
     props = snapshotSkaterOperationProps(props);

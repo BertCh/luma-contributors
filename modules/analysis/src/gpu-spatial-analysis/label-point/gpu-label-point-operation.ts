@@ -76,7 +76,7 @@ export function snapshotLabelPointOperationProps(
   });
 }
 
-/** Operation form of GPULabelPoint. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Operation form of GPULabelPoint. */
 export class GPULabelPointOperation extends GPUContributorOperation {
   constructor(props: LabelPointOperationProps) {
     props = snapshotLabelPointOperationProps(props);

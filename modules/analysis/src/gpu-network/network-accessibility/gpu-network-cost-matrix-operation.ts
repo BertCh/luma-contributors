@@ -58,7 +58,7 @@ export type GPUNetworkCostMatrixOperationProps = NetworkCostMatrixOperationProps
   };
 };
 
-/** Vector operation form. Compile with GPU_CONTRIBUTOR_OPERATION_LOWERING. */
+/** Vector operation form. */
 export class GPUNetworkCostMatrixOperation extends GPUContributorOperation {
   constructor(props: GPUNetworkCostMatrixOperationProps) {
     props = snapshotNetworkCostMatrixOperationProps(props, 'gpu');
