@@ -165,7 +165,7 @@ test('distance-band Local Moran refuses permutation publication when actual degr
     await analysis.readSummary();
     // Complete CSR fits 4290 slots. Each row has 65 neighbors, exceeding only inference scratch.
     expect(analysis.error).toBe(
-      'Local Moran permutation capacity was exceeded; results are unavailable'
+      'Local Moran permutation inference is unavailable because weights are incomplete or the neighbor limit was exceeded'
     );
     expect(analysis.active).toBe(false);
     expect(analysis.summary).toBeNull();

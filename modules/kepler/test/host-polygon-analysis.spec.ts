@@ -272,7 +272,11 @@ test('polygon analysis keeps original rows, rejects incomplete topology and reus
       validCount: 4,
       islandCount: 1,
       invalidQuantile: 0,
-      overflow: 0
+      overflow: 0,
+      weightsOverflow: 0,
+      candidateOverflow: 0,
+      invalidInput: 0,
+      complete: 0
     });
     expect(analysis.summary?.count).toBe(2);
     const quantileTable = analysis.getTableColumns()!;

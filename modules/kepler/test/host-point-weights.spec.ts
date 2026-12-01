@@ -207,10 +207,14 @@ test('point spatial rates preserve source nearest neighbors through filtering an
       validCount: 4,
       islandCount: 0,
       invalidQuantile: 0,
-      overflow: 0
+      overflow: 0,
+      weightsOverflow: 0,
+      candidateOverflow: 0,
+      invalidInput: 0,
+      complete: 0
     });
     expect(analysis.summary?.count).toBe(1);
-    for (const row of [0, 1, 2]) expect((await analysis.readRow(row))?.value).toBeNaN();
+    for (const row of [0, 1, 2]) expect(await analysis.readRow(row)).toBeNull();
     const quantileProbability = (await analysis.readRow(3))!.value;
     expect(quantileProbability).toBeGreaterThanOrEqual(0.05);
     expect(quantileProbability).toBeLessThanOrEqual(0.55);

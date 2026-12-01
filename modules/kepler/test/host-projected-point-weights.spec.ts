@@ -155,7 +155,11 @@ test('projected point weights preserve planar roles, null validity and source ch
       validCount: 4,
       islandCount: 1,
       invalidQuantile: 0,
-      overflow: 0
+      overflow: 0,
+      weightsOverflow: 0,
+      candidateOverflow: 0,
+      invalidInput: 0,
+      complete: 0
     });
     const quantileTable = analysis.getTableColumns()!;
     for (const vector of Object.values(quantileTable.columns))
