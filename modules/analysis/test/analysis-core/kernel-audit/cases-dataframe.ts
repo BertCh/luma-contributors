@@ -2,11 +2,16 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
+import {Buffer} from '@luma.gl/core';
 import {GraphDataView} from '@luma.gl/graph/gpu-core';
 import {
+  ENSEMBLE_RELIABILITY_PARAMETER_WORD_COUNT,
   getGPUClassBreaksParameterLength,
   getGPUColumnQuantilesParameterLength,
   getGPUColumnProfileParameterLength,
+  getGPUEnsembleFoldParameterValues,
+  getGPUEnsembleFoldPercentileValues,
+  getGPUEnsembleFoldStateLengths,
   GPUBivariateClassification,
   GPUCalendarBuckets,
   GPUClassBreaks,
@@ -14,6 +19,8 @@ import {
   GPUColumnProfile,
   GPUColumnQuantiles,
   GPUCompositeScore,
+  GPUEnsembleFold,
+  GPUEnsembleReliability,
   GPUGroupStatistics,
   GPUInequality,
   GPUKeyLookup,
@@ -66,6 +73,8 @@ import {
   type GPUClassBreaksMethod,
   type GPUGroupStatistic
 } from '@luma-contributors/analysis/dataframe-analysis';
+import {importGraphBuffer} from '../../../src/analysis-core/kernels/gpu-contributor-utils';
+import {createEnsembleReliabilityOutputViews} from '../../dataframe/ensemble-reliability/ensemble-reliability-test-utils';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
 const ROWS = 300;
@@ -2249,6 +2258,42 @@ const PAIR_ABOVE_MAXIMUM_CASES: KernelAuditCase[] = withPairRowCount(
 );
 
 /** Kernel-audit cases for dataframe. */
+const ENSEMBLE_RELIABILITY_CASES: readonly KernelAuditCase[] = [
+  {
+    name: 'maximum members and bins at the core ensemble binding limit',
+    memberCount: 128,
+    cellCount: 2 ** 18
+  },
+  {
+    name: 'maximum cells and bins at the core ensemble binding limit',
+    memberCount: 32,
+    cellCount: 2 ** 20
+  },
+  {
+    name: 'one cell above the core ensemble binding limit at maximum members',
+    memberCount: 128,
+    cellCount: 2 ** 18 + 1
+  }
+].map<KernelAuditCase>(({name, memberCount, cellCount}) => ({
+  exportName: 'GPUEnsembleReliability',
+  name,
+  build: ({graph, view, construct}) => {
+    const shape = {memberCount, cellCount, spreadBinCount: 64, probabilityBinCount: 64};
+    graph.add(
+      construct(GPUEnsembleReliability, {
+        ...shape,
+        ensemble: view('float32', memberCount * cellCount),
+        observations: view('float32', cellCount),
+        mask: view('uint32', cellCount),
+        parameters: view('uint32', ENSEMBLE_RELIABILITY_PARAMETER_WORD_COUNT),
+        output: createEnsembleReliabilityOutputViews(shape, (name, format, length) =>
+          view(format, length, name)
+        )
+      })
+    );
+  }
+}));
+
 export const DATAFRAME_CASES: KernelAuditCase[] = [
   ...CALENDAR_BUCKETS_CASES,
   ...DATAFRAME_COLUMN_CASES,
@@ -2259,6 +2304,96 @@ export const DATAFRAME_CASES: KernelAuditCase[] = [
   ...COMPOSITE_CASES,
   ...INEQUALITY_CASES,
   ...GROUP_STATISTICS_CASES,
+  {
+    exportName: 'GPUEnsembleFold',
+    name: 'reset, masked fold and finalize with maximum bins, thresholds and percentiles',
+    build: ({graph, device, view, construct}) => {
+      const configuration = {
+        cellCount: 1,
+        maximumIterations: 65535,
+        binCount: 64,
+        thresholdCount: 16
+      };
+      const lengths = getGPUEnsembleFoldStateLengths(configuration);
+      const importWords = (name: string, words: Uint32Array) =>
+        importGraphBuffer(
+          graph,
+          name,
+          device.createBuffer({data: words, usage: Buffer.STORAGE | Buffer.COPY_DST}),
+          'uint32',
+          words.length
+        );
+      const state = {
+        moments: importWords('ensemble-moments', new Uint32Array(lengths.moments)),
+        histogram: importWords('ensemble-histogram', new Uint32Array(lengths.histogram)),
+        exceedanceCounts: importWords('ensemble-counts', new Uint32Array(lengths.exceedanceCounts)),
+        control: importWords('ensemble-control', new Uint32Array(lengths.control)),
+        parameters: importWords('ensemble-settings', new Uint32Array(lengths.parameters))
+      };
+      const thresholds = Array.from({length: 16}, (_, index) => ({
+        name: `level-${index}`,
+        value: index
+      }));
+      const parameters = importWords(
+        'reset-settings',
+        getGPUEnsembleFoldParameterValues(configuration, {
+          histogramRange: [0, 16],
+          momentUnitExponent: -8,
+          thresholds
+        })
+      );
+      const percentileParameters = importWords(
+        'percentile-queries',
+        getGPUEnsembleFoldPercentileValues(Array.from({length: 16}, (_, index) => index / 15))
+      );
+      graph.add(
+        construct(GPUEnsembleFold, {
+          id: 'ensemble-reset',
+          phase: 'reset',
+          configuration,
+          state,
+          parameters
+        })
+      );
+      graph.add(
+        construct(GPUEnsembleFold, {
+          id: 'ensemble-fold',
+          phase: 'fold',
+          configuration,
+          state,
+          values: view('float32', 1),
+          mask: view('uint32', 1)
+        })
+      );
+      graph.add(
+        construct(GPUEnsembleFold, {
+          id: 'ensemble-finalize',
+          phase: 'finalize',
+          configuration,
+          state,
+          percentileParameters,
+          output: {
+            validCount: view('uint32', 1),
+            validity: view('uint32', 1),
+            minimum: view('float32', 1),
+            maximum: view('float32', 1),
+            mean: view('float32', 1),
+            variance: view('float32', 1),
+            standardDeviation: view('float32', 1),
+            exceedanceProbability: view('float32', 16),
+            percentiles: view('float32', 16),
+            status: {
+              complete: view('uint32', 1),
+              approximation: view('uint32', 1),
+              iterationCount: view('uint32', 1),
+              iterationLimitReached: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
+  ...ENSEMBLE_RELIABILITY_CASES,
   ...KEY_JOIN_CASES,
   ...withPairRowCount(VARIOGRAM_CASES, 0),
   ...withPairRowCount(CORRELOGRAM_CASES, 0),

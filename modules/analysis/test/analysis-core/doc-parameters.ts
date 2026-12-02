@@ -92,6 +92,7 @@ const SHARED_PARAMETER_PORTS: Record<string, Record<string, readonly SharedParam
   },
   GPUSpaceTimeRelativeRisk: {parameters: ['getGPUSpaceTimeKernelDensityParameterValues']},
   GPUQuantileLISA: {parameters: ['getGPUPermutationParameterValues']},
+  GPULidarNoiseModel: {parameters: ['getGPULidarNoiseParameterValues']},
   GPUPointCloudHeight: {gridParameters: ['getGPUPointCloudGridParameterValues']},
   GPUPointCloudSurfaces: {gridParameters: ['getGPUPointCloudGridParameterValues']},
   GPUPointCloudNeighborhoods: {gridParameters: ['getGPUPointCloudGridParameterValues']},
@@ -536,10 +537,12 @@ function getSettingsParameterIndex(
       isSettingsObject(checker, checker.getTypeAtLocation(parameter))
     );
   };
+  const settingsName =
+    declaration.name?.getText() === 'getGPUImageSkylineParameterValues' ? 'options' : 'settings';
   const namedSettings = declaration.parameters.findIndex(
     parameter =>
       typescript.isIdentifier(parameter.name) &&
-      parameter.name.text === 'settings' &&
+      parameter.name.text === settingsName &&
       isSettingsParameter(parameter)
   );
   return namedSettings >= 0 ? namedSettings : declaration.parameters.findIndex(isSettingsParameter);

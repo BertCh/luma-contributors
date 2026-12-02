@@ -49,9 +49,9 @@ const ENTRY_ORDER = [
 /** Sibling source layers the analysis entries may import without being an entry themselves. */
 const UPSTREAM_ENTRIES = new Set(['computation-record']);
 
-/** Top-level source files each barrel re-exports explicitly; everything else comes from `export *`. */
+/** Explicit re-exports may name a local top-level file, a family index, or analysis-core. */
 const EXPLICIT_BARREL_SOURCES: Record<(typeof ENTRY_ORDER)[number], RegExp> = Object.fromEntries(
-  ENTRY_ORDER.map(entry => [entry, /^\.\/[a-z0-9-]+$|^\.\.\/analysis-core\//])
+  ENTRY_ORDER.map(entry => [entry, /^\.\/[a-z0-9-]+(?:\/index)?$|^\.\.\/analysis-core\//])
 ) as Record<(typeof ENTRY_ORDER)[number], RegExp>;
 
 /** Family pages come from the maintained documentation inventory, including their subpages. */
@@ -653,13 +653,26 @@ function expectFamilyFolderStructure(entryDirectory: string): void {
   const families = readdirSync(entryDirectory).filter(name =>
     statSync(join(entryDirectory, name)).isDirectory()
   );
+  const entryFile = join(entryDirectory, 'index.ts');
+  const source = typescript.createSourceFile(
+    entryFile,
+    readFileSync(entryFile, 'utf8'),
+    typescript.ScriptTarget.Latest
+  );
   for (const family of families) {
     const index = join(entryDirectory, family, 'index.ts');
     expect(existsSync(index), `${family}/index.ts must exist`).toBe(true);
     expect(statSync(index).isFile(), `${family}/index.ts must be a file`).toBe(true);
-    expect(readFileSync(join(entryDirectory, 'index.ts'), 'utf8')).toContain(
-      `export * from './${family}/index';`
-    );
+    expect(
+      source.statements.some(
+        statement =>
+          typescript.isExportDeclaration(statement) &&
+          statement.moduleSpecifier &&
+          typescript.isStringLiteral(statement.moduleSpecifier) &&
+          statement.moduleSpecifier.text === `./${family}/index`
+      ),
+      `${family}/index.ts must be forwarded by the entry barrel`
+    ).toBe(true);
   }
 }
 

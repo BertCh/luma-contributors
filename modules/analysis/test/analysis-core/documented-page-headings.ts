@@ -6,9 +6,21 @@
 export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]>> = {
   'analysis-core/fitting-kernels.md': [
     'GPUAdamStep',
+    'GPUCounterRandomStream',
     'GPUFittingCoordinateEncoder',
     'GPUFittingGradientSums',
     'GPUFittingMinibatchOrder'
+  ],
+  'analysis-core/neural-kernels.md': [
+    'GPUNeuralKernelSet',
+    'GPUNeuralActivation',
+    'GPUNeuralConvolution',
+    'GPUNeuralDeformableConvolution',
+    'GPUNeuralDepthwiseConvolution',
+    'GPUNeuralFlashAttention',
+    'GPUNeuralMatMul',
+    'GPUNeuralResidualLayerNorm',
+    'GPUNeuralRotaryEmbedding'
   ],
   'dataframe-analysis/coregionalization-fit.md': [],
   'gpu-network/louvain.md': [],
@@ -25,6 +37,28 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
   'computation-record.md': ['GPUTransferMask'],
   'computation-views.md': [],
   'forest-inference.md': ['GPUForestInference'],
+  'gpu-raster/acoustic-wave-field.md': ['GPUAcousticWaveField'],
+  'gpu-raster/image-dense-features.md': ['GPUImageDenseFeatures', 'GPUImageDenseFeaturesOperation'],
+  'gpu-raster/image-feature-match.md': ['GPUImageFeatureMatch', 'GPUImageFeatureMatchOperation'],
+  'gpu-raster/image-skyline.md': ['GPUImageSkyline'],
+  'gpu-raster/sky-segmentation.md': ['GPUImageSkySegmentation', 'GPURasterGuidedFilter'],
+  'gpu-raster/image-geometry.md': ['GPUImageGeometryEstimate', 'GPUImageGeometryEstimateOperation'],
+  'gpu-raster/label-surface-nets.md': ['GPULabelSurfaceNets'],
+  'gpu-raster/monocular-depth.md': ['GPURasterMonocularDepth', 'GPURasterMonocularDepthOperation'],
+  'gpu-raster/optical-flow.md': ['GPURasterOpticalFlow', 'GPURasterOpticalFlowOperation'],
+  'gpu-raster/physarum-network.md': ['GPUPhysarumNetwork'],
+  'gpu-raster/raster-diffusion.md': ['GPURasterDiffusion'],
+  'gpu-raster/representation-error.md': [
+    'GPURepresentationErrorReport',
+    'GPURepresentationErrorReportOperation'
+  ],
+  'gpu-raster/segment-anything.md': ['GPUImageSegmentAnything', 'GPUImageSegmentAnythingOperation'],
+  'gpu-raster/spectral-poisson.md': ['GPURasterSpectralPoisson'],
+  'gpu-raster/view-factor-radiosity.md': ['GPUViewFactorHits', 'GPURadiositySolve'],
+  'gpu-spatial-analysis/finite-size-lyapunov.md': ['GPUFiniteSizeLyapunovExponent'],
+  'gpu-spatial-analysis/gpu-cartogram-quality-report.md': ['GPUCartogramQualityReport'],
+  'gpu-spatial-analysis/gpu-flow-cartogram.md': ['GPUFlowCartogram', 'GPUFlowCartogramOperation'],
+  'gpu-spatial-analysis/winding-number.md': ['GPUWindingNumber'],
   'geospatial.md': ['GPUDatumGridTransform', 'GPUPointBuffer'],
   'gpu-dataframe-analysis.md': [
     'GPUBivariateClassification',
@@ -123,6 +157,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPULagrangianFlowMap',
     'GPUScalarFieldRidges'
   ],
+  'gpu-raster/neural-field.md': ['GPURasterNeuralField'],
   'gpu-raster/operations-analysis.md': [
     'GPUChangeDetection',
     'GPUCostDistance',
@@ -132,6 +167,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUIsobands',
     'GPUIsolines',
     'GPULineIntegralConvolution',
+    'GPUNeuralCellularAutomaton',
     'GPUParticleAdvection',
     'GPUPolygonRasterization',
     'GPURasterArithmetic',
@@ -594,6 +630,7 @@ export const DOCUMENTED_PAGE_HEADINGS: Readonly<Record<string, readonly string[]
     'GPUPointHorizonProfile',
     'GPUPointHorizonVisibility',
     'GPUProfilePeaks',
+    'GPURasterInfiltration',
     'GPUReliefBlend',
     'GPUReliefShading',
     'GPUSimpleLocalRelief',

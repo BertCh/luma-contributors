@@ -7,6 +7,35 @@ export * from './column-classification/index';
 export * from './column-profile/index';
 export * from './composite-indicators/index';
 export * from './cube-layout/index';
+export {
+  GPUEnsembleFold,
+  getGPUEnsembleFoldParameterValues,
+  getGPUEnsembleFoldPercentileValues,
+  getGPUEnsembleFoldStateLengths
+} from './ensemble-fold/index';
+export type {
+  GPUEnsembleFoldConfiguration,
+  GPUEnsembleFoldOutput,
+  GPUEnsembleFoldProps,
+  GPUEnsembleFoldSettings,
+  GPUEnsembleFoldState,
+  GPUEnsembleFoldStateLengths,
+  GPUEnsembleFoldStatus,
+  GPUEnsembleFoldThreshold
+} from './ensemble-fold/index';
+export {
+  ENSEMBLE_RELIABILITY_PARAMETER_WORD_COUNT,
+  ENSEMBLE_RELIABILITY_VERDICT,
+  getGPUEnsembleReliabilityParameterValues,
+  getGPUEnsembleReliabilityProbabilityBins,
+  GPUEnsembleReliability
+} from './ensemble-reliability/index';
+export type {
+  GPUEnsembleReliabilityOutput,
+  GPUEnsembleReliabilityProps,
+  GPUEnsembleReliabilitySettings,
+  GPUEnsembleReliabilityStatus
+} from './ensemble-reliability/index';
 export * from './group-statistics/index';
 export * from './key-join/index';
 export * from './pair-statistics/index';

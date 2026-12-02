@@ -34,6 +34,10 @@ export type CatalogInterpretation = {
   cautions: readonly (GPUAnalysisInterpretationSpec['cautions'][number] | {text: string})[];
 };
 
+export function getCatalogOperatorStability(entry: Pick<CatalogEntry, 'symbol' | 'importPath'>) {
+  return findCatalogOperator(entry.symbol, entry.importPath)?.stability;
+}
+
 function findCatalogOperator(symbol: string, importPath?: string) {
   const matches = getGPUAnalysisOperatorCatalog().filter(
     operator => operator.exportName === symbol && (!importPath || operator.package === importPath)

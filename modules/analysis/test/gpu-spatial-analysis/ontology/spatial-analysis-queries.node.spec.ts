@@ -225,11 +225,13 @@ it('isGPUSpatialAnalysisDataKind accepts catalogue kinds and rejects other strin
   expect(isGPUSpatialAnalysisDataKind('')).toBe(false);
 });
 
-it('publishes derived weights certificates and inherited failures through the package root', () => {
+it('publishes certificates and inherited failures across entry points through the package root', () => {
   const producers = [
     'GPUChunkedSpatialWeightsAlgebra',
     'GPUChunkedSpatialWeightsTransform',
     'GPUChunkedSpatialWeightsTranspose',
+    'GPULidarNoiseModel',
+    'GPURadiositySolve',
     'GPUSpatialWeightsAlgebra',
     'GPUSpatialWeightsTransform',
     'GPUSpatialWeightsTranspose'

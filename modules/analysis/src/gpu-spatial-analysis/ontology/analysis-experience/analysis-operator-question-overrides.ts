@@ -52,6 +52,7 @@ export const OPERATOR_QUESTION_OVERRIDES: ReadonlyMap<string, readonly GPUAnalys
     ['GPUCompositeScore', ['what-is-at-each-place']],
     // Reductions across arbitrary bands describe each cell; dates are not part of the input contract.
     ['GPURasterCellStatistics', ['what-is-at-each-place']],
+    ['GPURepresentationErrorReport', ['what-is-at-each-place']],
     // Mean-difference merging produces groups of adjacent raster regions.
     ['GPURasterRegionGraph', ['which-groups-or-regions']],
     // Cell minima/maxima measure terrain, surface and canopy; height measures distance above ground.

@@ -4,7 +4,9 @@
 
 import type {GPUAnalysisOperator, GPUSpatialAnalysisCapability} from './spatial-analysis-ontology';
 
+import {ENTRY_POINT_OPERATOR_DETAILS} from './all-entry-points/entry-point-operator-details';
 import {resolveOperatorDescriptor} from './all-entry-points/resolve-operator-descriptor';
+import {GPU_ANALYSIS_OPERATOR_KIND_RECORDS} from './analysis-experience/analysis-operator-kind-records';
 import {
   freezeCatalog,
   withCatalogStability,
@@ -13,6 +15,7 @@ import {
 
 const SOURCE = 'modules/analysis/src/analysis-core/kernels/';
 const TEST = 'modules/analysis/test/analysis-core/fitting/fitting-kernels.spec.ts';
+const DENSE_NETWORK_DETAIL = ENTRY_POINT_OPERATOR_DETAILS['GPUDenseNetwork'];
 
 /** Shared fitting support, below every domain entry point. */
 const FITTING_KERNEL_CAPABILITY_DEFINITION: CatalogCapabilityDefinition = {
@@ -22,7 +25,7 @@ const FITTING_KERNEL_CAPABILITY_DEFINITION: CatalogCapabilityDefinition = {
   domain: 'spatial-models',
   stage: 'infer',
   summary:
-    'Fixed-order gradients, budgeted Adam steps, seeded row orders and spatial coordinate encodings.',
+    'Dense networks, fixed-order gradients, budgeted Adam steps, seeded row orders and coordinate encodings.',
   inputs: ['attributes', 'points', 'parameters'],
   outputs: ['attributes'],
   coordinateModels: ['none', 'planar', 'spherical'],
@@ -31,7 +34,8 @@ const FITTING_KERNEL_CAPABILITY_DEFINITION: CatalogCapabilityDefinition = {
     'GPUFittingGradientSums',
     'GPUAdamStep',
     'GPUFittingMinibatchOrder',
-    'GPUFittingCoordinateEncoder'
+    'GPUFittingCoordinateEncoder',
+    'GPUDenseNetwork'
   ]
 };
 
@@ -39,7 +43,7 @@ export const FITTING_KERNEL_CAPABILITY: GPUSpatialAnalysisCapability = freezeCat
   withCatalogStability(FITTING_KERNEL_CAPABILITY_DEFINITION)
 );
 
-/** LRN-02 kernels: algorithm references and precision conventions are recorded in the linked page. */
+/** Algorithm references and precision conventions are recorded in the linked page. */
 export const FITTING_KERNEL_OPERATORS: readonly GPUAnalysisOperator[] = (
   [
     {
@@ -97,6 +101,21 @@ export const FITTING_KERNEL_OPERATORS: readonly GPUAnalysisOperator[] = (
           source: `${SOURCE}gpu-fitting-coordinate-encoder.ts`
         }
       ]
+    },
+    {
+      exportName: 'GPUDenseNetwork',
+      package: DENSE_NETWORK_DETAIL.package,
+      summary: DENSE_NETWORK_DETAIL.summary,
+      ...GPU_ANALYSIS_OPERATOR_KIND_RECORDS['GPUDenseNetwork'],
+      coordinateModels: ['none'],
+      status: DENSE_NETWORK_DETAIL.status,
+      evidence: {
+        status: 'partial',
+        tests: DENSE_NETWORK_DETAIL.tests,
+        additionalTests: DENSE_NETWORK_DETAIL.additionalTests,
+        documentation: DENSE_NETWORK_DETAIL.documentation,
+        contract: DENSE_NETWORK_DETAIL.contract ?? 'unaudited'
+      }
     }
   ] satisfies readonly Partial<GPUAnalysisOperator>[]
 ).map(

@@ -410,7 +410,7 @@ type GPUTerrainHorizonSnapshot = Readonly<
  * sky-view factor, openness and anisotropic sky-view factor from the same rays.
  *
  * For every valid pixel and sector, the ray walks the {@link getGPUTerrainHorizonStepDistances}
- * schedule, samples elevation bilinearly (a sample is skipped when any of its four corners is
+ * schedule, samples elevation bilinearly (a sample is skipped when a positive-weight corner is
  * invalid; the ray stops when it leaves the grid or `maximumDistance`), and keeps the largest
  * elevation angle `atan((zFactor * (z - z0) - c * d^2) / d)` in degrees. A ray with no valid sample
  * reports 0 (flat horizon). Ground distance uses the center row's cell size.
@@ -455,8 +455,8 @@ type GPUTerrainHorizonSnapshot = Readonly<
  * stays under about 2^30 sample steps; sums accumulate in fixed sector order, so results are
  * deterministic and identical to one dispatch per sector. Invalid centers receive NaN and validity 0. Pixels closer
  * than `maximumRadius` to the tile edge see a truncated horizon. For march, pass a tile with a
- * `maximumRadius + 1` halo: bilinear sampling reads the next corner even at zero weight, and
- * that corner's validity matters. Obtain the published `GPURasterHaloStage` via `getHaloStage()`.
+ * conservative `maximumRadius + 1` halo for the bilinear footprint. Obtain the published
+ * `GPURasterHaloStage` via `getHaloStage()`.
  * The explicit `parameterLayout: 'sweep'` reads source origin, reference cells and a common source
  * row georeference from 24 per-frame parameters. It preserves sweep phase, curvature decisions,
  * row spacing and distance cutoffs across windows; `getHaloStage()` returns `maximumRadius` for
@@ -1187,25 +1187,38 @@ fn isValidPixel(column: u32, row: u32) -> bool {
 fn getElevation(column: u32, row: u32) -> f32 {
   return elevationValues[elevationValuesOffset + row * WIDTH + column];
 }
-// Bilinear elevation relative to \`origin\` at an in-grid pixel-center position; .y is 0 when any
-// corner is invalid. Corners are made origin-relative before interpolating, so the interpolation
-// rounds at the scale of the local relief instead of the absolute elevation (at 4000 m the absolute
-// form loses about 2.4e-4 m, 1.4e-3 degrees over one 10 m step).
+// A cardinal unit direction is already an exact pixel step. Normalizing it on an anisotropic
+// grid can introduce a nonzero interpolation fraction at an integer step.
+fn getHorizonPixelDirection(groundDirection: vec2<f32>, groundCell: vec2<f32>) -> vec2<f32> {
+  if (groundDirection.x == 0.0 || groundDirection.y == 0.0) { return groundDirection; }
+  return getPixelDirection(groundDirection, groundCell);
+}
+
+// Sample only positive-weight columns and return the relative elevation and its validity.
+fn sampleHorizonRow(firstColumn: u32, nextColumn: u32, row: u32, fraction: f32, origin: f32) -> vec2<f32> {
+  if (fraction == 0.0 || fraction == 1.0) {
+    let value = getElevation(select(firstColumn, nextColumn, fraction == 1.0), row);
+    if (!isFiniteValue(value)) { return vec2<f32>(0.0, 0.0); }
+    return vec2<f32>(value - origin, 1.0);
+  }
+  let first = getElevation(firstColumn, row);
+  let next = getElevation(nextColumn, row);
+  if (!isFiniteValue(first) || !isFiniteValue(next)) { return vec2<f32>(0.0, 0.0); }
+  return vec2<f32>(mix(first - origin, next - origin, fraction), 1.0);
+}
+
+// Interpolate origin-relative elevations to keep rounding at the scale of the local relief.
+// A NaN at a zero-weight corner cannot invalidate the sample or enter its arithmetic.
 fn sampleElevation(base: vec2<u32>, fraction: vec2<f32>, origin: f32) -> vec2<f32> {
   let next = min(base + vec2<u32>(1u), vec2<u32>(WIDTH - 1u, HEIGHT - 1u));
-  // Canonical elevation is NaN exactly where a pixel is invalid: one bit test per corner replaces
-  // four validity loads.
-  let corner00 = getElevation(base.x, base.y);
-  let corner10 = getElevation(next.x, base.y);
-  let corner01 = getElevation(base.x, next.y);
-  let corner11 = getElevation(next.x, next.y);
-  if (!isFiniteValue(corner00) || !isFiniteValue(corner10) ||
-      !isFiniteValue(corner01) || !isFiniteValue(corner11)) {
-    return vec2<f32>(0.0, 0.0);
+  if (fraction.y == 0.0 || fraction.y == 1.0) {
+    let row = select(base.y, next.y, fraction.y == 1.0);
+    return sampleHorizonRow(base.x, next.x, row, fraction.x, origin);
   }
-  let top = mix(corner00 - origin, corner10 - origin, fraction.x);
-  let bottom = mix(corner01 - origin, corner11 - origin, fraction.x);
-  return vec2<f32>(mix(top, bottom, fraction.y), 1.0);
+  let top = sampleHorizonRow(base.x, next.x, base.y, fraction.x, origin);
+  let bottom = sampleHorizonRow(base.x, next.x, next.y, fraction.x, origin);
+  if (top.y == 0.0 || bottom.y == 0.0) { return vec2<f32>(0.0, 0.0); }
+  return vec2<f32>(mix(top.x, bottom.x, fraction.y), 1.0);
 }`;
 
 /** Sample steps (pixels x steps x sectors) one fused march dispatch may cost, to bound its duration. */
@@ -1386,7 +1399,7 @@ ${RASTER_PIXEL_DIRECTION_WGSL}`,
   for (var sector = firstSector; sector < endSector; sector++) {
     // DIRECTIONS are ground azimuths; the pixel step follows them on anisotropic cells. The ray
     // keeps this row's cell size (see GPUTerrainHorizonAlgorithm for the along-ray error).
-    let direction = getPixelDirection(DIRECTIONS[sector], groundCell);
+    let direction = getHorizonPixelDirection(DIRECTIONS[sector], groundCell);
     let groundStep = length(direction * groundCell);
     var horizonAngle = getQuietNaN(index);
     var nadirAngle = getQuietNaN(index);
@@ -1529,7 +1542,7 @@ ${RASTER_PIXEL_DIRECTION_WGSL}`,
   let curvature = settings[settingsOffset + 3u];
   let maximumDistance = settings[settingsOffset + 6u];
   let groundCell = getGroundCellSize(row);
-  let direction = getPixelDirection(DIRECTIONS[sector], groundCell);
+  let direction = getHorizonPixelDirection(DIRECTIONS[sector], groundCell);
   let groundStep = length(direction * groundCell);
   var horizonAngle = getQuietNaN(index);
   var nadirAngle = getQuietNaN(index);

@@ -22,7 +22,7 @@ the caller-owned resources they use.
 
 ## Grid metrics and visibility limits
 
-These 15 terrain contributors use perpendicular pixel-axis lengths. Their constructors and
+These 16 terrain contributors use perpendicular pixel-axis lengths. Their constructors and
 public grid-taking packers reject shear:
 
 | Contributor | Public parameter packer |
@@ -42,6 +42,9 @@ public grid-taking packers reject shear:
 | `GPUTerrainFlowField` | `getGPUTerrainFlowFieldParameterValues` |
 | `GPUPointHorizonProfile` | `getGPUPointHorizonProfileParameterValues` |
 | `GPUPointHorizonVisibility` | `getGPUPointHorizonVisibilityParameterValues` |
+| `GPUTerrainNoisePropagation` | `getGPUTerrainNoisePropagationParameterValues` |
+| `GPUTerrainRadioCoverage` | `getGPUTerrainRadioCoverageParameterValues` |
+| `GPUSkyVisibilityDilution` | `getGPUSkyVisibilityDilutionParameterValues` |
 
 Both pixel-axis lengths must be finite, positive and representable as nonzero finite float32
 values; for example, lengths `1e-46` and `1e39` are rejected before packing. Orthogonal uniform
@@ -640,6 +643,266 @@ Parameter-buffer settings packed by `getGPUPointHorizonVisibilityParameterValues
 ::lens{scenario=gpu-terrain.point-horizon-visibility rung=kernel caption="March the full bearing while retaining the pre-target occluder maximum."}
 ::lens{scenario=gpu-terrain.point-horizon-visibility rung=graph caption="Canonical elevation feeds per-target visibility and angle details."}
 
+
+### `GPUTerrainNoisePropagation`
+
+Add `GPUTerrainNoisePropagation` to a `GPUCommandGraph` to estimate combined A-weighted
+outdoor sound pressure levels in dB(A) across an elevation grid. Supply a DEM calibrated in
+metres and one packed `float32x3` row `[column, row, heightAboveDem]` per source. Integer
+columns and rows refer to pixel centers. Fractional coordinates must fall within the first
+and last pixel centers. Supply eight source-major sound-power levels in dB re 1 pW at
+63, 125, 250, 500, 1000, 2000, 4000 and 8000 Hz. A band value of `-Infinity` contributes
+zero energy.
+
+Pack settings with `getGPUTerrainNoisePropagationParameterValues(settings, grid)` into a
+caller-owned `GPUParameterBuffer` of `GPU_TERRAIN_NOISE_PARAMETER_LENGTH` (15) float32 words.
+Supply eight nonnegative atmospheric absorption coefficients in dB/km. Receiver height
+defaults to 1.5 m above the DEM. Scalar `groundFactor` ranges from 0 (hard ground) to 1
+(porous ground) and defaults to 0. An optional co-registered `groundFactor` band overrides
+the scalar.
+
+Use the same `cellSizeMode` in the contributor and the settings. Both default to `'uniform'`
+for orthogonal metre grids and reject declared angular coordinates in that mode. Use
+`'geographic'` for WGS84 degree grids or `'web-mercator'` for EPSG:3857. Those modes require
+axis-aligned pixels and apply WGS84 ground scale at the middle row of each ray. When supplied,
+raster CRS authority identifiers must match the mode (EPSG:4326 or OGC:CRS84 for geographic
+mode, EPSG:3857 for Web Mercator). With either latitude-dependent mode, WKT or PROJJSON
+requires an authority identifier on the root CRS or as a separate authority declaration.
+If a Web Mercator spatial frame declares a CRS, it must identify EPSG:3857. Rewrite the
+parameter buffer to change settings or the affine while keeping dimensions, pixel
+interpretation and mode fixed. A packet packed for another mode produces unresolved output.
+
+#### How it computes
+
+Divergence and absorption use the actual 3D path distance, including positive distances
+below 1 m. Coincident source and receiver positions use 11 dB reference divergence and
+zero absorption. The general ground equations use a single effective G for all three
+regions. With a G raster, the effective G is a trapezoidal average of nearest-cell samples
+along the screening profile. The shader subtracts a common ray elevation datum from the DEM
+corners before bilinear interpolation in canonical raster order. It picks the sample with the
+greatest clearance above the direct ray, accounting for float32 roundoff. Equal clearances are
+resolved by the greatest two-leg path excess.
+Screened attenuation is `max(Agr, Dz)`, where `Dz = min(20, 10 log10(3 + 20 z / λ))`,
+`λ = 340 / f` and `z` is the path excess in metres.
+
+The model uses isotropic sources, straight rays and `Kmet = 1`. It omits reflections,
+multipath and meteorological correction and provides approximate screening estimates.
+The 1996 standard gives accuracy examples out to 1,000 m. The contributor evaluates all
+supplied distances. A non-silent slant path longer than 1,000 m is an extrapolation.
+
+Short profiles are sampled on roughly one-pixel intervals. Longer profiles spread the
+interior sample budget along the ray, so narrow obstacles and no-data gaps can be missed.
+`maximumProfileSamples` defaults to 128 and accepts 0–256. Zero leaves endpoint sampling
+and disables interior terrain screening. Each declaration takes 1–256 sources and up to
+1,048,576 receiver-source pairs. Raster conversions also obey the device's per-axis
+dispatch limit. A standalone tile needs DEM coverage for its complete source–receiver profiles.
+
+| Output view | Meaning |
+| --- | --- |
+| `output.soundPressureLevel` | One `float32` per pixel in raster order. Unresolved cells are NaN and resolved silence is `-Infinity`. |
+| `output.validity` | One `uint32` per pixel, set to 1 when all requested inputs and paths resolve for the receiver. |
+| `output.outOfRange` | Optional `uint32` view of `grid.width * grid.height` rows, set to 1 per valid receiver with any non-silent path longer than 1,000 m. Silence and unresolved receivers receive 0. |
+| `output.status.complete` | One `uint32`, set to 1 when every receiver resolves, including silence. |
+| `output.status.approximation` | One `uint32`, always set to 1 for this model. |
+
+[ISO 9613-2:1996, filed copy](https://puc.sd.gov/commission/dockets/electric/2019/el19-003/KMExhibit9.pdf)
+
+{/* lens:GPUTerrainNoisePropagation */}
+
+{/* parameters: GPUTerrainNoisePropagation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUTerrainNoisePropagation` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainNoisePropagation`.
+
+- Packer: `getGPUTerrainNoisePropagationParameterValues(settings, grid)`, writes `GPU_TERRAIN_NOISE_PARAMETER_LENGTH` `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPUTerrainNoisePropagationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `cellSizeMode` (optional) | `GPURasterCellSizeMode` | Match the contributor's construction-time cellSizeMode. Defaults to uniform. |
+| `receiverHeight` (optional) | `number` | Receiver height in metres above the DEM. Defaults to 1.5. |
+| `groundFactor` (optional) | `number` | Path ground factor in [0, 1]. Defaults to hard ground (0). A ground raster overrides it. |
+| `atmosphericAbsorption` | `ArrayLike<number>` | One nonnegative absorption coefficient (dB/km) per nominal octave band. |
+
+{/* /parameters */}
+
+### `GPUTerrainRadioCoverage`
+
+Add `GPUTerrainRadioCoverage` to a `GPUCommandGraph` with `graph.add(producer)` to
+estimate received power across an elevation grid. Supply a `GPURasterBand` calibrated in metres
+and the matching `GPURasterMetadata`. For each transmitter, supply a packed `float32x3` row
+`[column, row, antennaHeight]` and a packed `float32x2` row `[EIRP, frequency]`. Positions
+use pixel-center indices and accommodate fractional locations. Antenna heights are metres
+above local terrain and must be in [0, 10,000]. EIRP is in dBm and carrier frequency is in
+Hz, from 30 MHz through 100 GHz.
+
+Pack the settings into a seven-word `GPUParameterBuffer` with
+`getGPUTerrainRadioCoverageParameterValues(settings, grid)` and import it into the graph
+as `parameters`. Receiver height defaults to 1.5 m and `effectiveEarthRadiusFactor` defaults
+to 4/3. Pass `Infinity` for a flat Earth. Use the same `cellSizeMode` in the packer and
+contributor. The default `'uniform'` mode takes an orthogonal affine in ground metres.
+Axis-aligned WGS84 degree and EPSG:3857 grids use `'geographic'` and `'web-mercator'`
+respectively, with ground scale evaluated at the ray midpoint. Declared angular grids such
+as EPSG:4326 require geographic mode. Grid shape, buffer layouts, sampling budget,
+aggregation and diffraction method are fixed at construction. DEM, transmitter and
+parameter buffer contents can change between submissions.
+
+#### How it computes
+
+Each link uses free-space loss at the antenna-to-antenna slant distance, floored at 1 m.
+Links past 500 km are excluded. The profile samples the DEM bilinearly using only
+positive-weight neighbors and adds the effective Earth bulge `d1 * d2 / (2 * k * R)` to
+each sampled height, using ground distances `d1` and `d2`, the radius factor `k`, and the
+mean Earth radius `R`. Profiles start at the smaller pixel row, then the smaller column
+for equal rows, preserving sample order when endpoints are swapped.
+
+`diffractionMethod: 'single-knife-edge'` applies the loss `J(v)` of the sample with the
+largest signed diffraction parameter `v`. The default `'deygout'` also finds the
+highest-`v` sample on each side of a geometrically blocking main edge, using each subpath's
+own chord. The signed turn and slant leg distances follow P.526 Eq. 27, a small-angle
+approximation that the model extrapolates for turns beyond about 0.2 radians. Each selected
+sample uses `J(v)`, with zero loss at `v <= -0.78`. Grazing and Fresnel-limited paths can
+have diffraction loss even when the geometric line of sight is clear. The geometric
+test weights the rises by the opposite profile interval counts and treats differences
+within `2^-20` of the sum of the weighted magnitudes as grazing. The model uses isotropic
+reception and omits clutter, buildings and atmospheric loss.
+
+The nominal profile divides the ray into `ceil(max(abs(deltaColumn), abs(deltaRow)))`
+equal intervals. `maximumProfileSamples` accepts 0–256 and defaults to 128. A cap coarsens
+the lattice over the whole ray, zero skips interior samples, and features between samples
+can be missed. Each declaration takes 1–256 transmitters and up to 1,048,576 receiver/transmitter pairs.
+
+#### Outputs
+
+The default `aggregation: 'max'` reports the strongest usable link. `'energetic-sum'`
+adds usable linear powers before converting to dBm. Use the sum across different carriers
+only when total received power across those carriers is meaningful. Both modes break
+power ties by lowest transmitter row. Invalid endpoints, sampled no-data, invalid
+transmitter settings and out-of-range links are omitted.
+
+| Output view | Meaning |
+| --- | --- |
+| `output.receivedPower` | One `float32` in dBm per cell. NaN when no link is usable. |
+| `output.bestServerIndex` | One `uint32` per cell. The strongest transmitter's zero-based row, or `0xffffffff` when absent. |
+| `output.lineOfSight` | One `uint32` per cell. One when the strongest link has clear geometric line of sight. |
+| `output.validity` | One `uint32` per cell. One when at least one link is usable. |
+| `output.status.complete` | One `uint32` for the submission. One when every requested link is evaluable at nominal sample density. Usable links still contribute when this flag is zero. |
+| `output.status.approximation` | One `uint32` for the submission, always set to one for this model. |
+
+All four raster outputs have exactly `width * height` rows in input affine order.
+
+[ITU-R P.525-5 §2.3](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.525-5-202411-I%21%21PDF-E.pdf#page=5),
+[ITU-R P.526-16 §4.1 and §4.5.1](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I%21%21PDF-E.pdf),
+[Deygout (1966)](https://doi.org/10.1109/TAP.1966.1138719)
+
+{/* lens:GPUTerrainRadioCoverage */}
+
+{/* parameters: GPUTerrainRadioCoverage generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUTerrainRadioCoverage` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUTerrainRadioCoverage`.
+
+- Packer: `getGPUTerrainRadioCoverageParameterValues(settings, grid)`, writes `GPU_TERRAIN_RADIO_PARAMETER_LENGTH` (7) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPUTerrainRadioCoverageParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `receiverHeight` (optional) | `number` | Receiver antenna height above the DEM in metres, 0–10,000. Defaults to 1.5. |
+| `effectiveEarthRadiusFactor` (optional) | `number` | Effective Earth radius divided by mean Earth radius, at least 0.1. Defaults to 4/3. |
+| `cellSizeMode` (optional) | `GPURasterCellSizeMode` | Must match the contributor's cell-size mode. Declared angular grids require geographic mode. |
+
+{/* /parameters */}
+
+### `GPUSkyVisibilityDilution`
+
+Add `GPUSkyVisibilityDilution` to a `GPUCommandGraph` with `graph.add(producer)`
+to map satellite visibility and dilution of precision (DOP) over a raster grid.
+Supply up to 128 packed `float32x2` rows `[azimuthDegrees, elevationDegrees]` in
+the local east/north/up frame. Azimuth increases clockwise from north from 0 to
+360 degrees, with 360 equivalent to zero. Elevation ranges from −90 to 90 degrees.
+Compute the directions in float64 before upload. The same directions apply to
+every cell in the tile. Orbit propagation and local frame conversion are part
+of the calling application.
+
+For an existing horizon, use `terrain.kind: 'horizon'` with a horizon view and
+`directionCount` between 4 and 64. The default `sectorFrame: 'terrain-grid'` follows
+`GPUTerrainHorizon` and requires an axis-aligned grid with east-increasing columns.
+Use `sectorFrame: 'compass'` for a supplied horizon already expressed in true
+compass sectors. Its grid can also have west-increasing columns or be rotated. The DEM and
+terrain-grid sector routes require longitude or easting as raster x and latitude or northing
+as raster y, with positive world y toward true north. A declared CRS must identify EPSG:4326,
+OGC:CRS84 or EPSG:3857 through its authority. The DEM route infers geographic cell sizes for
+the first two and Web Mercator cell sizes for EPSG:3857. It rejects conflicting explicit modes.
+Without CRS metadata the DEM route uses caller-supplied east/north axes and defaults to uniform
+metre distances. Other CRSs can use a supplied true-compass horizon.
+The horizon follows the grid's cell order. For `horizonFormat: 'float32'` (the
+default), store the angle in degrees at `pixel * directionCount + sector`. For
+`'unorm16'`, store two such elements per `uint32` word, with the even element in
+the low half. The logical horizon is capped at 4,294,967,232 elements. Horizon
+and output views must also fit the device's storage-binding limits.
+
+For a DEM, use `terrain.kind: 'dem'` and pass an elevation `GPURasterBand`,
+`directionCount`, `maximumRadius`, and a settings view packed by
+`getGPUTerrainHorizonParameterValues`. Supply a caller-owned `terrain.horizon`
+destination. The DEM route also requires an axis-aligned, east-increasing grid.
+The grid affine determines row order, and the horizon inherits the producer's
+sampling and tile-edge limits. See [Terrain horizons](#gputerrainhorizon) for
+the distance and elevation settings.
+
+Pack the inclusive elevation mask with
+`getGPUSkyVisibilityDilutionParameterValues({elevationMaskDegrees})` and import
+the one-word float32 parameter buffer into the graph. The mask is in [0, 90]
+degrees. A satellite must also meet the nearest compass sector's horizon
+angle. The smallest float32 azimuth at or above each exact half-sector boundary
+selects the next sector, wrapping through north. For a packed horizon, compare
+against the exact encoded angle `(code - 32768) × 90 / 32767` degrees. Elevation
+equal to the horizon is visible. Code zero marks missing horizon data. Supply
+an explicit horizon validity view when unavailable cells must remain unavailable
+even if all directions fall below the mask. An elevation below zero disables
+a satellite row. The mask, directions and terrain contents can change between
+submissions.
+
+| Output view | Meaning |
+| --- | --- |
+| `output.visibleSatelliteCount` | One `uint32` per cell. Zero with flag 4 means the count is unknown. |
+| `output.dilution` | One `float32x4` per cell in GDOP, PDOP, HDOP, VDOP order. All four values are NaN when unavailable. |
+| `output.validity` | One `uint32` per cell, set to 1 when all four DOP values are available. |
+| `output.cellFlags` | One `uint32` per cell. 0 means success, 1 means fewer than four visible satellites, 2 means singular or ill-conditioned geometry, and 4 means incomplete input. |
+| `output.status.approximation` | One `uint32`, always set to 1 because the horizon uses discrete sectors. |
+
+DOP assumes equal satellite weights and a common receiver-clock term. GDOP
+includes clock variance along with east, north and up. PDOP covers east, north
+and up, HDOP covers east and north, and VDOP covers up. The solver accumulates
+the mean and centered covariance of the visible directions in float32 and
+uses a closed-form inverse of the 4 × 4 normal matrix. Small pivots or a
+float32 trace-product condition estimate at or above 9,900 make DOP unavailable. The
+solver reserves the top 1% below the 10,000 limit as a numerical guard band. A large count
+on its own can still indicate poor geometry when directions cluster near the
+same elevation or azimuth.
+
+{/* lens:GPUSkyVisibilityDilution */}
+
+{/* parameters: GPUSkyVisibilityDilution generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUSkyVisibilityDilution` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPUSkyVisibilityDilution`.
+
+- Packer: `getGPUSkyVisibilityDilutionParameterValues(settings)`, writes `GPU_SKY_VISIBILITY_DILUTION_PARAMETER_LENGTH` (1) `float32` values.
+
+Parameter-buffer settings packed by `getGPUSkyVisibilityDilutionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `elevationMaskDegrees` | `number` | Minimum satellite elevation, inclusive, in degrees in [0, 90]. |
+
+{/* /parameters */}
 
 ### `GPUTerrainRGBDecode` and `GPUTerrainSpikeRepair`
 
@@ -1649,8 +1912,9 @@ if grid north is 45° east of true north, a true-east sun at 90° needs grid bea
 The horizon map needs `width * height * directionCount * 4` bytes in one binding (268 MB for a
 2048² tile with 16 sectors). The contributor checks `maxStorageBufferBindingSize`. For seamless
 march mosaics, pass `horizon.getHaloStage()` to the published halo assembler: it returns
-`{requiredHalo: maximumRadius + 1}`. The extra cell is required because bilinear sampling checks
-the next corner's validity even at zero weight. Horizon instances expose no `requiredHalo` field.
+`{requiredHalo: maximumRadius + 1}`. This is a conservative halo for bilinear sampling. Only
+positive-weight corners must be valid. At a pixel center the sample uses just that pixel.
+Horizon instances expose no `requiredHalo` field.
 For sweep, `getHaloStage()` returns `{requiredHalo: maximumRadius}` with explicit
 `parameterLayout: 'sweep'`. Both algorithms require that layout for geographic or Web Mercator
 halos. It uses a common source-row georeference and the integer source row, so independently
@@ -2542,6 +2806,133 @@ Parameter-buffer settings packed by `getGPUTerrainFlowParameterValues`:
 | `fillEpsilon` (optional) | `number` | Minimum rise per D8 step on filled surfaces, in elevation units. Negative or non-finite values act as 0. Defaults to 0. Must exceed the float32 spacing at the elevation magnitude to create drainable gradients; 0 leaves flats. |
 | `streamThreshold` (optional) | `number` | Accumulation at or above which `streams` is 1. Defaults to `Infinity` (no streams). |
 | `flowExponent` (optional) | `number` | Exponent `p` of the multiple-flow-direction weights. Values that are not finite and positive (including the default 0) select the routing's published exponent: 1.1 for `'mfd-freeman'`, 1 for `'mfd-quinn'`. Ignored by `'d8'` and `'d-infinity'`. |
+
+{/* /parameters */}
+
+### `GPURasterInfiltration`
+
+Use `GPURasterInfiltration` from `@luma-contributors/analysis/gpu-terrain` with one affine grid and
+a rainfall band in m/s. Pass a published band such as `rainfallRaster.getBand('rainfall')`. Bands
+accept packed float32, uint32 or sint32 buffers and compatible sampled textures. A graph conversion
+pass per supplied band resolves raw no-data and uint32 validity, applies scale and offset, and
+produces canonical float32 values. Calibrated rainfall is in m/s. A bound soil band supplies its
+parameter throughout the grid. Missing or out-of-range samples make a cell invalid. The operation
+works cell by cell without computing distances or areas. Its output raster keeps the input affine
+and cell order.
+
+```ts
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPURasterInfiltration,
+  type GPURasterInfiltrationProps,
+  getGPURasterInfiltrationParameterValues,
+  GPU_RASTER_INFILTRATION_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+declare const grid: GPURasterInfiltrationProps['grid'];
+declare const rainfall: GPURasterInfiltrationProps['rainfall'];
+declare const eventDepths: GPURasterInfiltrationProps['state']['eventDepths'];
+declare const output: GPURasterInfiltrationProps['output'];
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'infiltration-controls',
+  format: 'float32',
+  length: GPU_RASTER_INFILTRATION_PARAMETER_LENGTH,
+  values: getGPURasterInfiltrationParameterValues({
+    timeStep: 300,
+    hydraulicConductivity: 2e-6,
+    wettingFrontSuctionHead: 0.12,
+    moistureDeficit: 0.25
+  })
+});
+
+const infiltration = new GPURasterInfiltration({
+  grid,
+  rainfall,
+  model: {method: 'green-ampt'},
+  state: {eventDepths},
+  parameters: parameters.importToGraph(graph),
+  output
+});
+graph.add(infiltration);
+const rainfallExcess = infiltration.raster.getBand('rainfallExcessRate');
+```
+
+Use distinct physical buffers for all writable ports and a persistent graph buffer for state.
+Initialize state to zero for a new event before compiling and submitting the graph. An event state
+row is packed `float32x4`, in meters. The lanes hold event rainfall, its rounding remainder,
+cumulative infiltration, and its rounding remainder in that order. Keep all four words across
+submissions. The event accumulators track rainfall and infiltration independently of surface-water
+depth. The two-word accumulators carry the rounding residual between runs. This preserves increments
+such as 1 mm/h over 1 s (about 0.28 µm) even when they are below the float32 spacing at the current
+depth. The published cumulative infiltration band has one float32 word per cell.
+
+Before each submission, write the current rainfall and parameters, including the duration. The model
+assumes rain is constant within each step. Keep soil parameters fixed during an event for standard
+Green–Ampt or SCS semantics. Each encoding advances the state once and writes fresh outputs. Invalid
+cells produce NaN in all three numeric bands and zero in `output.validity`. Their state is
+preserved. With a capped solve, the bracket midpoint advances state and
+`output.status.iterationLimitReached` is one. `iterationCount` is the maximum bisection count over
+usable cells, and `converged` is one when none exhausted the budget. Consult cell validity
+separately.
+
+`infiltrationRate` and `rainfallExcessRate` report interval averages in m/s. `cumulativeInfiltration`
+reports the event total in meters. The contributor's `raster` borrows all three output bands and
+their shared validity view.
+
+For Green–Ampt, the wetting-front suction head times the initial moisture deficit defines the
+capillary head. The method consumes rainfall at the supply rate until Mein–Larson ponding, then
+solves the implicit integrated infiltration equation by bisection. The stopping rule is a relative
+bracket width of `1e-6` for the ponded increment, measured in float32. The bracket uses normalized
+depth to avoid small dimensional stopping thresholds. Near ponding, the converged excess is
+calculated directly from the integrated equation. The ponding threshold still uses float32, and
+subnormal amounts may flush to zero. Zero conductivity makes all rain excess. Zero effective suction
+reduces the capacity to saturated conductivity. Dry steps retain state. The model assumes
+homogeneous soil within a cell and omits redistribution and recovery during dry gaps.
+
+For SCS, choose `model.method: 'scs-curve-number'` and supply `curveNumber` as a scalar or band. The
+potential retention is `S = 0.254 * (100 / CN - 1)` meters and initial abstraction is
+`initialAbstractionRatio * S`. The default ratio is 0.2. Once cumulative rainfall exceeds initial
+abstraction, let `Pnet` be cumulative rainfall minus initial abstraction. Event excess is
+`Pnet² / (Pnet + S)`. The contributor computes the change in excess over each interval. CN 100
+sends all rain to excess. The SCS infiltration output includes initial abstraction and represents
+total retained rainfall.
+
+Supported float32 values are rates from 0 to 100 m/s, suction head from 0 to 1,000,000 m, moisture
+deficit from 0 to 1, curve number from 1 to 100, abstraction ratio from 0 to 1, and duration from 1
+µs to 100,000,000 s. Each persistent depth high word is limited to approximately 10¹² m. Omitted
+soil scalars are unavailable unless their corresponding bands are bound.
+
+Use the `rainfallExcessRate` band as rainfall forcing on the same grid with a matching interval.
+Set fallback rainfall and infiltration deduction to zero to avoid counting the same losses twice.
+[Surface runoff API](./terrain-processing.md#gputerrainsurfacerunoff)
+
+The grid can contain up to 1,048,576 cells. Each four-word per-cell binding is at most 16 MiB. The
+full Green–Ampt band route requires a device limit of at least seven storage bindings per
+shader stage. Soil preparation binds the settings buffer only when a soil field is a scalar. Each bound input band adds one
+conversion dispatch with 8 × 8 workgroups, and the status reduction requires 256 invocations per
+workgroup. `maximumIterations` defaults to 32 and accepts 0–64. SCS uses zero iterations.
+
+{/* lens:GPURasterInfiltration */}
+
+{/* parameters: GPURasterInfiltration generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPURasterInfiltration` parameters
+
+Import from `@luma-contributors/analysis/gpu-terrain`: `GPURasterInfiltration`.
+
+- Packer: `getGPURasterInfiltrationParameterValues(settings)`, writes `GPU_RASTER_INFILTRATION_PARAMETER_LENGTH` (6) `float32` values.
+
+Parameter-buffer settings packed by `getGPURasterInfiltrationParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `timeStep` | `number` | Duration of this rainfall interval in seconds. |
+| `hydraulicConductivity` (optional) | `number` | Green-Ampt saturated hydraulic conductivity, in m/s. Required unless bound as a band. |
+| `wettingFrontSuctionHead` (optional) | `number` | Green-Ampt wetting-front suction head, in meters. Required unless bound as a band. |
+| `moistureDeficit` (optional) | `number` | Green-Ampt volumetric moisture deficit in [0, 1]. Required unless bound as a band. |
+| `curveNumber` (optional) | `number` | SCS curve number in [1, 100]. Required unless bound as a band. |
+| `initialAbstractionRatio` (optional) | `number` | SCS initial abstraction as a fraction of potential retention in [0, 1]. Defaults to 0.2. |
 
 {/* /parameters */}
 

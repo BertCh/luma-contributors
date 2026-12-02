@@ -7,6 +7,14 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the dataframe cases. */
 export const DATAFRAME_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPUEnsembleReliability',
+    name: 'one cell above the core ensemble binding limit at maximum members',
+    kind: 'binding',
+    limit: 134217728,
+    rejects:
+      /^Error: ensemble-reliability ensemble chunk 0 needs 134218240 bytes in one binding \(limit 134217728\); reduce the chunk row count or output capacity$/
+  },
+  {
     exportName: 'GPUColumnProfile',
     name: 'numeric rows one above the storage binding maximum',
     kind: 'binding',

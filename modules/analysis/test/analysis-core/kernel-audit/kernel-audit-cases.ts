@@ -4,6 +4,7 @@
 
 import {NETWORK_CENTRALITY_SCHEDULE_KERNEL_AUDIT_CASES} from '../../gpu-network/network-centrality/network-centrality-kernel-audit-cases';
 import {FITTING_KERNEL_AUDIT_CASES} from './cases-fitting-kernels';
+import {NEURAL_KERNEL_AUDIT_CASES} from './cases-neural-kernels';
 import {COMPUTATION_RECORD_AUDIT_CASES} from './cases-computation-record';
 import {QUANTILE_LISA_AUDIT_CASES} from './cases-quantile-lisa';
 import {COREGIONALIZATION_FIT_AUDIT_CASES} from './cases-coregionalization-fit';
@@ -70,6 +71,7 @@ import {SPLAT_ATTRIBUTE_CASES} from './cases-splat-attribute';
 import {SPLAT_AXES_CASES} from './cases-splat-axes';
 import {SPLAT_CHANGE_CASES} from './cases-splat-change';
 import {SPLAT_CLUSTER_CASES} from './cases-splat-cluster';
+import {SPLAT_COLLISION_CASES} from './cases-splat-collision';
 import {SPLAT_COMPOSITE_CASES} from './cases-splat-composite';
 import {SPLAT_CONTRIBUTION_CASES} from './cases-splat-contribution';
 import {SPLAT_DENSITY_CASES} from './cases-splat-density';
@@ -93,6 +95,7 @@ import {SPLAT_SIMPLIFY_CASES} from './cases-splat-simplify';
 import {SPLAT_SKYVIEW_CASES} from './cases-splat-skyview';
 import {SPLAT_SOLAR_CASES} from './cases-splat-solar';
 import {SPLAT_TRANSFORM_CASES} from './cases-splat-transform';
+import {SPLAT_VIEW_COLOR_CASES} from './cases-splat-view-color';
 import {SPLAT_TSDF_CASES} from './cases-splat-tsdf';
 import {SPLAT_UNPROJECT_CASES} from './cases-splat-unproject';
 import {SPLAT_VARIANCE_CASES} from './cases-splat-variance';
@@ -152,6 +155,7 @@ export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCas
     ...EXACT_NATURAL_BREAKS_AUDIT_CASES
   ],
   'analysis-core': FITTING_KERNEL_AUDIT_CASES,
+  'neural-kernels': NEURAL_KERNEL_AUDIT_CASES,
   'computation-record': COMPUTATION_RECORD_AUDIT_CASES,
   raster: RASTER_CASES,
   terrain: TERRAIN_CASES,
@@ -166,6 +170,7 @@ export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCas
   'splat-axes': SPLAT_AXES_CASES,
   'splat-change': SPLAT_CHANGE_CASES,
   'splat-cluster': SPLAT_CLUSTER_CASES,
+  'splat-collision': SPLAT_COLLISION_CASES,
   'splat-composite': SPLAT_COMPOSITE_CASES,
   'splat-contribution': SPLAT_CONTRIBUTION_CASES,
   'splat-density': SPLAT_DENSITY_CASES,
@@ -192,6 +197,7 @@ export const KERNEL_AUDIT_CASES: Readonly<Record<string, readonly KernelAuditCas
   'splat-tsdf': SPLAT_TSDF_CASES,
   'splat-unproject': SPLAT_UNPROJECT_CASES,
   'splat-variance': SPLAT_VARIANCE_CASES,
+  'splat-view-color': SPLAT_VIEW_COLOR_CASES,
   'splat-viewshed': SPLAT_VIEWSHED_CASES,
   'splat-voxel': SPLAT_VOXEL_CASES
 };

@@ -22,8 +22,7 @@
  * both their keys and their counters are equal. Each purpose sits in one word:
  * - `word: 'key'`: streams with a 32-bit seed use the key `(seed, id)`. Counter word 3 is 0, or
  *   another ID registered to the same feature.
- * - `word: 'counter'`: streams with a 64-bit seed (permutation inference) use both seed words as the
- *   key and put `id` in counter word 3.
+ * - `word: 'counter'`: streams with two key words use both words and put `id` in counter word 3.
  *
  * IDs are unique and nonzero, so key streams differ from each other in key word 1, counter streams
  * differ from each other in counter word 3, and a key stream differs from every counter stream in
@@ -35,7 +34,11 @@
  * @internal
  */
 export const PHILOX_PURPOSES = {
-  /** Model-fitting row order, counter (row, epoch, 0, purpose), two-word caller seed. */
+  /** Counter-addressed simulation draws with key `(seed, scenario)`. */
+  counterRandomStream: {id: 0x43525331, word: 'counter'},
+  /** Ensemble reliability rank ties, counter `(cell, 0, 0, 0)`, key `(seed, purpose)`. */
+  ensembleReliabilityRankTie: {id: 0x45524c54, word: 'key'},
+  /** Model fitting with a two-word seed: counter word 2 is 0 for row order, 1 for dense initialization, and 2 for the raster neural field's Gaussian Fourier basis. */
   fittingMinibatchOrder: {id: 0x4649544d, word: 'counter'},
   /** Gaussian fields, counter (mode or row, realization, phase tag, 0). */
   gaussianRandomField: {id: 0x47524631, word: 'key'},
@@ -51,6 +54,16 @@ export const PHILOX_PURPOSES = {
   particleAdvectionSpawn: {id: 4, word: 'key'},
   /** `GPUParticleAdvection` per-frame drop test, counter `(particle, frame, 0, 0)`. */
   particleAdvectionDrop: {id: 5, word: 'key'},
+  /** `GPURasterCellularAutomaton` transitions, counter `(cell, generation, 0, 0)`. */
+  cellularAutomaton: {id: 0x43454c4c, word: 'key'},
+  /** Growing NCA update mask, counter `(cell, generation, 0, 0)`. */
+  neuralCellularAutomatonUpdate: {id: 0x4e434131, word: 'key'},
+  /** XFeat affine hypothesis draws, counter `(hypothesis, 0, 0, 0)`. */
+  imageFeatureMatchAffineHypothesis: {id: 0x58464152, word: 'key'},
+  /** View-factor rays, counter `(element, sample, 0, 0)`, key `(seed, purpose)`. */
+  viewFactorRays: {id: 0x52415933, word: 'key'},
+  /** `GPUPhysarumNetwork` steering, counter `(agent, absolute step, 0, 0)`. */
+  physarumSteering: {id: 0x50485953, word: 'key'},
   /** `GPUDotDensity` per-slot Bernoulli remainder, counter `(slot, 0, 0, 0)`. */
   dotDensityRemainder: {id: 6, word: 'key'},
   /** `GPUDotDensity` candidate positions, counter `(slot, rank, attempt, 0)`. */
@@ -65,10 +78,15 @@ export const PHILOX_PURPOSES = {
   conditionalGaussianSimulation: {id: 0x43475349, word: 'key'},
   /** `GPUSplatToPointCloud` samples, counter `(row, sample, attempt, 0)`. */
   splatToPointCloud: {id: 0x53504c53, word: 'key'},
-  /** `GPUSplatSimulateLiDAR` range errors and dropout, counter `(beamIndex, 0, 0, 0)`. */
+  /**
+   * LiDAR range errors and dropout. The counter is `(beamIndex, 0, 0, 0)` for
+   * `GPUSplatSimulateLiDAR` and `(pulseId, rangeGroup, 1, 0)` for `GPULidarNoiseModel`.
+   */
   splatSimulateLiDAR: {id: 0x534c4944, word: 'key'},
   /** Spatially balanced sampling, counter defined by the finite-frame sampling design. */
   spatialBalancedSampling: {id: 0x53425350, word: 'key'},
+  /** Poisson-disk darts, fallback starts and phase permutations use distinct counters. */
+  poissonDiskSampling: {id: 0x5044534b, word: 'key'},
   /** Continuous spatial sampling, counter defined by the lattice sampling design. */
   continuousSpatialSampling: {id: 0x43535350, word: 'key'},
   /** `GPUSpatialWeightsTraces` probes (`'TRAC'`), counter `(probe, row / 4, 0, 'PROB')`. */

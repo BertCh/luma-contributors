@@ -1421,6 +1421,83 @@ graph.compile().encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'stable'
   },
   {
+    id: 'poisson-disk-sample',
+    symbol: 'GPUPoissonDiskSample',
+    kind: 'class',
+    importPath: ANALYSIS,
+    title: 'Poisson-disk sampling',
+    summary:
+      'Generates seeded points at least a chosen distance apart in a rectangle or raster mask.',
+    explanation:
+      'Use it to spread sample sites across eligible ground with a fixed minimum separation. The GPU tries seeded candidates, then checks coverage with probes.',
+    dataTypes: {input: ['raster'], output: ['points', 'table']},
+    useCases: ['simulate'],
+    domains: ['ecology', 'spatial-statistics'],
+    params: [
+      {
+        name: 'domain',
+        type: 'GPUPoissonDiskSampleDomain',
+        required: true,
+        description: 'Planar rectangle or enabled pixels of an axis-aligned area raster.'
+      },
+      {
+        name: 'radius',
+        type: 'number',
+        required: true,
+        description: 'Minimum separation between sample points in native planar units.'
+      },
+      {name: 'seed', type: 'number', default: '0', description: 'Random seed as a uint32 word.'},
+      {
+        name: 'attemptsPerRound',
+        type: 'number',
+        default: '8',
+        description: 'Random dart attempts per enabled, unoccupied cell per round.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '16',
+        description:
+          'Sampling round budget. Zero publishes the initial diagnostics without sampling.'
+      },
+      {
+        name: 'output',
+        type: 'GPUPoissonDiskSampleOutput',
+        required: true,
+        description: 'Packed point and ID destinations with one-row status views.'
+      }
+    ],
+    outputs: [
+      {name: 'positions', type: F32X2, description: 'Sample points in native planar coordinates.'},
+      {name: 'ids', type: U32, description: 'Ascending row-major sampling cell IDs.'},
+      {
+        name: 'status',
+        type: 'GPUPoissonDiskSampleStatus',
+        description: 'Counts, overflow, convergence and bounded coverage certification.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '${GRAPH}';
+import {GPUPoissonDiskSample} from '${ANALYSIS}';
+
+const graph = new GPUCommandGraph(device, {id: 'sampling'});
+// positions, ids and all nine status views are caller-owned
+graph.add(
+  new GPUPoissonDiskSample({
+    domain: {kind: 'rectangle', bounds: [0, 0, 100, 60]},
+    radius: 5,
+    seed: 79,
+    output: {positions, ids, status}
+  })
+);
+const encoder = device.createCommandEncoder();
+(await graph.compileAsync()).encode(encoder, {parameters: undefined});
+device.submit(encoder.finish());`,
+    preview: {kind: 'points', seed: 79, caption: 'Seeded points with a minimum separation.'},
+    related: ['continuous-spatial-sample', 'spatial-balanced-sample'],
+    reference: 'api/gpu-spatial-analysis/point-process',
+    maturity: 'experimental'
+  },
+  {
     id: 'spatial-balanced-sample',
     symbol: 'GPUSpatialBalancedSample',
     kind: 'class',

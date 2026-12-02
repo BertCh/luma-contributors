@@ -8,6 +8,11 @@ import {
   GPU_POINT_BUFFER_PARAMETER_LENGTH
 } from '../../../src/geospatial-analysis/index';
 import {
+  GPULidarNoiseModel,
+  GPU_LIDAR_NOISE_MAXIMUM_RETURNS,
+  GPU_LIDAR_NOISE_MAXIMUM_SAMPLE_COUNT,
+  GPU_LIDAR_NOISE_MAXIMUM_SUB_RAYS,
+  GPU_LIDAR_NOISE_PARAMETER_LENGTH,
   GPUPointCloudChange,
   GPUPointCloudCoverageValidity,
   GPUPointCloudNormalScale,
@@ -365,6 +370,53 @@ function getPointCloudLimitCases(): KernelAuditCase[] {
 
 /** Kernel-audit cases for point clouds and datum grids. */
 export const POINTCLOUD_AND_DATUM_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPULidarNoiseModel',
+    name: 'maximum sub-rays and returns with all optional bindings',
+    build: ({graph, view, construct}) => {
+      const subRayCount = GPU_LIDAR_NOISE_MAXIMUM_SUB_RAYS;
+      const maximumReturns = GPU_LIDAR_NOISE_MAXIMUM_RETURNS;
+      const pulseCount = Math.floor(GPU_LIDAR_NOISE_MAXIMUM_SAMPLE_COUNT / subRayCount);
+      const sampleCount = pulseCount * subRayCount;
+      const capacity = pulseCount * maximumReturns;
+      const statusWord = () => view('uint32', 1);
+      graph.add(
+        construct(GPULidarNoiseModel, {
+          pulseIds: view('uint32', pulseCount),
+          directions: view('float32x3', pulseCount),
+          ranges: view('float32', sampleCount),
+          sampleAttributes: view('float32x3', sampleCount),
+          mask: view('uint32', sampleCount),
+          inputStatus: {
+            candidateOverflow: statusWord(),
+            overflow: statusWord(),
+            unresolvedCount: statusWord(),
+            complete: statusWord()
+          },
+          parameters: view('uint32', GPU_LIDAR_NOISE_PARAMETER_LENGTH),
+          subRayCount,
+          maximumReturns,
+          output: {
+            ids: view('uint32', capacity),
+            positions: view('float32x3', capacity),
+            ranges: view('float32', capacity),
+            intensities: view('float32', capacity),
+            sourcePulseRows: view('uint32', capacity),
+            returnNumbers: view('uint32', capacity),
+            status: {
+              count: statusWord(),
+              requiredCount: statusWord(),
+              overflow: statusWord(),
+              candidateOverflow: statusWord(),
+              complete: statusWord(),
+              approximation: statusWord(),
+              inputIncomplete: statusWord()
+            }
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUPointCloudChange',
     name: 'transform alignment, full uncertainty at the unindexed work limit',

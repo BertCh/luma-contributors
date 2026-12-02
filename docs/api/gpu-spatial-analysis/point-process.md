@@ -19,6 +19,7 @@ does not change an existing instance.
 | `GPUNetworkKernelDensity` | Branch-length quadrature-normalized shortest-path intensity | At most 65,536 queries, 65,536 events, and 16,777,216 distances. `output.validity` is 1 for a usable query and 0 for an invalid or suppressed query. An event with no positive quadrature support invalidates every query. |
 | `GPUNetworkInhomogeneousK` | Supplied-intensity network K with optional Ang geometry correction and three normalization conventions | 1024 events, 256 radii, explicit pair budget; per-radius invalidity bitmask |
 | `GPUOPTICS` | Exact reachability ordering, core distances, predecessors and DBSCAN/xi extraction | 4096 events with the exhaustive reachability step, 1,048,576 with `neighborIndex: 'grid'` (the default above 4096), where xi extraction is limited to 65,536; minimumSamples up to 256, explicit maximumIterations; visited count, completion flag and excluded-invalid-row count |
+| [`GPUPoissonDiskSample`](#gpupoissondisksample) | Seeded points with a minimum separation in a rectangle or raster mask | Up to 1,048,576 sampling cells and output rows, with overflow, convergence and coverage status |
 | `GPUSpatialBalancedSample` | Finite-point stratified equal/unequal probability selection and design weights | 4096 frame rows, 256 strata; per-stratum selected count and status 0 success, 1 invalid design/frame, 2 random-draw exhaustion |
 
 ## Intensity and polygon corrections
@@ -332,3 +333,88 @@ This executable example draws a primary and an independent replacement design in
 ::lens{scenario=gpu-spatial-analysis.continuous-spatial-sample rung=result caption="Inspect continuous primary and replacement sites, weights and provenance"}
 
 ::lens{scenario=gpu-spatial-analysis.continuous-spatial-sample rung=graph caption="Inspect the actual GPU sampling graph and captures"}
+
+## `GPUPoissonDiskSample`
+
+Generate continuous points at least `radius` apart with `GPUPoissonDiskSample` from
+`@luma-contributors/analysis/gpu-spatial-analysis`. Distances use native Euclidean units in
+a shared planar frame. A local Lambert equal-area frame is supported when the coordinates
+are already projected. Pass `{kind: 'rectangle', bounds: [minX, minY, maxX, maxY]}` or
+`{kind: 'raster', grid, mask}`. Raster grids use area pixels and axis-aligned affines, with
+signed column and row scales. When supplied, CRS metadata must identify planar linear units
+compatible with the spatial context. An explicit metre declaration requires a verified
+metre scale for both horizontal axes. Supply projected or engineering CRS metadata with that
+scale, or a metre spatial frame for an otherwise unlabelled affine. Use a packed
+`uint32` buffer band with unit scale and
+zero offset. A pixel is enabled when its mask word is nonzero, differs from the optional
+no-data word, and has nonzero validity if the band supplies a validity view.
+
+Sampling uses cells near `radius / √2`, subdividing raster pixels along their affine axes.
+The GPU permutes the order of up to 25 spatial phases per round, tries seeded darts, and uses
+probe candidates to fill gaps. Each cell holds at most one accepted point. The GPU stops
+when every enabled cell is covered at probe resolution or the round budget runs out.
+`attemptsPerRound` accepts 1–32 and defaults to 8. `maximumIterations` accepts 0–16 and defaults
+to 16. A zero budget publishes initial diagnostics without sampling. Radius must encode to
+float32 in [2⁻⁵⁰, 2⁵⁰]. Domain endpoints must lie within 4096
+radii of the origin. Rectangle extents must be at least `radius / 256` and raster pixel
+dimensions at least `radius / 3`. The sampling grid and each output are capped at 1,048,576 rows.
+
+Add the sampler with `graph.add(sampler)`. Supply equal-length packed `float32x2`
+`output.positions` and `uint32` `output.ids` views. IDs are ascending row-major indices in
+`sampler.gridSize`. Its axes follow the domain. Only the first `output.status.count` rows
+are written, and minimum separation holds for any published prefix. Capacity zero queries
+the number of samples without writing points.
+
+A fixed seed and inputs replay the same sample on the same compiled graph and device.
+The seed defaults to 0. To change it between encodings, write
+`getGPUPoissonDiskSampleParameterValues(seed)` to a one-row `uint32` parameter buffer and
+pass its view as `parameters`. This view takes precedence over the scalar seed. Mask and
+validity contents are also read at each encoding. To move or rescale a raster while keeping
+its CRS, dimensions and subdivisions, write
+`getGPUPoissonDiskSampleRasterParameterValues(grid, radius, constructionGrid)` to the
+six-row `float32` `rasterParameters` view. Invalid resident geometry yields an empty output
+with convergence and completeness cleared. Radius, budget, view layouts and optional
+binding presence are fixed when building the graph.
+
+Each status field is a separate one-row `uint32` view.
+
+| Field | Meaning |
+| --- | --- |
+| `count` | Published sample count, clamped to output capacity. |
+| `requiredCount` | Exact number of accepted samples before truncation. |
+| `overflow` | The required count exceeds output capacity. |
+| `unresolvedCount` | Enabled cells with at least one uncovered probe. |
+| `iterationCount` | Rounds executed on the GPU. |
+| `converged` | All enabled cells are covered at probe resolution. |
+| `iterationLimitReached` | The budget ran out with unresolved cells. |
+| `complete` | The sampler converged and published all accepted samples. |
+| `approximation` | One, because the coverage certificate includes a tolerance. |
+
+When `complete = 1`, every eligible location is within `POISSON_COVERAGE_FACTOR * radius`
+of a published point. The factor is 1.0703125 and accounts for spacing between probes and
+float32 rounding. An all-excluded mask converges in zero rounds. A zero-round budget on a
+nonempty domain returns no samples and reports the initial unresolved cell count.
+
+{/* lens:GPUPoissonDiskSample */}
+
+### `GPUPoissonDiskSampleOperation`
+
+For a named-value `GPUGraph`, provide the same settings and a `capacity`. Bind raster mask
+values and optional validity, resident seed and resident raster geometry by graph value
+name as applicable. Name the two compact output vectors and each of the nine status
+destinations. The form lowers to `GPUPoissonDiskSample` with the same sampling contract.
+
+{/* parameters: GPUPoissonDiskSample generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUPoissonDiskSample` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUPoissonDiskSample`.
+
+- Packer: `getGPUPoissonDiskSampleParameterValues(seed)`, writes the `uint32` parameter view.
+  - `seed` (`number`)
+- Packer: `getGPUPoissonDiskSampleRasterParameterValues(grid, radius, template?)`, writes the `float32` parameter view.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+  - `radius` (`number`)
+  - `template` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+{/* /parameters */}

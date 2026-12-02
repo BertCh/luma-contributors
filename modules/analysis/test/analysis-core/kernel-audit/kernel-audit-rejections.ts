@@ -54,6 +54,7 @@ import {SPLAT_SIMPLIFY_REJECTIONS} from './rejections-splat-simplify';
 import {SPLAT_SKYVIEW_REJECTIONS} from './rejections-splat-skyview';
 import {SPLAT_SOLAR_REJECTIONS} from './rejections-splat-solar';
 import {SPLAT_TRANSFORM_REJECTIONS} from './rejections-splat-transform';
+import {SPLAT_VIEW_COLOR_REJECTIONS} from './rejections-splat-view-color';
 import {SPLAT_TSDF_REJECTIONS} from './rejections-splat-tsdf';
 import {SPLAT_UNPROJECT_REJECTIONS} from './rejections-splat-unproject';
 import {SPLAT_VARIANCE_REJECTIONS} from './rejections-splat-variance';
@@ -121,6 +122,7 @@ const rejectionTables: readonly KernelAuditRejection[] = [
   ...SPLAT_TSDF_REJECTIONS,
   ...SPLAT_UNPROJECT_REJECTIONS,
   ...SPLAT_VARIANCE_REJECTIONS,
+  ...SPLAT_VIEW_COLOR_REJECTIONS,
   ...SPLAT_VIEWSHED_REJECTIONS,
   ...SPLAT_VOXEL_REJECTIONS
 ];

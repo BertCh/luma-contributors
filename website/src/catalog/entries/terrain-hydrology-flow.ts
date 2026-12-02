@@ -191,6 +191,594 @@ device.submit();`,
     maturity: 'stable'
   },
   {
+    id: 'terrain-surface-runoff',
+    symbol: 'GPUTerrainSurfaceRunoff',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Terrain surface runoff',
+    summary: 'Simulates shallow runoff and inundation over an elevation raster.',
+    explanation:
+      'Use this for shallow floodplain flow driven by rain and differences in water level. The solver accounts for friction, infiltration and water leaving the grid. The live example shows changing water depth in a synthetic channel.',
+    dataTypes: {input: ['terrain'], output: ['raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      gridParameter,
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'DEM elevations in meters. No-data cells act as impermeable walls.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Packed controls including timeStep, rainfallRate, roughness and infiltration.'
+      },
+      {
+        name: 'state',
+        type: 'GPUTerrainSurfaceRunoffState',
+        required: true,
+        description: 'Persistent depth, depth remainder, face discharge and maximum depth.'
+      },
+      {
+        name: 'stepCount',
+        type: 'number',
+        required: true,
+        description: 'Steps per run, from 0 to 256.'
+      },
+      {
+        name: 'boundary',
+        type: 'GPUTerrainSurfaceRunoffBoundary',
+        default: 'closed',
+        description: 'Closed walls or outward-only drainage at the grid perimeter.'
+      },
+      {
+        name: 'timeStepping',
+        type: 'GPUTerrainSurfaceRunoffTimeStepping',
+        default: 'adaptive',
+        description: 'Cap each step at the CFL bound or refuse an oversized fixed step.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainSurfaceRunoffOutput',
+        required: true,
+        description: 'Caller-owned views for speed, cell validity and run diagnostics.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'state.depth',
+        type: 'GraphDataView<"float32">',
+        description: 'Updated water depth in meters. Keep the remainder for continuation.'
+      },
+      {
+        name: 'state.maximumDepth',
+        type: 'GraphDataView<"float32">',
+        description: 'Highest depth reached at each cell since initialization.'
+      },
+      {
+        name: 'velocityMagnitude',
+        type: 'GraphDataView<"float32">',
+        description: 'Cell-centered speed in m/s.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'Nonzero for DEM cells with usable depth and speed.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainSurfaceRunoffStatus',
+        description: 'Accepted steps, CFL refusal, elapsed time and a water-volume ledger.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUTerrainSurfaceRunoff, getGPUTerrainSurfaceRunoffParameterValues,
+  GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'runoff-parameters', format: 'float32',
+  length: GPU_TERRAIN_SURFACE_RUNOFF_PARAMETER_LENGTH,
+  values: getGPUTerrainSurfaceRunoffParameterValues({rainfallRate: 0.00001}, grid)
+});
+
+// elevation is a DEM band. state and output contain caller-owned graph views.
+// Initialize the four persistent state buffers before the first encoding.
+graph.add(new GPUTerrainSurfaceRunoff({
+  grid, elevation, parameters: parameters.importToGraph(graph),
+  state, output, stepCount: 20, boundary: 'open'
+}));`,
+    preview: {kind: 'terrain', caption: 'Water depth after 20 steps in a synthetic channel.'},
+    related: ['terrain-flow', 'terrain-watersheds', 'terrain-height-above-drainage'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-tracer-transport',
+    symbol: 'GPURasterTracerTransport',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Raster tracer transport',
+    summary: 'Moves a tracer through shallow flow with advection, diffusion, decay and settling.',
+    explanation:
+      'Use signed face discharges to track dissolved or settling material and account for its mass. In the preview, a pulse drifts downstream as time increases and spreads as diffusivity increases.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      gridParameter,
+      {
+        name: 'depth',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Water depth in meters at the start of the interval.'
+      },
+      {
+        name: 'mass',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Initial tracer mass per unit ground area.'
+      },
+      {
+        name: 'faceDischargeX',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Discharge in m³/s toward increasing columns, (width + 1) × height.'
+      },
+      {
+        name: 'faceDischargeY',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Discharge in m³/s toward increasing rows, width × (height + 1).'
+      },
+      {
+        ...parametersParameter,
+        description: 'Packed grid geometry, timeStep, diffusivity and reaction settings.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        required: true,
+        description: 'Budget of 0–256 stable substeps. Zero publishes a checkpoint.'
+      },
+      {
+        name: 'output',
+        type: 'GPURasterTracerTransportOutput',
+        required: true,
+        description: 'Distinct caller-owned raster and diagnostic views.'
+      }
+    ],
+    outputs: [
+      {name: 'mass', type: 'GraphDataView<"float32">', description: 'Tracer mass per ground area.'},
+      {
+        name: 'concentration',
+        type: 'GraphDataView<"float32">',
+        description: 'Tracer mass per water volume. Undefined cells contain NaN.'
+      },
+      {name: 'validity', type: 'GraphDataView<"uint32">', description: 'One per valid wet cell.'},
+      {
+        name: 'status',
+        type: 'GPURasterTracerTransportStatus',
+        description: 'Completeness, elapsed time, bounds and the domain mass ledger.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPURasterTracerTransport, getGPURasterTracerTransportParameterValues,
+  GPU_RASTER_TRACER_TRANSPORT_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const settings = new GPUParameterBuffer(device, {
+  id: 'tracer-settings', format: 'float32',
+  length: GPU_RASTER_TRACER_TRANSPORT_PARAMETER_LENGTH,
+  values: getGPURasterTracerTransportParameterValues({timeStep: 3, diffusivity: 0.2}, grid)
+});
+graph.add(new GPURasterTracerTransport({
+  grid, depth, mass, faceDischargeX, faceDischargeY,
+  parameters: settings.importToGraph(graph),
+  boundary: 'open', scheme: 'muscl', maximumIterations: 48, output
+}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Concentration after a pulse drifts and spreads in uniform flow.'
+    },
+    related: ['terrain-surface-runoff', 'raster-diffusion', 'raster-inundation-record'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-inundation-record',
+    symbol: 'GPURasterInundationRecord',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Raster inundation record',
+    summary: 'Tracks flood depth, arrival, duration, flow peaks and hazard at each raster cell.',
+    explanation:
+      'Use aligned water-depth and speed samples from successive accepted flow steps. The live example replays a synthetic flood front and maps time above the chosen depth threshold.',
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      gridParameter,
+      {
+        name: 'depth',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Calibrated sample of water depth in meters.'
+      },
+      {
+        name: 'velocityMagnitude',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Calibrated sample of cell-centered speed in m/s.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'Packed stepIndex, timeStepSeconds, depth thresholds and debrisFactor.'
+      },
+      {
+        name: 'output',
+        type: 'GPURasterInundationRecordOutput',
+        required: true,
+        description: 'Distinct persistent views for statistics, steps and validity.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'statistics',
+        type: 'GraphDataView<"float32">',
+        description: 'Maximum depth, duration, three flow peaks and the duration remainder.'
+      },
+      {
+        name: 'steps',
+        type: 'GraphDataView<"uint32">',
+        description: 'First arrival step and count of samples above the duration threshold.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'Latest-step bitmask for depth, duration, speed, momentum and hazard.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPURasterInundationRecord, getGPURasterInundationRecordParameterValues,
+  GPU_RASTER_INUNDATION_RECORD_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'inundation-settings', format: 'uint32',
+  length: GPU_RASTER_INUNDATION_RECORD_PARAMETER_LENGTH,
+  values: getGPURasterInundationRecordParameterValues({
+    stepIndex: 0, timeStepSeconds: 1, durationDepthThreshold: 0.5
+  })
+});
+// This graph initializes the record and adds its first sample.
+// For later samples, encode update nodes without the reset.
+graph.add(GPURasterInundationRecord.getResetCommandNodes(graph, output));
+const record = new GPURasterInundationRecord({
+  grid, depth, velocityMagnitude, parameters: parameters.importToGraph(graph), output
+});
+graph.add(record);
+const {durationSeconds} = record.getOutputViews(graph);`,
+    preview: {
+      kind: 'raster',
+      caption: 'Time above a depth threshold along a synthetic flood front.'
+    },
+    related: ['terrain-surface-runoff', 'terrain-height-above-drainage', 'raster-infiltration'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-infiltration',
+    symbol: 'GPURasterInfiltration',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Raster infiltration',
+    summary:
+      'Splits raster rainfall into water retained by the soil and excess available for runoff.',
+    explanation:
+      'Choose Green–Ampt or SCS curve number and carry event depths across intervals. The preview uses Green–Ampt over synthetic soils. Longer rain and weaker suction can leave more water available for runoff.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      {...gridParameter, description: 'Shared affine grid for rainfall, soils and outputs.'},
+      {
+        name: 'rainfall',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Aligned rainfall rate band in m/s after calibration.'
+      },
+      {
+        name: 'model',
+        type: 'GPURasterInfiltrationModel',
+        required: true,
+        description: 'Green–Ampt or SCS curve number, with optional aligned soil bands.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Packed timeStep and soil controls from the infiltration settings packer.'
+      },
+      {
+        name: 'state',
+        type: 'GPURasterInfiltrationState',
+        required: true,
+        description: 'Persistent float32x4 event depth rows, cleared at the start of an event.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '32',
+        description: 'Green–Ampt bisection budget per cell, from 0 to 64.'
+      },
+      {
+        name: 'output',
+        type: 'GPURasterInfiltrationOutput',
+        required: true,
+        description: 'Distinct writable views for raster values, validity and solve status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'infiltrationRate',
+        type: 'GraphDataView<"float32">',
+        description: 'Interval-average infiltration or retained rainfall in m/s.'
+      },
+      {
+        name: 'cumulativeInfiltration',
+        type: 'GraphDataView<"float32">',
+        description: 'Total infiltrated or retained rainfall this event, in meters.'
+      },
+      {
+        name: 'rainfallExcessRate',
+        type: 'GraphDataView<"float32">',
+        description: 'Interval-average rainfall excess in m/s, usable as runoff forcing.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'Zero for cells that lack usable data or state.'
+      },
+      {
+        name: 'status',
+        type: 'GPURasterInfiltrationStatus',
+        description: 'Maximum iteration count, convergence and iteration limit flags.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPURasterInfiltration, getGPURasterInfiltrationParameterValues,
+  GPU_RASTER_INFILTRATION_PARAMETER_LENGTH
+} from '${TERRAIN}';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'infiltration-settings', format: 'float32',
+  length: GPU_RASTER_INFILTRATION_PARAMETER_LENGTH,
+  values: getGPURasterInfiltrationParameterValues({
+    timeStep: 300, hydraulicConductivity: 2e-6,
+    wettingFrontSuctionHead: 0.12, moistureDeficit: 0.25
+  })
+});
+
+// eventDepths is a persistent graph view. Clear it at the start of an event.
+const infiltration = new GPURasterInfiltration({
+  grid, rainfall, parameters: parameters.importToGraph(graph), output,
+  state: {eventDepths}, model: {method: 'green-ampt'}
+});
+graph.add(infiltration);
+const rainfallExcess = infiltration.raster.getBand('rainfallExcessRate');`,
+    preview: {kind: 'raster', caption: 'Rainfall excess over a synthetic soil map.'},
+    related: ['terrain-surface-runoff', 'terrain-flow', 'terrain-hydraulic-erosion'],
+    reference: TERRAIN_OPERATORS,
+    maturity: 'experimental'
+  },
+  {
+    id: 'terrain-hydraulic-erosion',
+    symbol: 'GPUTerrainHydraulicErosion',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Terrain hydraulic erosion',
+    summary:
+      'Simulates rainfall-driven erosion, deposition and sediment transport on an elevation raster.',
+    explanation:
+      'Steer rainfall and dissolution over a synthetic valley. Blue marks bed loss and red marks deposition. Four pipe discharges per cell follow the world directions given by the grid affine.',
+    dataTypes: {input: ['terrain'], output: ['terrain', 'raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      gridParameter,
+      {
+        ...parametersParameter,
+        description: 'Packed affine and controls including rainfallRate and dissolutionRate.'
+      },
+      {
+        name: 'stepCount',
+        type: 'number',
+        required: true,
+        description: 'Time steps per run, from 0 to 128.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainHydraulicErosionOutput',
+        required: true,
+        description: 'Caller-owned elevation, water, sediment, flux, velocity and status views.'
+      },
+      {
+        name: 'boundary',
+        type: 'GPUTerrainHydraulicErosionBoundary',
+        default: 'closed',
+        description: 'Closed walls or outward-only drainage at the grid perimeter.'
+      },
+      {
+        name: 'thermalErosion',
+        type: 'boolean',
+        default: 'false',
+        description: 'Enable downhill bed relaxation above the talus angle.'
+      },
+      {
+        name: 'cellSizeMode',
+        type: 'GPURasterCellSizeMode',
+        default: 'uniform',
+        description: 'Use metric affine axes or latitude-dependent ground distances.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'elevation',
+        type: 'GPURasterBufferBand<"float32">',
+        description: 'Bed elevation in meters, updated in place.'
+      },
+      {
+        name: 'waterDepth',
+        type: 'GraphDataView<"float32">',
+        description: 'Water depth in meters per cell.'
+      },
+      {
+        name: 'sediment',
+        type: 'GraphDataView<"float32">',
+        description: 'Suspended sediment as equivalent bed depth in meters per cell.'
+      },
+      {
+        name: 'outflowFlux',
+        type: 'GraphDataView<"float32">',
+        description:
+          'm³/s in increasing column, increasing row, decreasing column, and decreasing row'
+      },
+      {
+        name: 'velocity',
+        type: 'GraphDataView<"float32">',
+        description: 'Two velocity components per cell along increasing columns and rows.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainHydraulicErosionStatus',
+        description: 'Accepted steps, validity, completeness and the material volume ledger.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUTerrainHydraulicErosion, getGPUTerrainHydraulicErosionParameterValues,
+  GPU_TERRAIN_HYDRAULIC_EROSION_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'erosion-parameters', format: 'float32',
+  length: GPU_TERRAIN_HYDRAULIC_EROSION_PARAMETER_LENGTH,
+  values: getGPUTerrainHydraulicErosionParameterValues({rainfallRate: 0.01}, grid)
+});
+
+// output contains writable graph views. Initialize the DEM and state before encoding.
+graph.add(new GPUTerrainHydraulicErosion({
+  grid, parameters: parameters.importToGraph(graph), output,
+  stepCount: 16, boundary: 'open'
+}));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Bed elevation change after 16 time steps in a synthetic valley.'
+    },
+    related: ['terrain-surface-runoff', 'terrain-flow', 'terrain-watersheds'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
+    id: 'terrain-stream-power-erosion',
+    symbol: 'GPUTerrainStreamPowerErosion',
+    kind: 'class',
+    importPath: TERRAIN,
+    title: 'Terrain stream-power erosion',
+    summary:
+      'Lowers a terrain along D8 drainage and optionally relaxes slopes above a talus angle.',
+    explanation:
+      'Advance one implicit incision timestep over fixed flow directions and contributing area. Compare stronger incision along the channel with thermal redistribution on the valley slopes. The mass residual measures thermal volume closure.',
+    dataTypes: {input: ['terrain'], output: ['terrain', 'raster', 'table']},
+    useCases: ['simulate'],
+    domains: ['hydrology'],
+    params: [
+      gridParameter,
+      {
+        name: 'elevation',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Uncalibrated elevation in meters with optional validity.'
+      },
+      flowDirectionsParameter,
+      {
+        name: 'drainageArea',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'D8 contributing area in square meters, including the cell itself.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Packed grid and model settings including erodibility and thermalRelaxation.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'Drainage level budget, from 0 to 512, including outlet levels.'
+      },
+      {
+        name: 'cellSizeMode',
+        type: 'GPURasterCellSizeMode',
+        default: 'uniform',
+        description: 'Metric affine spacing or latitude-dependent ground spacing.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainStreamPowerErosionOutput',
+        required: true,
+        description: 'Separate writable elevation, validity and one-row status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'elevation',
+        type: 'GraphDataView<"float32">',
+        description: 'Updated elevation in meters. Missing cells are NaN.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One validity word per cell.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainStreamPowerErosionStatus',
+        description: 'Level count, convergence, budget exhaustion, validity and thermal residual.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUTerrainStreamPowerErosion, getGPUTerrainStreamPowerErosionParameterValues,
+  GPU_TERRAIN_STREAM_POWER_EROSION_PARAMETER_LENGTH
+} from '@luma-contributors/analysis/gpu-terrain';
+
+const parameters = new GPUParameterBuffer(device, {
+  id: 'stream-power-parameters', format: 'float32',
+  length: GPU_TERRAIN_STREAM_POWER_EROSION_PARAMETER_LENGTH,
+  values: getGPUTerrainStreamPowerErosionParameterValues({erodibility: 0.2}, grid)
+});
+// Use flowDirections and accumulation from D8 flow with accumulationUnits: 'area'.
+graph.add(new GPUTerrainStreamPowerErosion({
+  grid, elevation, flowDirections, drainageArea,
+  parameters: parameters.importToGraph(graph),
+  output: {elevation: erodedElevation, validity, status}
+}));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Elevation change after one timestep in a synthetic D8 valley.'
+    },
+    related: ['terrain-hydraulic-erosion', 'terrain-flow', 'terrain-stream-network'],
+    reference: TERRAIN_PROCESSING,
+    maturity: 'experimental'
+  },
+  {
     id: 'terrain-watersheds',
     symbol: 'GPUTerrainWatersheds',
     kind: 'class',
@@ -1459,6 +2047,223 @@ device.submit();`,
     lensScenario: 'gpu-raster.cost-distance-path',
     reference: RASTER_REFERENCE,
     maturity: 'stable'
+  },
+  {
+    id: 'raster-travel-time',
+    symbol: 'GPURasterTravelTime',
+    kind: 'class',
+    importPath: RASTER,
+    title: 'Raster travel time',
+    summary:
+      'Estimates the earliest arrival at each raster cell from seeds across a speed or slowness field.',
+    explanation:
+      'Use this for arrival fronts in a medium with direction-independent speed. The Eikonal solver approximates continuous travel across the grid. The live example shows how fronts bend at a boundary between two media.',
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['measure', 'simulate'],
+    domains: ['transport', 'ecology'],
+    params: [
+      gridParameter,
+      {
+        name: 'medium',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Calibrated speed or slowness band. Invalid or nonpositive cells are barriers.'
+      },
+      {
+        name: 'mediumKind',
+        type: "'speed' | 'slowness'",
+        default: 'speed',
+        description: 'Distance per time (speed) or time per distance (slowness).'
+      },
+      {
+        name: 'seedMask',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'One word per cell. Nonzero usable cells start at time zero.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Grid spacing and tolerance from getGPURasterTravelTimeParameterValues.'
+      },
+      {
+        name: 'cellSizeMode',
+        type: 'GPURasterCellSizeMode',
+        default: 'uniform',
+        description: 'Uniform grid spacing, or row-wise ground spacing in meters.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '128',
+        description: 'Maximum full sweeps, from 0 to 1024.'
+      },
+      {
+        name: 'output',
+        type: 'GPURasterTravelTimeOutput',
+        required: true,
+        description: 'Caller-owned travel times, validity and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'travelTimes',
+        type: 'GraphDataView<"float32">',
+        description: 'Time from the earliest seed. NaN at barriers and unreached cells.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: '1 for finite travel times, including tentative times.'
+      },
+      {
+        name: 'status.converged',
+        type: 'GraphDataView<"uint32">',
+        description: '1 after a sweep with no new cells and no decrease above tolerance.'
+      },
+      {
+        name: 'status.iterationLimitReached',
+        type: 'GraphDataView<"uint32">',
+        description: '1 when the sweep budget runs out before convergence.'
+      },
+      {
+        name: 'status.iterationCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional count of full sweeps, including the convergence check.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPURasterTravelTime, getGPURasterTravelTimeParameterValues, GPU_RASTER_TRAVEL_TIME_PARAMETER_LENGTH}
+  from '@luma-contributors/analysis/raster-analysis';
+
+const graph = new GPUCommandGraph(device, {id: 'travel-time'});
+const parameters = new GPUParameterBuffer(device, {
+  id: 'travel-parameters', format: 'float32', length: GPU_RASTER_TRAVEL_TIME_PARAMETER_LENGTH,
+  values: getGPURasterTravelTimeParameterValues({}, grid)
+});
+
+// medium: speed band; seedMask and the output fields: caller-owned graph views
+graph.add(new GPURasterTravelTime({
+  grid, medium, seedMask, parameters: parameters.importToGraph(graph),
+  output: {travelTimes, validity, status: {converged, iterationLimitReached}}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});
+device.submit();`,
+    preview: {kind: 'isochrones', caption: 'Arrival bands bend where the medium changes.'},
+    related: ['cost-distance', 'distance-field', 'walking-cost'],
+    reference: RASTER_REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-fire-spread',
+    symbol: 'GPURasterFireSpread',
+    kind: 'class',
+    importPath: RASTER,
+    title: 'Raster wildfire spread',
+    summary: 'Estimates wildfire arrival times and spread directions from ignition cells.',
+    explanation:
+      'Supply head-fire rates and directional spread shapes for a static scenario. The live example shows a front crossing a gap in a barrier on a synthetic raster. Arrival times approximate a continuous front, with larger directional errors for narrow ellipses.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['simulate', 'measure'],
+    domains: ['ecology'],
+    params: [
+      {...gridParameter, description: 'Orthogonal affine raster grid.'},
+      {
+        name: 'headRate',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Calibrated head-fire spread rate in ground meters per second.'
+      },
+      {
+        name: 'ignitionMask',
+        type: 'GraphDataView<"uint32">',
+        required: true,
+        description: 'One word per cell. Nonzero passable cells ignite at time zero.'
+      },
+      {
+        name: 'barrierMask',
+        type: 'GraphDataView<"uint32">',
+        description: 'A nonzero word makes a cell impassable.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Packed ground scale, lengthToBreadth and headDirectionRadians.'
+      },
+      {
+        name: 'stencil',
+        type: '8 | 16',
+        default: '16',
+        description: 'Cardinal and diagonal moves, plus knight moves in 16-neighbor mode.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '128',
+        description: 'Maximum number of relaxation rounds, from 0 to 1024.'
+      },
+      {
+        name: 'output',
+        type: 'GPURasterFireSpreadOutput',
+        required: true,
+        description: 'Caller-owned arrival times, incoming spread vectors and status views.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'arrivalTime',
+        type: 'GraphDataView<"float32">',
+        description: 'Elapsed seconds. Positive infinity at blocked or unreached cells.'
+      },
+      {
+        name: 'spreadDirection',
+        type: 'GraphDataView<"float32x2">',
+        description: 'Ground-unit column and row vector of the last incoming move.'
+      },
+      {
+        name: 'status.iterationCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Rounds executed, including the first unchanged round.'
+      },
+      {
+        name: 'status.converged',
+        type: 'GraphDataView<"uint32">',
+        description: '1 when arrival times reach a fixed point on the stencil.'
+      },
+      {
+        name: 'status.iterationLimitReached',
+        type: 'GraphDataView<"uint32">',
+        description: '1 if the budget ends before an unchanged round.'
+      },
+      {
+        name: 'status.approximation',
+        type: 'GraphDataView<"uint32">',
+        description: 'Optional flag set to 1 because the stencil samples a continuous front.'
+      }
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPURasterFireSpread, getGPURasterFireSpreadParameterValues, GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH}
+  from '@luma-contributors/analysis/raster-analysis';
+
+const graph = new GPUCommandGraph(device, {id: 'wildfire'});
+const parameters = new GPUParameterBuffer(device, {
+  id: 'fire-parameters', format: 'float32', length: GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH,
+  values: getGPURasterFireSpreadParameterValues({lengthToBreadth: 1.5, headDirectionRadians: 0.5}, grid)
+});
+
+// headRate is a raster band. Masks, arrivalTime, spreadDirection and status are graph views.
+graph.add(new GPURasterFireSpread({
+  grid, headRate, ignitionMask, barrierMask, parameters: parameters.importToGraph(graph),
+  output: {arrivalTime, spreadDirection, status: {iterationCount, converged, iterationLimitReached}}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});
+device.submit();`,
+    preview: {kind: 'isochrones', caption: 'Arrival times across a synthetic barrier with a gap.'},
+    related: ['raster-travel-time', 'cost-distance'],
+    reference: RASTER_REFERENCE,
+    maturity: 'experimental'
   },
   {
     id: 'distance-field',

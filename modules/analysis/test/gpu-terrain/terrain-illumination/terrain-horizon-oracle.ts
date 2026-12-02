@@ -95,15 +95,21 @@ export function computeTerrainHorizon(options: HorizonOracleOptions): HorizonOra
     const y0 = Math.floor(y);
     const x1 = Math.min(x0 + 1, width - 1);
     const y1 = Math.min(y0 + 1, height - 1);
-    if (!isValid(x0, y0) || !isValid(x1, y0) || !isValid(x0, y1) || !isValid(x1, y1)) {
-      return null;
-    }
     const fx = x - x0;
     const fy = y - y0;
-    const at = (column: number, row: number) => elevation[row * width + column];
-    const top = at(x0, y0) * (1 - fx) + at(x1, y0) * fx;
-    const bottom = at(x0, y1) * (1 - fx) + at(x1, y1) * fx;
-    return top * (1 - fy) + bottom * fy;
+    const corners = [
+      [x0, y0, (1 - fx) * (1 - fy)],
+      [x1, y0, fx * (1 - fy)],
+      [x0, y1, (1 - fx) * fy],
+      [x1, y1, fx * fy]
+    ];
+    let weightedElevation = 0;
+    for (const [column, row, weight] of corners) {
+      if (weight === 0) continue;
+      if (!isValid(column, row)) return null;
+      weightedElevation += weight * elevation[row * width + column];
+    }
+    return weightedElevation;
   };
   const pixelCount = width * height;
   const result: HorizonOracleResult = {

@@ -389,6 +389,84 @@ graph.add(new GPUTerrainContours({
     reference: REFERENCE,
     maturity: 'stable'
   },
+  {
+    id: 'terrain-adaptive-mesh',
+    symbol: 'GPUTerrainAdaptiveMesh',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Adaptive terrain mesh',
+    summary: 'Triangulates a square elevation tile within a chosen vertical error tolerance.',
+    explanation:
+      'Use it to keep fine triangles where the DEM changes sharply and coarser triangles on smooth ground. The mesh conforms within each tile, and neighboring tiles choose their boundary splits independently.',
+    dataTypes: {input: ['terrain'], output: []},
+    useCases: ['transform'],
+    domains: ['cartography'],
+    params: [
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Square grid with side 2^k + 1 up to 1025 and a nonsingular affine.'
+      },
+      {
+        name: 'elevation',
+        type: 'GPURasterBufferBand<"float32">',
+        required: true,
+        description: 'Packed elevation with identity calibration. Missing data refuses the tile.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Thirteen packed words with the original affine and vertical tolerance.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainAdaptiveMeshOutput',
+        required: true,
+        description: 'Caller-owned vertex, source row, triangle and status views.'
+      }
+    ],
+    outputs: [
+      {name: 'vertices', type: 'GraphDataView<"float32x3">', description: 'X, y and elevation.'},
+      {
+        name: 'vertexSourceRows',
+        type: 'GraphDataView<"uint32">',
+        description: 'Raster sample row for each vertex.'
+      },
+      {
+        name: 'triangles',
+        type: 'GraphDataView<"uint32x3">',
+        description: 'Counterclockwise triples of compact vertex indices.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainAdaptiveMeshStatus',
+        description: 'Published and required counts, validity, overflow and completeness.'
+      }
+    ],
+    example: `import {
+  GPUTerrainAdaptiveMesh,
+  GPU_TERRAIN_ADAPTIVE_MESH_PARAMETER_LENGTH,
+  getGPUTerrainAdaptiveMeshParameterValues
+} from '${IMPORT_PATH}';
+
+// settings is a float32 GPUParameterBuffer. Use GPU_TERRAIN_ADAPTIVE_MESH_PARAMETER_LENGTH.
+// Allocate geometry and one-row status views before compiling.
+settings.write(getGPUTerrainAdaptiveMeshParameterValues(grid, 4));
+graph.add(new GPUTerrainAdaptiveMesh({
+  grid, elevation, parameters: settings.importToGraph(graph),
+  output: {vertices, vertexSourceRows, triangles, status}
+}));`,
+    preview: {
+      kind: 'tessellation',
+      caption: 'Triangle density follows relief on a synthetic elevation tile.',
+      seed: 411
+    },
+    related: ['terrain-contours', 'terrain-ruggedness'],
+    reference: 'api/gpu-terrain/terrain-processing',
+    maturity: 'experimental'
+  },
   // ---------------------------------------------------------------- landforms and position
   {
     id: 'geomorphons',
@@ -1389,7 +1467,305 @@ parameters.write(getGPUPointHorizonVisibilityParameterValues(
     reference: REFERENCE,
     maturity: 'stable'
   },
+  // ---------------------------------------------------------------- signal propagation
+  {
+    id: 'terrain-noise-propagation',
+    symbol: 'GPUTerrainNoisePropagation',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Terrain noise propagation',
+    summary:
+      'Estimates outdoor A-weighted sound levels from point sources across an elevation grid.',
+    explanation:
+      'Use it to compare how a ridge screens nearby receivers. The model combines octave-band spreading, atmospheric absorption, ground attenuation and single-edge screening.',
+    dataTypes: {input: ['terrain', 'points', 'table'], output: ['raster']},
+    useCases: ['model', 'measure'],
+    domains: ['urban', 'three-d'],
+    params: [
+      gridParameter,
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Elevation band in metres, with optional validity.'
+      },
+      {
+        name: 'sourcePositions',
+        type: 'GraphDataView<"float32x3">',
+        required: true,
+        description: 'Pixel-center column, row and height above the DEM in metres.'
+      },
+      {
+        name: 'sourceSoundPowerLevels',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Eight source-major octave-band sound powers in dB re 1 pW.'
+      },
+      parametersParameter,
+      {
+        name: 'groundFactor',
+        type: 'GPURasterBand | undefined',
+        description: 'Optional co-registered ground factor between 0 and 1.'
+      },
+      {
+        name: 'maximumProfileSamples',
+        type: 'number | undefined',
+        default: '128',
+        description: 'Interior samples per ray. Zero disables interior screening.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainNoisePropagationOutput',
+        required: true,
+        description: 'Receiver levels, validity, optional outOfRange and two status words.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'soundPressureLevel',
+        type: 'GraphDataView<"float32">',
+        description: 'A-weighted sound pressure level in dB(A) per receiver cell.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One when all requested paths resolved for the receiver.'
+      },
+      {
+        name: 'outOfRange',
+        type: 'GraphDataView<"uint32"> | undefined',
+        description: '1 for valid receivers with a non-silent slant path over 1,000 m. Else 0.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainNoisePropagationOutput["status"]',
+        description: 'Separate flags for complete receiver coverage and model approximation.'
+      }
+    ],
+    example: `import {
+  GPUTerrainNoisePropagation,
+  getGPUTerrainNoisePropagationParameterValues
+} from '${IMPORT_PATH}';
+
+// Allocate graph views for the DEM, source positions, eight bands per source,
+// receiver levels, validity, optional outOfRange, and both single-word status fields.
+// Allocate a GPUParameterBuffer with 15 float32 values.
+graph.add(new GPUTerrainNoisePropagation({
+  grid, elevation, sourcePositions, sourceSoundPowerLevels,
+  parameters: parameters.importToGraph(graph),
+  output: {soundPressureLevel, validity, outOfRange, status: {complete, approximation}}
+}));
+parameters.write(getGPUTerrainNoisePropagationParameterValues({
+  receiverHeight: 1.5,
+  groundFactor: 0.35,
+  atmosphericAbsorption: [0.1, 0.3, 0.8, 2.1, 4.8, 13, 25, 33]
+}, grid));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Estimated sound levels around a movable source and a synthetic ridge.',
+      seed: 617
+    },
+    related: ['viewshed', 'line-of-sight', 'terrain-cast-shadow'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
+  {
+    id: 'terrain-radio-coverage',
+    symbol: 'GPUTerrainRadioCoverage',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Terrain radio coverage',
+    summary: 'Estimates received radio power from point transmitters across an elevation grid.',
+    explanation:
+      'Move a transmitter to see where ridges weaken its signal. The model combines free-space loss with sampled terrain diffraction and effective Earth curvature.',
+    dataTypes: {input: ['terrain', 'points'], output: ['raster']},
+    useCases: ['model', 'measure'],
+    domains: ['urban', 'three-d'],
+    params: [
+      gridParameter,
+      {
+        name: 'elevation',
+        type: 'GPURasterBand',
+        required: true,
+        description: 'Elevation band calibrated in metres, with optional validity.'
+      },
+      {
+        name: 'transmitterPositions',
+        type: 'GraphDataView<"float32x3">',
+        required: true,
+        description: 'Pixel-center column, row and antenna height in metres above ground.'
+      },
+      {
+        name: 'transmitterSignals',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'EIRP in dBm and carrier frequency in Hz for each transmitter.'
+      },
+      {
+        ...parametersParameter,
+        description: 'Packed receiverHeight, Earth radius factor and grid metric.'
+      },
+      {
+        name: 'diffractionMethod',
+        type: "'single-knife-edge' | 'deygout' | undefined",
+        default: "'deygout'",
+        description: 'One dominant edge or up to three edges on each link.'
+      },
+      {
+        name: 'maximumProfileSamples',
+        type: 'number | undefined',
+        default: '128',
+        description: 'Interior sample cap from 0 to 256. Zero skips interior sampling.'
+      },
+      {
+        name: 'output',
+        type: 'GPUTerrainRadioCoverageOutput',
+        required: true,
+        description: 'Per-cell power, best server, line of sight, validity and two status words.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'receivedPower',
+        type: 'GraphDataView<"float32">',
+        description: 'Received power in dBm per cell. NaN when no link is usable.'
+      },
+      {
+        name: 'bestServerIndex',
+        type: 'GraphDataView<"uint32">',
+        description: 'Strongest transmitter row, or 0xffffffff when no link is usable.'
+      },
+      {
+        name: 'lineOfSight',
+        type: 'GraphDataView<"uint32">',
+        description: 'One where the strongest link has clear geometric line of sight.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One where at least one link is usable.'
+      },
+      {
+        name: 'status',
+        type: 'GPUTerrainRadioCoverageOutput["status"]',
+        description: 'Single-word flags for completeness and model approximation.'
+      }
+    ],
+    example: `import {
+  GPUTerrainRadioCoverage,
+  getGPUTerrainRadioCoverageParameterValues
+} from '${IMPORT_PATH}';
+
+// Supply graph views for the DEM, transmitter positions and signals.
+// Allocate the per-cell outputs and two status words as graph views.
+// Allocate a GPUParameterBuffer with seven float32 values.
+parameters.write(getGPUTerrainRadioCoverageParameterValues({receiverHeight: 1.5}, grid));
+graph.add(new GPUTerrainRadioCoverage({
+  grid, elevation, transmitterPositions, transmitterSignals,
+  parameters: parameters.importToGraph(graph),
+  diffractionMethod: 'deygout',
+  output: {receivedPower, bestServerIndex, lineOfSight, validity,
+    status: {complete, approximation}}
+}));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Received power in dBm from a movable transmitter among three synthetic ridges.',
+      seed: 619
+    },
+    related: ['viewshed', 'line-of-sight', 'terrain-noise-propagation'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
   // ---------------------------------------------------------------- horizon and shadow
+  {
+    id: 'terrain-sky-visibility-dilution',
+    symbol: 'GPUSkyVisibilityDilution',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'GNSS sky visibility and dilution of precision',
+    summary: 'Maps how terrain affects visible satellite counts and positioning precision.',
+    explanation:
+      'Turn a synthetic constellation over a ridge to see how terrain blocks satellites. Lower position dilution of precision (PDOP) means better satellite geometry. Cells without enough well-spaced visible satellites have no PDOP.',
+    dataTypes: {input: ['terrain', 'table'], output: ['raster']},
+    useCases: ['measure', 'model'],
+    domains: ['urban', 'three-d'],
+    params: [
+      gridParameter,
+      {
+        name: 'terrain',
+        type: 'GPUSkyVisibilityDilutionTerrain',
+        required: true,
+        description: 'Compass horizon or DEM with horizon parameters such as maximumDistance.'
+      },
+      {
+        name: 'satelliteDirections',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Up to 128 rows of local compass azimuth and elevation in degrees.'
+      },
+      {
+        ...parametersParameter,
+        description: 'One float32 word holding the inclusive elevationMaskDegrees.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSkyVisibilityDilutionOutput',
+        required: true,
+        description: 'Per-cell counts, DOP, validity and reason flags, plus approximation status.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'visibleSatelliteCount',
+        type: 'GraphDataView<"uint32">',
+        description: 'Visible satellites per cell. Flag 4 means the count is unknown.'
+      },
+      {
+        name: 'dilution',
+        type: 'GraphDataView<"float32x4">',
+        description: 'GDOP, PDOP, HDOP and VDOP per cell. Unavailable values are NaN.'
+      },
+      {
+        name: 'validity',
+        type: 'GraphDataView<"uint32">',
+        description: 'One where all four DOP values are available.'
+      },
+      {
+        name: 'cellFlags',
+        type: 'GraphDataView<"uint32">',
+        description:
+          '0 valid, 1 too few satellites, 2 ill-conditioned geometry, 4 incomplete input.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSkyVisibilityDilutionOutput["status"]',
+        description: 'The approximation word is one because visibility samples horizon sectors.'
+      }
+    ],
+    example: `import {
+  GPUSkyVisibilityDilution,
+  getGPUSkyVisibilityDilutionParameterValues
+} from '${IMPORT_PATH}';
+
+// Supply graph views for the horizon, satellite directions and outputs.
+// Allocate a one-word float32 GPUParameterBuffer for the mask.
+parameters.write(getGPUSkyVisibilityDilutionParameterValues({elevationMaskDegrees: 10}));
+graph.add(new GPUSkyVisibilityDilution({
+  grid,
+  terrain: {kind: 'horizon', directionCount: 16, horizon},
+  satelliteDirections,
+  parameters: parameters.importToGraph(graph),
+  output: {visibleSatelliteCount, dilution, validity, cellFlags, status: {approximation}}
+}));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Position dilution of precision over a synthetic ridge.',
+      seed: 631
+    },
+    related: ['horizon-angles', 'viewshed', 'terrain-radio-coverage'],
+    reference: REFERENCE,
+    maturity: 'experimental'
+  },
   {
     id: 'horizon-angles',
     symbol: 'GPUTerrainHorizon',

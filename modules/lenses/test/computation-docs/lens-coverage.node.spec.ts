@@ -58,6 +58,10 @@ function isDroppedScenario(scenario: string | undefined): boolean {
 const SPATIOTEMPORAL_REVIEW_PENDING =
   'lenses: pack operator, formula, scenario, directives and records (spatiotemporal review follow-up)';
 const GPU_DATAFRAME_PENDING: Readonly<Record<string, string>> = {
+  GPUEnsembleFold:
+    'lenses: pack operator, formula, scenario, directives and records (GN-TWIN-03 follow-up)',
+  GPUEnsembleReliability:
+    'lenses: pack operator, formula, scenario, directives and records (GN-TWIN-04 follow-up)',
   GPUCubeLayoutTranspose: SPATIOTEMPORAL_REVIEW_PENDING,
   GPUPeriodIndex: SPATIOTEMPORAL_REVIEW_PENDING,
   GPUTimeWordsRelative: SPATIOTEMPORAL_REVIEW_PENDING,
@@ -67,6 +71,10 @@ const GPU_DATAFRAME_PENDING: Readonly<Record<string, string>> = {
   GPUValueCube: SPATIOTEMPORAL_REVIEW_PENDING
 };
 const GPU_SPATIAL_ANALYSIS_PENDING: Readonly<Record<string, string>> = {
+  GPUFiniteSizeLyapunovExponent:
+    'lenses: pack operator, formula, scenario, directives and records (GN-LAG-02 follow-up)',
+  GPUWindingNumber:
+    'lenses: pack operator, formula, nested ring and open mesh scenarios, directives and records (GN-FLD-08 follow-up)',
   addStopValueCubeRecipe:
     'lenses: gpu-spatial-analysis pack operator and formula, stop-value-cube-recipe scenario, documentation marker/directives and recording are absent (CMP-12)',
   GPUChunkedSpatialWeightsAlgebra:
@@ -92,7 +100,15 @@ const GPU_SPATIAL_ANALYSIS_PENDING: Readonly<Record<string, string>> = {
   GPUAdaptiveBandwidthKernelDensity: SPATIOTEMPORAL_REVIEW_PENDING,
   GPUAreaOfApplicability: SPATIOTEMPORAL_REVIEW_PENDING,
   GPUBrownianBridgeUtilization: SPATIOTEMPORAL_REVIEW_PENDING,
+  GPUCapacityConstrainedAllocation:
+    'lenses: pack operator, formula, scenario, directives and records (GN-OT-01 follow-up)',
+  GPUCartogramQualityReport:
+    'lenses: pack operator, formula, identity and crossing-overflow scenarios, directives and records (GN-CART-08 follow-up)',
   GPUCategoryPairCounts: SPATIOTEMPORAL_REVIEW_PENDING,
+  GPUFeatureDisplacement:
+    'lenses: pack operator, formula, scenario, directives and records (GN-CART-09 follow-up)',
+  GPUFlowCartogram:
+    'lenses: pack operator, formula, scenario, directives and records (GN-CART-02 follow-up)',
   GPUColocationQuotient: SPATIOTEMPORAL_REVIEW_PENDING,
   GPUConformalPredictionIntervals: SPATIOTEMPORAL_REVIEW_PENDING,
   GPUExpectationBasedSpaceTimeScan: SPATIOTEMPORAL_REVIEW_PENDING,
@@ -104,6 +120,12 @@ const GPU_SPATIAL_ANALYSIS_PENDING: Readonly<Record<string, string>> = {
   GPULocalCategoryDependence: SPATIOTEMPORAL_REVIEW_PENDING,
   GPULocationChangePoints: SPATIOTEMPORAL_REVIEW_PENDING,
   GPUMultiscaleGeographicallyTemporallyWeightedRegression: SPATIOTEMPORAL_REVIEW_PENDING,
+  GPULabelConflictGraph:
+    'lenses: pack operator, formula, scenario, directives and records (GN-CART-07 follow-up)',
+  GPUPointLabelPlacement:
+    'lenses: pack operator, formula, scenario, directives and records (GN-CART-01 follow-up)',
+  GPUPoissonDiskSample:
+    'lenses: pack operator, formula, scenario, directives and records (GN-FLD-03 follow-up)',
   GPUPettittTest: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterFalseDiscoveryRateMask: SPATIOTEMPORAL_REVIEW_PENDING,
   GPUConstrainedSingleLinkageRegions: SPATIOTEMPORAL_REVIEW_PENDING,
@@ -127,14 +149,78 @@ const GPU_NETWORK_PENDING: Readonly<Record<string, string>> = {
   GPURadiationFlowModel: SPATIOTEMPORAL_REVIEW_PENDING
 };
 const GPU_RASTER_PENDING: Readonly<Record<string, string>> = {
+  GPURasterDiffusion:
+    'lenses: pack operator, formula, scenario, directives and records (GN-SIM-01 follow-up)',
+  GPUAcousticWaveField:
+    'lenses: pack operator, formula, scenario, directives and records (GN-WAV-02 follow-up)',
+  GPURasterSpectralPoisson:
+    'lenses: pack operator, formula, scenario, directives and records (GN-MG-02 follow-up)',
+  GPUViewFactorHits:
+    'lenses: pack operator, formula, canyon scenario, directives and records (GN-RAY-03 follow-up)',
+  GPURadiositySolve:
+    'lenses: pack operator, formula, diffuse exchange scenario, directives and records (GN-RAY-03 follow-up)',
+  GPURasterFireSpread:
+    'lenses: pack operator, formula, scenario, directives and records (GN-SIM-03 follow-up)',
+  GPURasterTravelTime:
+    'lenses: pack operator, formula, scenario, directives and records (GN-FLD-04 follow-up)',
+  GPUReactionDiffusion:
+    'lenses: pack operator, formula, scenario, directives and records (GN-SIM-05 follow-up)',
+  GPURasterCellularAutomaton:
+    'lenses: pack operator, formula, scenario, directives and records (GN-SIM-01 cellular follow-up)',
+  GPUNeuralCellularAutomaton:
+    'lenses: pack operator, formula, scenario, directives and records (GN-NCA-01 follow-up)',
+  GPUPhysarumNetwork:
+    'lenses: pack operator, formula, scenario, directives and records (GN-SIM-05 Physarum follow-up)',
+  GPUSignedDistanceField:
+    'lenses: pack operator, formula, scenario, directives and records (GN-FLD-01 follow-up)',
+  GPUScalarFieldPersistence:
+    'lenses: pack operator, formula, scenario, directives and records (GN-TOPO-01 follow-up)',
+  GPUVolumeIsosurface:
+    'lenses: pack operator, formula, scenario, directives and records (GN-FLD-02 follow-up)',
+  GPULabelSurfaceNets:
+    'lenses: pack operator, formula, closed-ball and three-material scenarios, directives and records (GN-FLD-07 follow-up)',
+  GPUVectorFieldTopology:
+    'lenses: pack operator, formula, scenario, directives and records (GN-VIS-04 follow-up)',
+  GPUTensorFieldEigen:
+    'lenses: pack operator, formula, scenario, directives and records (GN-VIS-03 follow-up)',
   GPUFiniteTimeLyapunovExponent: SPATIOTEMPORAL_REVIEW_PENDING,
   GPULagrangianFlowMap: SPATIOTEMPORAL_REVIEW_PENDING,
+  GPULagrangianVortexBoundaries:
+    'lenses: pack operator, formula, double-gyre scenario, directives and records (GN-LAG-03 follow-up)',
+  GPUResidenceTime:
+    'lenses: pack operator, formula, masked reversal scenario, directives and records (GN-LAG-01 follow-up)',
   GPURasterBFASTMonitor: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterBestAvailablePixel: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterCOLDMonitor: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterClimateAnomaly: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterClimateRunAccumulator: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterEOFProjection: SPATIOTEMPORAL_REVIEW_PENDING,
+  GPURasterOpticalFlow:
+    'lenses: pack operator, formula, image-pair scenario, directives and records (GN-NN-10 follow-up)',
+  GPURasterMonocularDepth:
+    'lenses: pack operator, formula, scenario, directives and records (GN-NN-11 follow-up)',
+  GPUImageSegmentAnything:
+    'lenses: pack operator, formula, encode and decode scenarios, directives and records (GN-NN-12 follow-up)',
+  GPUImageFeatureMatch:
+    'lenses: pack operator, formula, image-pair scenario, directives and records (GN-NN-13 follow-up)',
+  GPUImageGeometryEstimate:
+    'lenses: pack operator, formula, image and camera scenario, directives and records (GN-NN-14 follow-up)',
+  GPUImageDenseFeatures:
+    'lenses: pack operator, formula, RGB feature scenario, directives and records (GN-NN-15 follow-up)',
+  GPUImageSkyline:
+    'lenses: pack operator, formula, photo scenario, directives and records (GN-RIGI-01 follow-up)',
+  GPUImageSkySegmentation:
+    'lenses: pack operator, formula, photo scenario, directives and records (GN-RIGI-02 follow-up)',
+  GPURasterGuidedFilter:
+    'lenses: pack operator, formula, filter scenario, directives and records (GN-RIGI-02 follow-up)',
+  GPUTesseraNanoEncoder:
+    'lenses: pack operator, formula, scenario, directives and records (GN-NN-06 follow-up)',
+  GPURasterBlockCodec:
+    'lenses: pack operator, formula, compression and reconstruction scenarios, directives and records (GN-COMP-02 follow-up)',
+  GPURasterNeuralField:
+    'lenses: pack operator, formula, fit and decode scenarios, directives and records (GN-NN-02 follow-up)',
+  GPURepresentationErrorReport:
+    'lenses: pack operator, formula, compression and reconstruction scenarios, directives and records (GN-NN-09 follow-up)',
   GPURasterEmbeddingChange: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterEmbeddingCovariance: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterEmbeddingDequantize: SPATIOTEMPORAL_REVIEW_PENDING,
@@ -164,7 +250,28 @@ const GPU_RASTER_PENDING: Readonly<Record<string, string>> = {
   GPURasterTemporalResample: SPATIOTEMPORAL_REVIEW_PENDING,
   GPURasterWhittakerSmoother: SPATIOTEMPORAL_REVIEW_PENDING
 };
-const GPU_TERRAIN_PENDING: Readonly<Record<string, string>> = {};
+const GPU_TERRAIN_PENDING: Readonly<Record<string, string>> = {
+  GPURasterInfiltration:
+    'lenses: pack operator, formula, scenario, directives and records (GN-SIM-06 follow-up)',
+  GPURasterInundationRecord:
+    'lenses: pack operator, formula, scenario, directives and records (GN-ENV-03 follow-up)',
+  GPURasterTracerTransport:
+    'lenses: pack operator, formula, scenario, directives and records (GN-ENV-02 follow-up)',
+  GPUSkyVisibilityDilution:
+    'lenses: pack operator, formula, scenario, directives and records (GN-RF-03 follow-up)',
+  GPUTerrainAdaptiveMesh:
+    'lenses: pack operator, formula, scenario, directives and records (GN-FLD-11 follow-up)',
+  GPUTerrainHydraulicErosion:
+    'lenses: pack operator, formula, scenario, directives and records (GN-PROC-01 follow-up)',
+  GPUTerrainNoisePropagation:
+    'lenses: pack operator, formula, scenario, directives and records (GN-AUD-01 follow-up)',
+  GPUTerrainRadioCoverage:
+    'lenses: pack operator, formula, scenario, directives and records (GN-RF-01 follow-up)',
+  GPUTerrainStreamPowerErosion:
+    'lenses: pack operator, formula, scenario, directives and records (GN-PROC-05 follow-up)',
+  GPUTerrainSurfaceRunoff:
+    'lenses: pack operator, formula, scenario, directives and records (GN-SIM-02 follow-up)'
+};
 
 /**
  * Entries whose coordinators declared lens coverage complete. Wave-2 coordinators append their entry here

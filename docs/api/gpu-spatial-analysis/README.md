@@ -70,6 +70,7 @@ contributors by task; the [operators index](./operators.md) lists them all.
 | [Space-time statistics](./space-time-statistics.md) | `GPUSpatialWeightsAlgebra` operation `'spaceTime'`, `GPUSpaceTimeLocalMoran`, `GPUSpaceTimeCrossCorrelation` |
 | [Space-time clustering](./space-time-clustering.md) | ST-DBSCAN and ST-OPTICS through `times` on `GPUDBSCAN` and `GPUOPTICS` |
 | [Movement semantics](./movement-semantics.md) | `GPUTrajectoryStaypoints`, `GPUTrajectoryLocations`, `GPUTrajectorySegments`, `GPUMobilityIndicators`, `GPUModalSplit`, `GPUTrajectoryOutlierFlags`, `GPUTrajectoryHampel`, `GPUTrajectorySplit`, `GPUTrajectoryThinning`, `GPUTrajectoryTrackRelativeTimes` |
+| [Finite-size Lyapunov exponent](./finite-size-lyapunov.md) | `GPUFiniteSizeLyapunovExponent` |
 | [Track similarity measures](./track-similarity-measures.md) | EDR, ERP, SSPD and bounded search on `GPUTrackSimilarity` and `GPUTrackSimilaritySearch` |
 | [Proper scoring rules](./scoring-rules.md) | `GPUEnsembleScores`, `GPUGaussianPredictiveScores` |
 | [Temporal context](./temporal-context.md) | `GPUTemporalContext` and the contributors that accept one |
@@ -80,6 +81,7 @@ contributors by task; the [operators index](./operators.md) lists them all.
 | [Cells (DGGS)](./operators-cells.md) | `GPUCellAggregation`, `GPUCellRollup`, `GPUCellPyramid`, `GPUCellLevelSelection`, `GPUPointToCell`, `GPUCellGeometry`, `GPUCellTopology`, `GPUCellCompaction`, `GPUCellCover`, `GPUCellSetOutline`, `GPUSegmentRingAssembly`, `GPUCellTableCompare` |
 | [Lines & trajectories](./operators-lines.md) | `GPULineSegmentize`, `GPUGreatCircleArcs`, `GPULineSmooth`, `GPULineChunk`, `GPULineSplit`, `GPULineMerge`, `GPUGeometryMeasures`, `GPUGeodesicPairs`, `GPUGeodesicDestination`, `GPULocalFrameProjection`, `GPULinearReferencing`, `GPULineLocate`, `GPULineSimplification`, `GPUCoverageSimplification`, `GPUTrajectoryMetrics`, `GPUTrajectoryPlayhead`, `GPUTrajectoryResample`, `GPUZoneEvents`, `GPUTrajectoryEncounters`, `GPUTrajectoryClosestApproach`, `addClockEncounters`, `GPUTrackSimilarity` |
 | [Geometry utilities and tessellation](./operators-geometry.md) | `GPUOutlineGeometry`, `GPULabelPoint`, `GPUShapeDescriptors`, `GPULineDensity`, `GPULineLengthPerPolygon`, `GPUGridGenerator`, `GPUShapeGenerator`, `GPUHilbertKeys`, `GPURectangleClip`, `GPUDelaunayTessellation`, `GPUVoronoiDiagram` |
+| [Winding number](./winding-number.md) | `GPUWindingNumber` |
 | [Regression](./operators-regression.md) | `GPUOrdinaryLeastSquares`, `GPUSpatialRegressionDiagnostics`, `GPUSpatialTwoStageLeastSquares`, `GPUSpatialErrorGM`, `GPUSpatialLagMaximumLikelihood`, `GPUSpatialErrorMaximumLikelihood`, `GPUSpatialWeightsTraces`, `GPUSpatialLagImpacts`, `GPUGeographicallyWeightedRegression`, `GPUGeographicallyWeightedRegressionNonstationarityTest` |
 | [Recipes](./recipes.md) | `addHotSpotAnalysisRecipe` and eleven more prebuilt chains |
 | [Cross-reference](#cross-reference) | turf, PostGIS, GeoPandas, PySAL, QGIS and ArcGIS tools mapped to contributors |

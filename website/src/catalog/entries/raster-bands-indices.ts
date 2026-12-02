@@ -559,6 +559,238 @@ export const entries: CatalogEntry[] = [
     maturity: 'stable'
   },
   {
+    id: 'raster-block-codec',
+    symbol: 'GPURasterBlockCodec',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster block compression',
+    summary:
+      'Compresses a float32 raster band into 4 × 4 blocks and decodes it onto the original grid.',
+    explanation:
+      'Store one band in a compact GPU buffer for random access or full decoding. The encoder reports a maximum error for each block and preserves NoData.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['transform'],
+    domains: ['data-engineering', 'remote-sensing'],
+    params: [
+      makeParam('mode', '"encode" | "decode"', 'Selects the input and output ports.', {
+        required: true
+      }),
+      makeParam('grid', 'GPURasterBlockCodecGrid', 'Original width and height in both modes.', {
+        required: true
+      }),
+      makeParam(
+        'band',
+        'GPURasterBand<"float32">',
+        'Encode requires an identity-calibrated buffer band.'
+      ),
+      makeParam(
+        'parameters',
+        UINT,
+        'One packed uint32 sentinel word, required for a finite encode noDataValue.'
+      ),
+      makeParam('compressed', UINT, 'Decode reads the words written by encode.'),
+      makeParam(
+        'output',
+        'GPURasterBlockCodecOutput',
+        'Caller-owned destinations for the selected mode.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('compressed', UINT, 'Encode writes four words per 4 × 4 block.'),
+      makeOutput('maximumError', FLOAT, 'Encode writes a conservative absolute error per block.'),
+      makeOutput(
+        'status',
+        'GPUApproximationStatusPort',
+        'Encode optionally sets approximation to one.'
+      ),
+      makeOutput('values', FLOAT, 'Decode writes one sample per cell. NoData is NaN.'),
+      makeOutput('validity', UINT, 'Decode writes zero for NoData and one otherwise.')
+    ],
+    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPURasterBlockCodec, getGPURasterBlockCodecLayout, getGPURasterBlockCodecParameterValues} from '${IMPORT_PATH}';
+
+// Start with a command graph and an imported, identity-calibrated band.
+const {cellCount, blockCount, compressedWordCount} = getGPURasterBlockCodecLayout(grid);
+const compressed = createTransientView(graph, 'blocks', 'uint32', compressedWordCount);
+const maximumError = createTransientView(graph, 'error', 'float32', blockCount);
+const values = createTransientView(graph, 'decoded', 'float32', cellCount);
+const validity = createTransientView(graph, 'decoded-validity', 'uint32', cellCount);
+const packed = getGPURasterBlockCodecParameterValues({noDataValue: band.noDataValue});
+const controls = new GPUParameterBuffer(device, {
+  id: 'block-codec-sentinel', format: 'uint32', length: packed.length, values: packed
+});
+graph.add(new GPURasterBlockCodec({
+  mode: 'encode', grid, band, parameters: controls.importToGraph(graph),
+  output: {compressed, maximumError}
+}));
+graph.add(new GPURasterBlockCodec({
+  mode: 'decode', grid, compressed, output: {values, validity}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});
+device.submit();`,
+    preview: {kind: 'raster', caption: 'Swipe from the input band to the decoded 4 × 4 blocks.'},
+    related: ['representation-error', 'fill-nodata'],
+    reference: 'api/gpu-raster/operations',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-neural-field',
+    symbol: 'GPURasterNeuralField',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster neural field',
+    summary: 'Fits a small coordinate network to raster bands and reconstructs them on a new grid.',
+    explanation:
+      'Use Fourier features or SIREN to represent a planar raster with a compact model. The preview fits synthetic samples from illustrative weights. Supply fitted weights to reconstruct a real raster.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['model', 'transform'],
+    domains: ['data-engineering', 'remote-sensing'],
+    params: [
+      makeParam('mode', '"fit" | "decode"', 'Selects training or reconstruction.', {
+        required: true
+      }),
+      makeParam('model', 'GPURasterNeuralFieldModel', 'Band count, hidden widths and encoding.', {
+        required: true
+      }),
+      makeParam('grid', 'GPURasterMetadata', 'Training or destination grid.', {required: true}),
+      makeParam('gridParameters', FLOAT, 'Six floats mapping cells into the training frame.', {
+        required: true
+      }),
+      makeParam(
+        'bands',
+        'readonly GPURasterBufferBand<"float32">[]',
+        'Fit uses jointly valid samples.'
+      ),
+      makeParam('batchSize', 'number', 'Fit uses 1 to 4,096 rows per batch.'),
+      makeParam('maximumIterations', 'number', 'Fit allows 1 to 512 Adam updates.'),
+      makeParam('weights', FLOAT, 'Decode reads the fitted weights and biases.')
+    ],
+    moreRequired: ['denseControls'],
+    outputs: [
+      makeOutput('weights', FLOAT, 'Fit writes packed weights and biases.'),
+      makeOutput('lossHistory', FLOAT, 'Fit writes one MSE per evaluated iterate.'),
+      makeOutput('values', FLOAT, 'Decode writes bands interleaved within each cell.'),
+      makeOutput(
+        'status',
+        'GPURasterNeuralFieldOutput["status"]',
+        'Completeness, approximation and fit diagnostics.'
+      )
+    ],
+    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPURasterNeuralField, getGPURasterNeuralFieldLayout} from '${IMPORT_PATH}';
+
+// Import source bands and packed model, grid and fit parameters into the graph first.
+const model = {bandCount: 1, hiddenWidths: [], encoding: {kind: 'fourier', frequencyCount: 12}} as const;
+const {parameterCount} = getGPURasterNeuralFieldLayout(model);
+const float = (id: string, length: number) => createTransientView(graph, id, 'float32', length);
+const word = (id: string) => createTransientView(graph, id, 'uint32', 1);
+const weights = float('fitted-weights', parameterCount);
+const fitComplete = word('fit-complete');
+graph.add(new GPURasterNeuralField({
+  id: 'fit', mode: 'fit', grid, gridParameters, model, denseControls, frequencies,
+  bands, initialWeights, adamParameters, minibatchParameters, batchSize: 64, maximumIterations: 48,
+  output: {weights, lossHistory: float('loss', 49), status: {
+    complete: fitComplete, approximation: word('fit-approximation'), converged: word('converged'),
+    iterationCount: word('iterations'), iterationLimitReached: word('limit'), invalidCount: word('invalid')
+  }}
+}));
+graph.add(new GPURasterNeuralField({
+  id: 'decode', mode: 'decode', grid: destination, gridParameters: destinationParameters,
+  model, denseControls, frequencies, weights, fitComplete,
+  output: {values: float('predictions', destination.width * destination.height),
+    status: {complete: word('decode-complete'), approximation: word('decode-approximation')}}
+}));`,
+    preview: {kind: 'raster', caption: 'Swipe between training samples and the fitted field.'},
+    related: ['raster-block-codec', 'representation-error'],
+    reference: 'api/gpu-raster/neural-field',
+    maturity: 'experimental'
+  },
+  {
+    id: 'representation-error',
+    symbol: 'GPURepresentationErrorReport',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster reconstruction error',
+    summary: 'Measures reconstruction error and NoData agreement against a co-registered raster.',
+    explanation:
+      'Compare a decoded or reconstructed band against its reference. Tile rows locate high error or missing pairs, and the global row weights every valid pair equally.',
+    dataTypes: {input: ['raster'], output: ['table']},
+    useCases: ['measure', 'summarize'],
+    domains: ['remote-sensing', 'data-engineering'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Shared grid for the co-registered bands.', {
+        required: true
+      }),
+      makeParam('reference', 'GPURasterBand', 'Reference samples and optional validity mask.', {
+        required: true
+      }),
+      makeParam('reconstructed', 'GPURasterBand', 'Reconstructed samples on the reference grid.', {
+        required: true
+      }),
+      makeParam('tileSize', 'number', 'Square tile side in cells, from 1 to 64.', {required: true}),
+      makeParam('parameters', FLOAT, 'Packed tolerance and dataRange in calibrated sample units.', {
+        required: true
+      }),
+      makeParam('output', 'GPURepresentationErrorReportOutput', 'Caller-owned tables and status.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput(
+        'tiles',
+        'GPURepresentationErrorReportTable',
+        'Metrics and counts per clipped tile.'
+      ),
+      makeOutput(
+        'global',
+        'GPURepresentationErrorReportTable',
+        'Cell-weighted summary across the grid.'
+      ),
+      makeOutput(
+        'status',
+        'GPURepresentationErrorReportStatus',
+        'One word each for validity, complete and invalidCount.'
+      )
+    ],
+    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPURepresentationErrorReport, getGPURepresentationErrorReportParameterValues} from '${IMPORT_PATH}';
+
+// Import the reference and reconstructed bands on the same grid first.
+const tileSize = 16;
+const tileCount = Math.ceil(grid.width / tileSize) * Math.ceil(grid.height / tileSize);
+const packed = getGPURepresentationErrorReportParameterValues({dataRange: 20, tolerance: 2});
+const controls = new GPUParameterBuffer(device, {id: 'error-settings', format: 'float32', length: packed.length, values: packed});
+const table = (id: string, length: number) => ({
+  metrics: createTransientView(graph, id + '-metrics', 'float32x4', length),
+  counts: createTransientView(graph, id + '-counts', 'uint32x4', length),
+  diagnostics: createTransientView(graph, id + '-diagnostics', 'uint32x4', length)
+});
+const tiles = table('tiles', tileCount);
+const global = table('global', 1);
+const statusWord = (id: string) => createTransientView(graph, id, 'uint32', 1);
+graph.add(new GPURepresentationErrorReport({
+  grid, reference, reconstructed, tileSize, parameters: controls.importToGraph(graph),
+  output: {tiles, global,
+    status: {validity: statusWord('validity'), complete: statusWord('complete'), invalidCount: statusWord('invalid-count')}}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});
+device.submit();`,
+    preview: {
+      kind: 'raster',
+      caption: 'Brighter tiles have higher PSNR. Orange bars show tolerance exceedances.'
+    },
+    related: ['cell-statistics', 'raster-arithmetic'],
+    reference: 'api/gpu-raster/representation-error',
+    maturity: 'experimental'
+  },
+  {
     id: 'raster-conditional',
     symbol: 'GPURasterConditional',
     kind: 'class',
@@ -783,6 +1015,74 @@ export const entries: CatalogEntry[] = [
     lensScenario: 'gpu-raster.polygon-rasterization',
     reference: 'api/gpu-raster/operations-analysis',
     maturity: 'stable'
+  },
+  {
+    id: 'signed-distance-field',
+    symbol: 'GPUSignedDistanceField',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Polygon signed distance field',
+    summary: 'Samples signed Euclidean distance to the nearest polygon edge on a raster grid.',
+    explanation:
+      'Measure proximity to polygon boundaries while keeping track of inside and outside. Distances are negative inside the even-odd fill, positive outside and zero on an edge. Set `maximumDistance` to clamp the magnitude.',
+    dataTypes: {input: ['polygons'], output: ['raster']},
+    useCases: ['measure', 'transform'],
+    domains: ['cartography', 'ecology'],
+    params: [
+      makeParam('grid', 'RasterGridAffine', 'Affine grid, including width and pixel placement.', {
+        required: true
+      }),
+      makeParam('positions', 'GraphDataView<"float32x2">', 'Packed planar ring vertices.', {
+        required: true
+      }),
+      makeParam('ringOffsets', UINT, 'Ring offsets, starting at zero and ending at vertex count.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed affine and optional maximumDistance.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPUSignedDistanceFieldOutput',
+        'Separate distance, validity and status views.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('distances', FLOAT, 'Signed distance in grid units. Invalid cells contain NaN.'),
+      makeOutput('validity', UINT, '1 for a usable distance, 0 for no-data.'),
+      makeOutput('status.complete', UINT, '1 when the entire input was evaluated.')
+    ],
+    example: makeExample({
+      symbols: [
+        'getGPUSignedDistanceFieldParameterValues',
+        'GPUSignedDistanceField',
+        'makeGPURasterMetadata'
+      ],
+      setup: [GRID_LINE, '// `positions` and `ringOffsets` are packed polygon input views.'],
+      parameters: {
+        format: 'float32',
+        values: 'getGPUSignedDistanceFieldParameterValues({maximumDistance: 120}, grid)'
+      },
+      constructorSymbol: 'GPUSignedDistanceField',
+      props: [
+        'grid, positions, ringOffsets,',
+        'output: {',
+        `  distances: view('distances', 'float32', grid.width * grid.height),`,
+        `  validity: view('validity', 'uint32', grid.width * grid.height),`,
+        `  status: {complete: view('complete', 'uint32', 1)}`,
+        '}'
+      ]
+    }),
+    preview: {
+      kind: 'raster',
+      caption: 'Signed distance around a shell, a hole and a separate part.'
+    },
+    related: ['polygon-rasterization', 'medial-axis'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
   },
   {
     id: 'raster-zonal-statistics',
@@ -1353,6 +1653,679 @@ export const entries: CatalogEntry[] = [
 
   // Neighborhood and morphology ---------------------------------------------------------------
   {
+    id: 'raster-diffusion',
+    symbol: 'GPURasterDiffusion',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster diffusion',
+    summary: 'Advances a raster field by diffusion with optional sources and sinks.',
+    explanation:
+      'Model how heat or concentration spreads on a square grid. Use explicit time steps within the stability limit or a bounded implicit solve. Choose zero-flux edges or pin them to a fixed value.',
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['simulate', 'model'],
+    domains: ['ecology', 'hydrology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Planar grid with axis-aligned square cells.', {
+        required: true
+      }),
+      makeParam('state', 'GPURasterBufferBand<"float32">', 'Imported field updated in place.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed timeStep, uniformDiffusivity and solver controls.', {
+        required: true
+      }),
+      makeParam('maximumTimeStep', 'number', 'Upper bound on the live time increment.', {
+        required: true
+      }),
+      makeParam('maximumDiffusivity', 'number', 'Upper bound on the live diffusivity.', {
+        required: true
+      }),
+      makeParam('stepCount', 'number', 'Number of time steps per submission.', {required: true}),
+      makeParam('method', 'GPURasterDiffusionMethod', 'Explicit FTCS or implicit backward Euler.', {
+        default: 'explicit'
+      }),
+      makeParam('boundary', 'GPURasterDiffusionBoundary', 'Zero flux or fixed outer cells.', {
+        default: 'neumann'
+      })
+    ],
+    outputs: [
+      makeOutput(
+        'alternate',
+        FLOAT,
+        'Scratch state. Read the evolved field from state.storage.values.'
+      ),
+      makeOutput('massBalance', FLOAT, 'Optional Neumann masses and the balance error.'),
+      makeOutput('status', 'GPURasterDiffusionStatus', 'Convergence and optional diagnostic views.')
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPURasterDiffusion, getGPURasterDiffusionParameterValues, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
+      '',
+      'const graph = new GPUCommandGraph(device);',
+      'const grid = makeGPURasterMetadata({width: 49, height: 49});',
+      'const initial = new Float32Array(grid.width * grid.height);',
+      'initial[1200] = 1;',
+      'const usage = Buffer.STORAGE | Buffer.COPY_DST | Buffer.COPY_SRC;',
+      'const buffer = device.createBuffer({data: initial, usage});',
+      "const handle = graph.importBuffer({id: 'state', byteLength: buffer.byteLength, usage}, buffer);",
+      "const state = makeGPURasterBand(graph.createDataView(handle, {format: 'float32', length: initial.length}), grid);",
+      'const values = getGPURasterDiffusionParameterValues({timeStep: 0.2, uniformDiffusivity: 1});',
+      "const parameters = new GPUParameterBuffer(device, {id: 'controls', format: 'float32', length: values.length});",
+      'graph.add(new GPURasterDiffusion({',
+      '  grid, state, parameters: parameters.importToGraph(graph),',
+      '  maximumTimeStep: 0.25, maximumDiffusivity: 1, stepCount: 20,',
+      "  output: {alternate: createTransientView(graph, 'alternate', 'float32', initial.length),",
+      "    status: {converged: createTransientView(graph, 'converged', 'uint32', 1)}}",
+      '}));',
+      'const compiled = await graph.compileAsync();',
+      'parameters.write(values);',
+      'compiled.encode(device.commandEncoder, {parameters: undefined});',
+      'device.submit();'
+    ].join('\n'),
+    preview: {kind: 'raster', caption: 'A Gaussian pulse spreads over 20 time steps.'},
+    related: ['rank-filter', 'signed-distance-field'],
+    reference: 'api/gpu-raster/raster-diffusion',
+    maturity: 'experimental'
+  },
+  {
+    id: 'acoustic-wave',
+    symbol: 'GPUAcousticWaveField',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Acoustic wave propagation',
+    summary:
+      'Simulates how pressure waves travel, reflect and attenuate across a sound-speed raster.',
+    explanation:
+      'Model sound in a planar, constant-density medium with variable wave speed and optional rigid walls. Widen the boundary sponge to reduce reflections. Sample pressure at receiver cells to follow arrivals over time.',
+    dataTypes: {input: ['raster', 'points', 'time-series'], output: ['raster', 'time-series']},
+    useCases: ['simulate', 'model'],
+    domains: ['ecology', 'urban'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Orthogonal planar reference raster.', {
+        required: true
+      }),
+      makeParam(
+        'soundSpeed',
+        'GPURasterBufferBand<"float32">',
+        'Calibrated propagation speed band.',
+        {
+          required: true
+        }
+      ),
+      makeParam('timeStep', 'number', 'Fixed time increment in seconds, within the CFL limit.', {
+        required: true
+      }),
+      makeParam('stepCount', 'number', 'Physical time steps requested per submission.', {
+        required: true
+      }),
+      makeParam('maximumFrequency', 'number', 'Highest modeled frequency in Hz.', {required: true}),
+      makeParam('parameters', FLOAT, 'Packed active grid metrics and spongeWidth in cells.', {
+        required: true
+      }),
+      makeParam(
+        'state',
+        'GPUAcousticWaveFieldState',
+        'Persistent face velocity and elapsed-step views.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'output',
+        'GPUAcousticWaveFieldOutput',
+        'Pressure, peak, validity and status views.',
+        {
+          required: true
+        }
+      )
+    ],
+    moreRequired: ['minimumSoundSpeed', 'maximumSoundSpeed'],
+    outputs: [
+      makeOutput('pressure', FLOAT, 'Persistent cell-center pressure, updated in place.'),
+      makeOutput(
+        'peakPressure',
+        FLOAT,
+        'Peak absolute pressure across accepted steps and the start state.'
+      ),
+      makeOutput('validity', UINT, 'One for open cells after initial validation succeeds.'),
+      makeOutput(
+        'receivers',
+        'GPUAcousticWaveFieldOutput["receivers"]',
+        'Optional step-major records of post-step pressure.'
+      ),
+      makeOutput(
+        'status',
+        'GPUAcousticWaveFieldStatus',
+        'Committed step count and stopping diagnostics.'
+      )
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {GPUCommandGraph, createTransientView} from '@luma.gl/graph/gpu-core';",
+      `import {GPUAcousticWaveField, getGPUAcousticWaveFieldParameterValues, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
+      'const graph = new GPUCommandGraph(device);',
+      'const grid = makeGPURasterMetadata({width: 64, height: 48, cellSize: 1});',
+      PIXEL_COUNT_LINE,
+      "const importView = <Format extends 'float32' | 'float32x2' | 'uint32'>(id: string, format: Format, data: Float32Array | Uint32Array) => {",
+      '  const usage = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;',
+      '  const buffer = device.createBuffer({data, usage});',
+      '  const handle = graph.importBuffer({id, usage, byteLength: data.byteLength}, buffer);',
+      "  return graph.createDataView(handle, {format, length: data.length / (format === 'float32x2' ? 2 : 1)});",
+      '};',
+      'const settings = {timeStep: 0.5, minimumSoundSpeed: 1, maximumSoundSpeed: 1, maximumFrequency: 0.05};',
+      'const initial = Float32Array.from({length: n}, (_, cell) =>',
+      '  Math.exp(-((cell % grid.width - 20) ** 2 + (Math.floor(cell / grid.width) - 24) ** 2) / 128));',
+      "const pressure = importView('pressure', 'float32', initial);",
+      "const soundSpeed = makeGPURasterBand(importView('sound-speed', 'float32', new Float32Array(n).fill(1)), grid);",
+      "const parameters = importView('parameters', 'float32', getGPUAcousticWaveFieldParameterValues(settings, grid, {spongeWidth: 6}));",
+      "const statusView = (id: string) => createTransientView(graph, id, 'uint32', 1);",
+      'graph.add(new GPUAcousticWaveField({...settings, grid, soundSpeed, parameters, stepCount: 40,',
+      "  state: {particleVelocity: importView('velocity', 'float32x2', new Float32Array(2 * n)), elapsedStepCount: importView('elapsed', 'uint32', new Uint32Array(1))},",
+      "  output: {pressure, peakPressure: createTransientView(graph, 'peak', 'float32', n), validity: createTransientView(graph, 'validity', 'uint32', n),",
+      "    status: {stepCount: statusView('steps'), invalidCount: statusView('invalid'), complete: statusView('complete'), approximation: statusView('approximate'),",
+      "      propagationLimitReached: statusView('propagation-limit'), cursorLimitReached: statusView('cursor-limit'), numericalFailure: statusView('numerical-failure')}}",
+      '}));'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'A pressure pulse crosses a boundary between two sound speeds.'
+    },
+    related: ['raster-diffusion', 'terrain-noise-propagation'],
+    reference: 'api/gpu-raster/acoustic-wave-field',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-spectral-poisson',
+    symbol: 'GPURasterSpectralPoisson',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Spectral raster Poisson solve',
+    summary: 'Solves Poisson and screened Poisson equations on a complete planar raster.',
+    explanation:
+      'Recover a steady potential from a raster of sources and sinks. Choose periodic wrapping, zero flux at the edges, or zero potential on the outer cell faces. Increasing `alpha` weakens the response to the same forcing.',
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['model', 'simulate'],
+    domains: ['hydrology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Orthogonal planar grid with power-of-two axes.', {
+        required: true
+      }),
+      makeParam('input', 'GPURasterBufferBand<"float32">', 'Complete packed forcing band.', {
+        required: true
+      }),
+      makeParam('boundary', 'GPURasterSpectralPoissonBoundary', 'Periodic, Neumann or Dirichlet.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed screening strength alpha.', {required: true}),
+      makeParam(
+        'output',
+        'GPURasterSpectralPoissonOutput',
+        'Caller-owned result and diagnostics.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput('values', FLOAT, 'One solution value per cell, in input affine order.'),
+      makeOutput('validity', UINT, 'One for every cell on success, otherwise zero.'),
+      makeOutput('removedMean', `${FLOAT} | undefined`, 'Optional projected forcing mean.'),
+      makeOutput(
+        'status',
+        'GPUInvalidStatusPort & GPUCompletenessStatusPort',
+        'Optional invalid input count and completion views.'
+      )
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPURasterSpectralPoisson, getGPURasterSpectralPoissonParameterValues, makeGPURasterBand, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
+      '',
+      'const graph = new GPUCommandGraph(device);',
+      'const grid = makeGPURasterMetadata({width: 64, height: 32, cellSize: 1});',
+      PIXEL_COUNT_LINE,
+      'const forcing = new Float32Array(n);',
+      'forcing[512] = 1; forcing[544] = -1;',
+      'const usage = Buffer.STORAGE | Buffer.COPY_DST;',
+      'const buffer = device.createBuffer({data: forcing, usage});',
+      "const handle = graph.importBuffer({id: 'forcing', byteLength: buffer.byteLength, usage}, buffer);",
+      "const input = makeGPURasterBand(graph.createDataView(handle, {format: 'float32', length: n}), grid);",
+      'const packed = getGPURasterSpectralPoissonParameterValues({alpha: 0.25});',
+      "const controls = new GPUParameterBuffer(device, {id: 'alpha', format: 'float32', length: packed.length, values: packed});",
+      'graph.add(new GPURasterSpectralPoisson({',
+      "  grid, input, boundary: 'neumann', parameters: controls.importToGraph(graph),",
+      "  output: {values: createTransientView(graph, 'solution', 'float32', n),",
+      "    validity: createTransientView(graph, 'validity', 'uint32', n)}",
+      '}));',
+      'const compiled = await graph.compileAsync();',
+      'compiled.encode(device.commandEncoder, {parameters: undefined});',
+      'device.submit();'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Screening weakens the response to the same synthetic forcing.'
+    },
+    related: ['raster-diffusion', 'reaction-diffusion'],
+    reference: 'api/gpu-raster/spectral-poisson',
+    maturity: 'experimental'
+  },
+  {
+    id: 'view-factor-radiosity',
+    symbol: 'GPURadiositySolve',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'View-factor radiosity',
+    summary: 'Computes diffuse light exchange between facets of a stepped elevation raster.',
+    explanation:
+      'Estimate how much light reaches other surfaces after reflecting off the ground and walls. `GPUViewFactorHits` samples the visibility of each facet. `GPURadiositySolve` reuses those factors with different emission and reflectance.',
+    dataTypes: {input: ['spatial-weights', 'table'], output: ['table']},
+    useCases: ['model', 'simulate'],
+    domains: ['urban'],
+    params: [
+      makeParam(
+        'hits',
+        'GPURadiosityHits',
+        'Sparse view factors with a completeness certificate.',
+        {
+          required: true
+        }
+      ),
+      makeParam('emission', FLOAT, 'Emitted radiosity per facet.', {required: true}),
+      makeParam('reflectance', FLOAT, 'Diffuse reflectance per facet in [0, 1).', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed absolute residual tolerance.', {required: true}),
+      makeParam('maximumIterations', 'number', 'Maximum Jacobi updates, from 0 to 128.', {
+        default: '64'
+      }),
+      makeParam('output', 'GPURadiositySolveOutput', 'Caller-owned result and status views.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('radiosity', FLOAT, 'Outgoing diffuse radiosity per facet.'),
+      makeOutput('validity', UINT, 'One per usable facet result, zero otherwise.'),
+      makeOutput('residual', FLOAT, 'Absolute infinity norm at the returned iterate.'),
+      makeOutput(
+        'status',
+        'GPURadiositySolveStatus',
+        'Convergence, iteration limits and input diagnostics.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUViewFactorHits, GPURadiositySolve, getGPUViewFactorHitsParameterValues, getGPURadiositySolveParameterValues, type GPUViewFactorHitsProps, type GPURadiositySolveProps} from '${IMPORT_PATH}';`,
+      '',
+      'function addRadiosity(graph: GPUCommandGraph,',
+      "  sampling: Omit<GPUViewFactorHitsProps, 'parameters'>,",
+      "  materials: Pick<GPURadiositySolveProps, 'emission' | 'reflectance' | 'output'>) {",
+      '  const hitValues = getGPUViewFactorHitsParameterValues(sampling.grid, sampling.elevation);',
+      '  const tolerance = getGPURadiositySolveParameterValues(0.001);',
+      '  const samplingControls = new GPUParameterBuffer(graph.device, {',
+      "    id: 'view-factor-settings', format: 'uint32', length: hitValues.length, values: hitValues",
+      '  });',
+      '  const solveControls = new GPUParameterBuffer(graph.device, {',
+      "    id: 'radiosity-tolerance', format: 'float32', length: tolerance.length, values: tolerance",
+      '  });',
+      '  graph.add(new GPUViewFactorHits({...sampling, parameters: samplingControls.importToGraph(graph)}));',
+      '  graph.add(new GPURadiositySolve({',
+      '    ...materials, hits: sampling.output, parameters: solveControls.importToGraph(graph)',
+      '  }));',
+      '  return {samplingControls, solveControls};',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Move an emitter and watch reflected light spread across a synthetic canyon.',
+      seed: 196
+    },
+    related: ['raster-spectral-poisson', 'raster-diffusion'],
+    reference: 'api/gpu-raster/view-factor-radiosity',
+    maturity: 'experimental'
+  },
+  {
+    id: 'reaction-diffusion',
+    symbol: 'GPUReactionDiffusion',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Gray–Scott reaction–diffusion',
+    summary: 'Simulates two reacting and diffusing concentrations on a planar raster.',
+    explanation:
+      'Explore how a small perturbation grows into spots or connected patterns. Feed and kill rates can be uniform or come from co-registered raster bands.',
+    dataTypes: {input: ['raster'], output: ['raster']},
+    useCases: ['simulate', 'model'],
+    domains: ['ecology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Planar grid with orthogonal pixel axes.', {
+        required: true
+      }),
+      makeParam('state', 'GraphDataView<"float32x2">', 'Packed U and V, updated in place.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed time step, diffusivities, rates and axis metrics.', {
+        required: true
+      }),
+      makeParam('maximumTimeStep', 'number', 'Upper bound on the live time increment.', {
+        required: true
+      }),
+      makeParam('maximumDiffusivity', 'number', 'Upper bound on both live diffusivities.', {
+        required: true
+      }),
+      makeParam('stepCount', 'number', 'Number of Euler time steps per submission.', {
+        required: true
+      }),
+      makeParam('boundary', 'GPUReactionDiffusionBoundary', 'Closed edges or periodic wrapping.', {
+        default: 'no-flux'
+      }),
+      makeParam(
+        'rateRaster',
+        '{feed: GPURasterBufferBand<"float32">; kill: GPURasterBufferBand<"float32">}',
+        'Float32 bands that replace both scalar rates.'
+      )
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      makeOutput('alternate', 'GraphDataView<"float32x2">', 'Scratch. Read the result from state.'),
+      makeOutput(
+        'status',
+        'GPUReactionDiffusionStatus',
+        'Accepted steps, invalid cells and completion.'
+      )
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUReactionDiffusion, createGPUReactionDiffusionInitialState, getGPUReactionDiffusionParameterValues, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
+      '',
+      'const graph = new GPUCommandGraph(device);',
+      'const grid = makeGPURasterMetadata({width: 72, height: 60});',
+      'const initial = createGPUReactionDiffusionInitialState(72, 60, [{column: 34, row: 30, radius: 5}, {column: 39, row: 31, radius: 5}]);',
+      'const usage = Buffer.STORAGE | Buffer.COPY_DST | Buffer.COPY_SRC;',
+      'const buffer = device.createBuffer({data: initial, usage});',
+      "const handle = graph.importBuffer({id: 'state', byteLength: buffer.byteLength, usage}, buffer);",
+      "const state = graph.createDataView(handle, {format: 'float32x2', length: initial.length / 2});",
+      'const values = getGPUReactionDiffusionParameterValues({timeStep: 1, diffusionU: 0.16, diffusionV: 0.08}, grid);',
+      "const parameters = new GPUParameterBuffer(device, {id: 'controls', format: 'float32', length: values.length});",
+      "const status = (id: string) => createTransientView(graph, id, 'uint32', 1);",
+      'graph.add(new GPUReactionDiffusion({',
+      '  grid, state, parameters: parameters.importToGraph(graph),',
+      "  maximumTimeStep: 1, maximumDiffusivity: 0.16, boundary: 'periodic', stepCount: 300,",
+      "  output: {alternate: createTransientView(graph, 'alternate', 'float32x2', state.length),",
+      "    status: {iterationCount: status('steps'), invalidCount: status('invalid'), complete: status('complete')}}",
+      '}));',
+      'const compiled = await graph.compileAsync();',
+      'parameters.write(values);',
+      'compiled.encode(device.commandEncoder, {parameters: undefined});',
+      'device.submit();'
+    ].join('\n'),
+    preview: {kind: 'raster', caption: 'Species V forms spots from two overlapping seed disks.'},
+    related: ['raster-diffusion', 'rank-filter'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'raster-cellular-automaton',
+    symbol: 'GPURasterCellularAutomaton',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Raster cellular automaton',
+    summary: 'Advances a raster of integer states using neighborhood transition rules.',
+    explanation:
+      'Set a rule from the sum of neighboring states or the count of one state. Transitions can be probabilistic, and each submission continues from the current raster and generation.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['simulate', 'model'],
+    domains: ['ecology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Full raster grid in row-major order.', {
+        required: true
+      }),
+      makeParam('state', 'GPURasterBufferBand<"uint32">', 'Integer state, updated in place.', {
+        required: true
+      }),
+      makeParam('scratch', UINT, 'An equally sized second state plane.', {required: true}),
+      makeParam('generation', UINT, 'One persistent word tracking completed steps.', {
+        required: true
+      }),
+      makeParam(
+        'parameters',
+        UINT,
+        'Packed stepCount, seed, boundary state and transition table.',
+        {
+          required: true
+        }
+      ),
+      makeParam('stateCount', 'number', 'Number of states, from 1 to 16.', {required: true}),
+      makeParam('boundaryMode', 'GPURasterCellularAutomatonBoundary', 'Fixed, wrap or clamp.', {
+        default: 'fixed'
+      }),
+      makeParam('maximumSteps', 'number', 'Maximum time steps per submission, up to 128.', {
+        default: '1'
+      })
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      makeOutput('changeCount', UINT, 'Total cell transitions across all completed steps.'),
+      makeOutput(
+        'status',
+        'GPURasterCellularAutomatonStatus',
+        'Executed steps, invalid active cells and completion.'
+      )
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPURasterCellularAutomaton, getGPURasterCellularAutomatonParameterValues, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
+      'const graph = new GPUCommandGraph(device);',
+      'const grid = makeGPURasterMetadata({width: 7, height: 7});',
+      'const initial = Uint32Array.from({length: 49}, (_, cell) => Number([9, 17, 22, 23, 24].includes(cell)));',
+      'const stateView = (id: string, data: Uint32Array) => {',
+      '  const usage = Buffer.STORAGE | Buffer.COPY_DST | Buffer.COPY_SRC;',
+      '  const buffer = device.createBuffer({data, usage});',
+      '  const handle = graph.importBuffer({id, byteLength: buffer.byteLength, usage}, buffer);',
+      "  return graph.createDataView(handle, {format: 'uint32', length: data.length});",
+      '};',
+      'const transitions = [0, 1].map(state => Array.from({length: 9}, (_, count) =>',
+      '  ({nextState: Number(count === 3 || (state === 1 && count === 2))})));',
+      'const values = getGPURasterCellularAutomatonParameterValues({stateCount: 2, stepCount: 4, transitions});',
+      "const controls = new GPUParameterBuffer(device, {id: 'rule', format: 'uint32', length: values.length});",
+      "const scalar = (id: string) => createTransientView(graph, id, 'uint32', 1);",
+      'graph.add(new GPURasterCellularAutomaton({grid, stateCount: 2, maximumSteps: 4,',
+      "  state: {id: 'life', format: 'uint32', storage: {kind: 'buffer', values: stateView('life', initial)}},",
+      "  scratch: stateView('scratch', new Uint32Array(49)), generation: stateView('generation', Uint32Array.of(0)),",
+      "  parameters: controls.importToGraph(graph), output: {changeCount: scalar('changes'),",
+      "    status: {iterationCount: scalar('steps'), invalidCount: scalar('invalid'), complete: scalar('complete')}}}));",
+      'controls.write(values);',
+      '(await graph.compileAsync()).encode(device.commandEncoder, {parameters: undefined}); device.submit();'
+    ].join('\n'),
+    preview: {kind: 'raster', caption: 'A three-state rule models how fire spreads through trees.'},
+    related: ['reaction-diffusion', 'raster-fire-spread'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'neural-cellular-automaton',
+    symbol: 'GPUNeuralCellularAutomaton',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Neural cellular automaton',
+    summary: 'Evolves continuous raster state through a supplied neural neighborhood rule.',
+    explanation:
+      'A two-layer network turns local Sobel features into cell updates. This preview uses illustrative weights. Supply real model weights for real output.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['simulate', 'model'],
+    domains: ['ecology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Simulation grid with a fixed pixel lattice.', {
+        required: true
+      }),
+      makeParam(
+        'state',
+        FLOAT,
+        'Persistent state in row, column and channel order, updated in place.',
+        {
+          required: true
+        }
+      ),
+      makeParam('generation', UINT, 'Persistent one-word generation counter, updated in place.', {
+        required: true
+      }),
+      makeParam('channelCount', 'number', 'State channels per cell, from 1 to 32.', {
+        required: true
+      }),
+      makeParam('hiddenWidth', 'number', 'Width of the ReLU layer, from 1 to 256.', {
+        default: '128'
+      }),
+      makeParam('maximumSteps', 'number', 'Time-step capacity per submission, from 1 to 64.', {
+        default: '1'
+      }),
+      makeParam(
+        'modelParameters',
+        FLOAT,
+        'Packed weights and biases from a model with this layout.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'parameters',
+        UINT,
+        'Packed stepCount, seed, updateProbability, aliveThreshold and alpha.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'status',
+        'GPUNeuralCellularAutomatonOutput["status"]',
+        'One uint32 word each for committed iterationCount and complete.'
+      )
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      "import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';",
+      `import {GPUNeuralCellularAutomaton, getGPUNeuralCellularAutomatonNetworkLayout, getGPUNeuralCellularAutomatonParameterValues, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
+      'const graph = new GPUCommandGraph(device);',
+      'const grid = makeGPURasterMetadata({width: 9, height: 9});',
+      "const layout = getGPUNeuralCellularAutomatonNetworkLayout(['alpha'], 2);",
+      "const importValues = <Format extends 'float32' | 'uint32'>(id: string, format: Format, data: Float32Array | Uint32Array) => {",
+      '  const usage = Buffer.STORAGE | Buffer.COPY_SRC | Buffer.COPY_DST;',
+      '  const buffer = device.createBuffer({data, usage});',
+      '  const handle = graph.importBuffer({id, byteLength: buffer.byteLength, usage}, buffer);',
+      '  return graph.createDataView(handle, {format, length: data.length});',
+      '};',
+      'const state = new Float32Array(81); state[40] = 1;',
+      'const model = new Float32Array(layout.parameterCount); // Replace with your model weights.',
+      'model[layout.layers[1].biasOffset] = 0.2; // Illustrative growth rule.',
+      'const packed = getGPUNeuralCellularAutomatonParameterValues(layout, {stepCount: 4});',
+      "const controls = new GPUParameterBuffer(device, {id: 'controls', format: 'uint32', length: packed.length});",
+      "const status = (id: string) => createTransientView(graph, id, 'uint32', 1);",
+      'graph.add(new GPUNeuralCellularAutomaton({grid, channelCount: 1, hiddenWidth: 2, maximumSteps: 4,',
+      "  state: importValues('state', 'float32', state), generation: importValues('generation', 'uint32', Uint32Array.of(0)),",
+      "  modelParameters: importValues('model', 'float32', model), parameters: controls.importToGraph(graph),",
+      "  output: {status: {iterationCount: status('steps'), complete: status('complete')}}}));",
+      'controls.write(packed);',
+      '(await graph.compileAsync()).encode(device.commandEncoder, {parameters: undefined}); device.submit();'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      seed: 47,
+      caption: 'A single alpha seed grows under a neural update rule.'
+    },
+    related: ['raster-cellular-automaton', 'reaction-diffusion', 'raster-neural-field'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'physarum-network',
+    symbol: 'GPUPhysarumNetwork',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Physarum transport network',
+    summary: 'Simulates agents that deposit and reinforce a shared trail raster.',
+    explanation:
+      'Agents steer toward concentrations in the previous trail and an optional attractor raster. Explore how trails form around obstacles and fade as concentrations decay.',
+    dataTypes: {input: ['raster', 'points'], output: ['raster', 'points', 'table']},
+    useCases: ['simulate', 'model'],
+    domains: ['ecology'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Planar grid in native raster-cell order.', {
+        required: true
+      }),
+      makeParam(
+        'state',
+        'GPUPhysarumNetworkState',
+        'Positions, headings, trail and time counter.',
+        {
+          required: true
+        }
+      ),
+      makeParam('maximumSteps', 'number', 'Time steps compiled per submission, from 0 to 64.', {
+        required: true
+      }),
+      makeParam('parameters', FLOAT, 'Packed sensing, movement, deposition and decay settings.', {
+        required: true
+      }),
+      makeParam('uint32Parameters', UINT, 'Packed stepCount and seed.', {required: true}),
+      makeParam(
+        'output',
+        'GPUPhysarumNetworkOutput',
+        'Caller-owned status and optional validity.',
+        {
+          required: true
+        }
+      ),
+      makeParam('attractor', 'GPURasterBufferBand<"float32">', 'Aligned sensing bias raster.'),
+      makeParam('mask', UINT, 'Zero excludes a cell from the trail domain.')
+    ],
+    outputs: [
+      makeOutput('validity', UINT, 'Optional combined domain validity, one word per cell.'),
+      makeOutput('status', 'GPUPhysarumNetworkStatus', 'Executed steps, budget and invalid agents.')
+    ],
+    example: [
+      "import {Buffer} from '@luma.gl/core';",
+      "import {createTransientView, GPUCommandGraph} from '@luma.gl/graph/gpu-core';",
+      `import {GPUPhysarumNetwork, getGPUPhysarumNetworkParameterValues, getGPUPhysarumNetworkUint32ParameterValues, makeGPURasterMetadata} from '${IMPORT_PATH}';`,
+      'const graph = new GPUCommandGraph(device);',
+      'const grid = makeGPURasterMetadata({width: 8, height: 8});',
+      'const view = <Format extends "float32" | "float32x2" | "uint32">(',
+      '  id: string, format: Format, data: Float32Array | Uint32Array, length = data.length) => {',
+      '  const usage = Buffer.STORAGE | Buffer.COPY_DST | Buffer.COPY_SRC;',
+      '  const buffer = device.createBuffer({data, usage});',
+      '  const handle = graph.importBuffer({id, usage, byteLength: buffer.byteLength}, buffer);',
+      '  return graph.createDataView(handle, {format, length});',
+      '};',
+      "const trail = view('trail', 'float32', new Float32Array(64));",
+      "const status = (id: string) => createTransientView(graph, id, 'uint32', 1);",
+      'graph.add(new GPUPhysarumNetwork({grid, maximumSteps: 8,',
+      "  parameters: view('settings', 'float32', getGPUPhysarumNetworkParameterValues({decay: 0.08})),",
+      "  uint32Parameters: view('request', 'uint32', getGPUPhysarumNetworkUint32ParameterValues({stepCount: 8})),",
+      "  state: {positions: view('agents', 'float32x2', Float32Array.of(2.5, 3.5), 1),",
+      "    headings: view('headings', 'float32', Float32Array.of(0)),",
+      "    step: view('time', 'uint32', Uint32Array.of(0)),",
+      "    trail: {id: 'trail', format: 'float32', storage: {kind: 'buffer', values: trail}}},",
+      "  output: {status: {iterationCount: status('steps'), iterationLimitReached: status('limit'),",
+      "    invalidCount: status('invalid'), converged: status('converged')}}}));",
+      'const compiled = await graph.compileAsync();',
+      'compiled.encode(device.commandEncoder, {parameters: undefined}); device.submit();'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Move an attractor and watch agents lay trails around a wall.'
+    },
+    related: ['reaction-diffusion', 'raster-cellular-automaton', 'raster-diffusion'],
+    reference: 'api/gpu-raster/physarum-network',
+    maturity: 'experimental'
+  },
+  {
     id: 'rank-filter',
     symbol: 'GPURasterRankFilter',
     kind: 'class',
@@ -1669,6 +2642,153 @@ export const entries: CatalogEntry[] = [
 
   // Patches and shape -------------------------------------------------------------------------
   {
+    id: 'volume-isosurface',
+    symbol: 'GPUVolumeIsosurface',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Volume isosurface',
+    summary: 'Extracts an indexed triangle mesh at a chosen level in a 3D scalar grid.',
+    explanation:
+      'Trace a constant-value surface through a sampled volume. Marching cubes shares vertices along grid edges and resolves ambiguous faces consistently between adjacent cubes. Missing samples can leave open edges.',
+    dataTypes: {input: [], output: []},
+    useCases: ['transform', 'classify'],
+    domains: ['three-d'],
+    params: [
+      makeParam(
+        'grid',
+        'GPUVolumeIsosurfaceGrid',
+        'Sample counts, first sample and axis spacing.',
+        {
+          required: true
+        }
+      ),
+      makeParam('values', FLOAT, 'Packed scalar samples with x varying fastest.', {required: true}),
+      makeParam('validity', UINT, 'Zero marks a missing sample.'),
+      makeParam('isovalue', 'number', 'Scalar value of the extracted surface.', {default: '0'}),
+      makeParam('parameters', FLOAT, 'Seven live words for origin, spacing and isovalue.'),
+      makeParam(
+        'spatialContext',
+        'GPUSpatialContext',
+        'Local Cartesian context with native metric.'
+      ),
+      makeParam('output', 'GPUVolumeIsosurfaceOutput', 'Caller-owned mesh and status views.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput('positions', 'GraphDataView<"float32x3">', 'Packed vertex positions.'),
+      makeOutput('normals', 'GraphDataView<"float32x3">', 'Unit normals toward increasing field.'),
+      makeOutput('triangles', 'GraphDataView<"uint32x3">', 'Zero-based vertex triples.'),
+      makeOutput('sourceCellRows', UINT, 'Source cube row for each triangle.'),
+      makeOutput(
+        'status',
+        'GPUVolumeIsosurfaceStatus',
+        'Live and required counts, overflow and completeness.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      `import {GPUVolumeIsosurface, type GPUVolumeIsosurfaceOutput} from '${IMPORT_PATH}';`,
+      '',
+      'export function addIsosurface(',
+      '  graph: GPUCommandGraph,',
+      '  values: GraphDataView<"float32">,',
+      '  output: GPUVolumeIsosurfaceOutput',
+      '): void {',
+      '  // Supply 9 × 9 × 9 samples and distinct one-row status views.',
+      '  const grid = {nx: 9, ny: 9, nz: 9, origin: [-4, -4, -4], spacing: [1, 1, 1]} as const;',
+      '  graph.add(new GPUVolumeIsosurface({grid, values, isovalue: 0, output}));',
+      '  // After submission, use status.count and status.vertexCount for the live prefixes.',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'tessellation',
+      caption: 'A torus extracted from a synthetic scalar volume.'
+    },
+    related: ['splat-to-mesh', 'terrain-contours'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'label-surface-nets',
+    symbol: 'GPULabelSurfaceNets',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Label surface nets',
+    summary: 'Extracts shared triangle interfaces between labels in a 3D categorical volume.',
+    explanation:
+      'Turn a segmented volume into one indexed mesh with a label pair on each triangle. Cell-constrained smoothing adjusts positions while preserving connectivity. Missing samples leave openings.',
+    dataTypes: {input: [], output: []},
+    useCases: ['transform', 'classify'],
+    domains: ['three-d'],
+    params: [
+      makeParam(
+        'grid',
+        'GPULabelSurfaceNetsGrid',
+        'Sample dimensions of the unit-spaced lattice.',
+        {
+          required: true
+        }
+      ),
+      makeParam('labels', UINT, 'Packed labels, x fastest. The value 0xffffffff is missing.', {
+        required: true
+      }),
+      makeParam('validity', UINT, 'Zero marks a missing sample.'),
+      makeParam('maximumIterations', 'number', 'Maximum number of constrained smoothing sweeps.', {
+        default: '0'
+      }),
+      makeParam(
+        'spatialContext',
+        'GPUSpatialContext',
+        'Local planar context with a native metric.'
+      ),
+      makeParam('output', 'GPULabelSurfaceNetsOutput', 'Caller-owned mesh and status views.', {
+        required: true
+      })
+    ],
+    outputs: [
+      makeOutput(
+        'positions',
+        'GraphDataView<"float32x3">',
+        'Vertex positions in sample-index coordinates.'
+      ),
+      makeOutput(
+        'triangles',
+        'GraphDataView<"uint32x3">',
+        'Vertex triples oriented from lower to higher label.'
+      ),
+      makeOutput('labelPairs', 'GraphDataView<"uint32x2">', 'Ascending label pair per triangle.'),
+      makeOutput('sourceCellRows', UINT, 'Owning cell row per triangle, with x varying fastest.'),
+      makeOutput(
+        'status',
+        'GPULabelSurfaceNetsStatus',
+        'Stored and required counts, coverage and smoothing status.'
+      )
+    ],
+    example: [
+      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      `import {GPULabelSurfaceNets, type GPULabelSurfaceNetsOutput} from '${IMPORT_PATH}';`,
+      '',
+      'export function addLabelInterfaces(',
+      '  graph: GPUCommandGraph,',
+      '  labels: GraphDataView<"uint32">,',
+      '  output: GPULabelSurfaceNetsOutput',
+      '): void {',
+      '  // Supply 9 × 7 × 9 labels and distinct one-row status views.',
+      '  const grid = {nx: 9, ny: 7, nz: 9};',
+      '  graph.add(new GPULabelSurfaceNets({grid, labels, maximumIterations: 4, output}));',
+      '  // After submission, status.vertexCount and status.count give the stored prefixes.',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'tessellation',
+      caption: 'Shared interfaces in a synthetic ball with two foreground labels.'
+    },
+    related: ['volume-isosurface', 'splat-to-mesh'],
+    reference: 'api/gpu-raster/label-surface-nets',
+    maturity: 'experimental'
+  },
+  {
     id: 'patch-metrics',
     symbol: 'GPURasterPatchMetrics',
     kind: 'class',
@@ -1963,6 +3083,84 @@ export const entries: CatalogEntry[] = [
     lensScenario: 'gpu-raster.raster-watershed-segmentation',
     reference: 'api/gpu-raster/expansion-lenses',
     maturity: 'stable'
+  },
+  {
+    id: 'scalar-field-persistence',
+    symbol: 'GPUScalarFieldPersistence',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Scalar-field persistence',
+    summary:
+      'Pairs raster minima or maxima with merge saddles and labels regions by their surviving births.',
+    explanation:
+      'Track when regions first appear and when they merge as a raster floods upward or downward. Raise the persistence cutoff to merge regions with shallow minima or low-prominence maxima.',
+    dataTypes: {input: ['raster'], output: ['raster', 'table']},
+    useCases: ['classify', 'summarize'],
+    domains: ['hydrology', 'spatial-statistics'],
+    params: [
+      makeParam('grid', 'GPURasterMetadata', 'Grid of the scalar raster, up to 262,144 cells.', {
+        required: true
+      }),
+      makeParam(
+        'scalarField',
+        'GPURasterBand',
+        'Scalar samples, with optional validity and calibration.',
+        {
+          required: true
+        }
+      ),
+      makeParam('connectivity', '4 | 8', 'Edge neighbors, or edges and diagonals.', {default: '4'}),
+      makeParam(
+        'filtration',
+        "'sublevel' | 'superlevel'",
+        'Visit low values or high values first.',
+        {
+          default: "'sublevel'"
+        }
+      ),
+      makeParam('parameters', FLOAT, 'Packed float32 persistenceThreshold in calibrated units.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPUScalarFieldPersistenceOutput',
+        'Caller-owned pairs, labels and status.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'pairs',
+        'GPUScalarFieldPersistencePairs',
+        'Live birth and merge cells, values and count status.'
+      ),
+      makeOutput('labels', UINT, 'Surviving birth cell ID for each raster cell.')
+    ],
+    example: [
+      "import type {GPUCommandGraph, GraphDataView} from '@luma.gl/graph/gpu-core';",
+      "import type {GPURasterBand, GPURasterMetadata} from '@luma.gl/graph/gpu-raster';",
+      `import {GPUScalarFieldPersistence, type GPUScalarFieldPersistenceOutput} from '${IMPORT_PATH}';`,
+      '',
+      'export function addPersistence(',
+      '  graph: GPUCommandGraph,',
+      '  grid: GPURasterMetadata,',
+      '  scalarField: GPURasterBand,',
+      '  parameters: GraphDataView<"float32">,',
+      '  output: GPUScalarFieldPersistenceOutput',
+      '): void {',
+      '  // Write getGPUScalarFieldPersistenceParameterValues(0.1) into parameters before submission.',
+      '  graph.add(new GPUScalarFieldPersistence({grid, scalarField, parameters, output}));',
+      '}'
+    ].join('\n'),
+    preview: {
+      kind: 'raster',
+      caption: 'Raise the cutoff to merge regions across saddles.'
+    },
+    related: ['watershed-segmentation', 'region-adjacency-graph'],
+    reference: 'api/gpu-raster/operations-analysis',
+    maturity: 'experimental'
   },
   {
     id: 'extrema-pyramid',

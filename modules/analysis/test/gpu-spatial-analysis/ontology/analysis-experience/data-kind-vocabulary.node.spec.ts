@@ -109,8 +109,12 @@ describe('vocabulary translation', () => {
     }
   });
 
-  it('maps raster and terrain to surface and surface to both', () => {
-    expect(getGPUAnalysisDataKindsForWebsiteDataType('raster')).toEqual(['surface']);
+  it('distinguishes compressed rasters from surfaces within the raster website type', () => {
+    expect(getGPUAnalysisDataKindsForWebsiteDataType('raster')).toEqual([
+      'surface',
+      'compressed-raster'
+    ]);
+    expect(getGPUAnalysisWebsiteDataTypes('compressed-raster')).toEqual(['raster']);
     expect(getGPUAnalysisDataKindsForWebsiteDataType('terrain')).toEqual(['surface']);
     expect(getGPUAnalysisWebsiteDataTypes('surface')).toEqual(['raster', 'terrain']);
   });
@@ -239,6 +243,7 @@ describe('operator kind supplements', () => {
     expect(supplemented.length).toBe(Object.keys(GPU_ANALYSIS_OPERATOR_KIND_SUPPLEMENTS).length);
     expect(new Set(supplemented.map(operator => operator.package))).toEqual(
       new Set([
+        '@luma-contributors/analysis/analysis-core',
         '@luma-contributors/analysis/gpu-spatial-analysis',
         '@luma-contributors/analysis/computation-record',
         '@luma-contributors/analysis/gpu-network',
@@ -912,10 +917,19 @@ describe('operator paths', () => {
 
   it('returns nothing for an unreachable pair and for the same kind', () => {
     const empty = {paths: [], truncated: false, totalFound: 0};
-    // Nothing turns data into settings, and summaries are only consumed by summaries.
-    expect(findGPUAnalysisOperatorPaths('points', 'parameters', 3)).toEqual(empty);
+    // Ray batches are caller inputs, and summary consumers do not turn them into points.
+    expect(findGPUAnalysisOperatorPaths('points', 'ray-batch', 3)).toEqual(empty);
     expect(findGPUAnalysisOperatorPaths('summary', 'points', 3)).toEqual(empty);
     expect(findGPUAnalysisOperatorPaths('points', 'points', 3)).toEqual(empty);
+  });
+
+  it('finds the training path from points to neural-field parameters through a surface', () => {
+    expect(findGPUAnalysisOperatorPaths('points', 'parameters', 1).paths).toEqual([]);
+    const {paths} = findGPUAnalysisOperatorPaths('points', 'parameters', 2);
+    expect(paths.map(path => path.map(step => step.exportName))).toContainEqual([
+      'GPUKernelDensity',
+      'GPURasterNeuralField'
+    ]);
   });
 
   it('caps steps and paths, and says what the cap left out', () => {
@@ -985,11 +999,14 @@ describe('operator paths', () => {
   it('answers the unreachable worst case from the cache quickly', () => {
     findGPUAnalysisOperatorPaths('points', 'attributes', 3);
     const start = performance.now();
-    for (const kind of GPU_SPATIAL_ANALYSIS_DATA_KINDS) {
-      findGPUAnalysisOperatorPaths(kind, 'parameters', 3);
-    }
-    // Generous bound (15 searches); a rebuild of the operator list per call would exceed it.
+    const results = GPU_SPATIAL_ANALYSIS_DATA_KINDS.map(kind =>
+      findGPUAnalysisOperatorPaths(kind, 'ray-batch', 3)
+    );
+    // A rebuild of the operator list for every query would exceed this bound.
     expect(performance.now() - start).toBeLessThan(500);
+    for (const result of results) {
+      expect(result).toEqual({paths: [], truncated: false, totalFound: 0});
+    }
   });
 
   it('throws for arguments that are not kinds or are out of range', () => {
@@ -1163,4 +1180,15 @@ describe('operator path ranking beyond the candidate limit', () => {
       )
     ).toEqual(expected.slice(0, 50));
   }, 60000);
+});
+
+it('finds the dense network fitting helper by its optional scalar loss', () => {
+  expect(
+    analysisCatalog.queryGPUAnalysisOperators({
+      package: '@luma-contributors/analysis/analysis-core',
+      input: 'attributes',
+      output: 'summary',
+      includeHelpers: true
+    })
+  ).toContainEqual(expect.objectContaining({exportName: 'GPUDenseNetwork', role: 'helper'}));
 });

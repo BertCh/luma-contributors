@@ -154,7 +154,7 @@ export function getTerrainHorizonReadWGSL(
   let word = ${bindingName}[${bindingName}Offset + (element >> 1u)];
   let code = (word >> ((element & 1u) * 16u)) & 0xffffu;
   if (code == 0u) { return getQuietNaN(element); }
-  return f32(code - 1u) * ${getWGSLFloatLiteral(TERRAIN_HORIZON_UNORM16_STEP_DEGREES)} - 90.0;
+  return f32(i32(code) - 32768) * ${getWGSLFloatLiteral(TERRAIN_HORIZON_UNORM16_STEP_DEGREES)};
 }`;
 }
 

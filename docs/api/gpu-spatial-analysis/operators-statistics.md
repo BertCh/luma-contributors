@@ -1453,8 +1453,9 @@ details are described under Additional spatial statistics below.
 
 Solver contracts have dedicated sections: [`GPUAZPRegions`](#gpuazpregions),
 [`GPUWardRegions`](#gpuwardregions), [`GPUMaxPRegions`](#gpumaxpregions),
-[`GPULocationAllocation`](#gpulocationallocation) and
-[`GPUBoundedFacilityAllocation`](#gpuboundedfacilityallocation). These links preserve this
+[`GPULocationAllocation`](#gpulocationallocation),
+[`GPUBoundedFacilityAllocation`](#gpuboundedfacilityallocation) and
+[`GPUCapacityConstrainedAllocation`](#gpucapacityconstrainedallocation). These links preserve this
 section as an entry point for existing solver references; the Rose and edge-statistics contracts
 remain below.
 
@@ -2128,6 +2129,73 @@ tract vertex-mean centres, prepared on the CPU as the input; the figure does not
 ::lens{scenario=gpu-spatial-analysis.rose-statistic rung=formula caption="Follow the circular moments: weighted moments describe street length; unweighted directions give standard Rayleigh z."}
 ::lens{scenario=gpu-spatial-analysis.rose-statistic rung=kernel caption="Inspect the tiled bin and moment reduction kernel with its retained WGSL bindings."}
 ::lens{scenario=gpu-spatial-analysis.rose-statistic rung=graph caption="Trace the single-pass reduction from 894 segments into five summary words and 18 sector bins."}
+
+### `GPUCapacityConstrainedAllocation`
+
+Assign weighted planar demand to fixed facility sites with `GPUCapacityConstrainedAllocation`
+from `@luma-contributors/analysis/gpu-spatial-analysis`. Each point goes to the site that minimizes
+`squaredDistance - weight`. Rounded ties favor the lowest enabled facility row. For raster-derived
+demand, supply cell centers in the input affine's row order and convert density to total mass per
+cell before upload.
+
+| Port | Format | Rows |
+| --- | --- | --- |
+| `demandPositions`, `facilityPositions` | `float32x2` | One per demand point or facility |
+| `demandMass`, `capacities` | `float32` | One per corresponding position |
+| `parameters` | `float32` | Two, from `getGPUCapacityConstrainedAllocationParameterValues(stepSize, relativeTolerance)` |
+| `output.facilityIds` | `uint32` | One per demand point |
+| `output.achievedMass`, `output.weights` | `float32` | One per facility |
+| `output.maximumRelativeCapacityError` | `float32` | One |
+| `output.status.iterationCount`, `converged`, `iterationLimitReached`, `validity`, `approximation` | `uint32` | One per field |
+
+All views are single packed views. Use separate buffers for every output and keep them disjoint
+from inputs. Supply coordinates in a common native planar frame, with finite components of absolute
+value at most `2^50`. Use zero or positive normal float32 masses and capacities up to `2^100`. Both
+totals must be positive and agree within `2e-5` relative to the larger total. The graph checks balance
+once per submission using exact binary32 input masses. A zero-capacity site is disabled and publishes
+zero achieved mass and weight `-Infinity`. A zero-mass point still receives a facility row.
+
+Add the contributor with `graph.add(new GPUCapacityConstrainedAllocation(props))`. Set
+`maximumIterations` at construction (0 to 128, default 64) for the number of dual updates after the
+initial unweighted assignment. The graph supports 1 to 262,144 demand points and 1 to 64 facilities,
+subject to device storage and dispatch limits. Update input values and the parameter view between
+submissions. Choose `stepSize` in squared coordinate units, in `[2^-126, 2^100]`. A squared length
+representative of the study region is a starting value. `relativeTolerance` is in `[0, 1]` and
+defaults to `1e-3`.
+
+Each update uses the capacity deficit divided by total capacity and scales the step by the inverse
+square root of the one-based update number. A common offset keeps the first enabled site's weight
+at zero. The kernels score all enabled sites per point and use sharded integer bins to accumulate
+grouped mass exactly before rounding it for publication. The error threshold is inclusive and is
+applied to the largest `abs(assignedMass - capacity) / capacity` over enabled sites using the exact
+assigned mass. The separately rounded error diagnostic can overflow to `+Infinity`. Indirect
+dispatches skip the remaining solve work once the stopping condition is met.
+
+For valid inputs, `validity` and `approximation` are one. `converged` certifies that the published
+assignments meet the tolerance before mass publication rounding. `iterationCount` is the number of
+dual updates evaluated. If the budget ends first, `iterationLimitReached` is one and the outputs
+describe the last evaluated diagram. Demand mass is indivisible, so a heavy demand row or
+coincident facilities can make a tolerance infeasible. Float32 scoring can affect near ties.
+Invalid submissions clear the status fields and publish `0xffffffff` facility IDs, zero achieved
+mass, NaN weights and infinite error.
+
+The power-diagram formulation follows [Aurenhammer, Hoffmann and Aronov](https://www.inf.fu-berlin.de/inst/pubs/tr-b-92-09.abstract.html).
+The dual and cell-mass gradient are described by [Kitagawa, Mérigot and Thibert](https://doi.org/10.4171/jems/889).
+This contributor uses damped subgradient ascent on sampled demand.
+
+{/* lens:GPUCapacityConstrainedAllocation */}
+
+{/* parameters: GPUCapacityConstrainedAllocation generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPUCapacityConstrainedAllocation` parameters
+
+Import from `@luma-contributors/analysis/gpu-spatial-analysis`: `GPUCapacityConstrainedAllocation`.
+
+- Packer: `getGPUCapacityConstrainedAllocationParameterValues(stepSize, relativeTolerance?)`, writes the `float32` parameter view.
+  - `stepSize` (`number`)
+  - `relativeTolerance` (`unknown`)
+
+{/* /parameters */}
 
 ### `GPUDBSCAN`
 

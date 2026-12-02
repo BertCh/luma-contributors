@@ -8,6 +8,8 @@
  * This closed list is evidence, not a rule for newly encountered declarations.
  */
 export const AUDITED_EMPTY_OPERATOR_STATUSES: Readonly<Record<string, string>> = Object.freeze({
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUFiniteSizeLyapunovExponent':
+    'one terminal status code per seed row (GPU_FINITE_SIZE_LYAPUNOV_STATUS)',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSegmentSnap':
     'geometry-refinement/gpu-segment-snap.ts: candidateOverflow is per-line; counts is a packed uint32x4 row per line',
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUTrackSimilaritySearch':

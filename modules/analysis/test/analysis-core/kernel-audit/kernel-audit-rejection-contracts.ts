@@ -10,6 +10,105 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
  * REQUIREMENT's legacy boolean/English details are pinned until producers supply richer fields.
  */
 export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
+  'GPUEnsembleReliability one cell above the core ensemble binding limit at maximum members': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'ensemble chunk 0',
+      received: 134218240,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the chunk row count or output capacity'
+      },
+      id: 'ensemble-reliability',
+      contributor: 'ensemble-reliability'
+    }
+  },
+  'GPURasterBlockCodec grid cell count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 1073741824,
+      expected: {maximum: 1073741823},
+      id: 'raster-block-codec-decode',
+      contributor: 'raster-block-codec-decode'
+    }
+  },
+  'GPURasterBlockCodec compressed view shorter than one complete stream': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'compressed length',
+      received: 15,
+      expected: {minimum: 16, maximum: 4294967295},
+      id: 'raster-block-codec-decode',
+      contributor: 'raster-block-codec-decode'
+    }
+  },
+  'GPUImageFeatureMatch image width above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'first.grid.width',
+      received: 513,
+      expected: {minimum: 32, maximum: 512},
+      id: 'image-feature-match',
+      contributor: 'image-feature-match'
+    }
+  },
+  'GPUImageFeatureMatch affine hypotheses above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 257,
+      expected: {minimum: 1, maximum: 256},
+      id: 'image-feature-match',
+      contributor: 'image-feature-match'
+    }
+  },
+  'GPUImageSkyline RGB scratch above the core binding limit': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid RGB scratch',
+      received: 134217984,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce grid dimensions'
+      },
+      id: 'image-skyline',
+      contributor: 'image-skyline'
+    }
+  },
+  'GPURepresentationErrorReport tile side above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'tileSize',
+      received: 65,
+      expected: {minimum: 1, maximum: 64},
+      id: 'representation-error-report',
+      contributor: 'representation-error-report'
+    }
+  },
+  'GPURepresentationErrorReport tile count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'tileCount',
+      received: 67108864,
+      expected: {
+        maximum: 67108863,
+        source: 'GPU_REPRESENTATION_ERROR_REPORT_MAXIMUM_TILE_COUNT'
+      },
+      id: 'representation-error-report',
+      contributor: 'representation-error-report'
+    }
+  },
   'GPUSpatialWeightsTraces exact gram false next batch above the command limit': {
     phase: 'construction',
     validation: {
@@ -772,6 +871,113 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       },
       id: 'raster-join',
       contributor: 'raster-join'
+    }
+  },
+  'GPUScalarFieldPersistence grid cell count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.width * grid.height',
+      received: 262656,
+      expected: {minimum: 1, maximum: 262144},
+      id: 'scalar-field-persistence',
+      contributor: 'scalar-field-persistence'
+    }
+  },
+  'GPUScalarFieldPersistence label view below the grid cell count': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'output.labels',
+      received: 262143,
+      expected: {rows: 262144},
+      id: 'scalar-field-persistence',
+      contributor: 'scalar-field-persistence'
+    }
+  },
+  'GPUScalarFieldPersistence status view longer than one row': {
+    phase: 'construction',
+    validation: {
+      code: 'VIEW_LENGTH',
+      path: 'output.pairs.status.complete',
+      received: 2,
+      expected: {rows: 1},
+      id: 'scalar-field-persistence',
+      contributor: 'scalar-field-persistence'
+    }
+  },
+  'GPUScalarFieldPersistence child table above the device binding limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid merge-tree scratch',
+      received: 10485760,
+      expected: {
+        maximum: 10485759,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce grid.width or grid.height'
+      },
+      id: 'scalar-field-persistence',
+      contributor: 'scalar-field-persistence'
+    }
+  },
+  'GPUVectorFieldTopology interpolation cells above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid interpolation cell count',
+      received: 8392704,
+      expected: {minimum: 1, maximum: 8388608},
+      id: 'vector-field-topology',
+      contributor: 'vector-field-topology'
+    }
+  },
+  'GPUVectorFieldTopology critical point capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'output.criticalPoints.ids capacity',
+      received: 16777217,
+      expected: {minimum: 0, maximum: 16777216},
+      id: 'vector-field-topology',
+      contributor: 'vector-field-topology'
+    }
+  },
+  'GPUSignedDistanceField vertices above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'positions.length',
+      received: 65537,
+      expected: {minimum: 0, maximum: 65536},
+      id: 'signed-distance-field',
+      contributor: 'signed-distance-field'
+    }
+  },
+  'GPUSignedDistanceField cells above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cells',
+      received: 4194305,
+      expected: {minimum: 1, maximum: 4194304},
+      id: 'signed-distance-field',
+      contributor: 'signed-distance-field'
+    }
+  },
+  'GPURasterDiffusion one cell above the core face storage limit': {
+    phase: 'declaration',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'four packed face weights per cell scratch',
+      received: 134217744,
+      expected: {
+        maximum: 134217728,
+        source: 'device.limits.maxStorageBufferBindingSize',
+        hint: 'reduce the raster dimensions or output capacity'
+      },
+      id: 'raster-diffusion',
+      contributor: 'raster-diffusion'
     }
   },
   'GPURasterProfile paths above the maximum': {
@@ -1991,6 +2197,138 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       },
       id: 'spatial-regression-diagnostics',
       contributor: 'spatial-regression-diagnostics'
+    }
+  },
+  'GPURasterTracerTransport grid above the maximum cell count': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid cell count',
+      received: 4194305,
+      expected: {maximum: 4194304},
+      id: 'GPURasterTracerTransport',
+      contributor: 'GPURasterTracerTransport'
+    }
+  },
+  'GPURasterTracerTransport iteration budget above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 257,
+      expected: {minimum: 0, maximum: 256},
+      id: 'GPURasterTracerTransport',
+      contributor: 'GPURasterTracerTransport'
+    }
+  },
+  'GPUTerrainAdaptiveMesh grid side above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'grid.width',
+      received: 1026,
+      expected: {minimum: 2, maximum: 1025},
+      id: 'terrain-adaptive-mesh',
+      contributor: 'terrain-adaptive-mesh'
+    }
+  },
+  'GPULabelConflictGraph candidate count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'boxes length',
+      received: 16385,
+      expected: {minimum: 0, maximum: 16384},
+      id: 'label-conflict-graph',
+      contributor: 'label-conflict-graph'
+    }
+  },
+  'GPULabelConflictGraph pair capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumPairs',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576},
+      id: 'label-conflict-graph',
+      contributor: 'label-conflict-graph'
+    }
+  },
+  'GPUFeatureDisplacement positions above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'positions rows',
+      received: 1048577,
+      expected: {minimum: 0, maximum: 1048576},
+      id: 'feature-displacement',
+      contributor: 'feature-displacement'
+    }
+  },
+  'GPUFeatureDisplacement grid side above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'gridSide',
+      received: 513,
+      expected: {minimum: 3, maximum: 512},
+      id: 'feature-displacement',
+      contributor: 'feature-displacement'
+    }
+  },
+  'GPUFeatureDisplacement candidate capacity above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'candidateCapacity',
+      received: 257,
+      expected: {minimum: 1, maximum: 256},
+      id: 'feature-displacement',
+      contributor: 'feature-displacement'
+    }
+  },
+  'GPUFeatureDisplacement iteration budget above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 257,
+      expected: {minimum: 0, maximum: 256},
+      id: 'feature-displacement',
+      contributor: 'feature-displacement'
+    }
+  },
+  'GPUWindingNumber triangle count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'triangles.length',
+      received: 16385,
+      expected: {minimum: 0, maximum: 16384},
+      id: 'winding-number',
+      contributor: 'winding-number'
+    }
+  },
+  'GPUWindingNumber ring vertex count above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'positions.length',
+      received: 16385,
+      expected: {minimum: 3, maximum: 16384},
+      id: 'winding-number',
+      contributor: 'winding-number'
+    }
+  },
+  'GPUWindingNumber tile budget above the maximum': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'maximumIterations',
+      received: 257,
+      expected: {minimum: 0, maximum: 256},
+      id: 'winding-number',
+      contributor: 'winding-number'
     }
   },
   'GPUSegmentIntersection vertices above the maximum': {
@@ -4472,6 +4810,36 @@ export const KERNEL_AUDIT_REJECTION_CONTRACTS = {
       expected: {minimum: 1, maximum: 33554432, source: 'GPU_SPLAT_MAXIMUM_VOXEL_CELLS'},
       id: 'gpu-splat-solar-exposure',
       contributor: 'gpu-splat-solar-exposure'
+    }
+  },
+  'GPUSplatViewColor degree 3 one row above the portable cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'coefficients.length / 16 (Gaussian rows)',
+      received: 699051,
+      expected: {
+        minimum: 0,
+        maximum: 699050,
+        source: 'degree-dependent packed storage binding row limit'
+      },
+      id: 'gpu-splat-view-color',
+      contributor: 'gpu-splat-view-color'
+    }
+  },
+  'GPUSplatSHRotation degree 3 one row above the portable cap': {
+    phase: 'construction',
+    validation: {
+      code: 'INTEGER_RANGE',
+      path: 'coefficients.length / 16 (Gaussian rows)',
+      received: 699051,
+      expected: {
+        minimum: 0,
+        maximum: 699050,
+        source: 'degree-dependent packed storage binding row limit'
+      },
+      id: 'gpu-splat-sh-rotation',
+      contributor: 'gpu-splat-sh-rotation'
     }
   },
   'GPUSplatTransform one row above the portable row cap': {

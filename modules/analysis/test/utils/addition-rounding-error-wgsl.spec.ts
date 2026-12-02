@@ -52,8 +52,11 @@ it('getAdditionRoundingError is the exact error of a float32 addition for operan
     // Not finite: no error is reported.
     [Infinity, 1],
     [3e38, 3e38],
-    // Below 2^-103 the helper reports no error by design.
-    [1, 1e-35]
+    // An entirely discarded normal operand is recoverable even below 2^-103.
+    [2 ** -110, -1],
+    [1, -(2 ** -110)],
+    // A small exponent gap can still require a subnormal correction.
+    [2 ** -102, 1.5 * 2 ** -126]
   ];
   for (let index = 0; index < 4000; index++) {
     // Significands of 24 bits, exponents at most 27 binades apart, so the float64 sum is exact.
@@ -86,12 +89,12 @@ it('getAdditionRoundingError is the exact error of a float32 addition for operan
     if (Number.isFinite(sum) && Number.isFinite(first) && Number.isFinite(second)) {
       const larger = Math.max(Math.abs(first), Math.abs(second));
       const smaller = Math.min(Math.abs(first), Math.abs(second));
-      if (smaller > 0 && smaller < 2 ** -103) {
-        expected = 0;
-      } else if (larger / smaller >= 2 ** 28) {
+      if (smaller >= 2 ** -126 && larger / smaller >= 2 ** 28) {
         // Float64 cannot hold first + second exactly; the sum is the larger operand.
         expected = Math.abs(first) < Math.abs(second) ? first : second;
         expect(Math.abs(sum)).toBe(larger);
+      } else if (smaller > 0 && smaller < 2 ** -103) {
+        expected = 0;
       } else {
         // first + second is exact in float64 here, and so is the difference from the float32 sum.
         expected = first + second - sum;

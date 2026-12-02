@@ -2833,6 +2833,252 @@ compiled.encode(device.commandEncoder, {parameters: undefined});`,
     maturity: 'stable'
   },
   {
+    id: 'flow-cartogram',
+    symbol: 'GPUFlowCartogram',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Flow cartogram',
+    summary: 'Resizes neighboring polygons toward weighted target areas with a shared flow.',
+    explanation:
+      'Use a flow cartogram to map a count such as population while keeping shared boundary vertices together. A padded planar raster guides the deformation. Check the maximum area error and convergence status before using the result.',
+    dataTypes: {input: ['polygons', 'table', 'raster'], output: ['polygons', 'raster', 'table']},
+    useCases: ['transform'],
+    domains: ['cartography', 'demographics'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        required: true,
+        description: 'Packed planar vertices. Include matching samples along shared edges.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One positive target weight per feature.'
+      },
+      {
+        name: 'grid',
+        type: 'GPURasterMetadata',
+        required: true,
+        description: 'Padded, axis-aligned planar raster with power-of-two dimensions.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed placement, density floor, smoothing and other flow controls.'
+      },
+      {
+        name: 'densityRaster',
+        type: "GPURasterBufferBand<'float32'>",
+        description: 'Optional caller density band for a single flow.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '96',
+        description: 'Adaptive time-step attempts per flow.'
+      },
+      {
+        name: 'maximumCorrections',
+        type: 'number',
+        default: '5 for polygon density, 0 for densityRaster',
+        description: 'Additional polygon flows after the first solve.'
+      },
+      {
+        name: 'edgeSubdivisionCount',
+        type: 'number',
+        default: '4',
+        description: 'Samples per input edge, including its start. Accepts 1, 2 or 4.'
+      }
+    ],
+    moreRequired: ['featureOffsets', 'polygonOffsets', 'ringOffsets', 'output'],
+    outputs: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x2'>",
+        description: 'Moved vertices, positions.length * edgeSubdivisionCount rows.'
+      },
+      {
+        name: 'ringOffsets',
+        type: "GraphDataView<'uint32'>",
+        description: 'Offsets into moved vertices, with the same length as input ringOffsets.'
+      },
+      {
+        name: 'displacement',
+        type: "GraphDataView<'float32x2'>",
+        description: 'World-space motion of each raster cell center in stored row order.'
+      },
+      {
+        name: 'sourceFeatureRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'One source row per feature, in the original feature order.'
+      },
+      {
+        name: 'maxAreaError',
+        type: "GraphDataView<'float32'>",
+        description: 'Largest absolute relative error against a target feature area.'
+      },
+      {
+        name: 'status',
+        type: 'GPUFlowCartogramStatus',
+        description:
+          'Validity, convergence, iteration, crossing and unresolved-feature diagnostics.'
+      }
+    ],
+    example: `import {createTransientView} from '@luma.gl/graph/gpu-core';
+import {GPUFlowCartogram, getGPUFlowCartogramParameterValues} from '${IMPORT_PATH}';
+
+// Import polygon inputs and the other output views into graph.
+const edgeSubdivisionCount = 4;
+const movedPositions = createTransientView(graph, 'moved', 'float32x2', positions.length * edgeSubdivisionCount);
+const movedRingOffsets = createTransientView(graph, 'moved-rings', 'uint32', ringOffsets.length);
+const crossingDetected = createTransientView(graph, 'crossing-detected', 'uint32', 1);
+parameterBuffer.write(getGPUFlowCartogramParameterValues(grid, {smoothing: 0.25}));
+graph.add(new GPUFlowCartogram({
+  grid, parameters: parameterBuffer.importToGraph(graph), positions,
+  featureOffsets, polygonOffsets, ringOffsets, edgeSubdivisionCount, values: targetWeights,
+  output: {positions: movedPositions, ringOffsets: movedRingOffsets, displacement,
+    sourceFeatureRows, maxAreaError, status: {...status, crossingDetected}}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'polygons',
+      seed: 4131,
+      caption: 'Two regions deform toward a 3:1 area ratio. Faint outlines show the input.'
+    },
+    related: ['dorling-cartogram', 'geometry-measures'],
+    reference: 'api/gpu-spatial-analysis/gpu-flow-cartogram',
+    maturity: 'experimental'
+  },
+  {
+    id: 'cartogram-quality-report',
+    symbol: 'GPUCartogramQualityReport',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Cartogram quality report',
+    summary:
+      'Measures area, shape and position error and detects crossings in moved cartogram boundaries.',
+    explanation:
+      'Compare original and moved planar regions in the same feature order. Against the requested weights, check which regions miss their target areas. Use the crossing count and completeness status to audit moved boundaries.',
+    dataTypes: {input: ['polygons', 'table'], output: ['table']},
+    useCases: ['measure'],
+    domains: ['cartography'],
+    params: [
+      {
+        name: 'before',
+        type: 'GPUCartogramQualityGeometry',
+        required: true,
+        description: 'Original polygon or multipolygon hierarchy with packed offsets.'
+      },
+      {
+        name: 'after',
+        type: 'GPUCartogramQualityGeometry',
+        required: true,
+        description: 'Moved polygons in the same feature order, with independent offsets.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One positive area weight per feature. The run varies the first weight.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed positionScale distance in polygon coordinate units.'
+      },
+      {
+        name: 'shapeGridSize',
+        type: 'number',
+        default: '32',
+        description: 'Side of the cell-center sampling grid for each region.'
+      },
+      {
+        name: 'topologyGridSize',
+        type: 'number',
+        default: '32',
+        description: 'Maximum side of the adaptive midpoint grid used to find crossings.'
+      },
+      {
+        name: 'maximumCrossingPairs',
+        type: 'number',
+        default: 'output capacity',
+        description: 'Retained pairs. Zero counts crossings without storing pairs.'
+      },
+      {
+        name: 'output',
+        type: 'GPUCartogramQualityReportOutput',
+        required: true,
+        description: 'Caller-owned views for error, status and crossing results.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'relativeAreaError',
+        type: "GraphDataView<'float32'>",
+        description: 'Absolute relative error against each target area.'
+      },
+      {
+        name: 'shapeError',
+        type: "GraphDataView<'float32'>",
+        description:
+          'Sampled footprint difference after aligning centroids and scaling to unit area.'
+      },
+      {
+        name: 'positionError',
+        type: "GraphDataView<'float32'>",
+        description: 'Centroid displacement divided by positionScale.'
+      },
+      {
+        name: 'meanAreaError',
+        type: "GraphDataView<'float32'>",
+        description: 'Mean over finite relative area errors.'
+      },
+      {
+        name: 'maximumAreaError',
+        type: "GraphDataView<'float32'>",
+        description: 'Maximum over finite relative area errors.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when all three regional metrics are available.'
+      },
+      {
+        name: 'crossings',
+        type: 'GPUCartogramQualityCrossings',
+        description: 'Sorted edge pairs with retained and required counts and loss status.'
+      },
+      {
+        name: 'status',
+        type: 'Required<GPUInvalidStatusPort & GPUApproximationStatusPort>',
+        description: 'Invalid region count and a grid-sampling approximation flag.'
+      }
+    ],
+    example: `import {GPUCartogramQualityReport, getGPUCartogramQualityReportParameterValues} from '${IMPORT_PATH}';
+
+// Import both polygon hierarchies, the weights and output views into graph.
+parameterBuffer.write(getGPUCartogramQualityReportParameterValues(100));
+graph.add(new GPUCartogramQualityReport({
+  before, after, values: targetWeights, parameters: parameterBuffer.importToGraph(graph),
+  shapeGridSize: 32, maximumCrossingPairs: 256, output
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'polygons',
+      caption: 'Drag to move. Fill shows area error, dots show shift, red marks crossings.',
+      seed: 4132
+    },
+    related: ['flow-cartogram', 'dorling-cartogram', 'geometry-measures'],
+    reference: 'api/gpu-spatial-analysis/gpu-cartogram-quality-report',
+    maturity: 'experimental'
+  },
+  {
     id: 'map-coloring',
     symbol: 'GPUMapColoring',
     kind: 'class',

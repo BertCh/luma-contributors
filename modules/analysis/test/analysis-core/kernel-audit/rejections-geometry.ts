@@ -7,6 +7,69 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the geometry cases, one step above each documented maximum. */
 export const GEOMETRY_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPULabelConflictGraph',
+    name: 'candidate count above the maximum',
+    kind: 'binding',
+    limit: 16384,
+    rejects: /^Error: label-conflict-graph boxes length must be an integer in \[0, 16384\]$/
+  },
+  {
+    exportName: 'GPULabelConflictGraph',
+    name: 'pair capacity above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects: /^Error: label-conflict-graph maximumPairs must be an integer in \[0, 1048576\]$/
+  },
+  {
+    exportName: 'GPUFeatureDisplacement',
+    name: 'positions above the maximum',
+    kind: 'binding',
+    limit: 1048576,
+    rejects: /^Error: feature-displacement positions rows must be an integer in \[0, 1048576\]$/
+  },
+  {
+    exportName: 'GPUFeatureDisplacement',
+    name: 'grid side above the maximum',
+    kind: 'binding',
+    limit: 512,
+    rejects: /^Error: feature-displacement gridSide must be an integer in \[3, 512\]$/
+  },
+  {
+    exportName: 'GPUFeatureDisplacement',
+    name: 'candidate capacity above the maximum',
+    kind: 'binding',
+    limit: 256,
+    rejects: /^Error: feature-displacement candidateCapacity must be an integer in \[1, 256\]$/
+  },
+  {
+    exportName: 'GPUFeatureDisplacement',
+    name: 'iteration budget above the maximum',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: feature-displacement maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUWindingNumber',
+    name: 'triangle count above the maximum',
+    kind: 'binding',
+    limit: 16384,
+    rejects: /^Error: winding-number triangles\.length must be an integer in \[0, 16384\]$/
+  },
+  {
+    exportName: 'GPUWindingNumber',
+    name: 'ring vertex count above the maximum',
+    kind: 'binding',
+    limit: 16384,
+    rejects: /^Error: winding-number positions\.length must be an integer in \[3, 16384\]$/
+  },
+  {
+    exportName: 'GPUWindingNumber',
+    name: 'tile budget above the maximum',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: winding-number maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
     exportName: 'GPUSegmentIntersection',
     name: 'vertices above the maximum',
     kind: 'binding',

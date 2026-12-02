@@ -42,6 +42,116 @@ Additional verified TESSERA int8 and binary16 decoding, masks, and AlphaEarth in
 described in [Embedding raster codecs](./raster-embedding-codecs.md). Model inference
 (TerraMind, Prithvi, Clay) and training are outside these codecs.
 
+## `GPUTesseraNanoEncoder`
+
+Encode one annual observation history per co-registered pixel with caller-supplied TESSERA v2
+Nano weights. Import `GPUTesseraNanoEncoder` and `getTesseraNanoWeightLayout` from
+`@luma-contributors/analysis/raster-analysis` and add the contributor with `graph.add(encoder)`.
+Use the same pixel order for every sensor. Replicate a shared acquisition calendar across pixel
+rows when packing observations. The model takes an ordinal day-of-year feature in `[1, 365]`,
+stored as float32. Pixel alignment and the raster's spatial metadata are managed by the caller.
+
+| Port | Packed layout |
+| --- | --- |
+| `sentinel2.observations` | Float32 `[pixelCount, observationCount, 11]`. L2A DN in B04, B02, B03, B08, B8A, B05, B06, B07, B11, B12 order, then day-of-year. |
+| `sentinel2.mask` | Optional uint32 `[pixelCount, observationCount]`. Zero skips a cloudy or missing frame. Omission keeps every optical frame, including all-zero bands. |
+| `sentinel1Ascending.observations` | Float32 `[pixelCount, observationCount, 3]`. RTC VV, VH, then day-of-year. |
+| `sentinel1Descending.observations` | Same layout as ascending. Descending frames follow ascending frames in the merged radar history. |
+| `sentinel1Ascending.mask` | Optional uint32 `[pixelCount, observationCount]`. Zero skips the slot and nonzero keeps it, including when both bands are zero. If omitted, two zero bands mark a missing frame. |
+| `sentinel1Descending.mask` | Same meaning for the descending orbit. |
+| `weights` | Float32 view with exactly `weightLayout.elementCount` elements. |
+| `weightLayout` | Canonical version 1 tensor shapes and element offsets from `getTesseraNanoWeightLayout(qkNorm)`. Linear weights use row-major `[inputChannels, outputChannels]`. |
+| `output.vectors` | Float32 `[pixelCount, 128]`, pixel-major. All components are NaN for an invalid pixel. |
+| `output.validity` | Uint32 `[pixelCount]`. One indicates a finite result from at least one observation. |
+| `output.status.invalidCount` | One uint32 with the number of pixels with zero validity. An empty batch writes zero. |
+| `output.quantized.words` | Optional uint32 `[pixelCount, 32]`. Each word carries four signed int8 components in increasing byte significance. |
+| `output.quantized.scales` | Optional float32 `[pixelCount]`, supplied together with `words`. |
+
+Supply `pixelCount` in `[0, 64]`, and submit larger rasters in batches. Optical input and the two
+radar streams combined each support up to 512 raw slots per pixel. Omit streams with zero slots.
+Supply exact packed views with storage usage. Output ranges must be aligned and nonoverlapping,
+with separate buffers from inputs. Quantized outputs also need separate buffers from vectors
+and validity because the quantizer reads those views in the same dispatch.
+
+The model keeps valid frames in input order and pads a positive frame count to a multiple of
+eight, capped at 256. It fills padding from the middle of contiguous splits, or cycles through
+the original valid observations when the padding exceeds the frame count. Longer histories
+are subsampled at evenly spaced integer positions including both endpoints. An empty modality
+contributes one zero-band, day-zero token. A pixel is invalid when both modalities are missing
+or a selected observation has a nonfinite band or a day outside the integers 1 through 365.
+Masked and unselected frames do not affect validity.
+
+The default `standardize: true` applies the Nano training statistics, with separately
+standardized ascending and descending radar. Set `standardize: false` for prestandardized bands. Supply a mask
+for each radar orbit whose observed bands can both be zero.
+
+| Stream | Mean | Standard deviation |
+| --- | --- | --- |
+| Sentinel-2 | 1633.0042, 1341.1090, 1539.5536, 3054.8269, 3117.4658, 2004.1648, 2694.7275, 2945.1504, 2266.6079, 1657.3094 | 1999.4603, 2014.7549, 1929.2201, 1754.2493, 1649.9807, 1936.8988, 1748.6041, 1708.6991, 1207.5250, 1108.6046 |
+| Sentinel-1 ascending | 5909.3921, 3405.0322 | 1507.1750, 1531.2615 |
+| Sentinel-1 descending | 5816.1382, 3277.7576 | 1554.6475, 1546.4733 |
+
+Observation, mask and weight contents can change on each submission. Pixel count, sensor
+capacities, view layouts, weight schema and standardization are fixed at construction.
+
+Nano uses sinusoidal day features, two four-head transformer layers per modality, attention
+pooling and a fusion MLP with non-affine LayerNorm. The default weight layout has 1,066,402
+parameters. Use `getTesseraNanoWeightLayout(true)` for weights with 288 additional QK RMSNorm
+gains. Attention uses fixed-order float32 reductions per workgroup without allocating a
+global attention matrix. Its work grows quadratically with the padded sequence length.
+
+Pass `output.vectors` and `output.validity` as `vectors` and `mask` to the embedding operators
+with `dimensions: 128`. For a shorter Matryoshka prefix, gather the first 16, 32 or 64
+components of every 128-stride row into a new packed view.
+
+Quantization uses a per-pixel scale of `max(maximum absolute component, 1e-12) / 127` and
+rounds signed codes to nearest even in `[-127, 127]`. Invalid pixels have words of
+`0x80808080` and a zero scale. To preserve NoData when decoding, include the validity mask.
+
+```ts
+import {
+  GPURasterEmbeddingDequantize,
+  type GPUTesseraNanoEncoderOutput
+} from '@luma-contributors/analysis/raster-analysis';
+
+declare const pixelCount: number;
+declare const encoderOutput: GPUTesseraNanoEncoderOutput & {
+  quantized: NonNullable<GPUTesseraNanoEncoderOutput['quantized']>;
+};
+declare const decodedOutput: ConstructorParameters<typeof GPURasterEmbeddingDequantize>[0]['output'];
+
+const decoded = new GPURasterEmbeddingDequantize({
+  pixelCount,
+  dimensions: 128,
+  format: 'tessera-int8',
+  quantized: encoderOutput.quantized.words,
+  scales: encoderOutput.quantized.scales,
+  mask: encoderOutput.validity,
+  output: decodedOutput
+});
+```
+
+Supply checkpoint weights for model inference. The website preview uses illustrative random
+weights. With NumPy installed and a local Nano checkpoint, the repository's extractor writes
+the packed weights and layout under `.typecheck/gn/streams/tessera/`.
+
+```sh
+python3 -I modules/analysis/test/gpu-raster/tessera-encoder/extract-tessera-nano.py /path/to/student_nano.pt
+```
+
+The headless reference includes synthetic mixed-orbit histories, a masked int8 round trip and
+an opt-in checkpoint comparison enabled by `VITE_TESSERA_NANO_WEIGHTS`. Set it to the packed
+weight file's path within the Vite workspace.
+See the [TESSERA v2 Nano model card](https://huggingface.co/geotessera/TESSERA-V-2.0-2B-N).
+
+{/* lens:GPUTesseraNanoEncoder */}
+
+### `GPUTesseraNanoEncoderOperation`
+
+The graph operation takes the same counts and options and binds observations, the optional
+optical mask and weights by graph value name. It allocates the requested named outputs with the
+same formats and lengths as the contributor.
+
 ## `GPURasterEmbeddingDequantize`
 
 Aligned GraphVectorView pixel records support chunked input with 1–1,024 components; whole embedding

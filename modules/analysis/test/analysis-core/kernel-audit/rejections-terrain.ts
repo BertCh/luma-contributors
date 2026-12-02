@@ -7,6 +7,27 @@ import type {KernelAuditRejection} from './kernel-audit-rejection-type';
 /** Expected declaration refusals of the terrain cases. */
 export const TERRAIN_REJECTIONS: readonly KernelAuditRejection[] = [
   {
+    exportName: 'GPURasterTracerTransport',
+    name: 'grid above the maximum cell count',
+    kind: 'binding',
+    limit: 4194304,
+    rejects: /^Error: GPURasterTracerTransport grid cell count must be at most 4194304$/
+  },
+  {
+    exportName: 'GPURasterTracerTransport',
+    name: 'iteration budget above the maximum',
+    kind: 'dispatch',
+    limit: 256,
+    rejects: /^Error: GPURasterTracerTransport maximumIterations must be an integer in \[0, 256\]$/
+  },
+  {
+    exportName: 'GPUTerrainAdaptiveMesh',
+    name: 'grid side above the maximum',
+    kind: 'binding',
+    limit: 1025,
+    rejects: /^Error: terrain-adaptive-mesh grid\.width must be an integer in \[2, 1025\]$/
+  },
+  {
     exportName: 'GPUTerrainSpikeRepair',
     name: 'grid above the maximum cell count',
     kind: 'binding',

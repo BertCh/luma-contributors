@@ -5049,6 +5049,45 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
     source:
       'modules/analysis/src/gpu-spatial-analysis/point-process/gpu-continuous-spatial-sample-operation.ts'
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUFlowCartogramOperation': {
+    signature: 'new GPUFlowCartogramOperation(props: GPUFlowCartogramOperationProps)',
+    supportedInputs: ['props: GPUFlowCartogramOperationProps'],
+    defaults: [
+      'maximumIterations defaults to 96 attempts per flow. maximumCorrections defaults to 5 for polygon-derived density and 0 when densityRaster is supplied.',
+      'edgeSubdivisionCount defaults to 4; accepts 1, 2 or 4.',
+      'Without an explicit crossingCapacity, eligible small grids use fractional polygon coverage.'
+    ],
+    limits: [
+      'Grid sides are powers of two from 2 to 1,024. At most 1,048,576 input vertices and scanline crossings.',
+      'Allows 0–512 attempts per flow and 0–5 polygon corrections, subject to device limits.'
+    ],
+    optionHandling: [
+      'Binds packed polygon geometry, weights, parameters and optional density and validity by graph value name.',
+      'Takes declared vertex, ring and feature counts. Publishes moved positions (vertexCount * edgeSubdivisionCount), moved ring offsets (ringCount + 1), cell displacement, source feature rows, maximum area error and eight one-row statuses, including crossingDetected.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/flow-cartogram/gpu-flow-cartogram-operation.ts'
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUPoissonDiskSampleOperation': {
+    signature: 'new GPUPoissonDiskSampleOperation(props: PoissonDiskSampleOperationProps)',
+    supportedInputs: ['props: PoissonDiskSampleOperationProps'],
+    defaults: [
+      "props.id defaults to 'poisson-disk-sample'",
+      'spatialContext defaults to native planar coordinates',
+      'seed defaults to 0, attemptsPerRound to 8, and maximumIterations to 16'
+    ],
+    limits: [
+      'Sampling cells and each compact output are capped at 1,048,576 rows.',
+      'Allows 1–32 randomized attempts per cell per round and 0–16 rounds.'
+    ],
+    optionHandling: [
+      'Takes rectangle bounds or binds a raster mask and optional validity by graph value name.',
+      'Optional named seed and raster geometry inputs take one uint32 and six float32 rows respectively.',
+      'Allocates capacity rows of float32x2 positions and uint32 cell IDs, allowing zero capacity, plus one uint32 row for each of nine statuses.'
+    ],
+    source:
+      'modules/analysis/src/gpu-spatial-analysis/poisson-disk-sample/gpu-poisson-disk-sample-operation.ts'
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSpatialBalancedSampleOperation': {
     signature: 'new GPUSpatialBalancedSampleOperation(props: SpatialBalancedSampleOperationProps)',
     supportedInputs: ['props: SpatialBalancedSampleOperationProps'],
@@ -7650,6 +7689,230 @@ export const OPERATION_FORM_CONTRACTS: Readonly<Record<string, GPUAnalysisFormCo
       'choosing) and submits again until it is 1 or its own budget ends. Not supported with'
     ],
     source: 'modules/analysis/src/raster-analysis/cost-distance/cpu-cost-distance-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUScalarFieldPersistenceOperation': {
+    signature:
+      'new GPUScalarFieldPersistenceOperation(props: GPUScalarFieldPersistenceOperationProps)',
+    supportedInputs: [
+      'Buffer-backed scalar raster band with optional validity and a packed float32 cutoff.'
+    ],
+    defaults: [
+      "props.id defaults to 'scalar-field-persistence'.",
+      "Filtration defaults to 'sublevel' and connectivity defaults to 4."
+    ],
+    limits: ['Up to 262,144 grid cells and 262,144 pair slots, subject to device binding limits.'],
+    optionHandling: [
+      'Binds scalar samples, optional validity and cutoff by graph value name.',
+      'Allocates one label per cell, three compact columns of pairCapacity rows, and four one-row status views.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/scalar-field-persistence/gpu-scalar-field-persistence-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUSignedDistanceFieldOperation': {
+    signature: 'new GPUSignedDistanceFieldOperation(props: SignedDistanceFieldOperationProps)',
+    supportedInputs: ['props: SignedDistanceFieldOperationProps'],
+    defaults: [
+      "props.id defaults to 'signed-distance-field'",
+      "cellSizeMode defaults to 'uniform'"
+    ],
+    limits: [
+      'The grid holds up to 4,194,304 cells and the polygon input holds up to 65,536 vertices.'
+    ],
+    optionHandling: [
+      'Binds packed parameters, vertices and ring offsets by graph value name.',
+      'Allocates grid.width * grid.height rows for each of distances and validity, plus one row for complete.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/signed-distance-field/gpu-signed-distance-field-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterTravelTimeOperation': {
+    signature: 'new GPURasterTravelTimeOperation(props: RasterTravelTimeOperationProps)',
+    supportedInputs: ['props: RasterTravelTimeOperationProps'],
+    defaults: ['Uniform cell sizes, speed, and 128 sweeps.'],
+    limits: ['0–1024 sweeps, one packed chunk per graph value.'],
+    optionHandling: [
+      'Buffer-backed graph values, with optional band validity and iteration count.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/travel-time/gpu-raster-travel-time-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterBlockCodecOperation': {
+    signature: 'new GPURasterBlockCodecOperation(props: GPURasterBlockCodecOperationProps)',
+    supportedInputs: [
+      'Encode binds a named float32 buffer band with optional uint32 validity and sentinel settings.',
+      'Decode binds the named uint32 word stream and uses the original raster dimensions.'
+    ],
+    defaults: [
+      "id defaults to 'raster-block-codec-encode' or 'raster-block-codec-decode'.",
+      'Encode requires parameters when band.noDataValue is finite. If band.noDataValue is omitted or NaN, omitting parameters disables finite sentinel matching.'
+    ],
+    limits: [
+      'Up to 1,073,741,823 cells, subject to device storage-binding, allocation and dispatch limits.'
+    ],
+    optionHandling: [
+      'Encode declares four words and one error value per clipped 4 × 4 block, plus optional approximation status.',
+      'Decode declares one value and one validity flag per original cell.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/block-codec/gpu-raster-block-codec-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURepresentationErrorReportOperation': {
+    signature:
+      'new GPURepresentationErrorReportOperation(props: RepresentationErrorReportOperationProps)',
+    supportedInputs: [
+      'Two named co-registered buffer bands, optional validity masks and named packed float32 settings.'
+    ],
+    defaults: [
+      "id defaults to 'representation-error-report'.",
+      'Packed tolerance defaults to zero.'
+    ],
+    limits: ['Tile side from 1 to 64 cells. Data and scratch bindings must fit device limits.'],
+    optionHandling: [
+      'Uses shared grid geometry and preserves native band formats, nodata and calibration.',
+      'Declares packed per-tile and global metrics, counts and diagnostics, plus three one-row status views.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/representation-error/gpu-representation-error-report-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterOpticalFlowOperation': {
+    signature: 'new GPURasterOpticalFlowOperation(props: RasterOpticalFlowOperationProps)',
+    supportedInputs: [
+      'Two named planar float32 images with one or three bands each, optional validity bands and named packed RAFT Small weights.'
+    ],
+    defaults: ["id defaults to 'raster-optical-flow'.", 'maximumIterations defaults to 12.'],
+    limits: [
+      '64–512 pixels per axis in multiples of eight, up to 65,536 pixels and 1–24 refinements, subject to device limits.'
+    ],
+    optionHandling: [
+      'Binds each supplied band, validity mask and the weight buffer by graph value name.',
+      'Allocates named flow components, optional cell validity and refinement history, and optional one-row statuses.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/optical-flow/gpu-raster-optical-flow-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterMonocularDepthOperation': {
+    signature: 'new GPURasterMonocularDepthOperation(props: RasterMonocularDepthOperationProps)',
+    supportedInputs: [
+      'Three named planar float32 RGB bands in [0, 1], optional uint32 validity masks and named weight shards.'
+    ],
+    defaults: [
+      "id defaults to 'raster-monocular-depth'.",
+      'Defaults to the Depth Anything V2 Small model, a 518-pixel axis limit and a 32 MiB shard limit.'
+    ],
+    limits: [
+      'Each axis has 1 through maximumInputSize pixels. The limit is a multiple of 14.',
+      'The model, grid and shard sizes must fit device limits and the shared command-node budget.'
+    ],
+    optionHandling: [
+      'Binds each RGB band, supplied validity mask and checkpoint shard by graph value name.',
+      'Allocates depth and optional validity with one row per input pixel, and one uint32 completeness row.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/monocular-depth/gpu-raster-monocular-depth-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageSegmentAnythingOperation': {
+    signature: 'new GPUImageSegmentAnythingOperation(props: GPUImageSegmentAnythingOperationProps)',
+    supportedInputs: [
+      'Encode: named planar RGB bands in [0, 255], optional uint32 validity and packed weights.',
+      'Decode: named embedding, optional input completeness, packed weights and point or box prompts in original pixel coordinates.'
+    ],
+    defaults: [
+      'The operation ID is image-segment-anything-encode or image-segment-anything-decode.',
+      'Configuration defaults to MOBILE_SAM_CONFIGURATION and multimask defaults to false.'
+    ],
+    limits: [
+      'At most 1024 pixels per input axis, a 16–1024 canvas side in multiples of 16, and 32 points plus one optional box per decode.',
+      'The selected model and view sizes must fit device and command-node limits.'
+    ],
+    optionHandling: [
+      'Binds the supplied image or decoder inputs and each packed weight group by graph value name.',
+      'Declares fixed-size stage outputs and one uint32 completeness word. Decode can also declare the prompt token embeddings.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/segment-anything/gpu-image-segment-anything-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageFeatureMatchOperation': {
+    signature: 'new GPUImageFeatureMatchOperation(props: ImageFeatureMatchOperationProps)',
+    supportedInputs: [
+      'Two image grids with named packed grayscale or RGB bands, optional validity, float32 weight shards and a packed parameter record.'
+    ],
+    defaults: [
+      'The ID defaults to image-feature-match. keypointCount defaults to 4096 and channels default to the sparse XFeat checkpoint.',
+      'Omit maximumIterations and affine outputs to skip affine fitting.'
+    ],
+    limits: [
+      '32–512 pixels per image axis, 1–4096 keypoints per image, 1 to keypointCount match rows, and maximumIterations from 1 to 256 for affine fitting.',
+      'Weight shards and planned activations must fit the device buffer and storage binding limits.'
+    ],
+    optionHandling: [
+      'Binds both images, masks, the weight layout and the parameter buffer by graph value name.',
+      'Declares packed coordinates, scores, descriptors and validity for each image, then match rows and status. With affine fitting it also declares six coefficients, inlier count, validity and fit status.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/image-feature-match/gpu-image-feature-match-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageGeometryEstimateOperation': {
+    signature: 'new GPUImageGeometryEstimateOperation(props: ImageGeometryEstimateOperationProps)',
+    supportedInputs: [
+      'Three named packed float32 RGB bands in [0, 1], optional uint32 validity masks and named float32 weight shards with their layout.'
+    ],
+    defaults: [
+      'The ID defaults to image-geometry-estimate. The model defaults to the MoGe-2 ViT-S normal topology.',
+      'tokenBudget defaults to 1200 and maximumIterations defaults to 28.'
+    ],
+    limits: [
+      '1–1024 pixels per axis, a tokenBudget of 1–3600, at most 4096 rounded patch positions and 0–64 camera refinements.',
+      'Weights and activations must fit device buffer, binding, workgroup and dispatch limits.'
+    ],
+    optionHandling: [
+      'Binds each RGB band, supplied validity mask and checkpoint shard by graph value name.',
+      'Declares one row per pixel for XYZ, depth, normals and validity, and one row each for field of view, cameraBoundary and the five status fields.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/image-geometry/gpu-image-geometry-estimate-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageDenseFeaturesOperation': {
+    signature: 'new GPUImageDenseFeaturesOperation(props: ImageDenseFeaturesOperationProps)',
+    supportedInputs: [
+      'Three named packed float32 RGB bands in [0, 1], optional uint32 validity masks and named float32 weight shards with their layout.'
+    ],
+    defaults: [
+      'The ID defaults to image-dense-features. The model defaults to DINOv3 ViT-S/16.',
+      'maximumInputSize defaults to 512 pixels per axis.'
+    ],
+    limits: [
+      'Both image axes must be positive multiples of the patch edge.',
+      'Outputs, weights and activations must fit uint32 addressing and device buffer, binding, workgroup and dispatch limits.'
+    ],
+    optionHandling: [
+      'Binds each RGB band, supplied validity mask and weight shard by graph value name.',
+      'Declares packed patch embeddings, optional pixel embeddings and per-location validity, and a one-word complete status. pixelValidity requires pixelEmbeddings.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/image-dense-features/gpu-image-dense-features-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUTesseraNanoEncoderOperation': {
+    signature: 'new GPUTesseraNanoEncoderOperation(props: TesseraNanoEncoderOperationProps)',
+    supportedInputs: ['Named packed Sentinel-2 and Sentinel-1 observation views and Nano weights.'],
+    defaults: [
+      "id defaults to 'tessera-nano-encoder'.",
+      'standardize defaults to true. An omitted optical mask keeps every optical slot. An omitted radar mask treats two zero bands as a missing slot for that orbit.'
+    ],
+    limits: ['0–64 pixels, up to 512 raw slots per modality and 256 tokens per backbone.'],
+    optionHandling: [
+      'Binds weights, each supplied sensor stream and each optional per-stream observation mask by graph value name.',
+      'Allocates named vectors, validity, invalidCount and optional packed words and scales.'
+    ],
+    source:
+      'modules/analysis/src/raster-analysis/tessera-encoder/gpu-tessera-nano-encoder-operation.ts'
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUTensorFieldEigenOperation': {
+    signature: 'new GPUTensorFieldEigenOperation(props: GPUTensorFieldEigenOperationProps)',
+    supportedInputs: ['Packed upper triangles for dimension 2 or 3 and a float32 tolerance word.'],
+    defaults: ["id defaults to 'tensor-field-eigen'.", 'maximumIterations defaults to 10.'],
+    limits: ['0–10 Jacobi sweeps, up to 477,218,581 tensor rows subject to device bindings.'],
+    optionHandling: [
+      'Binds tensors, parameters and an optional uint32 mask by graph value name.',
+      'Allocates named eigenvalue, eigenvector, semiaxis, anisotropy, superquadric and validity views from tensorCount and dimension.'
+    ],
+    source: 'modules/analysis/src/raster-analysis/tensor-field/gpu-tensor-field-eigen-operation.ts'
   },
   '@luma-contributors/analysis/raster-analysis:GPUCostDistanceOperation': {
     signature: 'new GPUCostDistanceOperation(props: CostDistanceOperationProps)',

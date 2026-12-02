@@ -65,6 +65,28 @@ export const GPU_ANALYSIS_HANDLE_OPERATORS: readonly string[] = Object.freeze(
 export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   Record<string, GPUAnalysisOperatorKinds>
 > = freezeKindRecords({
+  // analysis-core/counter-random-stream/gpu-counter-random-stream.ts
+  GPUCounterRandomStream: {inputs: ['attributes', 'parameters'], outputs: ['attributes']},
+  // analysis-core/dense-network/gpu-dense-network.ts
+  GPUDenseNetwork: {inputs: ['attributes', 'parameters'], outputs: ['attributes', 'summary']},
+  // analysis-core/neural-kernels/gpu-neural-kernel-set.ts
+  GPUNeuralKernelSet: {inputs: ['attributes', 'parameters'], outputs: ['attributes']},
+  // analysis-core/neural-kernels/gpu-neural-activation.ts
+  GPUNeuralActivation: {inputs: ['attributes'], outputs: ['attributes']},
+  // analysis-core/neural-kernels/gpu-neural-convolution.ts
+  GPUNeuralConvolution: {inputs: ['attributes'], outputs: ['attributes']},
+  // analysis-core/neural-kernels/gpu-neural-deformable-convolution.ts
+  GPUNeuralDeformableConvolution: {inputs: ['attributes'], outputs: ['attributes']},
+  // analysis-core/neural-kernels/gpu-neural-depthwise-convolution.ts
+  GPUNeuralDepthwiseConvolution: {inputs: ['attributes'], outputs: ['attributes']},
+  // analysis-core/neural-kernels/gpu-neural-flash-attention.ts
+  GPUNeuralFlashAttention: {inputs: ['attributes', 'parameters'], outputs: ['attributes']},
+  // analysis-core/neural-kernels/gpu-neural-mat-mul.ts
+  GPUNeuralMatMul: {inputs: ['attributes'], outputs: ['attributes']},
+  // analysis-core/neural-kernels/gpu-neural-residual-layer-norm.ts
+  GPUNeuralResidualLayerNorm: {inputs: ['attributes', 'parameters'], outputs: ['attributes']},
+  // analysis-core/neural-kernels/gpu-neural-rotary-embedding.ts
+  GPUNeuralRotaryEmbedding: {inputs: ['attributes', 'parameters'], outputs: ['attributes']},
   // dataframe-analysis/forest-inference/gpu-forest-inference.ts
   GPUForestInference: {inputs: ['attributes', 'surface', 'parameters'], outputs: ['attributes']},
   // computation-record/computation-recorder.ts
@@ -235,6 +257,21 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   },
   // gpu-terrain/hydrology/gpu-terrain-flow.ts
   GPUTerrainFlow: {inputs: ['surface', 'parameters'], outputs: ['surface']},
+  // gpu-terrain/surface-runoff/gpu-terrain-surface-runoff.ts
+  GPUTerrainSurfaceRunoff: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // gpu-terrain/tracer-transport/gpu-raster-tracer-transport.ts
+  GPURasterTracerTransport: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // gpu-terrain/inundation-record/gpu-raster-inundation-record.ts
+  GPURasterInundationRecord: {inputs: ['surface', 'parameters'], outputs: ['surface']},
+  // gpu-terrain/infiltration/gpu-raster-infiltration.ts
+  GPURasterInfiltration: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // gpu-terrain/hydraulic-erosion/gpu-terrain-hydraulic-erosion.ts
+  GPUTerrainHydraulicErosion: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // gpu-terrain/stream-power-erosion/gpu-terrain-stream-power-erosion.ts
+  GPUTerrainStreamPowerErosion: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary']
+  },
   // gpu-terrain/terrain-processing/gpu-terrain-flow-fractions.ts
   GPUTerrainFlowFractions: {inputs: ['surface', 'parameters'], outputs: ['surface']},
   // gpu-terrain/terrain-processing/gpu-terrain-branching-flow.ts
@@ -281,6 +318,8 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUTerrainVectorRuggedness: {inputs: ['surface', 'parameters'], outputs: ['surface']},
   // gpu-terrain/terrain-analysis/gpu-terrain-contours.ts
   GPUTerrainContours: {inputs: ['surface', 'parameters'], outputs: ['lines']},
+  // gpu-terrain/terrain-adaptive-mesh/gpu-terrain-adaptive-mesh.ts
+  GPUTerrainAdaptiveMesh: {inputs: ['surface', 'parameters'], outputs: ['triangle-mesh']},
   // gpu-terrain/topographic-position/gpu-terrain-topographic-position.ts
   GPUTerrainTopographicPosition: {inputs: ['surface'], outputs: ['surface']},
   // gpu-terrain/topographic-position/gpu-terrain-weiss-landforms.ts
@@ -308,6 +347,18 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUPointHorizonProfile: {inputs: ['surface', 'points', 'parameters'], outputs: ['attributes']},
   // gpu-terrain/point-horizon/gpu-point-horizon-visibility.ts
   GPUPointHorizonVisibility: {inputs: ['surface', 'points', 'parameters'], outputs: ['attributes']},
+  // gpu-terrain/noise-propagation/gpu-terrain-noise-propagation.ts
+  GPUTerrainNoisePropagation: {
+    inputs: ['surface', 'points', 'attributes', 'parameters'],
+    outputs: ['surface']
+  },
+  // gpu-terrain/radio-coverage/gpu-terrain-radio-coverage.ts
+  GPUTerrainRadioCoverage: {inputs: ['surface', 'points', 'parameters'], outputs: ['surface']},
+  // gpu-terrain/sky-visibility/gpu-sky-visibility-dilution.ts
+  GPUSkyVisibilityDilution: {
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['surface']
+  },
   // gpu-terrain/terrain-illumination/gpu-solar-position.ts
   GPUSolarPosition: {inputs: ['points', 'parameters'], outputs: ['attributes']},
   // gpu-terrain/terrain-illumination/gpu-terrain-horizon.ts
@@ -334,6 +385,36 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUTerrainFlowField: {inputs: ['surface', 'parameters'], outputs: ['surface']},
   // raster-analysis/raster-algebra/gpu-raster-arithmetic.ts
   GPURasterArithmetic: {inputs: ['surface', 'parameters'], outputs: ['surface']},
+  // raster-analysis/raster-diffusion/gpu-raster-diffusion.ts
+  GPURasterDiffusion: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // raster-analysis/acoustic-wave/gpu-acoustic-wave-field.ts
+  GPUAcousticWaveField: {
+    inputs: ['surface', 'points', 'time-series', 'parameters'],
+    outputs: ['surface', 'time-series', 'summary']
+  },
+  // raster-analysis/spectral-poisson/gpu-raster-spectral-poisson.ts
+  GPURasterSpectralPoisson: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // raster-analysis/view-factor-radiosity/gpu-view-factor-hits.ts
+  GPUViewFactorHits: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['spatial-weights', 'attributes', 'summary']
+  },
+  // raster-analysis/view-factor-radiosity/gpu-radiosity-solve.ts
+  GPURadiositySolve: {
+    inputs: ['spatial-weights', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary']
+  },
+  // raster-analysis/reaction-diffusion/gpu-reaction-diffusion.ts
+  GPUReactionDiffusion: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // raster-analysis/cellular-automaton/gpu-raster-cellular-automaton.ts
+  GPURasterCellularAutomaton: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // raster-analysis/neural-cellular-automaton/gpu-neural-cellular-automaton.ts
+  GPUNeuralCellularAutomaton: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // raster-analysis/physarum-network/gpu-physarum-network.ts
+  GPUPhysarumNetwork: {
+    inputs: ['surface', 'points', 'parameters'],
+    outputs: ['surface', 'points', 'summary']
+  },
   // raster-analysis/raster-algebra/gpu-raster-conditional.ts
   GPURasterConditional: {inputs: ['surface', 'parameters'], outputs: ['surface']},
   // raster-analysis/raster-algebra/gpu-raster-reclassify.ts
@@ -348,6 +429,21 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   },
   // raster-analysis/raster-algebra/gpu-raster-cell-statistics.ts
   GPURasterCellStatistics: {inputs: ['surface', 'parameters'], outputs: ['surface']},
+  // raster-analysis/block-codec/gpu-raster-block-codec.ts
+  GPURasterBlockCodec: {
+    inputs: ['surface', 'compressed-raster', 'parameters'],
+    outputs: ['compressed-raster', 'surface', 'attributes']
+  },
+  // raster-analysis/neural-field/gpu-raster-neural-field.ts
+  GPURasterNeuralField: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'parameters', 'summary']
+  },
+  // raster-analysis/representation-error/gpu-representation-error-report.ts
+  GPURepresentationErrorReport: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['attributes', 'summary']
+  },
   // raster-analysis/raster-contrast-equalization/gpu-raster-contrast-equalization.ts
   GPURasterContrastEqualization: {inputs: ['surface', 'parameters'], outputs: ['surface']},
   // raster-analysis/raster-stretch/gpu-raster-stretch.ts
@@ -385,6 +481,11 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPURasterWatershedSegmentation: {inputs: ['surface', 'regions'], outputs: ['regions']},
   // raster-analysis/remote-sensing/gpu-raster-region-graph.ts
   GPURasterRegionGraph: {inputs: ['surface', 'regions'], outputs: ['network', 'regions']},
+  // raster-analysis/scalar-field-persistence/gpu-scalar-field-persistence.ts
+  GPUScalarFieldPersistence: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'regions', 'pairs', 'summary']
+  },
   // raster-analysis/raster-patches/gpu-raster-patch-metrics.ts
   GPURasterPatchMetrics: {inputs: ['surface', 'regions', 'parameters'], outputs: ['attributes']},
   // raster-analysis/raster-patches/gpu-raster-sieve.ts
@@ -397,6 +498,8 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
     inputs: ['surface', 'points', 'attributes', 'parameters'],
     outputs: ['surface']
   },
+  // raster-analysis/signed-distance-field/gpu-signed-distance-field.ts
+  GPUSignedDistanceField: {inputs: ['polygons', 'parameters'], outputs: ['surface', 'summary']},
   // raster-analysis/cost-distance/gpu-cost-distance.ts
   GPUCostDistance: {
     inputs: ['surface', 'attributes', 'parameters'],
@@ -404,6 +507,13 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   },
   // raster-analysis/cost-distance/gpu-cost-distance-path.ts
   GPUCostDistancePath: {inputs: ['surface', 'attributes'], outputs: ['attributes']},
+  // raster-analysis/travel-time/gpu-raster-travel-time.ts
+  GPURasterTravelTime: {
+    inputs: ['surface', 'attributes', 'parameters'],
+    outputs: ['surface']
+  },
+  // raster-analysis/fire-spread/gpu-raster-fire-spread.ts
+  GPURasterFireSpread: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
   // raster-analysis/gpu-raster-walking-cost.ts
   GPURasterWalkingCost: {inputs: ['surface', 'attributes', 'parameters'], outputs: ['surface']},
   // raster-analysis/polygon-rasterization/gpu-polygon-rasterization.ts
@@ -447,6 +557,13 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   },
   // raster-analysis/isolines/gpu-isoband-rings.ts
   GPUIsobandRings: {inputs: ['surface', 'parameters'], outputs: ['polygons', 'attributes']},
+  // raster-analysis/volume-isosurface/gpu-volume-isosurface.ts
+  GPUVolumeIsosurface: {inputs: ['voxel-grid', 'parameters'], outputs: ['triangle-mesh']},
+  // raster-analysis/label-surface-nets/gpu-label-surface-nets.ts
+  GPULabelSurfaceNets: {
+    inputs: ['voxel-grid', 'parameters'],
+    outputs: ['triangle-mesh', 'attributes']
+  },
   // raster-analysis/particle-advection/gpu-particle-advection.ts
   GPUParticleAdvection: {
     inputs: ['surface', 'points', 'parameters'],
@@ -457,8 +574,25 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
     inputs: ['surface', 'points', 'regions', 'parameters'],
     outputs: ['points', 'attributes']
   },
+  // raster-analysis/lagrangian-vortex/gpu-lagrangian-vortex-boundaries.ts
+  GPULagrangianVortexBoundaries: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'summary']
+  },
+  // raster-analysis/residence-time/gpu-residence-time.ts
+  GPUResidenceTime: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
   // raster-analysis/lagrangian-diagnostics/gpu-scalar-field-ridges.ts
   GPUScalarFieldRidges: {inputs: ['surface', 'parameters'], outputs: ['surface']},
+  // raster-analysis/vector-field-topology/gpu-vector-field-topology.ts
+  GPUVectorFieldTopology: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'points', 'attributes', 'summary']
+  },
+  // raster-analysis/tensor-field/gpu-tensor-field-eigen.ts
+  GPUTensorFieldEigen: {
+    inputs: ['attributes', 'surface', 'parameters'],
+    outputs: ['attributes']
+  },
   // raster-analysis/lagrangian-diagnostics/gpu-finite-time-lyapunov-exponent.ts
   GPUFiniteTimeLyapunovExponent: {
     inputs: ['points', 'attributes', 'parameters'],
@@ -478,6 +612,42 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPURasterSpectralFilter: {inputs: ['surface', 'parameters'], outputs: ['surface']},
   // raster-analysis/remote-sensing/gpu-raster-registration.ts
   GPURasterRegistration: {inputs: ['surface'], outputs: ['summary']},
+  // raster-analysis/optical-flow/gpu-raster-optical-flow.ts
+  GPURasterOpticalFlow: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // raster-analysis/monocular-depth/gpu-raster-monocular-depth.ts
+  GPURasterMonocularDepth: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
+  // raster-analysis/segment-anything/gpu-image-segment-anything.ts
+  GPUImageSegmentAnything: {
+    inputs: ['surface', 'points', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary']
+  },
+  // raster-analysis/image-feature-match/gpu-image-feature-match.ts
+  GPUImageFeatureMatch: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['points', 'attributes', 'summary']
+  },
+  // raster-analysis/image-geometry/gpu-image-geometry-estimate.ts
+  GPUImageGeometryEstimate: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'points', 'attributes', 'summary']
+  },
+  // raster-analysis/image-dense-features/gpu-image-dense-features.ts
+  GPUImageDenseFeatures: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary']
+  },
+  // raster-analysis/image-skyline/gpu-image-skyline.ts
+  GPUImageSkyline: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary']
+  },
+  // raster-analysis/sky-segmentation/gpu-image-sky-segmentation.ts
+  GPUImageSkySegmentation: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['surface', 'attributes', 'summary']
+  },
+  // raster-analysis/sky-segmentation/gpu-raster-guided-filter.ts
+  GPURasterGuidedFilter: {inputs: ['surface', 'parameters'], outputs: ['surface', 'summary']},
   // raster-analysis/raster-pyramid/gpu-raster-extrema-pyramid.ts
   GPURasterExtremaPyramid: {inputs: ['surface'], outputs: ['surface']},
   // raster-analysis/raster-sampling/gpu-raster-sampling.ts
@@ -493,6 +663,8 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPURasterTemporal: {inputs: ['surface', 'time-series'], outputs: ['surface']},
   // raster-analysis/remote-sensing/gpu-raster-seasonal-break.ts
   GPURasterSeasonalBreak: {inputs: ['surface', 'time-series'], outputs: ['surface']},
+  // raster-analysis/tessera-encoder/gpu-tessera-nano-encoder.ts
+  GPUTesseraNanoEncoder: {inputs: ['time-series', 'parameters'], outputs: ['surface', 'summary']},
   // raster-analysis/raster-embeddings/gpu-raster-embedding-dequantize.ts
   GPURasterEmbeddingDequantize: {inputs: ['surface'], outputs: ['surface']},
   // raster-analysis/raster-embeddings/gpu-raster-embedding-quantize.ts
@@ -623,6 +795,16 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUVariableStandardization: {inputs: ['attributes'], outputs: ['attributes']},
   // dataframe-analysis/group-statistics/gpu-group-statistics.ts
   GPUGroupStatistics: {inputs: ['attributes'], outputs: ['attributes', 'summary']},
+  // dataframe-analysis/ensemble-fold/gpu-ensemble-fold.ts
+  GPUEnsembleFold: {
+    inputs: ['attributes', 'surface', 'parameters'],
+    outputs: ['attributes', 'surface', 'summary']
+  },
+  // dataframe-analysis/ensemble-reliability/gpu-ensemble-reliability.ts
+  GPUEnsembleReliability: {
+    inputs: ['attributes', 'parameters'],
+    outputs: ['attributes', 'summary']
+  },
   // dataframe-analysis/key-join/gpu-key-lookup.ts
   GPUKeyLookup: {inputs: ['attributes'], outputs: ['attributes']},
   // dataframe-analysis/column-profile/gpu-column-profile.ts
@@ -724,6 +906,11 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUPointCloudChange: {inputs: ['points', 'attributes', 'parameters'], outputs: ['attributes']},
   // pointcloud-analysis/operations/gpu-pointcloud-voxel-merge.ts
   GPUPointCloudVoxelMerge: {inputs: ['points', 'attributes'], outputs: ['points', 'attributes']},
+  // pointcloud-analysis/lidar-noise/gpu-lidar-noise-model.ts
+  GPULidarNoiseModel: {
+    inputs: ['ray-batch', 'attributes', 'parameters'],
+    outputs: ['points', 'attributes']
+  },
   // splat-analysis/operations/gpu-splat-attribute-raster.ts
   GPUSplatAttributeRaster: {
     inputs: ['splat-frame', 'attributes', 'parameters'],
@@ -735,6 +922,11 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUSplatClustering: {
     inputs: ['splat-scene', 'attributes', 'parameters'],
     outputs: ['regions', 'attributes']
+  },
+  // splat-analysis/collision-query/gpu-splat-collision-query.ts
+  GPUSplatCollisionQuery: {
+    inputs: ['splat-scene', 'points', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary']
   },
   // splat-analysis/operations/gpu-splat-contribution.ts
   GPUSplatContribution: {
@@ -793,6 +985,8 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUSplatSelection: {inputs: ['splat-scene', 'parameters'], outputs: ['attributes']},
   // splat-analysis/operations/gpu-splat-shape-statistics.ts
   GPUSplatShapeStatistics: {inputs: ['splat-scene', 'parameters'], outputs: ['attributes']},
+  // splat-analysis/view-color/gpu-splat-sh-rotation.ts
+  GPUSplatSHRotation: {inputs: ['attributes', 'parameters'], outputs: ['attributes']},
   // splat-analysis/operations/gpu-splat-simplify.ts: optional group labels and a replay-safe masked scene.
   GPUSplatSimplify: {
     inputs: ['splat-scene', 'regions', 'voxel-grid', 'parameters'],
@@ -828,6 +1022,11 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUSplatTransform: {inputs: ['splat-scene', 'parameters'], outputs: ['splat-scene']},
   // splat-analysis/operations/gpu-splat-tsdf-fusion.ts
   GPUSplatTSDFFusion: {inputs: ['surface', 'voxel-grid', 'parameters'], outputs: ['voxel-grid']},
+  // splat-analysis/view-color/gpu-splat-view-color.ts
+  GPUSplatViewColor: {
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['attributes']
+  },
   // splat-analysis/operations/gpu-splat-viewshed.ts
   GPUSplatViewshed: {inputs: ['splat-frame', 'points', 'parameters'], outputs: ['attributes']},
   // splat-analysis/operations/gpu-splat-voxel-merge.ts
@@ -847,6 +1046,16 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   },
   // gpu-spatial-analysis/dorling-cartogram/gpu-dorling-cartogram.ts: positions, values; positions, radii
   GPUDorlingCartogram: {inputs: ['points', 'attributes'], outputs: ['points', 'attributes']},
+  // gpu-spatial-analysis/flow-cartogram/gpu-flow-cartogram.ts
+  GPUFlowCartogram: {
+    inputs: ['polygons', 'attributes', 'surface', 'parameters'],
+    outputs: ['polygons', 'surface', 'attributes', 'summary']
+  },
+  // gpu-spatial-analysis/cartogram-quality/gpu-cartogram-quality-report.ts
+  GPUCartogramQualityReport: {
+    inputs: ['polygons', 'attributes', 'parameters'],
+    outputs: ['attributes', 'pairs', 'summary']
+  },
   // gpu-spatial-analysis/recipes/rate-mapping-recipes.ts: events, populations, mask; excess risk column and summary
   addExcessRiskRecipe: {inputs: ['attributes'], outputs: ['attributes', 'summary']},
   // gpu-spatial-analysis/recipes/rate-mapping-recipes.ts: events, populations, weights; spatial rates
@@ -872,6 +1081,31 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUMinimumClearance: {inputs: ['lines', 'polygons'], outputs: ['attributes', 'lines']},
   // gpu-spatial-analysis/label-point/gpu-label-point.ts: polygon geometry; points, distances
   GPULabelPoint: {inputs: ['polygons'], outputs: ['points', 'attributes']},
+  // gpu-spatial-analysis/label-conflict-graph/gpu-label-conflict-graph.ts
+  GPULabelConflictGraph: {
+    inputs: ['attributes', 'parameters'],
+    outputs: ['pairs', 'attributes', 'summary', 'network']
+  },
+  // gpu-spatial-analysis/label-placement/gpu-point-label-placement.ts
+  GPUPointLabelPlacement: {
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary']
+  },
+  // gpu-spatial-analysis/feature-displacement/gpu-feature-displacement.ts
+  GPUFeatureDisplacement: {
+    inputs: ['points', 'parameters'],
+    outputs: ['points', 'attributes', 'summary']
+  },
+  // gpu-spatial-analysis/finite-size-lyapunov/gpu-finite-size-lyapunov-exponent.ts
+  GPUFiniteSizeLyapunovExponent: {
+    inputs: ['surface', 'points', 'parameters'],
+    outputs: ['attributes']
+  },
+  // gpu-spatial-analysis/capacity-allocation/gpu-capacity-constrained-allocation.ts
+  GPUCapacityConstrainedAllocation: {
+    inputs: ['points', 'attributes', 'parameters'],
+    outputs: ['attributes', 'summary']
+  },
   // gpu-spatial-analysis/geographic-distribution/gpu-geographic-distribution.ts: positions, weights, groupIds, parameters; centers, ellipse vertices
   GPUGeographicDistribution: {
     inputs: ['points', 'attributes', 'parameters'],
@@ -923,6 +1157,11 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUGeometryPredicates: {
     inputs: ['points', 'lines', 'polygons'],
     outputs: ['attributes', 'points']
+  },
+  // gpu-spatial-analysis/winding-number/gpu-winding-number.ts
+  GPUWindingNumber: {
+    inputs: ['points', 'polygons', 'triangle-mesh', 'parameters'],
+    outputs: ['attributes', 'summary']
   },
   // gpu-spatial-analysis/geometry-validity/gpu-geometry-validity.ts: polygons, lines, points; validity mask
   GPUGeometryValidity: {inputs: ['points', 'lines', 'polygons'], outputs: ['attributes']},
@@ -1238,6 +1477,11 @@ export const GPU_ANALYSIS_OPERATOR_KIND_RECORDS: Readonly<
   GPUTrackSimilarity: {inputs: ['lines', 'pairs'], outputs: ['attributes']},
   // gpu-spatial-analysis/trajectory-encounters/clock-encounters.ts: tracks resampled to a clock, distance; encounter pairs
   addClockEncounters: {inputs: ['trajectories'], outputs: ['pairs']},
+  // gpu-spatial-analysis/poisson-disk-sample/gpu-poisson-disk-sample.ts: optional raster mask and seed/geometry parameters; positions, cell IDs and status
+  GPUPoissonDiskSample: {
+    inputs: ['surface', 'parameters'],
+    outputs: ['points', 'attributes', 'summary']
+  },
   // gpu-spatial-analysis/recipes/change-of-support-recipe.ts: source and target zones, values; transferred values, weights
   addChangeOfSupportRecipe: {
     inputs: ['polygons', 'attributes'],

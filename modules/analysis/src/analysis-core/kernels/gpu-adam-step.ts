@@ -233,6 +233,9 @@ export class GPUAdamStep implements GPUCommandNodeProducer {
     && parameters[parametersOffset + 1u] >= 0.0 && parameters[parametersOffset + 1u] < 1.0
     && parameters[parametersOffset + 2u] >= 0.0 && parameters[parametersOffset + 2u] < 1.0
     && parameters[parametersOffset + 3u] >= 1e-30 && parameters[parametersOffset + 4u] >= 0.0;
+  let skipZeroGradientBits = bitcast<u32>(parameters[parametersOffset + 5u]);
+  validParameters = validParameters && ((skipZeroGradientBits & 0x7fffffffu) == 0u
+    || skipZeroGradientBits == 0x3f800000u);
   if (!validParameters || completed > ${maximumIterations}u) {
     invalid[invalidOffset] = 1u;
     return;

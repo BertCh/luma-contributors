@@ -46,7 +46,7 @@ export function inferWGSLExpressionType<Context>(
   let offset = 0;
   while (offset < expression.length) {
     const match =
-      /^\s*(0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)(?:[pP][+\-]?\d+)?[iuh]?|(?:\d+\.?\d*|\.\d+)(?:[eE][+\-]?\d+)?[iufh]?|[_\p{XID_Start}][_\p{XID_Continue}]*|&&|\|\||<<|>>|<=|>=|==|!=|[()[\].,<>+\-*/%&|^!~])/u.exec(
+      /^\s*(0[xX](?:[\da-fA-F]+(?:\.[\da-fA-F]*)?|\.[\da-fA-F]+)(?:[pP][+\-]?\d+[fh]?|[iu])?|(?:\d+\.?\d*|\.\d+)(?:[eE][+\-]?\d+)?[iufh]?|[_\p{XID_Start}][_\p{XID_Continue}]*|&&|\|\||<<|>>|<=|>=|==|!=|[()[\].,<>+\-*/%&|^!~])/u.exec(
         expression.slice(offset)
       );
     if (!match) {

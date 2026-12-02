@@ -1058,6 +1058,117 @@ graph.add(new GPUBoundedFacilityAllocation({
     maturity: 'stable'
   },
   {
+    id: 'capacity-constrained-allocation',
+    symbol: 'GPUCapacityConstrainedAllocation',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/gpu-spatial-analysis',
+    title: 'Capacity-constrained allocation',
+    summary: 'Assigns weighted planar demand to fixed facilities while targeting their capacities.',
+    explanation:
+      'Use it to divide demand among existing sites. The solver adjusts a power diagram until the loads meet tolerance or the update budget ends. Each demand point stays whole, so some targets may be infeasible.',
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['urban', 'transport'],
+    params: [
+      {
+        name: 'demandPositions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Planar demand coordinates.'
+      },
+      {
+        name: 'demandMass',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Indivisible mass per demand point.'
+      },
+      {
+        name: 'facilityPositions',
+        type: 'GraphDataView<"float32x2">',
+        required: true,
+        description: 'Fixed facility coordinates in the demand frame.'
+      },
+      {
+        name: 'capacities',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Target mass per facility. Zero disables a site.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        required: true,
+        description: 'Packed stepSize and relativeTolerance, which defaults to 0.001.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number | undefined',
+        default: '64',
+        description: 'Dual updates after the initial assignment. Range 0 to 128.'
+      },
+      {
+        name: 'output',
+        type: 'GPUCapacityConstrainedAllocationOutput',
+        required: true,
+        description: 'Separate caller-owned buffers for the result and status fields.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'facilityIds',
+        type: "GraphDataView<'uint32'>",
+        description: 'Assigned facility row per demand point.'
+      },
+      {
+        name: 'achievedMass',
+        type: "GraphDataView<'float32'>",
+        description: 'Assigned mass summed per facility.'
+      },
+      {
+        name: 'weights',
+        type: "GraphDataView<'float32'>",
+        description: 'Power weight per facility in squared coordinate units.'
+      },
+      {
+        name: 'maximumRelativeCapacityError',
+        type: "GraphDataView<'float32'>",
+        description: 'Largest relative mass error among enabled facilities.'
+      },
+      {
+        name: 'status',
+        type: 'GPUCapacityConstrainedAllocationStatus',
+        description: 'Five one-row validity, approximation and stopping diagnostics.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {
+  GPUCapacityConstrainedAllocation,
+  getGPUCapacityConstrainedAllocationParameterValues
+} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+const parameterBuffer = new GPUParameterBuffer(device, {
+  id: 'allocation-parameters', format: 'float32', length: 2,
+  values: getGPUCapacityConstrainedAllocationParameterValues(1, 0.05)
+});
+graph.add(new GPUCapacityConstrainedAllocation({
+  demandPositions, demandMass, facilityPositions, capacities,
+  parameters: parameterBuffer.importToGraph(graph),
+  maximumIterations: 64,
+  output: {
+    facilityIds, achievedMass, weights, maximumRelativeCapacityError,
+    status: {iterationCount, converged, iterationLimitReached, validity, approximation}
+  }
+}));`,
+    preview: {
+      kind: 'point-clusters',
+      caption: 'Two fixed facilities target a 25/75 split of synthetic demand.',
+      seed: 4312
+    },
+    related: ['bounded-facility-allocation', 'location-allocation'],
+    reference: 'api/gpu-spatial-analysis/operators-statistics',
+    maturity: 'experimental'
+  },
+  {
     id: 'network-facility-optimization',
     symbol: 'GPUNetworkFacilityOptimization',
     kind: 'class',

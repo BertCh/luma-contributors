@@ -26,12 +26,12 @@
  * operand's last place, and their combination `larger + smaller - sum` is at most `2^25` of those
  * units in magnitude whenever the exponents are at most 25 apart, so it can be formed modulo
  * `2^32`. The rounding error of a float addition is itself a float, so the conversion is exact.
- * When the exponents are more than 25 apart the sum is the larger operand and the error is the
- * smaller one.
+ * When the exponents are more than 25 apart and the sum equals the larger operand, the helper
+ * recovers the entire discarded normal operand.
  *
- * Returns 0 when the addition is exact (an operand is zero, or the operands cancel), when an
- * operand or the sum is not finite, and when the smaller operand is below `2^-103` (its error
- * would be subnormal). `sum` must be the float32 sum of the two operands computed by the caller;
+ * Returns 0 when the addition is exact (an operand is zero, or the operands cancel) or an
+ * operand or the sum is not finite. For exponent gaps of at most 25, the helper also returns
+ * 0 when the smaller operand is below `2^-103`, where the correction could be subnormal. `sum` must be the float32 sum of the two operands computed by the caller;
  * any other value gives a meaningless result.
  *
  * A sum over a data-sized range still belongs to the fixed-point accumulator
@@ -64,17 +64,17 @@ fn getAdditionRoundingError(first: f32, second: f32, sum: f32) -> f32 {
   let largerExponent = max(largerMagnitude >> 23u, 1u);
   let smallerExponent = max(smallerMagnitude >> 23u, 1u);
   let sumExponent = max(sumMagnitude >> 23u, 1u);
-  // Below 2^-103 the error would be subnormal, where ldexp is not dependable: report none.
-  if (smallerExponent < 24u) {
-    return 0.0;
-  }
   let gap = largerExponent - smallerExponent;
   if (gap > 25u) {
     // The smaller operand is below a quarter of the larger one's last place: the sum is the larger
     // operand and the whole smaller operand is the error.
-    if (sumBits == largerBits) {
+    if (sumBits == largerBits && smallerMagnitude >= 0x00800000u) {
       return bitcast<f32>(smallerBits);
     }
+    return 0.0;
+  }
+  // Below 2^-103 the correction could be subnormal, where ldexp is not dependable.
+  if (smallerExponent < 24u) {
     return 0.0;
   }
   // The sum's last place, as a left shift from the smaller operand's last place. A rounded sum has

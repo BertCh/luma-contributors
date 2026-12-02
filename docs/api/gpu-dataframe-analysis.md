@@ -1,6 +1,6 @@
 ---
 title: GPU Dataframe analysis contributors
-description: Column profiles, classification, group statistics, key lookups, composite indicators, time windows, and pair statistics.
+description: Column profiles, classification, group statistics, ensemble folds, key lookups, composite indicators, time windows, and pair statistics.
 ---
 
 
@@ -10,7 +10,7 @@ description: Column profiles, classification, group statistics, key lookups, com
 ## Overview
 
 The `@luma-contributors/analysis/dataframe-analysis` entry point exports analysis contributors for GPU-resident
-columns: column profiles, quantiles and class breaks, color scales, group statistics, key lookups,
+columns: column profiles, quantiles and class breaks, color scales, group statistics, ensemble folds, key lookups,
 composite scores, inequality measures, calendar buckets, period indices, cube layout transposes, relative times,
 time-window filters, temporal reductions,
 and pair-statistics tools (variograms, correlograms, Ripley's K, point-pattern indices). Each is an
@@ -1310,6 +1310,206 @@ use the same signed low/high representation.
 ::lens{scenario=gpu-dataframe.group-statistics rung=formula bind=page datum=34}
 ::lens{scenario=gpu-dataframe.group-statistics rung=kernel caption="Look at the corrected two-pass moments: deviations from the fixed-point mean are summed before the variance divides by n - 1."}
 ::lens{scenario=gpu-dataframe.group-statistics rung=graph caption="A radix sort of rows by key, group ranges from head flags and a scan, then the moment and order-statistic nodes."}
+
+## `GPUEnsembleFold`
+
+`GPUEnsembleFold` from `@luma-contributors/analysis/dataframe-analysis` summarizes an ensemble
+one aligned scenario at a time. Each scenario supplies `cellCount` packed `float32` values and
+an optional `uint32` mask. For each aligned raster, prepare packed physical `float32` values and an effective
+`uint32` validity mask in the source raster’s row order. Keep a cell when its source validity
+is nonzero or absent, its raw sample is finite and it differs from any declared nodata sentinel.
+Test raw nodata before applying scale and offset. For raw float32 samples, round the sentinel
+to float32 before comparing. Convert each retained `raw * (scale ?? 1) + (offset ?? 0)` to
+float32. Set the mask to zero for missing cells and nonfinite calibrated results, and to one
+for the remaining cells. Pass the prepared values as `values` and the effective mask as `mask`.
+Use physical units for the histogram, moments and thresholds. Results retain the source row order
+and raster affine association. For example, folding raw values 100 and −9999 from two one-cell
+scenarios with scale 0.1, nodata −9999 and no source mask gives one valid sample, mean 10 and
+exceedance probability 0 at threshold 45, with two accepted scenarios. Zero mask words
+and nonfinite values are missing observations.
+
+### State and submission order
+
+Use the same `configuration` for reset, fold and finalize. The configuration defines
+`cellCount`, `binCount` (1–64), `thresholdCount` (0–16) and `maximumIterations` (0–65,535 scenarios).
+Size the packed `uint32` state views with `getGPUEnsembleFoldStateLengths(configuration)` and
+import the same physical buffers into each phase graph. Use disjoint writable ranges and
+separate buffers for inputs and written state. Allocate `state.parameters` in a different GPU
+buffer from `state.moments`, `state.histogram`, `state.control`, and `state.exceedanceCounts`
+when present. Fold binds the parameters read-only and the other state writable. Keep these
+buffers separate even when importing disjoint slices or supplying bindings at encode time. The cell-major state includes seven moment
+words, `binCount` histogram counters and `thresholdCount` exceedance counters per cell, plus
+three control words and `8 + binCount + thresholdCount` captured parameter words.
+
+Add each phase with `graph.add(new GPUEnsembleFold({phase, configuration, state, ...}))`.
+Pack settings with `getGPUEnsembleFoldParameterValues(configuration, settings)` and pass a
+caller-owned `uint32` `GPUParameterBuffer` using `importToGraph(resetGraph)` as the reset
+`parameters`. Submit reset before the first fold. It clears the state and snapshots the
+settings into `state.parameters`. Write a scenario's `values` and optional `mask` before
+submitting fold. Submit finalize whenever results are needed. Keep submissions ordered on one
+queue and let the contributor manage state contents. To start a new ensemble with the same
+shape, write new settings and submit reset on the same compiled graphs.
+
+### Finalize outputs
+
+| Port | Format | Length and meaning |
+| --- | --- | --- |
+| `validCount`, `validity` | `uint32` | `cellCount` rows. Count of finite unmasked observations and a flag for nonzero count. |
+| `minimum`, `maximum` | `float32` | `cellCount` rows. Observed extrema with canonical positive zero. |
+| `mean`, `variance`, `standardDeviation` | `float32` | `cellCount` rows. Population variance divides by `validCount`. |
+| `exceedanceProbability` | `float32` | Required when `thresholdCount > 0` and absent when `thresholdCount` is zero. Threshold-major maps with `cellCount` rows per threshold. |
+| `percentiles` | `float32` | Optional query-major maps with `cellCount` rows per percentile. |
+| `status` | `uint32` | One row per status field. |
+
+All finite, unmasked values contribute to counts, extrema and exceedances. A threshold name
+identifies a map by its array position. Exceedance compares the sample strictly against the
+original caller-supplied number. The probability divides by the total accepted scenario count,
+including all-nodata scenarios. Divide the exact exceedance counter by `validCount` for a
+probability conditional on observing a value. Cells with no valid samples have `validity = 0`
+and NaN float outputs.
+
+The moment quantization unit is `2 ** momentUnitExponent` for an exponent from −62 to 48.
+Moment coverage extends 32,767 units on either side of the float32 `momentOrigin` (default zero).
+Any observation outside that range makes the mean, variance and standard deviation NaN for its
+cell. The centered integer sum and unsigned 64-bit sum of squares are order-independent, and
+variance subtracts the two terms of its numerator before conversion to float32. Mean and standard
+deviation have quantization error at most 0.51 units plus float32 publication error. For true
+population standard deviation σ and δ equal to 0.51 units, the variance quantization error is
+at most 2σδ + δ².
+
+Pack up to 16 queries, for example `getGPUEnsembleFoldPercentileValues([0, 0.5, 0.95, 1])`, and
+import them into the finalize graph as `percentileParameters`. Those words may change on each
+finalize replay. The histogram uses inclusive float32 endpoints. An interior edge belongs to
+the higher bin, and the upper endpoint belongs to the last bin. Any observation outside the
+histogram range makes every percentile NaN for that cell. Endpoint queries return exact extrema.
+Other queries interpolate the centers of adjacent order statistics' bins in a normalized scale,
+restore float32 bits including subnormals, and clamp to the observed extrema. The nominal bin
+width must be at least the larger of `2 ** -126` and `2 ** -18` times the larger endpoint
+magnitude. When the histogram covers the valid population, estimates are within one nominal bin
+of the linear sample percentile over that population.
+
+Finalize overwrites `status.iterationCount` with the accepted scenario count.
+`status.iterationLimitReached = 1` records an attempted fold beyond capacity, which leaves the
+aggregates untouched. `status.complete = 1` requires every fold to fit the budget, full moment
+and histogram coverage, and decodable percentile words. A malformed query makes only its own
+map NaN and can be repaired on a finalize replay. `status.approximation = 1` records quantized
+moments and histogram estimates. Reset clears coverage and budget evidence.
+
+The fold runs one lane per cell, searches at most 64 ordered bin starts and checks at most
+16 thresholds. Each percentile result scans at most 64 counters. Persistent storage scales with
+`cellCount * (binCount + thresholdCount)` and each allocation must fit the device storage binding
+limit.
+
+{/* lens:GPUEnsembleFold */}
+
+{/* parameters: GPUEnsembleFold generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUEnsembleFold` parameters
+
+Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUEnsembleFold`.
+
+- Packer: `getGPUEnsembleFoldParameterValues(configuration, settings)`, writes the `uint32` parameter view.
+  - `configuration` (`GPUEnsembleFoldConfiguration`)
+
+Parameter-buffer settings packed by `getGPUEnsembleFoldParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `histogramRange` | `readonly [minimum: number, maximum: number]` | Inclusive histogram range, with endpoints rounded to float32. |
+| `momentUnitExponent` | `number` | Moment quantization unit is 2^momentUnitExponent. |
+| `momentOrigin` (optional) | `number` | Float32 center of the moment coverage, default zero. Independent of the histogram. |
+| `thresholds` (optional) | `readonly GPUEnsembleFoldThreshold[]` | Exactly configuration.thresholdCount named predicates, in output order. |
+
+{/* /parameters */}
+
+## `GPUEnsembleReliability`
+
+`GPUEnsembleReliability` from `@luma-contributors/analysis/dataframe-analysis` checks forecast
+calibration against matched observations. Supply a packed `float32` ensemble indexed by
+`member * cellCount + cell`, a packed `float32` observation per cell, and an optional packed
+`uint32` mask with one row per cell. A nonzero mask value includes the cell.
+
+Pack `{threshold, spreadBinWidth, significance, seed}` with
+`getGPUEnsembleReliabilityParameterValues`. Use a `GPUParameterBuffer` with format `uint32`
+and length `ENSEMBLE_RELIABILITY_PARAMETER_WORD_COUNT`. The spread bin width must round to
+a float32 in `[2 ** -64, 2 ** 50]`. Significance defaults to `0.05` and must round to a float32
+in `[2 ** -20, 1)`. The uint32 seed defaults to zero.
+
+Add the producer with `graph.add(new GPUEnsembleReliability(props))`. Keep writable binding
+ranges disjoint and on buffers separate from the inputs. The graph owns scratch storage.
+Counts and view shapes are fixed at construction. Rewrite the inputs and parameter words to
+reuse the compiled graph.
+
+| Output | Rows and interpretation |
+| --- | --- |
+| `validity`, `mean`, `standardDeviation` | One row per cell. Members have equal weight and the population variance divides by `memberCount`. |
+| `empiricalCRPS`, `gaussianCRPS` | One row per cell. Continuous ranked probability scores for the empirical ensemble and its fitted normal distribution. A collapsed fit gives absolute error. |
+| `rankHistogram` | `memberCount + 1` exact uint32 counts, indexed by the observation's zero-based rank. |
+| `spreadSkill` | `spreadBinCount` rows per column. Each row holds `cellCount`, `rootMeanSquareSpread` and the ensemble-mean `rootMeanSquaredError`. |
+| `reliability` | `probabilityBinCount` rows per column. Each row holds `cellCount`, `meanProbability` and `observedFrequency` for strict threshold exceedance. |
+| `chiSquareStatistic`, `pValue` | One float32 row each for the Pearson rank uniformity test and its upper-tail probability. |
+| `status` | One uint32 row per field for `validCount`, `invalidCount`, `complete`, `approximation` and `verdict`. |
+
+Signed zeros compare equal in rank calculation. When members tie with the observation, a
+cell-indexed Philox draw selects uniformly among the possible positions. If all four candidates
+are rejected, the cell is invalid. Spread bins are left-closed at the float32 edges
+`f32(bin * spreadBinWidth)`, with an open-ended last bin. RMS spread is the square root of
+the average cell population variance, with no finite-ensemble correction. The two RMS
+calculations scale terms by per-bin maxima before squaring.
+
+A member or observation equal to `threshold` contributes zero exceedances. Forecast
+probabilities are assigned as exact ratios to left-closed equal-width bins, with 1 included
+in the last bin. `getGPUEnsembleReliabilityProbabilityBins` returns the names and edges.
+
+The Pearson test has `memberCount` degrees of freedom and requires at least five expected
+observations per rank for a p-value. After rejection, centered linear and quadratic contrasts
+use the same significance. A significant positive or negative quadratic contrast with an
+insignificant linear contrast gives `underDispersed` or `overDispersed`, respectively. Other
+rejections give `otherMiscalibration`. A failure to reject gives `calibrated`. These labels
+assume independent verification cells. Spatial correlation affects nominal significance,
+and conditional bias can also produce a U-shaped histogram.
+
+`validCount` is the common population of all diagnostics. With usable parameters,
+`invalidCount` counts unmasked cells rejected because of unusable values or exhausted tie
+candidates. Masked and invalid cells have zero validity and NaN diagnostics. Empty bins have
+zero count and NaN means. `complete` certifies usable parameters and that every unmasked cell
+entered the diagnostics. The verdict is `insufficientData` for an empty or sparse histogram,
+or `invalidParameters` for malformed uploaded settings. Malformed settings yield zero counts
+and NaN diagnostics. All outputs are rewritten on submission. Read the verdict code through
+`ENSEMBLE_RELIABILITY_VERDICT`. The `approximation` flag is one for the numerical Gaussian
+CRPS and chi-square approximations.
+
+The limits are 2–128 members, 1–1,048,576 cells and 1–64 bins per diagram. Packed views must fit
+the device's storage bindings. Forecast and observation magnitudes must be at most `2 ** 50`.
+Empirical CRPS work grows quadratically with member count. Subnormal arithmetic can flush
+on some GPUs, and a verdict near the significance cutoff can be sensitive to float32 rounding.
+
+See the rank interpretation, rank contrasts, RMS spread and Gaussian score references.
+[Hamill (2001)](https://doi.org/10.1175/1520-0493%282001%29129%3C0550%3AIORHFV%3E2.0.CO%3B2),
+[Jolliffe and Primo (2008)](https://journals.ametsoc.org/view/journals/mwre/136/6/2007mwr2219.1.xml),
+[Fortin et al. (2014)](https://doi.org/10.1175/JHM-D-14-0008.1),
+[Gneiting et al. (2005), equation 5](https://sites.stat.washington.edu/raftery/Research/PDF/gneiting2005.pdf#page=3).
+
+{/* lens:GPUEnsembleReliability */}
+
+{/* parameters: GPUEnsembleReliability generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUEnsembleReliability` parameters
+
+Import from `@luma-contributors/analysis/dataframe-analysis`: `GPUEnsembleReliability`.
+
+- Packer: `getGPUEnsembleReliabilityParameterValues(settings)`, writes the `uint32` parameter view.
+
+Parameter-buffer settings packed by `getGPUEnsembleReliabilityParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `threshold` | `number` | Strict exceedance: both members and the observation must be greater than this threshold. |
+| `spreadBinWidth` | `number` | Positive width of each finite spread bin, in the units of ensemble values. |
+| `significance` (optional) | `number` | Significance of the uniformity test and the conditional rank contrasts. Default 0.05. |
+| `seed` (optional) | `number` | Unsigned 32-bit seed of the cell-indexed tie-breaking stream. Default 0. |
+
+{/* /parameters */}
 
 ## `GPUKeyLookup`
 

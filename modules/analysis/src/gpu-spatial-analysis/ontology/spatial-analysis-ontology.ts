@@ -28,6 +28,7 @@ export const GPU_SPATIAL_ANALYSIS_DATA_KINDS = Object.freeze([
   'pairs',
   'regions',
   'surface',
+  'compressed-raster',
   'network',
   'summary',
   'render-geometry',
@@ -210,6 +211,11 @@ export const GPU_SPATIAL_ANALYSIS_DATA_ONTOLOGY: readonly GPUSpatialAnalysisData
     description: 'Regular grids or raster-like fields with explicit shape and spatial meaning.'
   },
   {
+    id: 'compressed-raster',
+    title: 'Compressed raster',
+    description: 'Packed raster blocks that require decoding or a format-specific sampler.'
+  },
+  {
     id: 'network',
     title: 'Spatial networks',
     description:
@@ -343,8 +349,10 @@ export type GPUSpatialAnalysisStatusKind =
   | 'ineligibleCount'
   | 'invalidInput'
   | 'converged'
+  | 'crossingDetected'
   | 'iterationLimitReached'
   | 'iterationCount'
+  | 'stepCount'
   | 'zeroWeightCycle'
   | 'approximation'
   | 'vertexCount'
@@ -355,6 +363,7 @@ export type GPUSpatialAnalysisStatusKind =
   | 'ambiguousCount'
   | 'changedCount'
   | 'clusterCount'
+  | 'cursorLimitReached'
   | 'firstReturnCount'
   | 'flaggedCount'
   | 'gainCount'
@@ -365,11 +374,19 @@ export type GPUSpatialAnalysisStatusKind =
   | 'lossCount'
   | 'lossVolume'
   | 'maskedCount'
+  | 'massBalanceExceeded'
+  | 'massConserved'
+  | 'massResidual'
   | 'nonfiniteDepthCount'
   | 'nonfinitePixelCount'
+  | 'numericalFailure'
   | 'precisionCullCount'
+  | 'propagationLimitReached'
   | 'stationOverflow'
+  | 'unplacedCount'
   | 'validCount'
+  | 'validity'
+  | 'verdict'
   | 'visibleCount';
 
 /** Catalog status kinds for the shared global and local permutation output contract. */

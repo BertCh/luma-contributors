@@ -388,10 +388,44 @@ describe('kernel audit coverage', () => {
         .sort()
     ).toEqual([
       'GPUAdamStep',
+      'GPUCounterRandomStream',
+      'GPUDenseNetwork',
       'GPUFittingCoordinateEncoder',
       'GPUFittingGradientSums',
-      'GPUFittingMinibatchOrder'
+      'GPUFittingMinibatchOrder',
+      'GPUNeuralActivation',
+      'GPUNeuralConvolution',
+      'GPUNeuralDeformableConvolution',
+      'GPUNeuralDepthwiseConvolution',
+      'GPUNeuralFlashAttention',
+      'GPUNeuralKernelSet',
+      'GPUNeuralMatMul',
+      'GPUNeuralResidualLayerNorm',
+      'GPUNeuralRotaryEmbedding'
     ]);
+  });
+
+  it('audits neural compute kernel dispatches', () => {
+    const neuralCases = KERNEL_AUDIT_CASES['neural-kernels'];
+    expect(neuralCases).toHaveLength(10);
+    for (const auditCase of neuralCases) {
+      const result = auditKernelCase(auditCase);
+      expect(result.findings, `${auditCase.exportName}: ${auditCase.name}`).toEqual([]);
+    }
+  });
+
+  it('audits skyline detection, sky segmentation and guided filtering dispatches', () => {
+    const skyCases = cases.filter(
+      ({exportName}) =>
+        exportName === 'GPUImageSkyline' ||
+        exportName === 'GPUImageSkySegmentation' ||
+        exportName === 'GPURasterGuidedFilter'
+    );
+    expect(skyCases).toHaveLength(4);
+    for (const auditCase of skyCases) {
+      const result = auditKernelCase(auditCase);
+      expect(result.findings, auditCase.exportName).toEqual([]);
+    }
   });
 
   it('builds every public contributor or records why not', () => {

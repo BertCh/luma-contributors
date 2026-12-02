@@ -129,8 +129,10 @@ function getDigest(nodes: readonly GPUCommandNode[], legacySampleVariancePin = f
 // The URT-03 population-variance extension is checked explicitly above.
 // The zonal-atomic pin includes luma.gl 10.0.0's grouped partial and finalize passes.
 // Wave 1 emits the uniform variance divisor directly and shares the geographic sort.
+// GN cross-review (2026-12-02) recovers the whole discarded operand in the shared addition-rounding-error
+// helper for exponent gaps above 25 with operands below 2^-103; ordinary operands keep identical bits.
 const EXPECTED: Record<string, string> = {
-  'march-float32': '20102b846c855d7f3f924252fb55ae649c00ac2586004ec50af0a6344125b0c8',
+  'march-float32': '5cbb26f40bf26542aaa8d95e5bb43c22d0b3efe6bd1e946ecacad503f1f8337d',
   'sweep-unorm16': '40a55a00fcf98f068b8f7e1cb45eac4443adc4fc7194746b1c5ac59f3e4267c2',
   'zonal-sorted': '12bd00c4daa9a22d06f0fc1bac33ef681bbb2ec124cff480a3b4206f19291dc4',
   'zonal-atomic': '29726ad428c5905a62206b29901a903f4e98f0c412be5a37e894e168e9b41645',

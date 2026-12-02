@@ -31,6 +31,7 @@ import {entries as spectralEntries} from '../../../../../../website/src/catalog/
 import {entries as rasterEntries} from '../../../../../../website/src/catalog/entries/raster-embeddings-flow';
 import {entries as splatEntries} from '../../../../../../website/src/catalog/entries/splat-analysis';
 import {entries as statisticsEntries} from '../../../../../../website/src/catalog/entries/spatial-statistics';
+import {createVirtualProgram, REPOSITORY_ROOT} from '../../../analysis-core/doc-program';
 
 it('validates the committed mode-omitted visibility example against the reference overload', () => {
   const entry = entries.find(entry => entry.id === 'visibility-graph-recipe')!;
@@ -609,3 +610,39 @@ it('keeps committed inventory paths, ports, kinds and references equal to curren
     )
   ).toMatchObject({unknown: [], missing: []});
 }, 60000);
+
+it('imports lidar calibration to the graph in the catalog example', () => {
+  const entry = pointCloudEntries.find(({id}) => id === 'lidar-noise')!;
+  expect(entry.example).toContain('calibration.importToGraph(graph)');
+  const fixtureName = resolve(REPOSITORY_ROOT, 'lidar-noise-catalog-example.ts');
+  const program = createVirtualProgram(
+    new Map([
+      [
+        fixtureName,
+        `
+import type {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import type {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import type {GPULidarNoiseModelProps} from '@luma-contributors/analysis/pointcloud-analysis';
+type Output = GPULidarNoiseModelProps['output'];
+declare const graph: GPUCommandGraph, calibration: GPUParameterBuffer<'uint32'>;
+declare const pulseIds: GPULidarNoiseModelProps['pulseIds'];
+declare const directions: GPULidarNoiseModelProps['directions'];
+declare const cleanRanges: GPULidarNoiseModelProps['ranges'];
+declare const sampleAttributes: GPULidarNoiseModelProps['sampleAttributes'];
+declare const ids: Output['ids'], positions: Output['positions'], ranges: Output['ranges'];
+declare const intensities: Output['intensities'], sourcePulseRows: Output['sourcePulseRows'];
+declare const returnNumbers: Output['returnNumbers'], status: Output['status'];
+${entry.example}
+`
+      ]
+    ])
+  );
+  const fixture = program.getSourceFile(fixtureName)!;
+  const diagnostics = [
+    ...program.getSyntacticDiagnostics(fixture),
+    ...program.getSemanticDiagnostics(fixture)
+  ];
+  expect(
+    diagnostics.map(({messageText}) => ts.flattenDiagnosticMessageText(messageText, '\n'))
+  ).toEqual([]);
+});

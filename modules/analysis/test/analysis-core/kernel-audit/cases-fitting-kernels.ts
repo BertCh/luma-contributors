@@ -3,10 +3,16 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  getGPUDenseNetworkControlValues,
+  getGPUDenseNetworkLayout,
   GPUAdamStep,
+  GPUCounterRandomStream,
+  GPUDenseNetwork,
   GPUFittingCoordinateEncoder,
   GPUFittingGradientSums,
-  GPUFittingMinibatchOrder
+  GPUFittingMinibatchOrder,
+  MAXIMUM_COUNTER_RANDOM_STREAM_DRAW_COUNT,
+  type GPUDenseNetworkLayer
 } from '../../../src/analysis-core/index';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
@@ -38,6 +44,29 @@ export function createAdamAuditProps(
 
 /** Maximal compatible shapes, including default WebGPU binding/work limits. */
 export const FITTING_KERNEL_AUDIT_CASES: KernelAuditCase[] = [
+  ...[
+    {rowCount: MAXIMUM_COUNTER_RANDOM_STREAM_DRAW_COUNT, name: 'maximum packed key rows'},
+    {rowCount: 0, name: 'empty stream writes status only'}
+  ].map(
+    ({rowCount, name}): KernelAuditCase => ({
+      exportName: 'GPUCounterRandomStream',
+      name,
+      build: ({graph, view}) =>
+        graph.add(
+          new GPUCounterRandomStream({
+            keys: view('uint32x4', rowCount),
+            parameters: view('uint32', 1),
+            output: {
+              uint32: view('uint32', rowCount),
+              uniform: view('float32', rowCount),
+              normal: view('float32', rowCount),
+              exponential: view('float32', rowCount),
+              status: {complete: view('uint32', 1), approximation: view('uint32', 1)}
+            }
+          })
+        )
+    })
+  ),
   {
     exportName: 'GPUFittingGradientSums',
     name: 'maximum parameter count, odd tiles and mask',
@@ -120,5 +149,40 @@ export const FITTING_KERNEL_AUDIT_CASES: KernelAuditCase[] = [
           }
         })
       )
+  },
+  {
+    exportName: 'GPUDenseNetwork',
+    name: 'normalized sine and GELU with Huber gradients across three row tiles',
+    build: ({graph, view}) => {
+      const rowCount = 517;
+      const inputWidth = 2;
+      const layers = [
+        {width: 3, activation: 'sine', layerNorm: true},
+        {width: 2, activation: 'gelu'}
+      ] as const satisfies readonly GPUDenseNetworkLayer[];
+      const layout = getGPUDenseNetworkLayout(inputWidth, layers);
+      const predictionLength = rowCount * layout.outputWidth;
+      graph.add(
+        new GPUDenseNetwork({
+          rowCount,
+          inputWidth,
+          layers,
+          inputs: view('float32', rowCount * inputWidth),
+          parameters: view('float32', layout.parameterCount),
+          controls: view('float32', getGPUDenseNetworkControlValues(layout).length),
+          output: {
+            predictions: view('float32', predictionLength),
+            status: {complete: view('uint32', 1)}
+          },
+          backward: {
+            targets: view('float32', predictionLength),
+            loss: 'huber',
+            meanLoss: view('float32', 1),
+            parameterGradients: view('float32', layout.parameterCount),
+            inputGradients: view('float32', rowCount * inputWidth)
+          }
+        })
+      );
+    }
   }
 ];

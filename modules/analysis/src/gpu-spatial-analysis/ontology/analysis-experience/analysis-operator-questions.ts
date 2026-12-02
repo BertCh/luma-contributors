@@ -72,7 +72,8 @@ const NAME_RULES: readonly NameRule[] = [
   {pattern: /SpaceTimeHotSpots/, questions: ['where-significant', 'what-changed']},
   // What is on the ground, or how a place scores.
   {
-    pattern: /RasterEmbedding(KNearestClassifier|LinearProbe|Similarity|NearestPixels)/,
+    pattern:
+      /RasterEmbedding(KNearestClassifier|LinearProbe|Similarity|NearestPixels)|TensorFieldEigen/,
     questions: ['what-is-at-each-place']
   },
   {
@@ -83,7 +84,7 @@ const NAME_RULES: readonly NameRule[] = [
   // Changes.
   {
     pattern:
-      /EmergingHotSpots|PeriodComparison|ChangeDetection|RegionalRasterChange|EmbeddingChange|PointCloudChange|Pettitt|ChangePoints|SeasonalBreak|COLDMonitor|BFASTMonitor|Markov|TransitionMatrix|TransitionDiagnostics|ClimateAnomaly|ClimateRunAccumulator|StandardizedIndex|Phenology|HarmonicRegression/,
+      /EmergingHotSpots|PeriodComparison|ChangeDetection|RegionalRasterChange|EmbeddingChange|PointCloudChange|Pettitt|ChangePoints|SeasonalBreak|COLDMonitor|BFASTMonitor|Markov|TransitionMatrix|TransitionDiagnostics|ClimateAnomaly|ClimateRunAccumulator|StandardizedIndex|Phenology|HarmonicRegression|ReactionDiffusion|RasterCellularAutomaton/,
     questions: ['what-changed']
   },
   {pattern: /CellTableCompare/, questions: ['what-changed'], stageExempt: true},
@@ -92,9 +93,13 @@ const NAME_RULES: readonly NameRule[] = [
     pattern: /TrajectoryEncounters|TrajectoryClosestApproach|ClockEncounters/,
     questions: ['what-is-near-or-reachable', 'how-it-moves']
   },
-  {pattern: /TerrainCatchmentSummary|DrainageNetwork/, questions: ['how-it-moves']},
   {
-    pattern: /ParticleAdvection|Streamlines|LineIntegralConvolution|LagrangianFlowMap|Lyapunov/,
+    pattern: /TerrainCatchmentSummary|TerrainSurfaceRunoff|DrainageNetwork|RasterFireSpread/,
+    questions: ['how-it-moves']
+  },
+  {
+    pattern:
+      /ParticleAdvection|Streamlines|LineIntegralConvolution|LagrangianFlowMap|Lyapunov|VectorFieldTopology/,
     questions: ['how-it-moves'],
     stageExempt: true
   },
@@ -142,7 +147,7 @@ const NAME_RULES: readonly NameRule[] = [
   },
   {
     pattern:
-      /NearestFeatureJoin|NeighborSearch|Reachab|Routing|PathExtraction|AlternativeRoutes|KShortestPaths|ServiceAreas|Isochrones|CostMatrix|CostTable|NetworkAccessibility|RationalAccess|PotentialPathArea|TravelTimePercentiles|DriveTimeCatchment|StraightLineCatchments|CatchmentAccessibility|HuffTradeAreas|DistanceField|CostDistance|WalkingCost|GeodesicPairs|PatchProximity|ResistanceConnectivity|VisibilityGraph|BuildingAdjacency|Facility|LocationAllocation|NetworkNeighborhood|NetworkDisruption|NetworkCentrality|NetworkTimeRouting/,
+      /NearestFeatureJoin|NeighborSearch|Reachab|Routing|PathExtraction|AlternativeRoutes|KShortestPaths|ServiceAreas|Isochrones|CostMatrix|CostTable|NetworkAccessibility|RationalAccess|PotentialPathArea|TravelTimePercentiles|DriveTimeCatchment|StraightLineCatchments|CatchmentAccessibility|HuffTradeAreas|DistanceField|CostDistance|RasterTravelTime|WalkingCost|GeodesicPairs|PatchProximity|ResistanceConnectivity|VisibilityGraph|BuildingAdjacency|Facility|LocationAllocation|NetworkNeighborhood|NetworkDisruption|NetworkCentrality|NetworkTimeRouting/,
     questions: ['what-is-near-or-reachable']
   },
   // Per-area totals, rates and shares.

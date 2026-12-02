@@ -10,7 +10,7 @@ description: Zonal statistics, stretches, isolines, distance and cost surfaces, 
 ## Overview
 
 The `@luma-contributors/analysis/raster-analysis` entry point exports analysis contributors that build on the
-operations in the other families: zonal statistics, contrast stretch, isolines and isobands,
+operations in the other families: zonal statistics, contrast stretch, isolines, isobands and volume isosurfaces,
 Euclidean distance fields, cost distance, polygon rasterization, raster joins, reclassification,
 sampling and profiles, change detection, particle advection, streamlines, and line integral
 convolution, and exact min/max pyramids. Each is an algorithm or workflow that declares resources and command nodes into a
@@ -32,6 +32,8 @@ recompiling.
   deterministically, and can stitch polylines or filled bands. Use `GPURasterContours` for a single
   level of raw marching-squares segments, and `GPUTerrainContours` (see
   [GPU Terrain](/docs/api/gpu-terrain)) for elevation levels with one overflow flag.
+- `GPUVolumeIsosurface` extracts an indexed triangle mesh at one level of a regular 3D scalar grid.
+- [`GPULabelSurfaceNets`](./label-surface-nets.md) extracts shared triangle interfaces between labels in a 3D categorical grid.
 - `GPURasterStretch` computes linear, percentile, and equalization stretches together with a colormap
   lookup and statistics row, using integer atomics only. Use `GPURasterContrast` for a
   calibrated, nodata-aware contrast or gamma that keeps the scalar domain, and `GPURasterHistogram`
@@ -411,6 +413,407 @@ above; the scenario needs recapture to show the current larger-grid extraction.
 ::lens{scenario=gpu-raster.cost-distance-path rung=kernel caption="Grids above 256 total cells use parallel pointer doubling and prefix expansion; smaller grids use a reference walk."}
 ::lens{scenario=gpu-raster.cost-distance-path rung=graph caption="Cost distance with back-links feeds three path extractions; a count-derived row mask bounds each membership histogram."}
 
+## `GPURasterTravelTime`
+
+Use `GPURasterTravelTime` from `@luma-contributors/analysis/raster-analysis` to estimate arrival
+times from one or more seed cell centers.
+Set `mediumKind: 'speed'` (default) for distance per time, or `'slowness'` for time per
+distance. In `geographic` and `web-mercator` modes the ground distance unit is meters.
+In `uniform` mode use the distance unit of the grid. The raster medium honors band validity,
+raw no-data, scale and offset. A nonzero seed mask is used where the calibrated medium and the
+cell's axial time steps are positive and finite.
+
+Pack the parameters with `getGPURasterTravelTimeParameterValues({cellSizeMode, convergenceTolerance}, grid)`
+and upload them through a `GPUParameterBuffer<'float32'>` of length
+`GPU_RASTER_TRAVEL_TIME_PARAMETER_LENGTH`. The layout is
+`[cellSizeX, cellSizeY, northEdge, southEdge, convergenceTolerance, cellSizeModeCode]`.
+Use the graph's mode on every repack. The packer checks each replacement affine for
+orthogonal axes and requires axis alignment in `geographic` and `web-mercator` modes.
+The encoded code is 0 for uniform, 1 for geographic, and 2 for Web Mercator. A code mismatch
+leaves all cells invalid. Update the same buffer to change spacing or tolerance. Changing
+the grid shape, band metadata, mode, or iteration budget requires a new graph.
+
+Pass the contributor to `graph.add` with the packed `seedMask`, parameter view and output
+views. Each submission starts from the current seed mask and medium. With a nonzero sweep
+budget on a uniform grid, initialization gives a seed's first diagonal neighbor its straight-line
+travel time when the four cells in that 2 × 2 block share the same valid, passable medium.
+Sweeps use four axial neighbors. If both axis minima are causally usable, their upwind gradients
+enter a quadratic update. This gives a grid approximation of the isotropic Eikonal equation without D8 diagonal
+edge costs. `GPUCostDistance` instead accumulates edge costs on an eight-neighbor graph. The
+Eikonal solver can better approximate oblique straight-line arrivals at constant speed, with
+first-order grid error near a point seed and at medium discontinuities.
+
+A sweep updates both checkerboard colors. `converged` is 1 after a sweep discovers no cells
+and no time decreases by more than the absolute tolerance. Zero tolerance (the default) targets
+a float32 fixed point. A positive tolerance bounds the observed decrease per update, with no
+guarantee on global error. Use a finite, nonnegative tolerance. Invalid values written directly
+to the parameter buffer are treated as zero. Later sweeps are suppressed by indirect dispatch
+on the GPU. Use `iterationLimitReached` to distinguish a tentative budget exit. A zero budget
+publishes only seeds and sets the limit flag. `iterationCount` includes the convergence-checking
+sweep when supplied.
+
+The sweep budget defaults to 128 and accepts 0 through
+`GPU_RASTER_TRAVEL_TIME_MAXIMUM_ITERATIONS` (1024). Each scratch view uses four bytes per cell
+and must fit in one storage binding and backing buffer. A medium that needs conversion also
+requires 8 × 8 workgroups. Each grid dimension must be at most eight times the device's
+maximum number of compute workgroups per dimension. A packed float32 medium with validity
+and no calibration or no-data value can be used directly. A nonzero budget requires 256
+invocations per workgroup along X. The graph declares at most
+`5 + maximumIterations * (4 + levels)` commands, where `levels` is the number of 256-way
+reduction levels.
+
+`travelTimes` is zero at usable seeds and NaN at barriers and still-unreached cells, with
+corresponding `validity` of 1 and 0. Finite tentative times still have validity 1. Inputs or
+cell steps outside usable float32 range are barriers. Speed conversion uses scaled division for
+extreme speed values to preserve representable axial time steps. The two-axis solve scales
+extreme step ratios before division so that a representable update survives even when a one-axis
+update exceeds float32. Overflowed arrivals remain unreached.
+An update rounds its arrival to float32. Small increments can vanish repeatedly when they
+are below the rounding threshold at a large accumulated time. For example, 1024 steps of 0.75
+added individually after a time of 16,777,216 can all round away, even though 16,777,984 is a
+representable final answer. The convergence flag indicates a fixed point of the rounded
+updates at zero tolerance.
+
+Inputs and outputs use separate physical buffers with storage usage. Use one graph handle
+per writable physical buffer. Writable views must have disjoint logical ranges, and views
+written in the same dispatch must have disjoint aligned binding ranges.
+The solver works on a single raster and assumes scalar isotropic speed. Direction-dependent
+anisotropy is outside the API.
+
+{/* lens:GPURasterTravelTime */}
+
+### `GPURasterTravelTimeOperation`
+
+Use `GPURasterTravelTimeOperation` with logical graph values. Bind the buffer raster as
+`medium.storage.values`, and optionally bind `medium.validity`. Supply value names for
+`seedMask`, `parameters`, `output.travelTimes`, `output.validity` and the requested status
+fields. The adapter lowers to `GPURasterTravelTime` and uses the same parameter layout,
+output lengths and sweep budget.
+
+{/* parameters: GPURasterTravelTime generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterTravelTime` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterTravelTime`.
+
+- Packer: `getGPURasterTravelTimeParameterValues(settings, grid)`, writes `GPU_RASTER_TRAVEL_TIME_PARAMETER_LENGTH` (6) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPURasterTravelTimeParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `convergenceTolerance` (optional) | `number` | Absolute time decrease allowed in a converged sweep. Defaults to zero (float32 fixed point). |
+| `cellSizeMode` (optional) | `GPURasterCellSizeMode` | Must match the contributor's compiled cellSizeMode. Defaults to uniform. |
+
+{/* /parameters */}
+
+## `GPURasterFireSpread`
+
+Add `GPURasterFireSpread` from `@luma-contributors/analysis/raster-analysis` to a
+`GPUCommandGraph` to estimate elapsed wildfire arrival times and incoming spread directions
+from one or more ignition cells. Supply head-fire spread rates in ground meters per second
+and ellipse shapes for static fuel and weather. Each graph encoding solves the field from
+the current inputs.
+
+Supply an orthogonal raster grid and a `GPURasterBand` for `headRate`. The operator applies band
+calibration, no-data and validity before checking the rate. Nonpositive or nonfinite rates,
+nonzero `barrierMask` values and invalid ellipse values block spread. A nonzero
+`ignitionMask` value starts a passable cell at time zero. Every per-cell view has exactly
+`grid.width * grid.height` packed rows. Each cell output and status field needs a separate
+buffer disjoint from the inputs.
+
+Pack six float32 words with `getGPURasterFireSpreadParameterValues(settings, grid)` into a
+`GPUParameterBuffer`. The scalar `lengthToBreadth` defaults to 1, which gives isotropic spread,
+and accepts values through 16. Measure `headDirectionRadians` from the positive column axis
+toward the positive row axis, within one signed turn. On a north-up raster this is clockwise
+from east. Either per-cell shape view overrides its corresponding scalar. Uniform mode uses
+the orthogonal affine's axis lengths in meters. Geographic and Web Mercator modes require an
+axis-aligned affine and evaluate ground scale at the edge midpoint row. Grid dimensions,
+ground mode, stencil, round budget, band metadata and port layouts are fixed at construction.
+
+The stencil uses an ellipse with ignition at its rear focus. For eccentricity
+`e = sqrt(1 - 1 / lengthToBreadth²)` and angle `θ` relative to the head, the radial rate is
+`headRate * (1 - e) / (1 - e * cos(θ))`. The edge time sums each crossed cell's segment length
+divided by its directional rate. Cardinal and diagonal moves charge both endpoints, and
+diagonal corner contacts require both side cells to be passable. The default 16-neighbor
+stencil adds knight moves, charging one quarter of the ground length to each of the four
+crossed cells. Set `stencil: 8` to use only cardinal and diagonal moves.
+
+| Output | Meaning |
+| --- | --- |
+| `arrivalTime` | Float32 elapsed seconds. Zero at valid ignitions, positive infinity at blocked or unreached cells. |
+| `spreadDirection` | Float32x2 ground-unit vector `[column, row]` of the incoming move. Ignition, blocked and unreached cells receive `[0, 0]`. Equal-cost routes keep the first discovery. Within a round, cardinal and diagonal moves take precedence in order from +column toward +row, followed by knight moves in the same rotation. |
+| `status.iterationCount` | Required uint32 count of executed rounds, including the final unchanged round on convergence. |
+| `status.converged` | Required uint32 flag. One when the numerical arrival labels reach a fixed point on the stencil. |
+| `status.iterationLimitReached` | Required uint32 flag. One when the budget ends before an unchanged round. At a budget exit, finite values are the lowest numerical times found so far. Infinity can include cells still to be reached. |
+| `status.approximation` | Optional uint32 flag set to one on every encoding, since the stencil samples a continuous front. |
+
+`maximumIterations` ranges from 0 to 1024 and defaults to 128. A zero budget publishes only
+ignitions and sets `iterationLimitReached`. The addressing limit is 1,073,741,824 cells.
+Device storage, allocation and dispatch limits can reduce that count. The largest scratch
+binding uses 16 bytes per cell.
+
+The solver compares arrivals using a float32 value and a second word for the rounding residual,
+then publishes the rounded value. Segment times still depend on float32 geometry and rates.
+Steps that round to zero or are nonfinite and candidate sums that overflow cannot relax the
+field. Directional error can be large even at convergence. With unit cells and a head rate of
+one meter per second, an ellipse ratio of 16 aimed from `(0, 0)` toward `(4, 1)` yields about
+61.9 seconds on the 16-neighbor stencil versus 4.12 seconds for the continuous ellipse.
+
+{/* lens:GPURasterFireSpread */}
+
+{/* parameters: GPURasterFireSpread generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterFireSpread` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterFireSpread`.
+
+- Packer: `getGPURasterFireSpreadParameterValues(settings, grid)`, writes `GPU_RASTER_FIRE_SPREAD_PARAMETER_LENGTH` (6) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+
+Parameter-buffer settings packed by `getGPURasterFireSpreadParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `lengthToBreadth` (optional) | `number` | Ellipse major-to-minor axis ratio, between 1 and 16. Defaults to 1. |
+| `headDirectionRadians` (optional) | `number` | Radians from the positive column axis toward the positive row axis. Defaults to 0. |
+
+{/* /parameters */}
+
+## `GPUReactionDiffusion`
+
+Import `GPUReactionDiffusion` from `@luma-contributors/analysis/raster-analysis` and attach it
+with `graph.add(new GPUReactionDiffusion(props))`. The Gray–Scott model advances concentrations
+`U` and `V` using forward Euler and a five-point diffusion stencil. The grid's affine supplies
+the spacing along each pixel axis. Rotated and rectangular orthogonal planar cells are supported.
+Diffusivities are in squared affine units per unit of model time.
+A declared CRS must establish a shared linear unit for its horizontal axes, consistent with
+the planar spatial context. Project geographic rasters before use.
+
+Supply two distinct packed `float32x2` views of `grid.width * grid.height` rows as `state`
+and `output.alternate`. Each row stores `[U, V]` in the grid's raster order. To initialize
+`state`, upload the result of `createGPUReactionDiffusionInitialState(width, height, seeds)`.
+Each `{column, row, radius}` seed sets a disk clipped to the grid to `[0.5, 0.25]`.
+The remaining cells start at the homogeneous equilibrium `[1, 0]`.
+
+Pack the live settings with `getGPUReactionDiffusionParameterValues(settings, frameGrid, spatialContext)`
+and pass the contributor's spatial context when one was declared. Write the packed settings to
+a caller-owned `GPUParameterBuffer` bound as `parameters`. Its seven
+float32 values are `timeStep`, `diffusionU`, `diffusionV`, `feed`, `kill`,
+`inverseColumnSpacingSquared` and `inverseRowSpacingSquared`, in that order.
+Scalar feed and kill default to 0.02 and 0.059. Omit the frame grid for unit cells.
+On replay the frame grid must have the same dimensions and coordinate units, with axis
+spacings at least as large as their construction values.
+
+The default `boundary: 'no-flux'` closes raster edges. `'periodic'` wraps both axes.
+Zero in the optional `mask` closes all faces incident to the cell and preserves its state.
+Provide both `rateRaster.feed` and `rateRaster.kill` to replace the scalar rates with
+co-registered float32 buffer bands. Calibrated rates use each band's scale, offset, validity
+and no-data settings. A missing rate or a rate outside [0, 1] at an unmasked cell refuses the
+run. The state, mask, rate samples and packed settings can change between submissions.
+
+Choose `maximumTimeStep` and `maximumDiffusivity` so
+`maximumTimeStep * maximumDiffusivity * (1/dx² + 1/dy²) <= 0.5` at float32 precision for
+the construction grid's axis spacings. This bound controls diffusion. The nonlinear reaction
+can require a smaller step. The GPU checks the live settings and affine metrics against this
+envelope before advancing. `timeStep` must be positive normal float32 and at most 1.
+Diffusivities must be finite and nonnegative, and active concentrations must be within
+[0, 2^120]. Reaction products use exponent scaling to preserve normal results that would
+otherwise be lost to intermediate underflow. Subnormal products can flush to zero.
+
+After submission, the primary `state` holds the last accepted state for either step parity.
+`output.alternate` holds scratch. A trial that produces an unsupported concentration is
+discarded and subsequent steps are disarmed. Repeated submissions continue from the primary
+state. Use separate buffers for all writable views and keep them disjoint from the other inputs.
+
+| Status view | Meaning |
+| --- | --- |
+| `iterationCount` | Number of accepted Euler steps in this submission. |
+| `invalidCount` | Unmasked cells with unusable initial concentrations or raster rates, counted once per cell. |
+| `complete` | One when inputs and controls are usable and all requested steps finish. |
+
+Each status view holds one `uint32`. A zero `stepCount` validates inputs and preserves the
+primary state. The maximum is 2,048 time steps per submission and 16,777,216 cells, subject
+to device storage binding limits and raster dispatch limits when rate bands are used.
+
+See [Pearson, *Complex Patterns in a Simple System* (1993)](https://arxiv.org/abs/patt-sol/9304003).
+
+{/* lens:GPUReactionDiffusion */}
+
+{/* parameters: GPUReactionDiffusion generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUReactionDiffusion` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUReactionDiffusion`.
+
+- Packer: `getGPUReactionDiffusionParameterValues(settings, grid?, spatialContext?)`, writes `GPU_REACTION_DIFFUSION_PARAMETER_LENGTH` (7) `float32` values.
+  - `grid` (`GPURasterMetadata`): the frame grid, which supplies the cell size and row edges
+  - `spatialContext` (`GPUSpatialContext`)
+
+Parameter-buffer settings packed by `getGPUReactionDiffusionParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `timeStep` | `number` | - |
+| `diffusionU` | `number` | - |
+| `diffusionV` | `number` | - |
+| `feed` (optional) | `number` | Scalar feed rate. Defaults to 0.02. |
+| `kill` (optional) | `number` | Scalar kill rate. Defaults to 0.059. |
+
+{/* /parameters */}
+
+## `GPURasterCellularAutomaton`
+
+Import `GPURasterCellularAutomaton` from `@luma-contributors/analysis/raster-analysis`
+and add it to a `GPUCommandGraph`. Supply a full row-major raster with an initial
+`uint32` state band, a second `uint32` plane in `scratch`, and a one-word `uint32`
+`generation` buffer initialized by the caller. Each plane holds `width * height` cells.
+The final state is always in the original state band, and later submissions continue
+from that band and the current generation. Use separate buffers for all writable views
+and keep them disjoint from the other inputs.
+
+The rule samples the eight surrounding pixels for `'moore'` or the four orthogonal
+pixels for `'von-neumann'`. The center is excluded from the offsets. With
+`boundaryMode: 'fixed'`, out-of-grid offsets sample `fixedState`. With `'wrap'` or
+`'clamp'`, each remapped offset contributes separately, including repeated samples.
+Neighborhoods use pixel offsets. The output keeps the input raster's affine and cell order.
+
+Use `getGPURasterCellularAutomatonParameterValues` to pack the transition table,
+`stepCount`, `seed`, `countedState`, and `fixedState` into a caller-owned `uint32`
+`GPUParameterBuffer`. The state count, neighborhood and aggregation must match
+the contributor's construction settings. Write new packed values before submitting
+the same compiled graph to change the rule or run settings.
+
+The table has one row per current state. With the default `'count'` aggregation,
+index a row by the number of offsets that sample `countedState`. Supply nine columns
+for Moore or five for von Neumann. With `'sum'`, index the row by the sum of the
+neighbor states and supply `1 + neighborCount * (stateCount - 1)` columns. Each
+entry supplies `nextState` and an optional `probability` that defaults to one.
+If the transition is rejected, the cell keeps its state. Probabilities round up to
+a multiple of 2⁻²⁴. Philox uses the seed, row-major cell index and absolute
+generation, so splitting a run with the same rule and seed preserves the result.
+The generation advances modulo 2³².
+
+Zero validity marks inactive cells. Inactive cells and active cells with out-of-range
+states keep their words and are excluded from neighbor aggregation. The operation writes
+one `uint32` per output scalar.
+
+| Output view | Meaning |
+| --- | --- |
+| `changeCount` | Total cell transitions in the run. A cell can contribute on multiple steps. |
+| `status.iterationCount` | Number of executed steps. |
+| `status.invalidCount` | Active cells whose initial state is out of range, counted once per run. |
+| `status.complete` | One when the requested steps execute and every active initial state is in range. |
+
+A malformed parameter buffer or a `stepCount` above `maximumSteps` preserves state
+and generation, reports zero steps and changes, and clears `status.complete`.
+A valid zero-step run still checks initial states. The graph supports up to 16 states
+and 128 time steps per submission. Dimensions must fit signed 32-bit integers and
+`width * height * max(1, maximumSteps)` must fit `uint32`. Device storage limits also apply.
+
+{/* lens:GPURasterCellularAutomaton */}
+
+{/* parameters: GPURasterCellularAutomaton generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterCellularAutomaton` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterCellularAutomaton`.
+
+- Packer: `getGPURasterCellularAutomatonParameterValues(options)`, writes the `uint32` parameter view.
+
+Parameter-buffer settings packed by `getGPURasterCellularAutomatonParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `stateCount` | `number` | - |
+| `neighborhood` (optional) | `GPURasterCellularAutomatonNeighborhood` | - |
+| `neighborAggregation` (optional) | `GPURasterCellularAutomatonNeighborAggregation` | Matches the contributor's aggregation. Defaults to 'count'. |
+| `stepCount` | `number` | - |
+| `seed` (optional) | `number` | Unsigned 32-bit Philox seed. Defaults to zero. |
+| `countedState` (optional) | `number` | State counted by the 'count' aggregation. Defaults to one, or zero in a one-state automaton. |
+| `fixedState` (optional) | `number` | State of out-of-grid samples under the fixed boundary. Defaults to zero. |
+| `transitions` | `readonly (readonly GPURasterCellularAutomatonTransition[])[]` | State-major rows with one entry per neighbor aggregate, starting at zero. |
+
+{/* /parameters */}
+
+## `GPUNeuralCellularAutomaton`
+
+Import `GPUNeuralCellularAutomaton` from `@luma-contributors/analysis/raster-analysis`
+and add it to a `GPUCommandGraph` to run Growing NCA inference with supplied weights.
+Import a persistent `float32` state of length `grid.width * grid.height * channelCount`
+in row, column and channel order, plus a persistent one-word `uint32` generation buffer,
+usually initialized to zero. The contributor advances both views in place. Reuse them to
+continue a simulation, or reset both to replay from the initial state. Generation wraps
+modulo 2³².
+
+Each channel supplies three consecutive features in order: identity, Sobel-x and Sobel-y.
+Both Sobel stencils divide by eight, with positive x to the right and positive y down.
+They use zero extension at the grid boundary and operate in pixel coordinates. State
+retains the input raster's affine and cell order. The first dense layer has `hiddenWidth`
+ReLU units (default 128), and the second has `channelCount` linear residual outputs.
+Use `getGPUNeuralCellularAutomatonNetworkLayout(channels, hiddenWidth)` for the packed weight
+and bias offsets and the immutable channel names. Pass a count for positional names or an
+array of unique names. A 16-channel model with hidden width 128 uses 8,336 float32 parameters.
+
+Use `getGPUNeuralCellularAutomatonParameterValues(layout, settings)` to write five
+`uint32` words to a graph-imported `GPUParameterBuffer`. The controls are `stepCount`
+(zero through `maximumSteps`), `seed` (default zero), `updateProbability` (default 0.5),
+`aliveThreshold` (default 0.1), and `alphaChannel` (index or exact channel name). Alpha
+defaults to the channel named `alpha`, then index 3, or the last channel if there are
+fewer than four channels. Update probability rounds up to a multiple of 2⁻²⁴. One
+Philox draw per cell and generation selects whether to add the full residual. A cell
+retains its candidate vector only if its 3 × 3 neighborhood contains an alpha strictly
+above the threshold both before and after the update. All other vectors are zeroed.
+
+| Status view | Meaning |
+| --- | --- |
+| `iterationCount` | Number of committed simulation steps in this submission. |
+| `complete` | One when the packed request is valid and every requested step commits, including a valid zero-step request. |
+
+Each status is a one-word `uint32` view. Give all writable views distinct ranges.
+A malformed packed request commits zero steps. A failed dense evaluation or a residual sum
+that overflows float32 discards the affected step. State and generation retain the committed
+prefix. The masks replay exactly from the same seed and generation. Float32 arithmetic near
+ReLU or alpha thresholds can change long trajectories across devices.
+
+Grid dimensions, view layouts, `channelCount` (1–32), `hiddenWidth` (1–256) and
+`maximumSteps` (1–64, default one) are fixed at construction. Update model or control
+bytes between submissions to reuse the compiled graph. Construction allows up to
+5 billion planned dense multiply-accumulates and stencil taps and 256 MiB of logical
+scratch before lifetime reuse. Device limits also apply.
+
+See [Growing Neural Cellular Automata](https://distill.pub/2020/growing-ca/).
+
+{/* lens:GPUNeuralCellularAutomaton */}
+
+{/* parameters: GPUNeuralCellularAutomaton generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUNeuralCellularAutomaton` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUNeuralCellularAutomaton`.
+
+- Packer: `getGPUNeuralCellularAutomatonParameterValues(layout, settings)`, writes the `uint32` parameter view.
+  - `layout` (`GPUNeuralCellularAutomatonNetworkLayout`): The same network layout used to pack model weights.
+
+Parameter-buffer settings packed by `getGPUNeuralCellularAutomatonParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `stepCount` | `number` | Number of steps requested this submission, at most the contributor's maximumSteps. |
+| `seed` (optional) | `number` | Unsigned 32-bit seed for the cell update mask. Defaults to zero. |
+| `updateProbability` (optional) | `number` | Probability of adding the full residual vector to a cell. Defaults to 0.5. |
+| `aliveThreshold` (optional) | `number` | A cell is mature when its alpha strictly exceeds this value. Defaults to 0.1. |
+| `alphaChannel` (optional) | `string \| number` | Channel name or index. Defaults to the channel named 'alpha', then index 3 or the last channel. |
+
+{/* /parameters */}
+
+## Physarum transport networks
+
+Advance raster-cell agents and their shared trail concentrations with
+[`GPUPhysarumNetwork`](./physarum-network.md#gpuphysarumnetwork). The same compiled graph can advance
+the caller's positions, headings, trail and time counter again on the next submission.
+
 ## `GPURasterZonalStatistics`
 
 Optional zoneDictionary maps sorted native uint32 IDs to dense rows. sourceZoneIds and denseZoneRows
@@ -714,6 +1117,75 @@ Parameter-buffer settings packed by `getGPUDistanceFieldParameterValues`:
 |---|---|---|
 | `maximumDistance` (optional) | `number` | Cells farther than this ground distance from every seed get distance `+Infinity`, allocation `GPU_DISTANCE_FIELD_NONE`, and a `0` in the within-distance mask. Defaults to `Infinity`. |
 | `localOrigin` (optional) | `readonly [number, number]` | Float64 point that seed positions are uploaded relative to. The packer subtracts it from the grid origin in float64, so seeds snap to cells from origin-relative float32 values. Defaults to `[0, 0]` (absolute seeds). Pass the raster or tile corner for projected grids: absolute float32 seeds and origins are quantized to 0.5 m at a UTM northing of 4.6e6 m, so seeds within that of a cell edge snap to the wrong cell; origin-relative ones keep about `1.2e-7` of their distance from the origin (1.2 cm at 100 km). |
+
+{/* /parameters */}
+
+## `GPUSignedDistanceField`
+
+`GPUSignedDistanceField` from `@luma-contributors/analysis/raster-analysis` samples the Euclidean
+distance to the nearest original polygon ring segment at each raster sample. Distances are
+negative inside the even-odd fill, positive outside, and positive zero on a segment. Ring
+orientation has no effect. Flatten shells, holes and disjoint polygon parts into one ring list.
+Overlapping shells toggle coverage by parity, and their original edges still contribute to distance.
+
+Supply packed `float32x2` vertices and `uint32` ring offsets. Start the offsets at zero, add an
+offset after each ring, and end at the vertex count. Each ring has at least three vertices
+and closes implicitly. An explicitly repeated closing vertex also works.
+
+Pack the affine and optional `maximumDistance` with
+`getGPUSignedDistanceFieldParameterValues(settings, grid)`. The clamp accepts zero, a positive
+normal float32, or infinity (the default). Use the same `localOrigin` for the affine and vertices to
+preserve precision at large world coordinates.
+Area pixels sample at half-integer pixel coordinates and point pixels at integer coordinates.
+The affine supports anisotropic spacing, rotation, shear and either row direction. Distances use
+linear grid units in `uniform` mode. Project geographic geometry and its grid into a common
+planar frame before computing ground distances. Replay validates the packed affine axes for
+invertibility and evaluates mixed affine sums using integer significands. A mixed sum with a
+product exponent span greater than 200 is uncertifiable.
+
+Provide separate packed output buffers for `distances` (`float32`) and `validity` (`uint32`) with
+`grid.width * grid.height` rows each, and one `uint32` row for `status.complete`. A usable distance
+has validity 1, and `maximumDistance` clamps its magnitude while preserving its sign. Edges outside the
+grid still contribute. Empty geometry with offsets `[0]` produces NaN distances and validity
+zero with `complete = 1`. A malformed frame produces the same no-data values with
+`complete = 0`. A numerically unresolved sample is no-data and also clears completeness.
+
+The grid supports up to 4,194,304 cells and the polygon input up to 65,536 vertices. Coordinates
+relative to `localOrigin` have a maximum magnitude of 2⁶⁰. Nonzero packed coordinates must
+be normal float32 values. The distance search walks the ring-segment hierarchy nearest-first.
+Parity skips complete rings in subtrees wholly to the right of the sample. When many edge boxes
+overlap, a sample can traverse nearly the entire hierarchy.
+
+Repack parameters or rewrite geometry between encodings with the same view layouts.
+For another raster operator, borrow a distance band with
+`makeGPURasterBand(output.distances, grid, {validity: output.validity})` using the affine from
+the same encoding.
+
+{/* lens:GPUSignedDistanceField */}
+
+### `GPUSignedDistanceFieldOperation`
+
+For logical graphs, `GPUSignedDistanceFieldOperation` binds the packed parameters, vertices and
+ring offsets by graph value name. Bind the distance surface, validity surface and
+`status.complete` to separate output values. The wrapper lowers to `GPUSignedDistanceField`
+with the same grid and output shapes.
+
+{/* parameters: GPUSignedDistanceField generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUSignedDistanceField` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUSignedDistanceField`.
+
+- Packer: `getGPUSignedDistanceFieldParameterValues(settings, grid)`, writes `GPU_SIGNED_DISTANCE_FIELD_PARAMETER_LENGTH` (8) `float32` values.
+  - `grid` (`GPURasterContextOptions['grid']`)
+
+Parameter-buffer settings packed by `getGPUSignedDistanceFieldParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `cellSizeMode` (optional) | `GPURasterCellSizeMode` | - |
+| `localOrigin` (optional) | `readonly [number, number]` | Float64 world origin subtracted before georeference words are rounded to float32. |
+| `maximumDistance` (optional) | `number` | Distance clamp in grid units. Accepts zero, a positive normal float32, or Infinity (default). |
 
 {/* /parameters */}
 
@@ -1305,6 +1777,157 @@ Parameter-buffer settings packed by `getGPURasterStretchParameterValues`:
 | `sigmoidContrast` (optional) | `number` | Sigmoidal contrast (rio-color / ImageMagick style) applied after gamma, normalised so 0 maps to 0 and 1 to 1. Zero or undefined disables it; otherwise `(0, 80]`. |
 | `sigmoidMidpoint` (optional) | `number` | Sigmoid midpoint in `(0, 1)`. Defaults to 0.5. |
 | `paletteInterpolation` (optional) | `'linear' \| 'nearest'` | Palette lookup: `'nearest'` (default) or `'linear'` channel interpolation. |
+
+{/* /parameters */}
+
+## `GPUScalarFieldPersistence`
+
+`GPUScalarFieldPersistence` from `@luma-contributors/analysis/raster-analysis` computes
+zero-dimensional persistence on a raster. Use `'sublevel'` (the default) to track minima
+as regions grow upward, or `'superlevel'` to track maxima as regions grow downward. When
+regions merge, the elder rule pairs the younger birth with the merge cell. Each connected
+valid island has one essential birth.
+
+Pass `grid`, a buffer- or texture-backed `scalarField`, and a one-row `float32` parameters
+view. Pack the cutoff with `getGPUScalarFieldPersistenceParameterValues(persistenceThreshold)`
+and write it before submission. The cutoff defaults to zero in the packer. Connectivity
+defaults to four edge neighbors. Set `connectivity: 8` to include diagonals. Distances and
+the affine do not enter the topology. Missing and nonfinite samples are barriers. Equal
+calibrated float32 values, including signed zeros, activate in row-major cell order.
+Calibration and persistence subtraction follow the device's float32 handling of subnormals.
+
+| Caller-owned view | Format and length | Contents |
+| --- | --- | --- |
+| `output.pairs.ids` | `uint32`, pair capacity | Birth cell IDs in ascending row-major order. |
+| `output.pairs.deathCells` | `uint32`, pair capacity | Merge cell ID, or `0xffffffff` for an essential birth. |
+| `output.pairs.values` | `float32x2`, pair capacity | Calibrated birth and death values. Essential deaths use `+Infinity` for sublevel or `-Infinity` for superlevel. |
+| `output.labels` | `uint32`, one row per cell | Retained birth cell ID, or `0xffffffff` for a missing cell. |
+| `output.pairs.status` | Four one-row `uint32` views | `count`, `requiredCount`, `overflow`, and `complete`. |
+
+Finite pairs whose float32 persistence is strictly below the cutoff are canceled. A pair
+with persistence equal to the cutoff is retained. Zero keeps all births, including
+zero-persistence pairs. Essential births and differences larger than the largest finite
+float32 survive every usable cutoff.
+
+Retained births seed a rooted minimum spanning forest over raster adjacencies. An edge
+enters at the later endpoint's activation rank. Ties use the row-major source cell, followed
+by east, southwest, south, and southeast, skipping diagonals for four-connectivity. An edge
+can join two regions when at most one contains a retained birth. Every labeled cell can reach
+its birth along cells with the same label.
+
+Only pair rows below `count` are live. `requiredCount` is the exact filtered pair count.
+`overflow` is one when that count exceeds capacity. A pair capacity of zero still reports
+the required count and produces the same labels. Empty pair columns may share backing
+storage. `complete` is one when the cutoff is usable, the label forest converged, and
+the pair list fits. An invalid cutoff written directly to the GPU view produces zero pairs,
+missing labels, and `complete = 0`.
+
+The grid and pair capacity are each limited to 262,144 rows, subject to the device's storage
+binding limit. Add the contributor with `graph.add(contributor)`. The band contents and
+cutoff can change between submissions. Grid and band metadata, view layouts, capacity,
+connectivity, and filtration are fixed at construction.
+
+{/* lens:GPUScalarFieldPersistence */}
+
+### `GPUScalarFieldPersistenceOperation`
+
+Use the graph operation form for a buffer-backed band. Pass logical graph value names for
+the band storage, optional validity, packed cutoff, and every output. The operation declares
+one label per grid cell, three pair columns of `pairCapacity` rows each, and four scalar
+status views. Its filtration, connectivity, and replay semantics match the contributor.
+
+{/* parameters: GPUScalarFieldPersistence generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUScalarFieldPersistence` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUScalarFieldPersistence`.
+
+- Packer: `getGPUScalarFieldPersistenceParameterValues(persistenceThreshold?)`, writes `GPU_SCALAR_FIELD_PERSISTENCE_PARAMETER_LENGTH` (1) `float32` values.
+  - `persistenceThreshold` (`unknown`)
+
+{/* /parameters */}
+
+## `GPUVolumeIsosurface`
+
+Import `GPUVolumeIsosurface` from `@luma-contributors/analysis/raster-analysis` and add it with
+`graph.add(new GPUVolumeIsosurface(props))`. Supply packed `float32` scalar samples and
+optional packed `uint32` sample validity, where zero marks missing data. Sample `(x, y, z)`
+uses row `x + nx * (y + ny * z)` and sits at `origin + spacing * (x, y, z)`. Origin
+locates the first sample in local Cartesian coordinates. Each axis requires at least two
+samples and positive normal float32 spacing. The volume may hold up to 8,388,608 samples.
+
+Extraction considers cubes with eight finite, valid samples. Samples equal to the isovalue
+belong to the greater side. Grid-edge crossings use linear interpolation with an exact
+weighted numerator and a range-scaled division, which preserves small coordinates when
+large terms cancel. Crossings round to the nearest float32 value, with ties to even, and
+stay between the representable source-edge endpoints. Adjacent cubes share each grid-edge
+vertex ID. Grid-edge normals use interpolated finite differences. Private fan normals use
+the analytic trilinear gradient at the fan vertex. Both point toward increasing field and
+normalize with a common exponent after correcting each component for axis spacing. A zero
+gradient uses the increasing-field direction along the crossing axis. A private fan vertex
+uses the contour's first crossing edge for this fallback.
+
+The asymptotic face decider compares the products of opposite corners after subtracting the
+isovalue. It uses a range-scaled float32 filter for clearly separated products and an exact
+signed integer sum of six expanded float32 products near a tie. The A–C connection in
+canonical face order wins an exact tie. This gives incident cubes the same face segments
+with opposite winding. The extractor fills each cube contour independently. When every
+boundary fan would add a diagonal on a cube face, it bisects the trilinear field from the
+contour centroid toward an opposite-sign corner to locate a private fan vertex to float32
+precision. Interior connectivity can differ from a 33-case implementation. Volume boundaries
+and missing samples can leave open edges. Iso-equal corners and float32 position collapse
+can yield degenerate triangles.
+
+Pass caller-owned `float32x3` positions and normals, `uint32x3` indexed triangles and
+`uint32` source cube rows. The positions and triangles view lengths set independent
+capacities. The normals and source rows must match their corresponding capacities. Each
+geometry view is capped at 11,184,810 rows and by the device storage binding limit.
+Two GPU prefix scans give the exact required totals.
+
+| Status view | Meaning |
+| --- | --- |
+| `count` | Live triangle and source row count. The prefix ends at triangle capacity or at the first triangle with an unavailable vertex. |
+| `requiredCount` | Exact number of triangles before truncation. |
+| `vertexCount` | Live position and normal count, clamped to vertex capacity. |
+| `requiredVertexCount` | Exact number of vertices before truncation. |
+| `overflow` | One when either capacity dropped rows. |
+| `complete` | One when extraction over eligible cells fits both capacities and the current parameters are valid. |
+
+All six status views are one-row `uint32` buffers. View tails are unspecified, and some
+live vertices may be unreferenced after truncation. A count-only submission can use a
+shared zero-row placeholder for positions and normals. Read the required counts before
+resizing. If either exceeds the row cap or device limit, extract smaller subvolumes with
+one shared sample layer at each partition boundary. Each subvolume emits its own indices.
+Weld seam vertices when combining the results into one indexed mesh. A 160³ checkerboard
+can exceed the vertex cap from grid-edge crossings alone.
+
+Values and validity can change on each submission. For live origin, spacing or isovalue,
+write the seven words from `getGPUVolumeIsosurfaceParameterValues(grid, isovalue)` into
+a `GPUParameterBuffer` view. The isovalue defaults to zero. The extractor checks
+unrounded displacement and the positive endpoint limit before affine arithmetic. Invalid
+raw parameters yield zero counts, no overflow and `complete=0`. Dimensions, spatial context,
+view identities, capacities and optional view presence are fixed at construction.
+
+{/* lens:GPUVolumeIsosurface */}
+
+{/* parameters: GPUVolumeIsosurface generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPUVolumeIsosurface` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPUVolumeIsosurface`.
+
+- Packer: `getGPUVolumeIsosurfaceParameterValues(grid, isovalue?)`, writes `GPU_VOLUME_ISOSURFACE_PARAMETER_LENGTH` (7) `float32` values.
+  - `isovalue` (`unknown`)
+
+Parameter-buffer settings packed by `getGPUVolumeIsosurfaceParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `nx` | `number` | - |
+| `ny` | `number` | - |
+| `nz` | `number` | - |
+| `origin` | `readonly [number, number, number]` | - |
+| `spacing` | `readonly [number, number, number]` | - |
 
 {/* /parameters */}
 

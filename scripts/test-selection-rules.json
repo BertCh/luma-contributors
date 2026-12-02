@@ -336,6 +336,18 @@
   "ignore": [],
   "fsSelfContained": [
     {
+      "glob": ["modules/analysis/test/analysis-core/neural-kernels/safetensors.node.spec.ts"],
+      "reason": "Optional real-weights read uses a caller-provided LUMA_NEURAL_SAFETENSORS file. Repository fixtures are built in memory."
+    },
+    {
+      "glob": ["modules/analysis/test/gpu-raster/sky-segmentation/sky-segmentation.node.spec.ts"],
+      "reason": "Optional checkpoint reads use a caller-provided RIGI_SKYSEG_NODE_WEIGHTS file. Repository fixtures are built in memory."
+    },
+    {
+      "glob": ["modules/analysis/test/gpu-raster/segment-anything/gpu-image-segment-anything.node.spec.ts"],
+      "reason": "Optional checkpoint reads use a caller-provided MOBILE_SAM_NODE_CHECKPOINT directory. Repository fixtures are statically imported."
+    },
+    {
       "glob": [
         "modules/analysis/test/computation-record/recorder-entry-formats.node.spec.ts",
         "modules/analysis/test/gpu-network/network-structure/network-structure-shaders.node.spec.ts",

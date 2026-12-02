@@ -17,7 +17,8 @@
         "type": "category",
         "label": "Analysis core",
         "items": [
-          "api/analysis-core/fitting-kernels"
+          "api/analysis-core/fitting-kernels",
+          "api/analysis-core/neural-kernels"
         ]
       },
       {
@@ -47,6 +48,7 @@
             "label": "Measure and construct geometry",
             "items": [
               "api/gpu-spatial-analysis/operators-geometry",
+              "api/gpu-spatial-analysis/winding-number",
               "api/gpu-spatial-analysis/operators-lines",
               "api/gpu-spatial-analysis/geodesic-precision",
               "api/gpu-spatial-analysis/global-coordinates",
@@ -76,6 +78,8 @@
               "api/gpu-spatial-analysis/colocation-category-dependence-adaptive-density",
               "api/gpu-spatial-analysis/losh-residual-permutation",
               "api/gpu-spatial-analysis/gpu-dorling-cartogram",
+              "api/gpu-spatial-analysis/gpu-flow-cartogram",
+              "api/gpu-spatial-analysis/gpu-cartogram-quality-report",
               "api/gpu-spatial-analysis/rate-mapping",
               "api/gpu-spatial-analysis/point-process"
             ]
@@ -117,6 +121,7 @@
             "label": "Analyze tracks and accessibility",
             "items": [
               "api/gpu-spatial-analysis/movement-semantics",
+              "api/gpu-spatial-analysis/finite-size-lyapunov",
               "api/gpu-spatial-analysis/track-similarity-measures",
               "api/gpu-spatial-analysis/movement-coverage",
               "api/gpu-spatial-analysis/operators-accessibility",
@@ -251,6 +256,7 @@
               "api/gpu-raster/contrast-equalization",
               "api/gpu-raster/fill-nodata",
               "api/gpu-raster/tile-reprojection",
+              "api/gpu-raster/label-surface-nets",
               "api/gpu-raster/expansion-lenses"
             ]
           },
@@ -273,7 +279,16 @@
               "api/gpu-raster/spectral-indices",
               "api/gpu-raster/raster-embedding-codecs",
               "api/gpu-raster/raster-embeddings",
-              "api/gpu-raster/remote-sensing"
+              "api/gpu-raster/neural-field",
+              "api/gpu-raster/representation-error",
+              "api/gpu-raster/remote-sensing",
+              "api/gpu-raster/monocular-depth",
+              "api/gpu-raster/segment-anything",
+              "api/gpu-raster/image-feature-match",
+              "api/gpu-raster/image-geometry",
+              "api/gpu-raster/image-dense-features",
+              "api/gpu-raster/image-skyline",
+              "api/gpu-raster/sky-segmentation"
             ]
           },
           {
@@ -283,6 +298,12 @@
               "api/gpu-raster/raster-time-series",
               "api/gpu-raster/raster-change-monitoring",
               "api/gpu-raster/raster-eof-analysis",
+              "api/gpu-raster/raster-diffusion",
+              "api/gpu-raster/acoustic-wave-field",
+              "api/gpu-raster/spectral-poisson",
+              "api/gpu-raster/view-factor-radiosity",
+              "api/gpu-raster/physarum-network",
+              "api/gpu-raster/optical-flow",
               "api/gpu-raster/flow-map-and-particle-diagnostics"
             ]
           }

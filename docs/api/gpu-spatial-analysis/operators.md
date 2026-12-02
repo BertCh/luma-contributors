@@ -30,6 +30,9 @@ compile, encode and submit pattern.
 
 ## Related pages
 
+- [Winding number](./winding-number.md#gpuwindingnumber) for signed winding and containment
+  against planar rings or oriented triangle meshes.
+
 - [GPU Spatial Analysis overview](./README.md)
 - [Tool cross-reference](../gpu-spatial-analysis-cross-reference.md)
 - [GPU Network operators](../gpu-network/operators.md)

@@ -112,6 +112,27 @@ const PREPARED_ONLY_FORMS = [
   'computePolygonContiguityOnCPU'
 ] as const;
 
+// Public graph adapters for GPU workloads without a supported CPU operation. Keep these
+// independent of the live exports so either a missing adapter or an unreviewed twin fails.
+const GPU_ONLY_FORMS: Record<string, readonly string[]> = {
+  'gpu-spatial-analysis': ['FlowCartogram', 'PoissonDiskSample'],
+  'raster-analysis': [
+    'ImageDenseFeatures',
+    'ImageFeatureMatch',
+    'ImageGeometryEstimate',
+    'ImageSegmentAnything',
+    'RasterBlockCodec',
+    'RasterMonocularDepth',
+    'RasterOpticalFlow',
+    'RasterTravelTime',
+    'RepresentationErrorReport',
+    'ScalarFieldPersistence',
+    'SignedDistanceField',
+    'TensorFieldEigen',
+    'TesseraNanoEncoder'
+  ]
+};
+
 function qualifyForm(family: string, name: string): string {
   return `@luma-contributors/analysis/${family}:${name}`;
 }
@@ -134,6 +155,12 @@ function getExpectedForms(): Set<string> {
   }
   for (const name of [...PARTIAL_FORMS.flat(), ...PREPARED_ONLY_FORMS]) {
     expected.add(qualifyForm('gpu-spatial-analysis', name));
+  }
+  for (const [family, stems] of Object.entries(GPU_ONLY_FORMS)) {
+    for (const stem of stems) {
+      expected.add(qualifyForm(family, `GPU${stem}`));
+      expected.add(qualifyForm(family, `GPU${stem}Operation`));
+    }
   }
   return expected;
 }

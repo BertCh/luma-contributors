@@ -255,13 +255,21 @@ fn vertexMain(
     vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0)
   );
   let corner = corners[vertexIndex];
+  let sampleX = xValues[instanceIndex];
+  let sampleY = readValue(instanceIndex);
+  var output: VertexOutput;
+  if ((bitcast<u32>(sampleX) & 0x7f800000u) == 0x7f800000u ||
+      (bitcast<u32>(sampleY) & 0x7f800000u) == 0x7f800000u) {
+    output.position = vec4f(2.0, 2.0, 0.0, 1.0);
+    output.local = vec2f(0.0);
+    return output;
+  }
   var spanX = plot[1].y - plot[1].x;
   if (abs(spanX) < 1.0e-12) {
     spanX = 1.0e-12;
   }
-  let x = clamp((xValues[instanceIndex] - plot[1].x) / spanX, 0.0, 1.0);
-  let center = plotPoint(x, normalizeValue(readValue(instanceIndex)));
-  var output: VertexOutput;
+  let x = clamp((sampleX - plot[1].x) / spanX, 0.0, 1.0);
+  let center = plotPoint(x, normalizeValue(sampleY));
   output.position = vec4f(center + corner * look.radius * 2.0 / look.size, 0.0, 1.0);
   output.local = corner;
   return output;

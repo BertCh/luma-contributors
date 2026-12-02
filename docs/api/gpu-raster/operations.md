@@ -51,6 +51,10 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 | [Tile reprojection](/docs/api/gpu-raster/tile-reprojection) | Explicit tile reprojection. |
 | [Fractional zonal distribution](/docs/api/gpu-raster/fractional-zonal-distribution) and [categorical statistics](/docs/api/gpu-raster/fractional-categorical-statistics) | Weighted distributions and composition with observed support. |
 | [Focal pairs](/docs/api/gpu-raster/focal-pairs) | Paired-valid covariance, correlation and local regression. |
+| [Label surface nets](/docs/api/gpu-raster/label-surface-nets) | Shared triangle interfaces between labels in a 3D categorical lattice. |
+| [Raster diffusion](/docs/api/gpu-raster/raster-diffusion) | Explicit or implicit diffusion of a persistent scalar field with optional sources and sinks. |
+| [Acoustic wave propagation](/docs/api/gpu-raster/acoustic-wave-field) | Pressure and velocity on a planar sound-speed raster with optional receiver traces. |
+| [Physarum transport network](/docs/api/gpu-raster/physarum-network) | Agents deposit and reinforce a shared trail raster across time steps. |
 | [Spectral indices](/docs/api/gpu-raster/spectral-indices) | Calibrated NDWI, NBR, EVI and SAVI. |
 | [Remote sensing](/docs/api/gpu-raster/remote-sensing) | Remote-sensing contributors. |
 
@@ -71,6 +75,8 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 - [Nodata filling](./fill-nodata.md)
 
 - [GPURasterTileReprojection](./tile-reprojection.md)
+
+- [Label surface nets](./label-surface-nets.md)
 
 - [Raster operation recordings](./expansion-lenses.md)
 
@@ -98,6 +104,21 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 
 - [Bounded remote-sensing contributors](./remote-sensing.md)
 
+- [Monocular depth](./monocular-depth.md)
+
+- [Promptable image segmentation](./segment-anything.md)
+- [Sparse image feature matching](./image-feature-match.md)
+- [Monocular metric image geometry](./image-geometry.md)
+- [Dense image features](./image-dense-features.md)
+- [Image skyline detection](./image-skyline.md)
+- [Sky segmentation and guided filtering](./sky-segmentation.md)
+
+### Raster analysis: Compress surfaces
+
+- [Raster block compression](#gpurasterblockcodec)
+- [Raster neural fields](./neural-field.md)
+- [Raster reconstruction error](./representation-error.md)
+
 ### Raster analysis: Analyze time and transport
 
 - [Raster time series](./raster-time-series.md)
@@ -106,6 +127,7 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 
 - [Raster EOF analysis and lagged correlation](./raster-eof-analysis.md)
 
+- [Raster optical flow](./optical-flow.md)
 - [Flow-map and particle diagnostics](./flow-map-and-particle-diagnostics.md)
 
 ## Related pages
@@ -113,6 +135,124 @@ See [spatial focal parameters](../gpu-spatial-analysis/operators-statistics.md#g
 - [Raster analysis overview](/docs/api/gpu-raster)
 - [GPU Terrain](/docs/api/gpu-terrain)
 - [luma.gl GPU Core](https://luma.gl/docs/api-reference/experimental/gpu-core)
+
+## `GPURasterBlockCodec`
+
+Import `GPURasterBlockCodec` from `@luma-contributors/analysis/raster-analysis`. Use
+`getGPURasterBlockCodecLayout({width, height})` to size the caller-owned views. Add the codec with `mode: 'encode'` to the command graph to write `output.compressed` and
+`output.maximumError`. Add one with `mode: 'decode'` to consume the compressed view and write
+`output.values` and `output.validity`. Both modes can share a command graph with their default IDs.
+Reuse the original width and height on decode, and retain the original affine, pixel interpretation,
+and other grid metadata when attaching the decoded band. The codec consumes only dimensions and
+keeps source row order. Per-frame updates change view contents, including the sentinel word. Mode,
+dimensions, view layouts, and optional port presence are fixed at construction. Encode and decode
+each use one dispatch with no scratch.
+
+To use a finite raw sentinel, allocate a `GPUParameterBuffer` with format `'uint32'`, length
+`GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH`, and values from
+`getGPURasterBlockCodecParameterValues({noDataValue})`. Pass its imported view as `parameters`. For
+a band with a finite metadata sentinel, initialize the parameter from `band.noDataValue`. Update the
+same buffer with the packer to change the sentinel on replay. With no parameter view, zero validity
+and nonfinite samples still mark NoData. An omitted packer setting or a NaN sentinel disables
+finite-sentinel matching.
+
+### `GPURasterBlockCodecOperation`
+
+For a `GPUGraph`, use `GPURasterBlockCodecOperation` with logical names in place of input and output
+views. Encode publishes the named block words and per-block error, and optionally a named one-row
+approximation flag. Decode consumes the same block value and publishes named values and validity.
+Each port uses a single packed chunk. The graph declares the exact output lengths from the raster
+dimensions.
+
+### Block layout and sampling
+
+The codec uses 16 bytes per 4×4 block. A full block occupies one quarter of its original 64 float32
+value bytes before accounting for the separate error view. Edge blocks still use 16 bytes, so the
+ratio depends on the raster dimensions. The two stored values are binary32 extrema in raster units,
+and the explicit mode comes from a header bit. The variant uses its own storage layout and requires
+ordinary GPU storage buffers. The endpoint and index organization is based on BC4. [Direct3D BC4 format reference][bc4-format]
+
+| Word | Field |
+| --- | --- |
+| 0 | Minimum valid input value as binary32 bits |
+| 1 | Maximum valid input value as binary32 bits |
+| 2 | Index bits 0–31 |
+| 3 | Index bits 32–47 in bits 0–15, six-level flag in bit 16, refinement selector in bits 17–18, and zero in bits 19–31 |
+
+Blocks and slots are stored in row-major order. Slot `s` uses index bits `3s` through `3s + 2`,
+least significant bit first. Selector 0 uses the stored extrema. Selector 1 moves the lower
+endpoint toward the upper endpoint by 1/32 of the span. Selector 2 moves the upper endpoint toward
+the lower endpoint by the same fraction. Each move performs a binary32 blend of 1/8 of the span
+followed by a 1/4 blend of that shift. Selector 3 is reserved. Each blend rounds the exact weighted
+sum once to nearest-even binary32.
+
+- Eight-level blocks use codes 0 and 1 for the effective low and high endpoints. Codes 2–7 are the
+  six interior levels at fractions 1/7 through 6/7.
+- Six-level blocks use codes 0 and 1 for the effective endpoints and codes 2–5 for the four interior
+  levels at fractions 1/5 through 4/5. Code 6 stores the exact source extremum displaced by the
+  trim. With selector 0 it duplicates the source minimum. The untrimmed endpoint retains the other
+  exact source extremum. Code 7 represents NoData.
+- Zero validity, nonfinite source values, and matches to the optional raw sentinel are NoData.
+  Signed zeros canonicalize to positive zero. Missing cells decode to quiet NaN bits `0x7fc00000`
+  and validity 0. All other cells decode with validity 1. An all-NoData block has both endpoint
+  words zero, all codes 7, and maximum error zero.
+- Edge padding uses code 0 in eight-level mode and code 7 in six-level mode. Padding never affects
+  the mode, extrema, or error. The caller keeps the original raster dimensions.
+- Each cell takes the code with the smallest exact absolute distance to the binary32 palette levels.
+  Exact ties go to the smaller code. The encoder chooses the candidate with the smallest maximum
+  exact distance across valid cells. Ties prefer the baseline, then the lower trim, then the upper
+  trim. The encoder rounds the published maximum error upward to binary32, so it bounds the error
+  for every valid cell in the block. If supplied, `output.status.approximation` is set to 1 on
+  each encode even when the block stream happens to be exact.
+- The integer arithmetic implements binary32 rounding, preserving subnormal values in storage and
+  keeping the result independent of shader float fusion and flushing. A shader that converts
+  returned bits to `f32` for subsequent calculations follows its device's float execution rules.
+  [WGSL floating-point evaluation][wgsl-floating-point]
+
+For one in-bounds sample, include `RASTER_BLOCK_CODEC_SAMPLE_WGSL` in a compute kernel. The address
+helper returns the block index and the cell's slot. Read the four words once and decode the
+requested slot.
+
+```wgsl
+let address = getRasterBlockCodecAddress(column, row, blockColumns);
+let base = wordsOffset + 4u * address.x;
+let result = sampleRasterBlockCodec(
+  vec4<u32>(words[base], words[base + 1u], words[base + 2u], words[base + 3u]),
+  address.y
+);
+```
+
+The function returns `valueBits` and `validity`. The full decode route uses the same function.
+Decode expects words from this codec with the matching dimensions. The format carries no grid
+metadata or integrity check.
+
+The grid needs positive integer dimensions and at most 1,073,741,823 cells. The device can impose
+lower storage-binding, allocation and dispatch limits. The input band must use identity calibration
+(`scale = 1`, `offset = 0` if supplied). Views may contain trailing capacity, which remains
+untouched. Read inputs and write outputs use distinct physical buffers within each operation. Output
+binding ranges must be disjoint. One device storage binding must cover each view including its
+aligned prefix. Use independent tiles for rasters that exceed a binding limit.
+
+[bc4-format]: https://learn.microsoft.com/en-us/windows/win32/direct3d10/d3d10-graphics-programming-guide-resources-block-compression#bc4
+[wgsl-floating-point]: https://www.w3.org/TR/2026/CRD-WGSL-20261021/#floating-point-evaluation
+
+{/* lens:GPURasterBlockCodec */}
+
+{/* parameters: GPURasterBlockCodec generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+### `GPURasterBlockCodec` parameters
+
+Import from `@luma-contributors/analysis/raster-analysis`: `GPURasterBlockCodec`.
+
+- Packer: `getGPURasterBlockCodecParameterValues(settings?)`, writes `GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH` (1) `uint32` values.
+
+Parameter-buffer settings packed by `getGPURasterBlockCodecParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `noDataValue` (optional) | `number` | A raw sentinel rounded to float32. Omit it or use NaN to filter only nonfinite values. |
+
+{/* /parameters */}
 
 ## Geographic area models
 

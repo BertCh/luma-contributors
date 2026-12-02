@@ -53,7 +53,8 @@ export type GPUAnalysisCatalogOutputGeometry =
 /**
  * Ontology kind to website data types. Non-obvious rows:
  * - `surface` is both `raster` and `terrain`: a sampled regular grid. The website separates them by
- *   subject (imagery against elevation); the ontology does not.
+ *   subject (imagery against elevation); the ontology does not. `compressed-raster` projects to
+ *   `raster` only.
  * - `attributes`, `summary`, `pairs` and `regions` are all columns or small tables to a person, so they
  *   are all `table`.
  * - `parameters` and `render-geometry` are never something a user has or looks for, so they have no
@@ -79,6 +80,7 @@ const ONTOLOGY_KIND_WEBSITE_TYPES: Record<
   pairs: ['table'],
   regions: ['table'],
   surface: ['raster', 'terrain'],
+  'compressed-raster': ['raster'],
   network: ['network'],
   summary: ['table'],
   'render-geometry': [],
@@ -94,7 +96,7 @@ freezeKindLists(ONTOLOGY_KIND_WEBSITE_TYPES);
 
 /**
  * Website data type to ontology kinds. Non-obvious rows:
- * - `raster` and `terrain` both become `surface`.
+ * - `raster` includes regular surfaces and packed raster blocks. `terrain` becomes `surface`.
  * - `table` becomes `attributes`, `summary`, `pairs` and `regions`: a table of columns can be any of
  *   them, and which one depends on the operation. `attributes` is listed first because it is what a
  *   loaded table is.
@@ -110,7 +112,7 @@ export const GPU_ANALYSIS_WEBSITE_TYPE_KINDS: Record<
   points: ['points'],
   lines: ['lines'],
   polygons: ['polygons'],
-  raster: ['surface'],
+  raster: ['surface', 'compressed-raster'],
   terrain: ['surface'],
   network: ['network'],
   table: ['attributes', 'summary', 'pairs', 'regions'],
@@ -248,6 +250,12 @@ export const GPU_ANALYSIS_DATA_KIND_RECORDS: readonly GPUAnalysisDataKindRecord[
     label: 'Surface (raster or terrain)',
     description: 'Values on a regular grid: imagery, elevation or a density field.',
     loadable: true
+  },
+  {
+    id: 'compressed-raster',
+    label: 'Compressed raster',
+    description: 'Packed raster blocks read by a decoder or a format-specific sampler.',
+    loadable: false
   },
   {
     id: 'network',

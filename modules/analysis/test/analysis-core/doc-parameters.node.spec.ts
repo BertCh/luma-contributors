@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
-import {readdirSync, writeFileSync} from 'node:fs';
+import {readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {expect, it} from 'vitest';
 import {
@@ -453,6 +453,21 @@ it.each([
   expect(generateDocPages([entry], pages).pages).toEqual(pages);
 });
 
+it('documents hydraulic erosion pipe discharges in affine axis order', () => {
+  const erosionSection = readDocPage('gpu-terrain/terrain-processing.md')
+    .split('## GPUTerrainHydraulicErosion\n')[1]
+    ?.split('\n## ')[0];
+  const erosionEntry = readFileSync(
+    join(REPOSITORY_ROOT, 'website/src/catalog/entries/terrain-hydrology-flow.ts'),
+    'utf8'
+  )
+    .split("id: 'terrain-hydraulic-erosion',")[1]
+    ?.split("\n    id: '")[0];
+  const faceOrder = 'increasing column, increasing row, decreasing column, and decreasing row';
+  expect(erosionSection?.match(/\| `outflowFlux` \|[^\n]+/)?.[0]).toContain(faceOrder);
+  expect(erosionEntry?.match(/name: 'outflowFlux',[\s\S]*?\n      }/)?.[0]).toContain(faceOrder);
+});
+
 // A-22: the generated "Parameters" subsections on the analysis doc pages match the packers and
 // their TSDoc. Regenerate with `UPDATE_DOC_PARAMETERS=1 npx vitest run --project node
 // modules/analysis/test/analysis-core/doc-parameters.node.spec.ts`.
@@ -490,3 +505,17 @@ it('analysis doc "Parameters" subsections are in sync with the packers', () => {
   // Every class with a packer has a section on an analysis page to hold its parameters.
   expect(undocumented).toEqual([]);
 }, 600_000);
+
+it('documents physical raster inputs and conditional ensemble exceedance output', () => {
+  const section = readDocPage('gpu-dataframe-analysis.md')
+    .split('## `GPUEnsembleFold`')[1]
+    ?.split(/^## /m)[0]
+    ?.replace(/\s+/g, ' ');
+  expect(section).toContain('Test raw nodata before applying scale and offset.');
+  expect(section).toContain(
+    'Pass the prepared values as `values` and the effective mask as `mask`.'
+  );
+  expect(section).toMatch(
+    /exceedanceProbability.+Required when `thresholdCount > 0` and absent when `thresholdCount` is zero/
+  );
+});

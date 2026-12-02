@@ -1797,6 +1797,18 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
       }
     ]
   },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUFlowCartogram': {
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'GPUFlowCartogramOperation'
+    }
+  },
+  '@luma-contributors/analysis/gpu-spatial-analysis:GPUPoissonDiskSample': {
+    gpu: {
+      package: '@luma-contributors/analysis/gpu-spatial-analysis',
+      exportName: 'GPUPoissonDiskSampleOperation'
+    }
+  },
   '@luma-contributors/analysis/gpu-spatial-analysis:GPUSpatialBalancedSample': {
     cpu: {
       package: '@luma-contributors/analysis/gpu-spatial-analysis',
@@ -3025,6 +3037,84 @@ export const SPATIAL_OPERATION_FORMS: Readonly<Record<string, GPUAnalysisOperato
         ]
       }
     ]
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUScalarFieldPersistence': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUScalarFieldPersistenceOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUSignedDistanceField': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUSignedDistanceFieldOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterTravelTime': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterTravelTimeOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterBlockCodec': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterBlockCodecOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURepresentationErrorReport': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURepresentationErrorReportOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterOpticalFlow': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterOpticalFlowOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPURasterMonocularDepth': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPURasterMonocularDepthOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageSegmentAnything': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUImageSegmentAnythingOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageFeatureMatch': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUImageFeatureMatchOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageGeometryEstimate': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUImageGeometryEstimateOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUImageDenseFeatures': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUImageDenseFeaturesOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUTesseraNanoEncoder': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUTesseraNanoEncoderOperation'
+    }
+  },
+  '@luma-contributors/analysis/raster-analysis:GPUTensorFieldEigen': {
+    gpu: {
+      package: '@luma-contributors/analysis/raster-analysis',
+      exportName: 'GPUTensorFieldEigenOperation'
+    }
   },
   '@luma-contributors/analysis/raster-analysis:GPUCostDistance': {
     cpu: {

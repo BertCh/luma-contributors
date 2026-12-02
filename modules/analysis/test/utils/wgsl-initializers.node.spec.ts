@@ -196,6 +196,12 @@ const CASES = [
     shader: 'pointcloud-analysis/operations/pointcloud-icp-reduction.ts',
     expression: 'mat3x3f(vec3f(0.0),vec3f(0.0),vec3f(0.0))',
     bytes: 48
+  },
+  {
+    shader: 'raster-analysis/reaction-diffusion/reaction-diffusion-kernels.ts',
+    expression: 'timeStep >= 0x1p-126f',
+    parameters: 'timeStep: f32',
+    bytes: 4
   }
 ] satisfies {
   shader: string;

@@ -52,6 +52,14 @@ type OfficialWGSLCopy = {
 
 const OFFICIAL_WGSL_COPIES: OfficialWGSLCopy[] = [
   {
+    functionName: 'multiplyComplex',
+    localFile: 'modules/analysis/src/gpu-spatial-analysis/flow-cartogram/flow-cartogram-kernels.ts',
+    officialFiles: ['node_modules/@luma.gl/graph/dist/gpu-effects/fft-bloom-shaders.js'],
+    pinSpec: THIS_SPEC,
+    reason:
+      'Flow cartograms multiply finite-difference spectra by the Poisson potential within one fused kernel. Published luma.gl exposes the FFT and bloom operations but no standalone complex multiply WGSL helper.'
+  },
+  {
     functionName: 'encodeOrderedFloat',
     localFile:
       'modules/analysis/src/raster-analysis/raster-zonal-statistics/raster-zonal-fused-statistics.ts',

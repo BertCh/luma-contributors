@@ -42,6 +42,33 @@ export type {
   AnalysisValidationDetails
 } from './analysis-validation-error';
 
+/** Validates status field names without reading getter-backed views. @internal */
+export function validateStatusFields(
+  id: string,
+  status: object,
+  allowed: readonly string[],
+  message: (key: PropertyKey) => string
+): void {
+  for (
+    let owner: object | null = status;
+    owner && owner !== Object.prototype;
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    for (const key of Reflect.ownKeys(owner)) {
+      if (
+        owner !== status &&
+        key === 'constructor' &&
+        typeof Object.getOwnPropertyDescriptor(owner, key)?.value === 'function'
+      ) {
+        continue;
+      }
+      if (typeof key !== 'string' || !allowed.includes(key)) {
+        validateRequirement(id, false, message(key));
+      }
+    }
+  }
+}
+
 /** Published graph-data shape, independent of the module condition that constructed it. */
 export function isGraphDataView(view: unknown): view is GraphDataView {
   if (!view || typeof view !== 'object') return false;

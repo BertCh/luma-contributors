@@ -106,6 +106,96 @@ graph.add(frame); // then pass frame.port to GPUSplatDepth, GPUSplatCoverage, ..
     maturity: 'experimental'
   },
   {
+    id: 'splat-view-color',
+    symbol: 'GPUSplatViewColor',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat View Color',
+    summary:
+      'Evaluates spherical-harmonic color for each Gaussian in the coefficients’ training color space.',
+    explanation:
+      'Move the camera to see how the color of a fixed scene changes with its viewing direction. Each Gaussian uses its own camera-to-center direction and keeps its scene opacity in a separate column. The preview uses synthetic coefficients over a mountain surface.',
+    dataTypes: {input: ['splats', 'table'], output: ['table']},
+    useCases: ['classify'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed XYZ Gaussian centers in the same local frame as the camera.'
+      },
+      {
+        name: 'degree',
+        type: 'GPUSplatSHDegree',
+        required: true,
+        description: 'Highest stored degree, from 0 to 3. Fixed at construction.'
+      },
+      {
+        name: 'coefficients',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Packed RGB triplets, ordered by degree and order, with raw DC first.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Three cameraPosition words from getGPUSplatViewColorParameterValues.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'A nonzero row keeps its Gaussian for evaluation.'
+      },
+      {
+        name: 'spatialContext',
+        type: 'GPUSpatialContext',
+        description: 'Native planar context for the local Cartesian positions.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatViewColorOutput',
+        required: true,
+        description: 'Separate writable views for colors, validity and the invalid count.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'colors',
+        type: "GraphDataView<'float32x4'>",
+        description: 'RGB in the coefficients’ training color space, alpha one on valid rows.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for a usable color. Zero for a masked or invalid row.'
+      },
+      {
+        name: 'status',
+        type: "GPUSplatViewColorOutput['status']",
+        description: 'One uint32 invalidCount word for unmasked invalid rows.'
+      }
+    ],
+    example: `import {
+  GPUSplatViewColor, getGPUSplatViewColorParameterValues
+} from '@luma-contributors/analysis/splat-analysis';
+
+// cameraBuffer backs the three-word parameters view. All views belong to graph.
+cameraBuffer.write(getGPUSplatViewColorParameterValues({cameraPosition: [0, -450, 740]}));
+graph.add(new GPUSplatViewColor({
+  positions, degree: 1, coefficients, parameters,
+  output: {colors, validity, status: {invalidCount}}
+}));`,
+    preview: {
+      kind: 'terrain',
+      caption: 'Move the camera over a fixed mountain to see the directional colors.'
+    },
+    related: ['splat-frame', 'splat-orthomosaic', 'splat-transform'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'splat-coverage',
     symbol: 'GPUSplatCoverage',
     kind: 'class',
@@ -2806,6 +2896,109 @@ export function addPrincipalAxes(
       caption: 'Principal axes at sampled centres in a synthetic mountain survey.'
     },
     related: ['splat-shape-statistics', 'splat-attribute-raster', 'splat-transform'],
+    reference: 'api/splat-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'splat-collision-query',
+    symbol: 'GPUSplatCollisionQuery',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/splat-analysis',
+    title: 'Splat Collision Query',
+    summary:
+      'Tests ellipsoid poses against Gaussian splats and reports contacts and signed margins.',
+    explanation:
+      'Use a batch of poses to check clearance in a shared 3D scene. The sigma level sets the size of the Gaussian confidence ellipsoids. Probe the map to read the capped collision count and nearest margin for a sphere at that location.',
+    dataTypes: {input: ['splats', 'points', 'table'], output: ['table']},
+    useCases: ['index', 'classify'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'scene',
+        type: 'GPUSplatScene',
+        required: true,
+        description: 'Gaussian centres, one-sigma scales, WXYZ rotations and opacities.'
+      },
+      {
+        name: 'queries',
+        type: 'GPUSplatCollisionPoses',
+        required: true,
+        description: 'Packed pose centres, positive semi-axis lengths and WXYZ rotations.'
+      },
+      {
+        name: 'search',
+        type: '"exhaustive"',
+        required: true,
+        description: 'Opt in to testing all eligible pairs under the 1,048,576-pair cap.'
+      },
+      {
+        name: 'sigmaLevel',
+        type: 'number',
+        default: '3',
+        description: 'Positive multiplier for each Gaussian’s one-sigma semi-axis lengths.'
+      },
+      {
+        name: 'maximumCollisionCount',
+        type: 'number',
+        default: '262144',
+        description: 'Cap each pose’s published count. Accepts integers from 0 to 262144.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'float32'>",
+        description: 'Two float32 words for changing sigma and the count cap on replay.'
+      },
+      {
+        name: 'output',
+        type: 'GPUSplatCollisionQueryOutput',
+        required: true,
+        description: 'Caller-owned pose results and one-word diagnostics.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'collides',
+        type: "GraphDataView<'uint32'>",
+        description: 'One if any resolved pair meets the contact tolerance.'
+      },
+      {
+        name: 'collisionCount',
+        type: "GraphDataView<'uint32'>",
+        description: 'Capped number of resolved contacts per pose.'
+      },
+      {
+        name: 'nearestMargin',
+        type: "GraphDataView<'float32'>",
+        description: 'Minimum dimensionless margin. Negative means overlap.'
+      },
+      {
+        name: 'validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when the pose and parameters are usable and all pairs resolved.'
+      },
+      {
+        name: 'status',
+        type: 'GPUSplatCollisionQueryStatus',
+        description: 'Invalid row count, unresolved pair count and count-cap overflow flag.'
+      }
+    ],
+    example: `import {
+  GPUSplatCollisionQuery, getGPUSplatCollisionQueryParameterValues
+} from '@luma-contributors/analysis/splat-analysis';
+
+// parameterBuffer backs the two-word parameters view.
+parameterBuffer.write(getGPUSplatCollisionQueryParameterValues({
+  sigmaLevel: 3, maximumCollisionCount: 8
+}));
+graph.add(new GPUSplatCollisionQuery({
+  search: 'exhaustive', scene, queries, parameters,
+  output: {collides, collisionCount, nearestMargin, validity, status}
+}));`,
+    preview: {
+      kind: 'raster',
+      caption: 'Probe sphere poses in a synthetic scene. Color shows the capped contact count.'
+    },
+    related: ['splat-overlap', 'splat-raycast'],
     reference: 'api/splat-analysis',
     maturity: 'experimental'
   },

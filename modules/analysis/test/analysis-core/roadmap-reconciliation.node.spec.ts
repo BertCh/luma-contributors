@@ -339,3 +339,21 @@ it.each([
     )
   ).toEqual(['Compound record']);
 });
+
+it('records the winding, adaptive mesh, dense network and stream-power staging integrations', () => {
+  const lines = readRepositoryFile('dev-docs/roadmap.md').split('\n');
+  for (const [id, symbol] of [
+    ['GN-FLD-08', 'GPUWindingNumber'],
+    ['GN-FLD-11', 'GPUTerrainAdaptiveMesh'],
+    ['GN-NN-07', 'GPUDenseNetwork'],
+    ['GN-PROC-05', 'GPUTerrainStreamPowerErosion']
+  ]) {
+    const row = lines.find(line => line.startsWith(`| ${id} |`));
+    expect(row).toContain(symbol);
+    expect(row?.toLowerCase()).toContain('integrated in gn staging');
+    if (id === 'GN-NN-07')
+      expect(row).toContain('../docs/api/analysis-core/fitting-kernels.md#gpudensenetwork');
+    if (id === 'GN-PROC-05')
+      expect(row).toContain('External Landlab and FastScape fixture comparisons remain pending.');
+  }
+});

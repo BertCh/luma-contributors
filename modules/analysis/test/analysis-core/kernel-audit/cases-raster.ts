@@ -9,6 +9,10 @@ import {
   GPUCostDistance,
   GPUCostDistancePath,
   GPUDistanceField,
+  GPUSignedDistanceField,
+  GPU_SIGNED_DISTANCE_FIELD_MAXIMUM_CELL_COUNT,
+  GPU_SIGNED_DISTANCE_FIELD_MAXIMUM_VERTEX_COUNT,
+  GPU_SIGNED_DISTANCE_FIELD_PARAMETER_LENGTH,
   GPULineIntegralConvolution,
   GPU_LINE_INTEGRAL_CONVOLUTION_PARAMETER_LENGTH,
   GPUStreamlines,
@@ -27,6 +31,13 @@ import {
   GPURasterArithmetic,
   GPURasterPatchMetrics,
   GPURasterSieve,
+  GPURasterBlockCodec,
+  getGPURasterBlockCodecLayout,
+  GPU_RASTER_BLOCK_CODEC_MAXIMUM_CELL_COUNT,
+  GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH,
+  GPURasterSpectralPoisson,
+  GPU_RASTER_SPECTRAL_POISSON_PARAMETER_LENGTH,
+  MAXIMUM_RASTER_SPECTRAL_POISSON_MIRRORED_DIMENSION,
   GPURasterExtremaPyramid,
   GPURasterSampling,
   getGPURasterProfileMaximumLineCount,
@@ -48,6 +59,8 @@ import {
   type GPURasterScalarFormat
 } from '@luma.gl/graph/gpu-raster';
 import type {GraphDataView} from '@luma.gl/graph/gpu-core';
+import {NEURAL_CELLULAR_AUTOMATON_AUDIT_CASE} from '../../gpu-raster/neural-cellular-automaton/neural-cellular-automaton-kernel-audit';
+import {RASTER_DIFFUSION_AUDIT_CASES} from '../../gpu-raster/raster-diffusion/raster-diffusion-kernel-audit';
 import {RASTER_CONTRAST_EQUALIZATION_CASES} from './cases-raster-contrast-equalization';
 import type {KernelAuditCase, KernelAuditContext} from './kernel-audit-context';
 
@@ -580,6 +593,68 @@ const DISTANCE_FIELD_CASES: KernelAuditCase[] = [
         })
     }
   ])
+];
+
+/* ------------------------------------------------------------------------------------------ */
+/* GPUSignedDistanceField                                                                     */
+/* ------------------------------------------------------------------------------------------ */
+
+function addSignedDistanceField(
+  {graph, view, construct}: Context,
+  width: number,
+  height: number,
+  vertexCount: number
+): void {
+  const cellCount = width * height;
+  graph.add(
+    construct(GPUSignedDistanceField, {
+      grid: makeGrid(width, height),
+      parameters: view('float32', GPU_SIGNED_DISTANCE_FIELD_PARAMETER_LENGTH),
+      positions: view('float32x2', vertexCount),
+      ringOffsets: view('uint32', Math.floor(vertexCount / 3) + 1),
+      output: {
+        distances: view('float32', cellCount),
+        validity: view('uint32', cellCount),
+        status: {complete: view('uint32', 1)}
+      }
+    })
+  );
+}
+
+const SIGNED_DISTANCE_FIELD_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPUSignedDistanceField',
+    name: 'maximum grid and vertices',
+    build: context =>
+      addSignedDistanceField(context, 2048, 2048, GPU_SIGNED_DISTANCE_FIELD_MAXIMUM_VERTEX_COUNT)
+  },
+  {
+    exportName: 'GPUSignedDistanceField',
+    name: '11 vertices with fused hierarchy construction',
+    build: context => addSignedDistanceField(context, 64, 64, 11)
+  },
+  {
+    exportName: 'GPUSignedDistanceField',
+    name: 'vertices above the maximum',
+    build: context =>
+      addSignedDistanceField(
+        context,
+        2048,
+        2048,
+        GPU_SIGNED_DISTANCE_FIELD_MAXIMUM_VERTEX_COUNT + 1
+      )
+  },
+  {
+    exportName: 'GPUSignedDistanceField',
+    name: 'cells above the maximum',
+    build: context =>
+      addSignedDistanceField(
+        context,
+        GPU_SIGNED_DISTANCE_FIELD_MAXIMUM_CELL_COUNT + 1,
+        1,
+        GPU_SIGNED_DISTANCE_FIELD_MAXIMUM_VERTEX_COUNT
+      )
+  }
 ];
 
 /* ------------------------------------------------------------------------------------------ */
@@ -2492,12 +2567,79 @@ const ZONAL_STATISTICS_CASES: KernelAuditCase[] = [
   )
 ];
 
+const BLOCK_CODEC_CASES: KernelAuditCase[] = [
+  {
+    exportName: 'GPURasterBlockCodec',
+    name: 'binding-sized encode with a partial block, validity, sentinel and status',
+    build: ({graph, view}) => {
+      const grid = makeGrid(8191, 4096);
+      const {cellCount, blockCount, compressedWordCount} = getGPURasterBlockCodecLayout(grid);
+      graph.add(
+        new GPURasterBlockCodec({
+          mode: 'encode',
+          grid,
+          band: makeGPURasterBand(view('float32', cellCount), grid, {
+            validity: view('uint32', cellCount)
+          }),
+          parameters: view('uint32', GPU_RASTER_BLOCK_CODEC_PARAMETER_LENGTH),
+          output: {
+            compressed: view('uint32', compressedWordCount),
+            maximumError: view('float32', blockCount),
+            status: {approximation: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterBlockCodec',
+    name: 'binding-sized decode with a partial block',
+    build: ({graph, view}) => {
+      const grid = {width: 8191, height: 4096};
+      const {cellCount, compressedWordCount} = getGPURasterBlockCodecLayout(grid);
+      graph.add(
+        new GPURasterBlockCodec({
+          mode: 'decode',
+          grid,
+          compressed: view('uint32', compressedWordCount),
+          output: {values: view('float32', cellCount), validity: view('uint32', cellCount)}
+        })
+      );
+    }
+  },
+  {
+    exportName: 'GPURasterBlockCodec',
+    name: 'grid cell count above the maximum',
+    build: ({construct, view}) => {
+      construct(GPURasterBlockCodec, {
+        mode: 'decode',
+        grid: {width: GPU_RASTER_BLOCK_CODEC_MAXIMUM_CELL_COUNT + 1, height: 1},
+        compressed: view('uint32', 1),
+        output: {values: view('float32', 1), validity: view('uint32', 1)}
+      });
+    }
+  },
+  {
+    exportName: 'GPURasterBlockCodec',
+    name: 'compressed view shorter than one complete stream',
+    build: ({construct, view}) => {
+      construct(GPURasterBlockCodec, {
+        mode: 'decode',
+        grid: {width: 7, height: 5},
+        compressed: view('uint32', 15),
+        output: {values: view('float32', 35), validity: view('uint32', 35)}
+      });
+    }
+  }
+];
+
 /** Kernel-audit cases for raster. */
 export const RASTER_CASES: KernelAuditCase[] = [
   ...CHANGE_DETECTION_CASES,
   ...COST_DISTANCE_CASES,
   ...COST_DISTANCE_PATH_CASES,
   ...DISTANCE_FIELD_CASES,
+  ...SIGNED_DISTANCE_FIELD_CASES,
   ...LINE_INTEGRAL_CONVOLUTION_CASES,
   ...STREAMLINES_CASES,
   ...ISOLINES_CASES,
@@ -2511,6 +2653,37 @@ export const RASTER_CASES: KernelAuditCase[] = [
   ...CELL_STATISTICS_CASES,
   ...CONDITIONAL_CASES,
   ...ARITHMETIC_CASES,
+  ...RASTER_DIFFUSION_AUDIT_CASES,
+  NEURAL_CELLULAR_AUTOMATON_AUDIT_CASE,
+  ...BLOCK_CODEC_CASES,
+  {
+    exportName: 'GPURasterSpectralPoisson',
+    name: 'maximum mirrored grid with calibrated forcing, validity and all diagnostics',
+    build: ({graph, view}) => {
+      const side = MAXIMUM_RASTER_SPECTRAL_POISSON_MIRRORED_DIMENSION;
+      const cellCount = side * side;
+      const grid = makeGrid(side, side, [2, 3]);
+      graph.add(
+        new GPURasterSpectralPoisson({
+          grid,
+          input: makeGPURasterBand(view('float32', cellCount, 'forcing'), grid, {
+            validity: view('uint32', cellCount, 'forcing-validity'),
+            noDataValue: -999,
+            scale: -0.5,
+            offset: 2
+          }),
+          boundary: 'neumann',
+          parameters: view('float32', GPU_RASTER_SPECTRAL_POISSON_PARAMETER_LENGTH),
+          output: {
+            values: view('float32', cellCount),
+            validity: view('uint32', cellCount),
+            removedMean: view('float32', 1),
+            status: {invalidCount: view('uint32', 1), complete: view('uint32', 1)}
+          }
+        })
+      );
+    }
+  },
   ...PATCH_METRICS_CASES,
   ...SIEVE_CASES,
   ...EXTREMA_PYRAMID_CASES,

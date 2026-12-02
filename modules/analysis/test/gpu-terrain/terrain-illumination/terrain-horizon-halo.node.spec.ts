@@ -244,7 +244,7 @@ it('RT-03 geographic sweep tiles share reference geometry and curvature for ever
   }
 });
 
-it('RT-03 bilinear validity needs the extra corner beyond maximumRadius', () => {
+it('RT-03 exact samples ignore zero-weight corners and fractional samples require them', () => {
   const elevation = new Float32Array(81);
   elevation[4 * 9 + 6] = 10;
   elevation[4 * 9 + 7] = NaN;
@@ -258,15 +258,24 @@ it('RT-03 bilinear validity needs the extra corner beyond maximumRadius', () => 
       stepDistances: [1, 2]
     });
   const full = compute(elevation, 9);
-  const insufficientWindow = new Float32Array(25);
-  insufficientWindow[2 * 5 + 4] = 10;
+  const radiusWindow = new Float32Array(25);
+  radiusWindow[2 * 5 + 4] = 10;
   const completeWindow = new Float32Array(49);
   completeWindow[3 * 7 + 5] = 10;
   completeWindow[3 * 7 + 6] = NaN;
-  // The east sample at distance two is rejected only if its zero-weight next corner is visible.
-  expect(full.horizon[(4 * 9 + 4) * 4 + 1]).toBe(0);
-  expect(compute(insufficientWindow, 5).horizon[(2 * 5 + 2) * 4 + 1]).toBeCloseTo(78.690068, 5);
-  expect(compute(completeWindow, 7).horizon[(3 * 7 + 3) * 4 + 1]).toBe(0);
+  expect(full.horizon[(4 * 9 + 4) * 4 + 1]).toBeCloseTo(78.690068, 5);
+  expect(compute(radiusWindow, 5).horizon[(2 * 5 + 2) * 4 + 1]).toBeCloseTo(78.690068, 5);
+  expect(compute(completeWindow, 7).horizon[(3 * 7 + 3) * 4 + 1]).toBeCloseTo(78.690068, 5);
+
+  const fractional = computeTerrainHorizon({
+    width: 9,
+    height: 9,
+    elevation,
+    directionCount: 4,
+    cellSize: [1, 1],
+    stepDistances: [2.5]
+  });
+  expect(fractional.horizon[(4 * 9 + 4) * 4 + 1]).toBe(0);
 });
 
 it('RT-06 exposes advisory radii without structurally advertising a complete halo', () => {

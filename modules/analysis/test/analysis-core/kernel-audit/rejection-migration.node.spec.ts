@@ -49,11 +49,50 @@ it('VAL-12/13 has an exact reviewed phase and structured contract for every reje
   const structuredLabels = KERNEL_AUDIT_REJECTIONS.filter(rejection => rejection.validation).map(
     rejectionLabel
   );
-  expect(structuredLabels).toEqual(expect.arrayContaining(reviewedTraceLabels));
+  const reviewedRasterLabels = [
+    'GPURasterBlockCodec grid cell count above the maximum',
+    'GPURasterBlockCodec compressed view shorter than one complete stream',
+    'GPUImageFeatureMatch image width above the maximum',
+    'GPUImageFeatureMatch affine hypotheses above the maximum',
+    'GPUImageSkyline RGB scratch above the core binding limit',
+    'GPURepresentationErrorReport tile side above the maximum',
+    'GPURepresentationErrorReport tile count above the maximum',
+    'GPUScalarFieldPersistence grid cell count above the maximum',
+    'GPUScalarFieldPersistence label view below the grid cell count',
+    'GPUScalarFieldPersistence status view longer than one row',
+    'GPUScalarFieldPersistence child table above the device binding limit',
+    'GPUVectorFieldTopology interpolation cells above the maximum',
+    'GPUVectorFieldTopology critical point capacity above the maximum',
+    'GPUSignedDistanceField vertices above the maximum',
+    'GPUSignedDistanceField cells above the maximum',
+    'GPURasterDiffusion one cell above the core face storage limit'
+  ];
+  const reviewedWindingLabels = [
+    'GPUWindingNumber triangle count above the maximum',
+    'GPUWindingNumber ring vertex count above the maximum',
+    'GPUWindingNumber tile budget above the maximum'
+  ];
+  const reviewedDisplacementLabels = [
+    'GPUFeatureDisplacement positions above the maximum',
+    'GPUFeatureDisplacement grid side above the maximum',
+    'GPUFeatureDisplacement candidate capacity above the maximum',
+    'GPUFeatureDisplacement iteration budget above the maximum'
+  ];
+  const reviewedLabels = [
+    ...reviewedTraceLabels,
+    ...reviewedRasterLabels,
+    ...reviewedWindingLabels,
+    ...reviewedDisplacementLabels,
+    'GPULabelConflictGraph candidate count above the maximum',
+    'GPULabelConflictGraph pair capacity above the maximum',
+    'GPUEnsembleReliability one cell above the core ensemble binding limit at maximum members',
+    'GPURasterTracerTransport grid above the maximum cell count',
+    'GPURasterTracerTransport iteration budget above the maximum',
+    'GPUTerrainAdaptiveMesh grid side above the maximum'
+  ];
+  expect(structuredLabels).toEqual(expect.arrayContaining(reviewedLabels));
   expect(
-    structuredLabels.filter(
-      label => !reviewedTraceLabels.includes(label) && !splatLabels.has(label)
-    )
+    structuredLabels.filter(label => !reviewedLabels.includes(label) && !splatLabels.has(label))
   ).toHaveLength(205);
 });
 

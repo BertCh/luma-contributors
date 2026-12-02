@@ -3,15 +3,32 @@
 // SPDX-FileCopyrightText: Copyright (c) vis.gl contributors
 
 import {
+  GPU_FINITE_SIZE_LYAPUNOV_MAXIMUM_ROWS,
+  GPU_FINITE_SIZE_LYAPUNOV_MAXIMUM_STEPS,
+  GPU_FINITE_SIZE_LYAPUNOV_PARAMETER_LENGTH,
+  GPUFiniteSizeLyapunovExponent
+} from '../../../src/gpu-spatial-analysis/finite-size-lyapunov/index';
+import {
   GPUFiniteTimeLyapunovExponent,
   GPUScalarFieldRidges,
   GPULagrangianFlowMap
 } from '../../../src/raster-analysis/lagrangian-diagnostics/index';
+import {
+  GPU_LAGRANGIAN_VORTEX_MAXIMUM_ITERATIONS,
+  GPU_LAGRANGIAN_VORTEX_MAXIMUM_SLICE_COUNT,
+  GPU_LAGRANGIAN_VORTEX_PARAMETER_LENGTH,
+  GPULagrangianVortexBoundaries
+} from '../../../src/raster-analysis/lagrangian-vortex/index';
+import {
+  GPUResidenceTime,
+  GPU_RESIDENCE_TIME_MAXIMUM_ITERATIONS,
+  GPU_RESIDENCE_TIME_PARAMETER_LENGTH
+} from '../../../src/raster-analysis/residence-time/index';
 import type {KernelAuditCase} from './kernel-audit-context';
 
 const FIELD_SIDE = 2048;
 
-/** Kernel-audit cases of the Lagrangian flow map and the FTLE (MOB-06). */
+/** Kernel-audit cases for Lagrangian flow maps, vortex diagnostics, residence, FTLE and FSLE. */
 export const MOB06_LAGRANGIAN_DIAGNOSTICS_AUDIT_CASES: readonly KernelAuditCase[] = [
   {
     exportName: 'GPULagrangianFlowMap',
@@ -62,6 +79,130 @@ export const MOB06_LAGRANGIAN_DIAGNOSTICS_AUDIT_CASES: readonly KernelAuditCase[
         })
       )
   },
+  ...[
+    {name: 'calibrated snapshots at core stack capacity', side: FIELD_SIDE, sliceCount: 2},
+    {
+      name: 'maximum number of snapshots with centre compaction',
+      side: 8,
+      sliceCount: GPU_LAGRANGIAN_VORTEX_MAXIMUM_SLICE_COUNT
+    }
+  ].map(
+    ({name, side, sliceCount}): KernelAuditCase => ({
+      exportName: 'GPULagrangianVortexBoundaries',
+      name,
+      build: ({graph, view}) => {
+        const cellCount = side * side;
+        const makeBand = (id: string) => ({
+          id,
+          format: 'float32' as const,
+          storage: {kind: 'buffer' as const, values: view('float32', cellCount)},
+          validity: view('uint32', cellCount),
+          scale: 0.5,
+          offset: 1
+        });
+        graph.add(
+          new GPULagrangianVortexBoundaries({
+            grid: {
+              width: side,
+              height: side,
+              affine: [1, 0, 0, 0, -1, side],
+              pixelInterpretation: 'area'
+            },
+            slices: Array.from({length: sliceCount}, (_, index) => ({
+              u: makeBand(`east-${index}`),
+              v: makeBand(`north-${index}`)
+            })),
+            temporalContext: {
+              epoch: 0n,
+              unit: 'second',
+              encoding: 'float32-relative',
+              axis: {kind: 'regular', step: 1}
+            },
+            maximumIterations: GPU_LAGRANGIAN_VORTEX_MAXIMUM_ITERATIONS,
+            parameters: view('float32', GPU_LAGRANGIAN_VORTEX_PARAMETER_LENGTH),
+            output: {
+              lavd: view('float32', cellCount),
+              ivd: view('float32', cellCount),
+              validity: view('uint32', cellCount),
+              ivdValidity: view('uint32', cellCount),
+              meanVorticity: view('float32', sliceCount),
+              status: {
+                approximation: view('uint32', 1),
+                converged: view('uint32', 1),
+                iterationCount: view('uint32', 1),
+                iterationLimitReached: view('uint32', 1)
+              },
+              centres: {
+                ids: view('uint32', cellCount),
+                status: {
+                  count: view('uint32', 1),
+                  requiredCount: view('uint32', 1),
+                  overflow: view('uint32', 1)
+                }
+              }
+            }
+          })
+        );
+      }
+    })
+  ),
+  {
+    exportName: 'GPUResidenceTime',
+    name: 'two masked velocity slices, source attribution and scalar approximation at core scratch capacity',
+    build: ({graph, view, maximumRows}) => {
+      const width = FIELD_SIDE;
+      const height = Math.floor(maximumRows(16) / width);
+      const count = width * height;
+      graph.add(
+        new GPUResidenceTime({
+          grid: {width, height, affine: [1, 0, 0, 0, -1, height], pixelInterpretation: 'area'},
+          temporalContext: {
+            epoch: 0n,
+            unit: 'second',
+            encoding: 'float32-relative',
+            axis: {kind: 'irregular'}
+          },
+          mask: {
+            id: 'roi',
+            format: 'uint32',
+            storage: {kind: 'buffer', values: view('uint32', count)},
+            validity: view('uint32', count),
+            noDataValue: 2
+          },
+          velocitiesStart: {
+            values: view('float32x2', count),
+            validity: view('uint32', count)
+          },
+          velocitiesEnd: {
+            values: view('float32x2', count),
+            validity: view('uint32', count)
+          },
+          sourceRegions: {
+            id: 'sources',
+            format: 'uint32',
+            storage: {kind: 'buffer', values: view('uint32', count)},
+            validity: view('uint32', count),
+            noDataValue: 99
+          },
+          maximumIterations: GPU_RESIDENCE_TIME_MAXIMUM_ITERATIONS,
+          parameters: view('float32', GPU_RESIDENCE_TIME_PARAMETER_LENGTH),
+          output: {
+            residenceTime: view('float32', count),
+            exposureTime: view('float32', count),
+            validity: view('uint32', count),
+            censored: view('uint32', count),
+            traversalLimitReached: view('uint32', count),
+            originRegionId: view('uint32', count),
+            status: {
+              iterationCount: view('uint32', count),
+              iterationLimitReached: view('uint32', count),
+              approximation: view('uint32', 1)
+            }
+          }
+        })
+      );
+    }
+  },
   {
     exportName: 'GPUFiniteTimeLyapunovExponent',
     name: 'largest geographic seed grid with explicit validity',
@@ -80,6 +221,44 @@ export const MOB06_LAGRANGIAN_DIAGNOSTICS_AUDIT_CASES: readonly KernelAuditCase[
           }
         })
       )
+  },
+  {
+    exportName: 'GPUFiniteSizeLyapunovExponent',
+    name: 'steady velocity with no validity binding',
+    build: ({graph, view}) =>
+      graph.add(
+        new GPUFiniteSizeLyapunovExponent({
+          fieldWidth: 96,
+          fieldHeight: 48,
+          maximumSteps: 96,
+          seeds: view('float32x2', 3),
+          velocitiesStart: view('float32x2', 96 * 48),
+          parameters: view('float32', GPU_FINITE_SIZE_LYAPUNOV_PARAMETER_LENGTH),
+          output: {fsle: view('float32', 3), status: view('uint32', 3)}
+        })
+      )
+  },
+  {
+    exportName: 'GPUFiniteSizeLyapunovExponent',
+    name: 'two masked velocity snapshots and seed outputs at core binding capacity',
+    build: ({graph, view}) => {
+      const width = 4096;
+      const rowCount = GPU_FINITE_SIZE_LYAPUNOV_MAXIMUM_ROWS;
+      graph.add(
+        new GPUFiniteSizeLyapunovExponent({
+          fieldWidth: width,
+          fieldHeight: rowCount / width,
+          maximumSteps: GPU_FINITE_SIZE_LYAPUNOV_MAXIMUM_STEPS,
+          seeds: view('float32x2', rowCount),
+          velocitiesStart: view('float32x2', rowCount),
+          velocitiesEnd: view('float32x2', rowCount),
+          validityStart: view('uint32', rowCount),
+          validityEnd: view('uint32', rowCount),
+          parameters: view('float32', GPU_FINITE_SIZE_LYAPUNOV_PARAMETER_LENGTH),
+          output: {fsle: view('float32', rowCount), status: view('uint32', rowCount)}
+        })
+      );
+    }
   },
   {
     exportName: 'GPUScalarFieldRidges',

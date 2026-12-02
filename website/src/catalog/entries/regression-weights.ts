@@ -1506,6 +1506,155 @@ export const entries: CatalogEntry[] = [
     reference: 'api/gpu-spatial-analysis/coverage-statistics',
     maturity: 'stable'
   },
+  {
+    id: 'dense-network',
+    symbol: 'GPUDenseNetwork',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Dense neural network',
+    summary: 'Evaluates a dense neural network and optionally computes gradients or a mean loss.',
+    explanation:
+      'Evaluate packed feature rows with a small multilayer perceptron and optional LayerNorm. Use backpropagation for an external objective or supervised loss. The preview uses illustrative weights; supply real weights for real output.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['spatial-statistics', 'data-engineering'],
+    params: [
+      param('rowCount', 'number', 'Batch rows.', {required: true}),
+      param('inputWidth', 'number', 'Features per row.', {required: true}),
+      param('layers', 'readonly GPUDenseNetworkLayer[]', 'Width, activation and LayerNorm.', {
+        required: true
+      }),
+      param('inputs', "GraphDataView<'float32'>", 'Packed batch-row-major features.', {
+        required: true
+      }),
+      param('parameters', "GraphDataView<'float32'>", 'Packed weights, biases and normalization.', {
+        required: true
+      }),
+      param(
+        'controls',
+        "GraphDataView<'float32'>",
+        'Packs sineFrequencies, layerNormEpsilons and huberDelta.',
+        {
+          required: true
+        }
+      ),
+      param('output', 'GPUDenseNetworkOutput', 'Caller-owned predictions and completion word.', {
+        required: true
+      }),
+      param(
+        'backward',
+        "GPUDenseNetworkProps['backward']",
+        'Optional objective and gradient destinations.'
+      )
+    ],
+    outputs: [
+      output('predictions', "GraphDataView<'float32'>", 'Packed batch-row-major predictions.'),
+      output(
+        'backward.parameterGradients',
+        "GraphDataView<'float32'>",
+        'Packed model gradients in either backward mode.'
+      ),
+      output(
+        'backward.inputGradients',
+        "GraphDataView<'float32'>",
+        'Packed input gradients in either backward mode.'
+      ),
+      output(
+        'backward.meanLoss',
+        "GraphDataView<'float32'>",
+        'Scalar mean loss in supervised backward mode only.'
+      ),
+      output(
+        'status.complete',
+        "GraphDataView<'uint32'>",
+        'One when the requested results and active controls are valid.'
+      )
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUDenseNetwork, GPUParameterBuffer, getGPUDenseNetworkLayout,
+  getGPUDenseNetworkControlValues} from '@luma-contributors/analysis/analysis-core';
+
+const graph = new GPUCommandGraph(device, {id: 'dense-network'});
+const layers = [{width: 12, activation: 'sine', layerNorm: true}, {width: 1}] as const;
+const layout = getGPUDenseNetworkLayout(2, layers);
+const values = getGPUDenseNetworkControlValues(layout, {sineFrequencies: [4, 1]});
+const controls = new GPUParameterBuffer(device, {
+  id: 'controls', format: 'float32', length: values.length, values
+});
+// inputs, parameters, predictions and complete are caller-owned views on this graph.
+graph.add(new GPUDenseNetwork({
+  rowCount, inputWidth: 2, layers, inputs, parameters,
+  controls: controls.importToGraph(graph),
+  output: {predictions, status: {complete}}
+}));
+const encoder = device.createCommandEncoder();
+(await graph.compileAsync()).encode(encoder, {parameters: undefined});
+device.submit(encoder.finish());`,
+    preview: {kind: 'raster', seed: 547, caption: 'One prediction per coordinate pair.'},
+    related: ['ordinary-least-squares', 'raster-embedding-linear-probe'],
+    reference: 'api/analysis-core/fitting-kernels',
+    maturity: 'experimental'
+  },
+  {
+    id: 'neural-kernel-set',
+    symbol: 'GPUNeuralKernelSet',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Neural compute kernels',
+    summary:
+      'Select a GPU kernel for tensor multiplication, convolution, attention, normalization or activation.',
+    explanation:
+      'Use packed, caller-owned tensors to compose inference stages, including rotary embedding. The live deformable convolution samples at fractional pixel offsets. The preview uses illustrative weights; supply real weights for real output.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model'],
+    domains: ['data-engineering'],
+    params: [
+      param('kind', "GPUNeuralKernelSetProps['kind']", 'Selects the tensor kernel.', {
+        required: true
+      }),
+      param(
+        'props',
+        "GPUNeuralKernelSetProps['props']",
+        'Exact-shape views and options for the selected kernel.',
+        {
+          required: true
+        }
+      )
+    ],
+    outputs: [
+      output(
+        'values',
+        "GraphDataView<'float32'>",
+        'Packed tensor in the selected kernel’s output layout.'
+      ),
+      output(
+        'status.complete',
+        "GraphDataView<'uint32'>",
+        'One when every requested output value is finite.'
+      )
+    ],
+    example: `import {GPUNeuralKernelSet} from '@luma-contributors/analysis/analysis-core';
+
+// All views belong to graph. This filter keeps a 23 × 39 plane.
+graph.add(new GPUNeuralKernelSet({
+  kind: 'deformable-convolution',
+  props: {
+    device,
+    shape: {batchSize: 1, inputChannels: 1, outputChannels: 1,
+      inputHeight: 23, inputWidth: 39, kernelHeight: 3, kernelWidth: 3,
+      paddingY: 1, paddingX: 1},
+    input,
+    weights: {format: 'float32', values: weights},
+    offsets, // Y and X planes for each tap
+    modulation, // one multiplier plane for each tap
+    output: {values, status: {complete}}
+  }
+}));`,
+    preview: {kind: 'raster', seed: 1037, caption: 'Deformable convolution with a movable filter.'},
+    related: ['dense-network', 'raster-embedding-linear-probe'],
+    reference: 'api/analysis-core/neural-kernels',
+    maturity: 'experimental'
+  },
   // ---------------------------------------------------------------- spatial regression
   {
     id: 'spatial-two-stage-least-squares',

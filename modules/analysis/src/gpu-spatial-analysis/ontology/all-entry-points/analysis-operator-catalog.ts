@@ -70,10 +70,10 @@ function makeEntryPointOperator(
     outputs: kinds.outputs,
     dimensionality: detail.dimensionality ?? 'unspecified',
     coordinateModels: detail.coordinateModels ?? capability.coordinateModels,
-    topology: 'unspecified',
+    topology: detail.topology ?? 'unspecified',
     cardinality: detail.cardinality ?? 'unspecified',
-    semantics: 'unspecified',
-    deterministic: 'unspecified',
+    semantics: detail.semantics ?? 'unspecified',
+    deterministic: detail.deterministic ?? 'unspecified',
     status: detail.status,
     readback: detail.readback ?? 'unknown',
     summary: detail.summary,
@@ -84,7 +84,7 @@ function makeEntryPointOperator(
       tests: detail.tests,
       ...(detail.additionalTests ? {additionalTests: detail.additionalTests} : {}),
       documentation: detail.documentation || DOCUMENTATION_FALLBACK,
-      contract: 'unaudited'
+      contract: detail.contract ?? 'unaudited'
     }
   };
 }

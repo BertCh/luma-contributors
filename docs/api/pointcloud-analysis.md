@@ -717,6 +717,101 @@ descriptor edits cannot redirect bindings. Contents of the captured GPU buffers 
 - Limits: part `sourceRowOffset` below 2^32 - 1. No published or local contributor produces the
   `centroids` input yet; the tests build the parts by hand.
 
+### `GPULidarNoiseModel`
+
+Add `GPULidarNoiseModel` from `@luma-contributors/analysis/pointcloud-analysis` to a
+`GPUCommandGraph` after the clean ray pass. Supply a stable, unique `uint32` ID and a nominal
+scene-frame direction for each pulse. In a common local Cartesian frame, trace equally weighted
+sub-rays over the largest aperture needed. Store clean ranges and
+`(incidence cosine, reflectance, off-axis angle in radians)` in pulse-major order. Supply angles
+for misses too. Valid ranges are in `[1e-4, 1e7]` local units. Cosine and reflectance are in
+`[0, 1]`. A NaN range or a zero in the optional `mask` marks a miss.
+
+With [`GPUSplatSimulateLiDAR`](./splat-analysis.md#gpusplatsimulatelidar), trace the expanded
+directions in pulse-major order with noise disabled. Reuse its first-return `ranges` and
+`validity` as `ranges` and `mask`, and pass `status.candidateOverflow` as upstream evidence.
+Supply the nominal pulse directions, incidence cosines, normalized reflectances and off-axis angles
+alongside those views. The stage uses one hit per sub-ray. A single center ray supports range error,
+intensity and dropout for its hit. Mixed edges require clean samples on both sides of the edge.
+
+Use `getGPULidarNoiseParameterValues` to pack a `GPUParameterBuffer<'uint32'>` of length
+`GPU_LIDAR_NOISE_PARAMETER_LENGTH`. Replay the graph with a new seed, scanner origin or
+calibration by rewriting that buffer. The caller owns the parameters, input and output views.
+
+The model selects rays inside `beamHalfAngleRadians` and groups ranges within `rangeResolution`
+of the nearest hit in each group. A group at mean clean range `r` adds zero-mean Gaussian range
+error with standard deviation `rangeSigmaIntercept + rangeSigmaSlope * r`. The measured range
+has a positive floor at `GPU_LIDAR_NOISE_MINIMUM_RANGE`. The retention probability averages
+`(1 - incidenceDropout * (1 - incidenceCosine)) * (1 - reflectanceDropout * (1 - reflectance))`
+over the group's hits. Hits with zero cosine or reflectance contribute zero retention. A zero
+intensity scale suppresses all returns. Intensity sums
+`intensityScale * reflectance * incidenceCosine / range²` over each group's clean hits and
+divides by the total number of in-aperture sub-rays, including misses. Default settings select
+the center ray, zero range error, zero additional stochastic dropout and unit intensity scale.
+
+Output points lie at the noisy range along the nominal pulse axis from the scanner origin.
+They are ordered by input pulse row and then by one-based `returnNumbers` in clean-range order.
+`maximumReturns` retains the nearest surviving groups. Seeded draws use the pulse ID and clean
+group ordinal, preserving a pulse's draws when rows are reordered.
+
+Each output array has capacity `output.ids.length`. Only rows in `[0, output.status.count)`
+are live. Status fields are one-row `uint32` views.
+
+| Status view | Meaning |
+| --- | --- |
+| `count` | Number of live returns written. |
+| `requiredCount` | Modeled return count after the per-pulse cap, before final output truncation. |
+| `overflow` | Final output capacity dropped one or more returns. |
+| `candidateOverflow` | The clean pass reported nonzero `overflow` or `candidateOverflow`. |
+| `inputIncomplete` | Optional. The clean pass reported nonzero `unresolvedCount` or zero `complete`. |
+| `complete` | One when the modeled result fits and the supplied upstream evidence reports no loss. |
+| `approximation` | One for the discrete beam footprint and simplified sensor response. |
+
+The four fields listed as upstream evidence are the supported `inputStatus` ports. Packed
+views and scratch must fit device storage limits. Limits include 32 sub-rays and 8 returns per
+pulse, 1,048,576 pulses, 11,184,810 total sub-ray samples and 8,388,608 output rows. The maximum
+returns per pulse is also bounded by the sub-ray count.
+
+#### Datasheet-anchored example in metres
+
+The Ouster OS1 Rev D (firmware 2.2.x) gives one-standard-deviation range precision of 1 cm at
+1–20 m and 2 cm at 20–50 m for a 10% Lambertian target in 1,024 samples at 10 Hz mode. Its beam
+divergence is 0.18° full width at half maximum. [Ouster OS1 Rev D datasheet](https://data.ouster.io/downloads/datasheets/datasheet-revd-v2p2-os1.pdf)
+
+Using representative ranges of 10 m and 35 m, the line through those two precision values gives
+`rangeSigmaIntercept = 0.006` m and `rangeSigmaSlope = 0.0004` m/m. A hard aperture of radius
+0.09° (0.0015708 rad) approximates the half-maximum width. The WebGPU fixture uses 8,192
+analytic sphere intersections per cohort and compares residual statistics and survival with
+the CPU oracle. It uses one center ray and assumed `incidenceDropout = 0.6` and
+`reflectanceDropout = 0.25` to exercise the simplified response.
+
+Computation lens coverage is pending.
+
+{/* parameters: GPULidarNoiseModel generated by modules/analysis/test/analysis-core/doc-parameters.ts from the TSDoc; do not edit */}
+
+#### `GPULidarNoiseModel` parameters
+
+Import from `@luma-contributors/analysis/pointcloud-analysis`: `GPULidarNoiseModel`.
+
+- Packer: `getGPULidarNoiseParameterValues(settings?)`, writes `GPU_LIDAR_NOISE_PARAMETER_LENGTH` (11) `uint32` values.
+  - Input port: `parameters`.
+
+Parameter-buffer settings packed by `getGPULidarNoiseParameterValues`:
+
+| Field | Type | Description |
+|---|---|---|
+| `seed` (optional) | `number` | Full uint32 seed. Defaults to zero. |
+| `beamHalfAngleRadians` (optional) | `number` | Angular radius in radians of the included clean sub-rays. Defaults to zero. |
+| `rangeResolution` (optional) | `number` | Maximum distance from the nearest sample in a group to join that group. Defaults to zero. |
+| `rangeSigmaIntercept` (optional) | `number` | Constant term of range sigma in local length units. Defaults to zero. |
+| `rangeSigmaSlope` (optional) | `number` | Proportional term of range sigma in length units per length unit. Defaults to zero. |
+| `intensityScale` (optional) | `number` | Multiplier of reflectance times incidence cosine over range squared. Zero suppresses returns. Defaults to one. |
+| `incidenceDropout` (optional) | `number` | Dropout strength at grazing incidence, in [0, 1]. Defaults to zero. |
+| `reflectanceDropout` (optional) | `number` | Dropout strength at zero reflectance, in [0, 1]. Defaults to zero. |
+| `scannerOrigin` (optional) | `readonly [number, number, number]` | Common scanner origin for all pulses. Defaults to [0, 0, 0]. |
+
+{/* /parameters */}
+
 ## 3D neighborhoods, normals and shape
 
 `GPUPointCloudNeighborhoods` accepts packed Cartesian `float32x3` positions. Distances use all

@@ -3,6 +3,8 @@
 
 import {readFileSync} from 'node:fs';
 import {expect, it} from 'vitest';
+import {entries as splatEntries} from '../../../../../website/src/catalog/entries/splat-analysis';
+import {entries as regressionEntries} from '../../../../../website/src/catalog/entries/regression-weights';
 import {
   GPU_SPATIAL_ANALYSIS_OPERATORS,
   getGPUAnalysisCapabilityCatalog,
@@ -40,6 +42,98 @@ it('lists the fitting helpers as attribute producers', () => {
   expect(
     getGPUAnalysisCapabilityCatalog().find(family => family.id === 'model-fitting-kernels')?.outputs
   ).toEqual(['attributes']);
+});
+
+it('documents the optional dense network backward outputs', () => {
+  const entry = regressionEntries.find(({id}) => id === 'dense-network');
+  expect(entry?.outputs).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: 'backward.parameterGradients',
+        description: 'Packed model gradients in either backward mode.'
+      }),
+      expect.objectContaining({
+        name: 'backward.inputGradients',
+        description: 'Packed input gradients in either backward mode.'
+      }),
+      expect.objectContaining({
+        name: 'backward.meanLoss',
+        description: 'Scalar mean loss in supervised backward mode only.'
+      })
+    ])
+  );
+});
+
+it('records the training color space and point queries for splat view color', () => {
+  const operator = getGPUAnalysisOperator('GPUSplatViewColor');
+  expect(operator?.summary).toContain('training color space');
+  expect(operator?.inputs).toEqual(['points', 'attributes', 'parameters']);
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(({id}) => id === 'splat-view-color')?.inputs
+  ).toEqual(['points', 'attributes', 'parameters']);
+  expect(queryGPUAnalysisOperators({input: 'points', output: 'attributes'})).toContain(operator);
+  const entry = splatEntries.find(({id}) => id === 'splat-view-color');
+  expect(entry?.summary).toContain('training color space');
+  expect(entry?.outputs.find(({name}) => name === 'colors')?.description).toContain(
+    'training color space'
+  );
+  const section = readFileSync(
+    new URL('../../../../../docs/api/splat-analysis.md', import.meta.url),
+    'utf8'
+  )
+    .split(/^#{2,3} .*GPUSplatViewColor.*$/m)[1]
+    ?.split(/^#{2,3} /m)[0];
+  expect(section).toContain('training color space');
+  expect(section).toContain('((c + 0.055) / 1.055)^2.4');
+});
+
+it('registers dense evaluation as a core fitting helper with audited completion', () => {
+  const identity = {
+    exportName: 'GPUDenseNetwork',
+    package: '@luma-contributors/analysis/analysis-core'
+  } as const;
+  expect(getGPUAnalysisOperator(identity)).toMatchObject({
+    primaryCapability: 'model-fitting-kernels',
+    role: 'helper',
+    tier: 'scale',
+    coordinateModels: ['none'],
+    inputs: ['attributes', 'parameters'],
+    status: ['complete'],
+    readback: 'none'
+  });
+  expect(
+    getGPUAnalysisCapabilityCatalog().find(family => family.id === 'model-fitting-kernels')
+      ?.operators
+  ).toContain(identity.exportName);
+});
+
+it('registers all nine neural helper kernels and binds one website entry to the facade', () => {
+  const capability = getGPUAnalysisCapabilityCatalog().find(
+    ({id}) => id === 'neural-compute-kernels'
+  );
+  expect(capability).toMatchObject({stage: 'infer', outputBound: 'fixed-sized'});
+  expect(capability?.operators).toHaveLength(9);
+
+  const packageName = '@luma-contributors/analysis/analysis-core';
+  for (const exportName of capability!.operators) {
+    expect(getGPUAnalysisOperator({package: packageName, exportName})).toMatchObject({
+      primaryCapability: 'neural-compute-kernels',
+      role: 'helper',
+      tier: 'scale',
+      coordinateModels: ['none'],
+      cardinality: 'fixed-sized',
+      status: ['complete'],
+      readback: 'none'
+    });
+  }
+
+  const entries = regressionEntries.filter(({symbol}) => capability?.operators.includes(symbol));
+  expect(entries).toHaveLength(1);
+  expect(entries[0]).toMatchObject({
+    id: 'neural-kernel-set',
+    symbol: 'GPUNeuralKernelSet',
+    importPath: packageName
+  });
 });
 
 it('links ring assembly evidence to polygon shell group provenance', () => {
@@ -180,9 +274,9 @@ it('counts tier evidence across the two registration paths and keeps audited tie
   expect(
     GPU_SPATIAL_ANALYSIS_OPERATORS.filter(operator => operator.tier === 'unknown')
   ).toHaveLength(243);
-  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(68);
-  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(32);
-  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(493);
+  expect(queryGPUAnalysisOperators({tier: 'scale', includeHelpers: true})).toHaveLength(131);
+  expect(queryGPUAnalysisOperators({tier: 'reference', includeHelpers: true})).toHaveLength(36);
+  expect(queryGPUAnalysisOperators({tier: 'unknown', includeHelpers: true})).toHaveLength(494);
   expect(getGPUAnalysisOperator('GPUTrajectoryHampel')?.tier).toBe('unknown');
   expect(getGPUAnalysisOperator('GPUHDBSCAN')?.tier).toBe('scale');
 });

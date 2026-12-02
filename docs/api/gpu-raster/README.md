@@ -83,6 +83,8 @@ values usually belong in a renderer or shader module instead.
 
 - [GPURasterTileReprojection](./tile-reprojection.md)
 
+- [Label surface nets](./label-surface-nets.md)
+
 - [Raster operation recordings](./expansion-lenses.md)
 
 ### Raster analysis: Summarize zones and local structure
@@ -107,7 +109,20 @@ values usually belong in a renderer or shader module instead.
 
 - [Embedding rasters](./raster-embeddings.md)
 
+- [Raster neural fields](./neural-field.md)
+
+- [Raster reconstruction error](./representation-error.md)
+
 - [Bounded remote-sensing contributors](./remote-sensing.md)
+
+- [Monocular depth](./monocular-depth.md)
+
+- [Promptable image segmentation](./segment-anything.md)
+- [Sparse image feature matching](./image-feature-match.md)
+- [Monocular metric image geometry](./image-geometry.md)
+- [Dense image features](./image-dense-features.md)
+- [Image skyline detection](./image-skyline.md)
+- [Sky segmentation and guided filtering](./sky-segmentation.md)
 
 ### Raster analysis: Analyze time and transport
 
@@ -117,6 +132,17 @@ values usually belong in a renderer or shader module instead.
 
 - [Raster EOF analysis and lagged correlation](./raster-eof-analysis.md)
 
+- [Raster diffusion](./raster-diffusion.md)
+
+- [Acoustic wave propagation](./acoustic-wave-field.md)
+
+- [Spectral raster Poisson solve](./spectral-poisson.md)
+
+- [View-factor radiosity](./view-factor-radiosity.md)
+
+- [Physarum transport network](./physarum-network.md)
+
+- [Raster optical flow](./optical-flow.md)
 - [Flow-map and particle diagnostics](./flow-map-and-particle-diagnostics.md)
 
 ## Quick start

@@ -345,6 +345,77 @@ export {
   GPU_FITTING_MAXIMUM_ROW_COUNT,
   GPU_FITTING_MAXIMUM_WORK
 } from './kernels/fitting-utils';
+export {
+  DENSE_NETWORK_LAYER_WGSL,
+  getGPUDenseNetworkControlValues,
+  getGPUDenseNetworkLayout,
+  GPUDenseNetwork,
+  initializeGPUDenseNetworkParameters
+} from './dense-network/index';
+export type {
+  GPUDenseNetworkControlSettings,
+  GPUDenseNetworkLayer,
+  GPUDenseNetworkLayout,
+  GPUDenseNetworkOutput,
+  GPUDenseNetworkProps
+} from './dense-network/index';
+
+export {
+  GPUNeuralActivation,
+  GPUNeuralConvolution,
+  GPUNeuralDeformableConvolution,
+  GPUNeuralDepthwiseConvolution,
+  GPUNeuralFlashAttention,
+  GPUNeuralKernelSet,
+  GPUNeuralMatMul,
+  GPUNeuralResidualLayerNorm,
+  GPUNeuralRotaryEmbedding,
+  getGPUNeuralAttentionParameterValues,
+  getGPUNeuralLayerNormParameterValues,
+  getGPUNeuralRotaryParameterValues,
+  getNeuralConvolutionOutputShape,
+  getNeuralSafetensorsFloat32,
+  getNeuralSafetensorsQuantizedWeight,
+  packNeuralQuantizedWeights,
+  parseNeuralSafetensors
+} from './neural-kernels/index';
+export type {
+  GPUNeuralActivationKind,
+  GPUNeuralActivationProps,
+  GPUNeuralAttentionMask,
+  GPUNeuralConvolutionProps,
+  GPUNeuralDeformableConvolutionProps,
+  GPUNeuralDepthwiseConvolutionProps,
+  GPUNeuralFlashAttentionProps,
+  GPUNeuralKernelOutput,
+  GPUNeuralKernelSetProps,
+  GPUNeuralMatMulProps,
+  GPUNeuralResidualLayerNormOutput,
+  GPUNeuralResidualLayerNormProps,
+  GPUNeuralRotaryEmbeddingProps,
+  GPUNeuralRotaryTable,
+  GPUNeuralWeights,
+  NeuralConvolutionShape,
+  NeuralQuantizedWeightLayout,
+  NeuralSafetensors,
+  NeuralSafetensorsDtype,
+  NeuralSafetensorsTensor
+} from './neural-kernels/index';
+
+export {
+  COUNTER_RANDOM_STREAM_WGSL,
+  GPUCounterRandomStream,
+  MAXIMUM_COUNTER_RANDOM_STREAM_DRAW_COUNT,
+  MAXIMUM_COUNTER_RANDOM_STREAM_WORKGROUP_SIZE,
+  getCounterRandomSample,
+  getGPUCounterRandomStreamParameterValues
+} from './counter-random-stream/index';
+export type {
+  CounterRandomKey,
+  CounterRandomSample,
+  GPUCounterRandomStreamOutput,
+  GPUCounterRandomStreamProps
+} from './counter-random-stream/index';
 
 export {resolveGPURasterContext} from './contracts/raster-grid';
 export type {

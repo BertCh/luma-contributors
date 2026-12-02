@@ -382,22 +382,39 @@ const EXISTING_OPERATION_REFERENCES = [
   ]
 ] as const;
 
-// Independent, entry-qualified expectations: these are the public fitting producers and the
+// Independent, entry-qualified expectations: these are the public analysis-core producers and the
 // specific sections that document their contracts, rather than a count or a packer mention.
-const FITTING_REFERENCES = [
+const ANALYSIS_CORE_REFERENCES = [
+  ['GPUCounterRandomStream', './analysis-core/fitting-kernels.md#gpucounterrandomstream'],
+  ['GPUDenseNetwork', './analysis-core/fitting-kernels.md#gpudensenetwork'],
+  ['GPUNeuralKernelSet', './analysis-core/neural-kernels.md#gpuneuralkernelset'],
+  ['GPUNeuralActivation', './analysis-core/neural-kernels.md#gpuneuralactivation'],
+  ['GPUNeuralConvolution', './analysis-core/neural-kernels.md#gpuneuralconvolution'],
+  [
+    'GPUNeuralDeformableConvolution',
+    './analysis-core/neural-kernels.md#gpuneuraldeformableconvolution'
+  ],
+  [
+    'GPUNeuralDepthwiseConvolution',
+    './analysis-core/neural-kernels.md#gpuneuraldepthwiseconvolution'
+  ],
+  ['GPUNeuralFlashAttention', './analysis-core/neural-kernels.md#gpuneuralflashattention'],
+  ['GPUNeuralMatMul', './analysis-core/neural-kernels.md#gpuneuralmatmul'],
+  ['GPUNeuralResidualLayerNorm', './analysis-core/neural-kernels.md#gpuneuralresiduallayernorm'],
+  ['GPUNeuralRotaryEmbedding', './analysis-core/neural-kernels.md#gpuneuralrotaryembedding'],
   ['GPUFittingCoordinateEncoder', './analysis-core/fitting-kernels.md#gpufittingcoordinateencoder'],
   ['GPUFittingGradientSums', './analysis-core/fitting-kernels.md#gpufittinggradientsums'],
   ['GPUFittingMinibatchOrder', './analysis-core/fitting-kernels.md#gpufittingminibatchorder'],
   ['GPUAdamStep', './analysis-core/fitting-kernels.md#gpuadamstep']
 ] as const;
 
-function getFittingReferenceIssues(guide: string): string[] {
+function getAnalysisCoreReferenceIssues(guide: string): string[] {
   const references = getReferences(guide);
   const introduction = guide.slice(
     guide.indexOf('## The operator catalog'),
     guide.indexOf('Each operator has')
   );
-  return FITTING_REFERENCES.flatMap(([name, target]) =>
+  return ANALYSIS_CORE_REFERENCES.flatMap(([name, target]) =>
     introduction.includes(`[\`${name}\`](${target})`) &&
     references.some(
       reference =>
@@ -2192,16 +2209,20 @@ describe('catalog reference targets', () => {
       expect(guide).toContain(phrase);
   });
 
-  it('DOC-04 pins each fitting producer to its analysis-core section and rejects omissions or redirects', () => {
+  it('DOC-04 pins each analysis-core producer to its section and rejects omissions or redirects', () => {
     const guide = readFileSync(GUIDE_PATH, 'utf8');
-    expect(getFittingReferenceIssues(guide)).toEqual([]);
-    for (const [name, target] of FITTING_REFERENCES) {
-      expect(getFittingReferenceIssues(guide.replaceAll(name, 'RemovedProducer'))).toContain(name);
+    expect(getAnalysisCoreReferenceIssues(guide)).toEqual([]);
+    for (const [name, target] of ANALYSIS_CORE_REFERENCES) {
+      expect(getAnalysisCoreReferenceIssues(guide.replaceAll(name, 'RemovedProducer'))).toContain(
+        name
+      );
       expect(
-        getFittingReferenceIssues(guide.replace(`[\`${name}\`](${target})`, `\`${name}\``))
+        getAnalysisCoreReferenceIssues(guide.replace(`[\`${name}\`](${target})`, `\`${name}\``))
       ).toContain(name);
       expect(
-        getFittingReferenceIssues(guide.replaceAll(target, './computation-record.md#snapshots'))
+        getAnalysisCoreReferenceIssues(
+          guide.replaceAll(target, './computation-record.md#snapshots')
+        )
       ).toContain(name);
     }
   });

@@ -461,9 +461,10 @@ it('ENT-08 exports shared raster input and composite dimensions types from their
       statement.moduleSpecifier &&
       typescript.isStringLiteral(statement.moduleSpecifier)
     ) {
-      // Match the existing analysis-layering contract: explicit exports are local top-level
-      // declarations or analysis-core; every family subdirectory is forwarded whole.
-      expect(statement.moduleSpecifier.text).toMatch(/^\.\/[a-z0-9-]+$|^\.\.\/analysis-core\//);
+      // Named exports can forward a family index. The layering spec checks whole-family coverage.
+      expect(statement.moduleSpecifier.text).toMatch(
+        /^\.\/[a-z0-9-]+(?:\/index)?$|^\.\.\/analysis-core\//
+      );
     }
   }
   expect(getNamedExports('../../src/raster-analysis/raster-time-series/index.ts')).toContain(

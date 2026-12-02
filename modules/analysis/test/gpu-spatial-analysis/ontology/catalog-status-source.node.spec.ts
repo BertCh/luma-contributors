@@ -47,6 +47,7 @@ const CODED_STATUS_RECORDS: Readonly<Record<string, string>> = {
   GPUConformalPredictionIntervals: 'status bits per query row',
   GPUContinuousSpatialSample: 'packed uint32x4 status row per wave',
   GPUConvexStraightSkeleton: 'packed uint32x4 status row per polygon',
+  GPUFiniteSizeLyapunovExponent: 'one terminal status code per seed row',
   GPUGeoConformalPredictionIntervals: 'status bits per query row',
   GPUInhomogeneousPointPattern: 'one status code word',
   GPUInstrumentalVariablesCovariance: 'solver code only (Pick<GPUSolverStatusPort, code>)',

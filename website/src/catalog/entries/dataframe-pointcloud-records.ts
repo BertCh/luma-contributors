@@ -790,6 +790,326 @@ graph.add(new GPUGroupStatistics({
     maturity: 'stable'
   },
   {
+    id: 'counter-random-stream',
+    symbol: 'GPUCounterRandomStream',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/analysis-core',
+    title: 'Counter-based random stream',
+    summary: 'Generates replayable uniform, normal and exponential draws for simulation.',
+    explanation:
+      'Use stable scenario, cell, step and draw IDs to replay samples in any order. Reuse the same keys and seed for paired ensemble comparisons. A different seed or scenario key produces a different set of draws.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['simulate'],
+    domains: ['data-engineering', 'spatial-statistics'],
+    params: [
+      {
+        name: 'keys',
+        type: "GraphDataView<'uint32x4'>",
+        required: true,
+        description: 'One (scenario, cell, step, draw) address per sample.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'One seed word, writable between runs.'
+      },
+      {
+        name: 'output',
+        type: 'GPUCounterRandomStreamOutput',
+        required: true,
+        description: 'Caller-owned views for four sample columns and two status words.'
+      },
+      {
+        name: 'workgroupSize',
+        type: 'number',
+        default: '64',
+        description: 'A device-supported power of two from 2 through 256.'
+      }
+    ],
+    outputs: [
+      {name: 'uint32', type: "GraphDataView<'uint32'>", description: 'First Philox word.'},
+      {name: 'uniform', type: "GraphDataView<'float32'>", description: 'Uniform draw in [0, 1).'},
+      {name: 'normal', type: "GraphDataView<'float32'>", description: 'Standard normal draw.'},
+      {
+        name: 'exponential',
+        type: "GraphDataView<'float32'>",
+        description: 'Unit-rate exponential draw.'
+      },
+      {
+        name: 'status.complete',
+        type: "GraphDataView<'uint32'>",
+        description: 'One when every requested row was written.'
+      },
+      {
+        name: 'status.approximation',
+        type: "GraphDataView<'uint32'>",
+        description: 'One for the fixed-point transforms in a nonempty batch.'
+      }
+    ],
+    example: `import {GPUCounterRandomStream, GPUParameterBuffer,
+  getGPUCounterRandomStreamParameterValues} from '@luma-contributors/analysis/analysis-core';
+
+const seed = new GPUParameterBuffer(device, {
+  id: 'seed', format: 'uint32', length: 1,
+  values: getGPUCounterRandomStreamParameterValues(42)
+});
+// keys, the four sample columns and both status words are views on graph.
+graph.add(new GPUCounterRandomStream({
+  keys, parameters: seed.importToGraph(graph),
+  output: {uint32, uniform, normal, exponential, status: {complete, approximation}}
+}));`,
+    preview: {kind: 'regression', caption: 'Each point pairs a uniform and a normal draw.'},
+    related: ['ensemble-fold', 'ensemble-scores'],
+    reference: 'api/analysis-core/fitting-kernels',
+    maturity: 'experimental'
+  },
+  {
+    id: 'ensemble-fold',
+    symbol: 'GPUEnsembleFold',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Ensemble Fold',
+    summary:
+      'Summarizes aligned raster or table scenarios into per-cell statistics and exceedance maps.',
+    explanation:
+      'Use it to summarize many forecasts on one grid as they arrive. Fold each scenario into persistent GPU state, then finalize to get moments, probabilities and approximate percentiles.',
+    dataTypes: {input: ['table', 'raster'], output: ['table', 'raster']},
+    useCases: ['summarize'],
+    domains: ['data-engineering', 'hydrology'],
+    params: [
+      {
+        name: 'phase',
+        type: "'reset' | 'fold' | 'finalize'",
+        required: true,
+        description: 'Clear state, accumulate one scenario, or publish the current summary.'
+      },
+      {
+        name: 'configuration',
+        type: 'GPUEnsembleFoldConfiguration',
+        required: true,
+        description: 'Shared cell, bin and threshold counts and scenario budget.'
+      },
+      {
+        name: 'state',
+        type: 'GPUEnsembleFoldState',
+        required: true,
+        description: 'Caller-owned persistent uint32 views shared by the three phases.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        description: 'Reset only. Packed histogram, moment and threshold settings.'
+      },
+      {
+        name: 'values',
+        type: "GraphDataView<'float32'>",
+        description: 'Fold only. One aligned scenario value per cell.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Fold only. Nonzero keeps the cell.'
+      },
+      {
+        name: 'percentileParameters',
+        type: "GraphDataView<'uint32'>",
+        description: 'Finalize only. Up to 16 packed percentile queries.'
+      },
+      {
+        name: 'output',
+        type: 'GPUEnsembleFoldOutput',
+        description: 'Finalize only. Caller-owned statistics and status destinations.'
+      }
+    ],
+    outputs: [
+      {
+        name: 'validCount, validity',
+        type: "GraphDataView<'uint32'>",
+        description: 'Valid observations per cell and a flag for a nonzero count.'
+      },
+      {
+        name: 'minimum, maximum',
+        type: "GraphDataView<'float32'>",
+        description: 'Observed extrema per cell.'
+      },
+      {
+        name: 'mean',
+        type: "GraphDataView<'float32'>",
+        description: 'Mean per cell. NaN when any valid sample is outside moment coverage.'
+      },
+      {
+        name: 'variance, standardDeviation',
+        type: "GraphDataView<'float32'>",
+        description: 'Population variance and standard deviation per cell.'
+      },
+      {
+        name: 'exceedanceProbability',
+        type: "GraphDataView<'float32'>",
+        description: 'Threshold-major strict exceedance fractions over accepted scenarios.'
+      },
+      {
+        name: 'percentiles',
+        type: "GraphDataView<'float32'>",
+        description: 'Query-major histogram percentile estimates.'
+      },
+      {
+        name: 'status',
+        type: 'GPUEnsembleFoldStatus',
+        description: 'Accepted scenario count, budget, completeness and approximation flags.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUEnsembleFold, getGPUEnsembleFoldParameterValues, getGPUEnsembleFoldStateLengths} from '@luma-contributors/analysis/dataframe-analysis';
+
+const configuration = {cellCount: 512, binCount: 32, thresholdCount: 1, maximumIterations: 2};
+const lengths = getGPUEnsembleFoldStateLengths(configuration);
+// Import packed uint32 state views on graph using lengths. Import scenarioValues and output too.
+const settings = getGPUEnsembleFoldParameterValues(configuration, {
+  histogramRange: [0, 100], momentUnitExponent: -8,
+  thresholds: [{name: 'heavy rain', value: 45}]
+});
+const resetParameters = new GPUParameterBuffer(device, {
+  id: 'ensemble-settings', format: 'uint32', length: settings.length, values: settings
+});
+graph.add(new GPUEnsembleFold({
+  id: 'reset', phase: 'reset', configuration, state, parameters: resetParameters.importToGraph(graph)
+}));
+scenarioValues.forEach((values, index) => graph.add(new GPUEnsembleFold({
+  id: 'fold-' + index, phase: 'fold', configuration, state, values
+})));
+graph.add(new GPUEnsembleFold({id: 'finalize', phase: 'finalize', configuration, state, output}));`,
+    preview: {
+      kind: 'raster',
+      seed: 9103,
+      caption: 'Percentiles and exceedances of synthetic rainfall.'
+    },
+    related: ['ensemble-scores', 'column-quantiles', 'temporal-reduction'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
+    id: 'ensemble-reliability',
+    symbol: 'GPUEnsembleReliability',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/dataframe-analysis',
+    title: 'Ensemble Reliability',
+    summary:
+      'Checks ensemble forecast calibration, dispersion and skill against matched observations.',
+    explanation:
+      'Use it to see whether forecast probabilities match observed frequencies and whether spread tracks error. Rank counts, a uniformity test and continuous ranked probability scores describe other aspects of calibration.',
+    dataTypes: {input: ['table'], output: ['table']},
+    useCases: ['model', 'summarize'],
+    domains: ['data-engineering', 'hydrology'],
+    params: [
+      {
+        name: 'ensemble',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Packed forecasts at member * cellCount + cell.'
+      },
+      {
+        name: 'observations',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'One matched observation per cell.'
+      },
+      {
+        name: 'mask',
+        type: "GraphDataView<'uint32'>",
+        description: 'Optional selection. A nonzero value includes the cell.'
+      },
+      {
+        name: 'memberCount',
+        type: 'number',
+        required: true,
+        description: 'Ensemble members from 2 to 128.'
+      },
+      {
+        name: 'cellCount',
+        type: 'number',
+        required: true,
+        description: 'Matched cells from 1 to 1,048,576, subject to storage binding limits.'
+      },
+      {
+        name: 'spreadBinCount',
+        type: 'number',
+        required: true,
+        description: 'Spread–skill bins from 1 to 64.'
+      },
+      {
+        name: 'probabilityBinCount',
+        type: 'number',
+        required: true,
+        description: 'Equal-width probability bins from 1 to 64.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Packed threshold, spreadBinWidth, significance and seed.'
+      }
+    ],
+    moreRequired: ['output'],
+    outputs: [
+      {
+        name: 'validity, rankHistogram',
+        type: "GraphDataView<'uint32'>",
+        description: 'Per-cell validity and a count per observation rank.'
+      },
+      {
+        name: 'mean, standardDeviation',
+        type: "GraphDataView<'float32'>",
+        description: 'Per-cell ensemble mean and population standard deviation.'
+      },
+      {
+        name: 'empiricalCRPS, gaussianCRPS',
+        type: "GraphDataView<'float32'>",
+        description: 'Per-cell scores under the ensemble and its fitted normal distribution.'
+      },
+      {
+        name: 'spreadSkill',
+        type: "GPUEnsembleReliabilityOutput['spreadSkill']",
+        description: 'Cell count, RMS spread and ensemble-mean RMSE per spread bin.'
+      },
+      {
+        name: 'reliability',
+        type: "GPUEnsembleReliabilityOutput['reliability']",
+        description: 'Cell count, mean forecast probability and observed frequency per bin.'
+      },
+      {
+        name: 'chiSquareStatistic, pValue',
+        type: "GraphDataView<'float32'>",
+        description: 'One row each for the Pearson statistic and upper-tail probability.'
+      },
+      {
+        name: 'status',
+        type: 'GPUEnsembleReliabilityStatus',
+        description: 'Accepted and invalid counts, completeness, approximation and verdict.'
+      }
+    ],
+    example: `import {GPUParameterBuffer} from '@luma-contributors/analysis/analysis-core';
+import {GPUEnsembleReliability, getGPUEnsembleReliabilityParameterValues} from '@luma-contributors/analysis/dataframe-analysis';
+
+// ensemble (8 * 1024 rows), observations (1024 rows) and output are packed views on graph.
+const settings = getGPUEnsembleReliabilityParameterValues({threshold: 0, spreadBinWidth: 0.3});
+const parameters = new GPUParameterBuffer(device, {
+  id: 'reliability-settings', format: 'uint32', length: settings.length, values: settings
+});
+graph.add(new GPUEnsembleReliability({
+  ensemble, observations, memberCount: 8, cellCount: 1024, spreadBinCount: 6,
+  probabilityBinCount: 8, parameters: parameters.importToGraph(graph), output
+}));`,
+    preview: {
+      kind: 'regression',
+      seed: 2471,
+      caption: 'Exceedance reliability and spread–skill for eight synthetic forecast members.'
+    },
+    related: ['ensemble-fold', 'ensemble-scores'],
+    reference: 'api/gpu-dataframe-analysis',
+    maturity: 'experimental'
+  },
+  {
     id: 'key-join',
     symbol: 'GPUKeyLookup',
     kind: 'class',
@@ -2863,6 +3183,125 @@ const local = makePointCloudLocalPositions(absolute, origin);
     related: ['pointcloud-icp', 'pointcloud-change', 'pointcloud-neighborhoods'],
     reference: 'api/pointcloud-analysis',
     maturity: 'stable'
+  },
+  {
+    id: 'lidar-noise',
+    symbol: 'GPULidarNoiseModel',
+    kind: 'class',
+    importPath: '@luma-contributors/analysis/pointcloud-analysis',
+    title: 'LiDAR Noise Model',
+    summary: 'Simulates range jitter, dropout and multiple LiDAR returns from clean sub-ray hits.',
+    explanation:
+      'Use after a clean ray pass to model sensor response. The beam aperture selects sub-rays, and nearby clean hits form a return before seeded range error and dropout are applied. The scene shows a synthetic slatted screen in front of a wall.',
+    dataTypes: {input: ['table'], output: ['point-cloud']},
+    useCases: ['simulate'],
+    domains: ['three-d'],
+    params: [
+      {
+        name: 'pulseIds',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Stable unique ID per pulse for seeded draws.'
+      },
+      {
+        name: 'directions',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Nominal scene-frame direction per pulse.'
+      },
+      {
+        name: 'ranges',
+        type: "GraphDataView<'float32'>",
+        required: true,
+        description: 'Clean sub-ray ranges in pulse-major order. NaN marks a miss.'
+      },
+      {
+        name: 'sampleAttributes',
+        type: "GraphDataView<'float32x3'>",
+        required: true,
+        description: 'Incidence cosine, reflectance and off-axis angle per sub-ray.'
+      },
+      {
+        name: 'subRayCount',
+        type: 'number',
+        required: true,
+        description: 'Equally weighted sub-rays per pulse, from 1 through 32.'
+      },
+      {
+        name: 'maximumReturns',
+        type: 'number',
+        required: true,
+        description: 'Return cap per pulse, at most 8 and no more than subRayCount.'
+      },
+      {
+        name: 'parameters',
+        type: "GraphDataView<'uint32'>",
+        required: true,
+        description: 'Packed seed, aperture, range error, dropout and scanner origin.'
+      },
+      {
+        name: 'output',
+        type: 'GPULidarNoiseModelOutput',
+        required: true,
+        description: 'Packed return views of equal capacity and separate status words.'
+      }
+    ],
+    outputs: [
+      {name: 'ids', type: "GraphDataView<'uint32'>", description: 'Pulse ID for each return.'},
+      {
+        name: 'positions',
+        type: "GraphDataView<'float32x3'>",
+        description: 'Scene positions on nominal pulse axes at the noisy ranges.'
+      },
+      {
+        name: 'ranges',
+        type: "GraphDataView<'float32'>",
+        description: 'Noisy range per return in local units.'
+      },
+      {
+        name: 'intensities',
+        type: "GraphDataView<'float32'>",
+        description: 'Relative received intensity per return at the clean ranges.'
+      },
+      {
+        name: 'sourcePulseRows',
+        type: "GraphDataView<'uint32'>",
+        description: 'Zero-based source pulse row per return.'
+      },
+      {
+        name: 'returnNumbers',
+        type: "GraphDataView<'uint32'>",
+        description: 'One-based return order per pulse, ranked by clean range.'
+      },
+      {
+        name: 'status',
+        type: 'GPULidarNoiseModelStatus',
+        description: 'Live and required counts, overflow, completeness and approximation.'
+      }
+    ],
+    example: `import {
+  getGPULidarNoiseParameterValues,
+  GPULidarNoiseModel
+} from '@luma-contributors/analysis/pointcloud-analysis';
+
+// calibration is a GPUParameterBuffer<'uint32'> with 11 words.
+calibration.write(getGPULidarNoiseParameterValues({
+  seed: 37, beamHalfAngleRadians: 0.002, rangeSigmaIntercept: 0.01
+}));
+// Input and output views are allocated on graph.
+graph.add(new GPULidarNoiseModel({
+  pulseIds, directions, ranges: cleanRanges, sampleAttributes,
+  subRayCount: 9, maximumReturns: 2, parameters: calibration.importToGraph(graph),
+  output: {ids, positions, ranges, intensities, sourcePulseRows, returnNumbers, status}
+}));`,
+    preview: {
+      kind: 'point-cloud',
+      seed: 9136,
+      caption: 'Clean wall and slats in grey, noisy returns colored by echo number.'
+    },
+    related: ['splat-simulate-lidar', 'pointcloud-statistical-filter'],
+    reference: 'api/pointcloud-analysis',
+    maturity: 'experimental'
   },
   {
     id: 'datum-grid-transform',

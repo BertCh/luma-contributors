@@ -235,6 +235,259 @@ export const entries: CatalogEntry[] = [
     maturity: 'stable'
   },
   {
+    id: 'label-conflict-graph',
+    symbol: 'GPULabelConflictGraph',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Label conflict graph',
+    summary: 'Finds overlapping candidate label boxes owned by different features.',
+    explanation:
+      'Use this before placing map labels to find which candidates cannot coexist. The GPU returns conflict pairs and a neighbor list for each candidate. Boxes that only touch along an edge or at a corner can coexist.',
+    dataTypes: {input: ['table'], output: ['table', 'network']},
+    useCases: ['relate'],
+    domains: ['cartography'],
+    params: [
+      makeParam('boxes', 'GraphDataView<"float32x4">', 'Bounds in minX, minY, maxX, maxY order.', {
+        required: true
+      }),
+      makeParam('featureIds', 'GraphDataView<"uint32">', 'One owner ID per candidate box.', {
+        required: true
+      }),
+      makeParam('parameters', 'GraphDataView<"float32">', 'Packed grid cell size and origin.', {
+        required: true
+      }),
+      makeParam('maximumPairs', 'number', 'Maximum retained pairs. Zero counts conflicts only.', {
+        required: true
+      }),
+      makeParam(
+        'output',
+        'GPULabelConflictGraphOutput',
+        'Caller-owned pair, CSR and status views.',
+        {
+          required: true
+        }
+      ),
+      makeParam('spatialContext', 'GPUSpatialContext | undefined', 'Planar frame for the boxes.', {
+        default: 'Native planar units'
+      })
+    ],
+    outputs: [
+      makeOutput('leftRows', 'GraphDataView<"uint32">', 'Smaller input row in each retained pair.'),
+      makeOutput('rightRows', 'GraphDataView<"uint32">', 'Larger input row in each retained pair.'),
+      makeOutput('degrees', 'GraphDataView<"uint32">', 'Retained neighbors per candidate.'),
+      makeOutput('offsets', 'GraphDataView<"uint32">', 'Starts of the CSR rows plus a sentinel.'),
+      makeOutput('neighbors', 'GraphDataView<"uint32">', 'Ascending neighbor rows per candidate.'),
+      makeOutput(
+        'status',
+        'GPULabelConflictGraphStatus',
+        'Retained, required and invalid counts with flags.'
+      )
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPULabelConflictGraph, getGPULabelConflictGraphParameterValues
+} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'label-conflicts'});
+// Import boxes, owner IDs and the caller-owned output views on graph.
+parameterBuffer.write(getGPULabelConflictGraphParameterValues({cellSize: 160}));
+graph.add(new GPULabelConflictGraph({
+  boxes, featureIds, maximumPairs: 4096,
+  parameters: parameterBuffer.importToGraph(graph),
+  output: {leftRows, rightRows, degrees, offsets, neighbors, status}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'network',
+      caption: 'Lines connect conflicting boxes. Drag a box to change the overlaps.'
+    },
+    related: ['point-label-placement', 'feature-displacement'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'stable'
+  },
+  {
+    id: 'point-label-placement',
+    symbol: 'GPUPointLabelPlacement',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Point label placement',
+    summary: 'Places nonoverlapping label boxes around points in priority order.',
+    explanation:
+      'Supply measured label sizes and priorities for a map or screen layout. The GPU tries compass positions and skips boxes that collide with obstacles or labels that take priority.',
+    dataTypes: {input: ['points', 'table'], output: ['table']},
+    useCases: ['classify'],
+    domains: ['cartography'],
+    params: [
+      makeParam('coordinateUnits', '"screen" | "map"', 'Screen pixels or planar map units.', {
+        required: true
+      }),
+      makeParam('anchors', 'GraphDataView<"float32x2">', 'One anchor per feature.', {
+        required: true
+      }),
+      makeParam(
+        'labelSizes',
+        'GraphDataView<"float32x2">',
+        'Measured width and height per label.',
+        {
+          required: true
+        }
+      ),
+      makeParam('priorities', 'GraphDataView<"float32">', 'Higher values take priority.', {
+        required: true
+      }),
+      makeParam(
+        'parameters',
+        'GraphDataView<"float32">',
+        'Packed grid, gap and refinement settings.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'output',
+        'GPUPointLabelPlacementOutput',
+        'Source-sized boxes, choices and status views.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'obstacleBoxes',
+        'GraphDataView<"float32x4"> | undefined',
+        'Reserved rectangles to avoid.'
+      ),
+      makeParam(
+        'candidatePositions',
+        'readonly GPUPointLabelPosition[] | undefined',
+        'Ordered compass positions to try.',
+        {default: 'All eight positions'}
+      )
+    ],
+    outputs: [
+      makeOutput(
+        'chosenPositions',
+        'GraphDataView<"uint32">',
+        'Compass index or GPU_POINT_LABEL_NOT_PLACED.'
+      ),
+      makeOutput('boxes', 'GraphDataView<"float32x4">', 'Label bounds in source row order.'),
+      makeOutput(
+        'status',
+        'GPUPointLabelPlacementStatus',
+        'Placement counts, convergence and precision flags.'
+      )
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUPointLabelPlacement, getGPUPointLabelPlacementParameterValues
+} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'labels'});
+// Import the input and output views on graph. Each status word has its own buffer.
+parameterBuffer.write(getGPUPointLabelPlacementParameterValues({cellSize: 160, gap: 4}));
+graph.add(new GPUPointLabelPlacement({
+  coordinateUnits: 'screen',
+  anchors, labelSizes, priorities, obstacleBoxes,
+  parameters: parameterBuffer.importToGraph(graph),
+  output: {chosenPositions, boxes, status}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'points',
+      seed: 4204,
+      caption: 'Move the obstacle to see which label boxes fit.'
+    },
+    related: ['label-point', 'bounds-filter'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'stable'
+  },
+  {
+    id: 'feature-displacement',
+    symbol: 'GPUFeatureDisplacement',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Feature displacement',
+    summary: 'Separates conflicting point symbols within a per-feature movement cap.',
+    explanation:
+      'Use this to make crowded map symbols easier to distinguish. A regularized adjustment pulls conflicting centers apart while limiting how far each can move. The output counts pairs that still overlap at the requested spacing.',
+    dataTypes: {input: ['points'], output: ['points', 'table']},
+    useCases: ['classify', 'transform'],
+    domains: ['cartography'],
+    params: [
+      makeParam('positions', 'GraphDataView<"float32x2">', 'One planar center per symbol.', {
+        required: true
+      }),
+      makeParam(
+        'parameters',
+        'GraphDataView<"float32">',
+        'Packed separation, movement cap and solver settings.',
+        {
+          required: true
+        }
+      ),
+      makeParam(
+        'output',
+        'GPUFeatureDisplacementOutput',
+        'Source-sized rows and one-row status views.',
+        {
+          required: true
+        }
+      ),
+      SPATIAL_CONTEXT,
+      makeParam('gridSide', 'number', 'Cells on each side of the periodic candidate grid.', {
+        default: '64'
+      }),
+      makeParam(
+        'candidateCapacity',
+        'number',
+        'Maximum other rows in a nine-bucket neighborhood.',
+        {default: '64'}
+      ),
+      makeParam('maximumIterations', 'number', 'Maximum Jacobi rounds.', {default: '64'})
+    ],
+    outputs: [
+      makeOutput('positions', 'GraphDataView<"float32x2">', 'Published centers in input order.'),
+      makeOutput(
+        'displacementMagnitude',
+        'GraphDataView<"float32">',
+        'Distance moved per row, or NaN for an invalid row.'
+      ),
+      makeOutput('validity', 'GraphDataView<"uint32">', 'One for an eligible row.'),
+      makeOutput(
+        'status',
+        'GPUFeatureDisplacementStatus',
+        'Unresolved pairs, candidate overflow and solver status.'
+      )
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {
+  GPUFeatureDisplacement, getGPUFeatureDisplacementParameterValues
+} from '${IMPORT_PATH}';
+
+const graph = new GPUCommandGraph(device, {id: 'displacement'});
+// Import the input and output views on graph. Each status word has its own buffer.
+parameterBuffer.write(getGPUFeatureDisplacementParameterValues({
+  minimumSeparation: 12,
+  maximumDisplacement: 6
+}));
+graph.add(new GPUFeatureDisplacement({
+  positions,
+  parameters: parameterBuffer.importToGraph(graph),
+  output: {positions: displacedPositions, displacementMagnitude, validity, status}
+}));
+const compiled = await graph.compileAsync();
+compiled.encode(device.commandEncoder, {parameters: undefined});`,
+    preview: {
+      kind: 'points',
+      seed: 4291,
+      caption: 'Move across the panel to change spacing and the movement cap.'
+    },
+    related: ['point-label-placement', 'label-point'],
+    reference: 'api/gpu-spatial-analysis/operators-geometry',
+    maturity: 'experimental'
+  },
+  {
     id: 'maximum-inscribed-circle',
     symbol: 'GPUMaximumInscribedCircle',
     kind: 'class',
@@ -453,6 +706,98 @@ export const entries: CatalogEntry[] = [
     lensScenario: 'gpu-spatial-analysis.geometry-predicates',
     reference: 'api/gpu-spatial-analysis/operators-validity',
     maturity: 'stable'
+  },
+  {
+    id: 'winding-number',
+    symbol: 'GPUWindingNumber',
+    kind: 'class',
+    importPath: IMPORT_PATH,
+    title: 'Winding number',
+    summary:
+      'Measure signed winding and classify queries against planar rings or oriented triangle meshes.',
+    explanation:
+      'Counterclockwise rings and outward mesh faces add winding; reversed orientation subtracts it. Overlapping rings can reinforce or cancel, and open meshes can produce fractional winding. The signed threshold determines which valid queries count as inside.',
+    dataTypes: {input: ['points', 'polygons'], output: ['table']},
+    useCases: ['measure', 'classify'],
+    domains: ['cartography', 'three-d'],
+    params: [
+      {
+        name: 'kind',
+        type: "'polygon-rings' | 'triangle-mesh'",
+        required: true,
+        description: 'Choose planar rings or an oriented 3D mesh.'
+      },
+      {
+        name: 'positions',
+        type: 'GraphDataView<"float32x2"> | GraphDataView<"float32x3">',
+        required: true,
+        description: 'Packed vertices in one Cartesian frame.'
+      },
+      {
+        name: 'queries',
+        type: 'GraphDataView<"float32x2"> | GraphDataView<"float32x3">',
+        required: true,
+        description: 'Query positions in the same frame and format as the vertices.'
+      },
+      {
+        name: 'ringOffsets',
+        type: 'GraphDataView<"uint32">',
+        description: 'Required for rings. Include zero and the total vertex count.'
+      },
+      {
+        name: 'triangles',
+        type: 'GraphDataView<"uint32x3">',
+        description: 'Required for meshes. Each row holds three oriented vertex indices.'
+      },
+      {
+        name: 'parameters',
+        type: 'GraphDataView<"float32">',
+        default: 'threshold 0.5',
+        description: 'One signed containment threshold that can be updated on replay.'
+      },
+      {
+        name: 'maximumIterations',
+        type: 'number',
+        default: '64',
+        description: 'Maximum iterations per query (0–256), up to 64 primitives per iteration.'
+      }
+    ],
+    outputs: [
+      makeOutput('windingNumber', 'GraphDataView<"float32">', 'Signed winding for each query.'),
+      makeOutput(
+        'inside',
+        'GraphDataView<"uint32">',
+        'One if valid and at or above the threshold.'
+      ),
+      makeOutput('validity', 'GraphDataView<"uint32">', 'Zero for boundary or invalid queries.'),
+      makeOutput(
+        'status',
+        "GPUWindingNumberOutput['status']",
+        'Scalar tile count, convergence and budget exhaustion.'
+      )
+    ],
+    example: `import {GPUCommandGraph} from '@luma.gl/graph/gpu-core';
+import {GPUWindingNumber} from '@luma-contributors/analysis/gpu-spatial-analysis';
+
+const graph = new GPUCommandGraph(device, {id: 'winding'});
+// Import packed input and distinct writable output views on graph first.
+graph.add(new GPUWindingNumber({
+  kind: 'polygon-rings',
+  positions, ringOffsets, queries,
+  maximumIterations: 64,
+  output: {windingNumber, inside, validity, status}
+}));
+const compiled = await graph.compileAsync();
+const encoder = device.createCommandEncoder();
+compiled.encode(encoder, {parameters: undefined});
+device.submit(encoder.finish());`,
+    preview: {
+      kind: 'polygons',
+      caption: 'Overlapping rings add winding. Dots mark queries meeting the threshold.'
+    },
+    related: ['geometry-predicates', 'geometry-orientation', 'point-in-polygon-join'],
+    reference: 'api/gpu-spatial-analysis/winding-number',
+    maturity: 'experimental'
   },
   {
     id: 'geometry-validity',

@@ -996,3 +996,13 @@ it('B10 pins each qualified recipe stage mapping independently of the catalog ta
     "props.outline?.kind !== 'alpha'"
   );
 });
+
+it('requires a packed parameter for finite block-codec encode sentinels', () => {
+  expect(
+    OPERATION_FORM_CONTRACTS[
+      '@luma-contributors/analysis/raster-analysis:GPURasterBlockCodecOperation'
+    ].defaults
+  ).toContain(
+    'Encode requires parameters when band.noDataValue is finite. If band.noDataValue is omitted or NaN, omitting parameters disables finite sentinel matching.'
+  );
+});

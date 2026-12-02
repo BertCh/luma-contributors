@@ -43,7 +43,15 @@ import {
   getRasterGroundCellSize
 } from '../../../src/analysis-core/contracts/raster-grid';
 import {makeGPURasterMetadata} from '@luma-contributors/analysis/raster-analysis';
-import {getTerrainHorizonReadWGSL} from '../../../src/gpu-terrain/terrain-illumination/terrain-illumination-utils';
+import {
+  getTerrainHorizonReadWGSL,
+  TERRAIN_ILLUMINATION_WGSL_CONSTANTS
+} from '../../../src/gpu-terrain/terrain-illumination/terrain-illumination-utils';
+import {createWGSLKernelNode} from '../../../src/analysis-core/kernels/wgsl-kernel-nodes';
+import {
+  createCPUGraphMemory,
+  executeCommandNodesOnCPU
+} from '../../gpu-spatial-analysis/segment-intersection/wgsl-graph-executor';
 import {createNullWebGPUDevice} from '../../utils/gpu-contributor-test-utils';
 import {
   getAnisotropicWeightOracle,
@@ -767,6 +775,39 @@ it('getTerrainHorizonSectorOutput emits zenith and nadir accumulations and check
   );
   expect(getTerrainHorizonReadWGSL('unorm16', 'horizon')).toContain('code == 0u');
   device.destroy();
+});
+
+it('decodes raw packed horizon codes around zero and at the endpoints', () => {
+  const device = createNullWebGPUDevice();
+  try {
+    const graph = new GPUCommandGraph(device);
+    const horizon = createTransientView(graph, 'raw-horizon', 'uint32', 3);
+    const angles = createTransientView(graph, 'decoded-angles', 'float32', 5);
+    const node = createWGSLKernelNode(graph, {
+      id: 'decode-raw-horizon',
+      operation: 'TerrainHorizonDecodeTest',
+      invocationCount: angles.length,
+      bindings: [
+        {name: 'horizon', view: horizon, type: 'u32', access: 'read'},
+        {name: 'angles', view: angles, type: 'f32', access: 'read_write'}
+      ],
+      declarations:
+        TERRAIN_ILLUMINATION_WGSL_CONSTANTS + getTerrainHorizonReadWGSL('unorm16', 'horizon'),
+      body: 'angles[anglesOffset + index] = readHorizonAngle(index);'
+    });
+    const memory = createCPUGraphMemory();
+    memory.write(horizon, Uint32Array.of(0x80010000, 0xffff8000, 0x00000001));
+    executeCommandNodesOnCPU([node], memory);
+    expect(Array.from(memory.readFloat32(angles))).toEqual([
+      NaN,
+      Math.fround(90 / 32767),
+      0,
+      90,
+      -90
+    ]);
+  } finally {
+    device.destroy();
+  }
 });
 
 it('review C-14: texture shading blurs elevation relative to a per-grid anchor', () => {

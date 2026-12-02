@@ -32,6 +32,10 @@ const HELPER_KINDS = {
   createGPURasterStreamingAccumulatorEncodingPlan: {input: [], output: []},
   createGPURasterStandardizedIndexCalibrationEncodingPlan: {input: [], output: []},
   createGPURasterClimateRunAccumulatorEncodingPlan: {input: [], output: []},
+  // raster-analysis/acoustic-wave/acoustic-wave-parameters.ts: host settings to pressure samples.
+  createGPURickerWavelet: {input: [], output: ['time-series']},
+  // raster-analysis/reaction-diffusion/reaction-diffusion-parameters.ts: seed disks to packed state.
+  createGPUReactionDiffusionInitialState: {input: [], output: ['surface']},
   // pointcloud-analysis/operations/gpu-pointcloud-coverage-validity.ts: raster flags to a mask.
   createGroundSeedCoverageNode: {input: ['surface'], output: ['attributes']}
 } as const satisfies Record<string, WebsiteHelperKinds>;

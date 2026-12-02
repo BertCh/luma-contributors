@@ -213,6 +213,8 @@ async function main(): Promise<void> {
         else if (prop.optional !== false) fail(`moreRequired "${name}" is not a required prop`);
         listedParams.add(name);
       }
+      if (entry.id === 'reaction-diffusion' && !listedParams.has('output'))
+        fail('required prop "output" is not listed');
       const omittedRequired = inventorySymbol.props
         .filter(
           prop => prop.optional === false && prop.name !== 'output' && !listedParams.has(prop.name)
@@ -316,6 +318,24 @@ async function main(): Promise<void> {
       const lineCount = entry.example.replace(/\n+$/, '').split('\n').length;
       if (lineCount > 25) fail(`example is ${lineCount} lines (max 25)`);
       if (!entry.example.includes(entry.symbol)) fail(`example does not use ${entry.symbol}`);
+      if (
+        entry.id === 'winding-number' &&
+        !/compiled\.encode\(\s*encoder\s*,\s*\{parameters:\s*undefined\}\s*\);/.test(entry.example)
+      )
+        fail('winding-number example must pass replay parameters to encode');
+      if (
+        entry.id === 'monocular-depth' &&
+        (!['GPUCommandGraph', 'GPURasterMonocularDepthImage', 'GPURasterMonocularDepthWeights', 'return {depth, complete};'].every(
+          token => entry.example.includes(token)
+        ) || /\b(createBuffer|importBuffer)\s*\(/.test(entry.example))
+      )
+        fail('monocular-depth example must use the caller graph and views and return depth and complete');
+      if (
+        entry.id === 'point-label-placement' &&
+        !/\bparameters\s*:\s*parameterBuffer\.importToGraph\(\s*graph\s*\)/.test(entry.example)
+      ) {
+        fail('point-label-placement example must import its GPUParameterBuffer into the graph');
+      }
     }
     if (!entry.preview?.kind) fail('missing preview.kind');
     if ((entry.preview?.caption?.length ?? 0) > 80) fail('preview caption is over 80 characters');
@@ -337,6 +357,15 @@ async function main(): Promise<void> {
       fail(`reference "${entry.reference}" is not a docs page (see docSlugs in inventory.json)`);
     if (!['stable', 'partial', 'experimental'].includes(entry.maturity))
       fail('maturity must be stable, partial or experimental');
+    if (entry.id === 'feature-displacement') {
+      const stability = metadata.getCatalogOperatorStability({symbol: entry.symbol, importPath: entry.importPath});
+      if (!stability || entry.maturity !== stability) fail('feature-displacement maturity differs from the operator stability');
+    }
+    if (
+      entry.id === 'image-segment-anything' &&
+      entry.params.find((parameter: {name: string}) => parameter.name === 'stage')?.type !== "'encode' | 'decode'"
+    )
+      fail("image-segment-anything stage must have type 'encode' | 'decode'");
   }
 
   const uncovered = inventory.symbols.filter(

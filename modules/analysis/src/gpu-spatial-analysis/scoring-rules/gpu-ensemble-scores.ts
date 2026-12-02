@@ -11,7 +11,11 @@ import {
   type GraphDataView
 } from '@luma.gl/graph/gpu-core';
 import {createWGSLKernelNode} from '../../analysis-core/kernels/wgsl-kernel-nodes';
-import {SCALED_QUOTIENT_WGSL} from '../../analysis-core/kernels/scaled-quotient-wgsl';
+import {
+  createEnsembleCRPSNode,
+  CRPS_LANES,
+  ENSEMBLE_DISTANCE_WGSL
+} from '../../analysis-core/kernels/ensemble-score-crps';
 import {
   IS_NAN_VALUE_WGSL,
   GET_NAN_WGSL,
@@ -40,38 +44,13 @@ const OPERATION = 'GPUEnsembleScores';
 /** The reference scores enumerate member pairs; the member index remains a bounded uint16 count. */
 const ENSEMBLE_MAXIMUM_MEMBER_COUNT = 0xffff;
 /** CRPS runs 64 invocations per site and keeps the invocation index inside uint32. */
-const ENSEMBLE_MAXIMUM_DIMENSION = Math.floor(0xffffffff / 64);
+const ENSEMBLE_MAXIMUM_DIMENSION = Math.floor(0xffffffff / CRPS_LANES);
 /** Member-major scalar indices reserve the final uint32 value. */
 const ENSEMBLE_MAXIMUM_VALUE_COUNT = 0xfffffffe;
 /** Pair addresses contain two uint32 words, so multiplication by two cannot wrap. */
 const ENSEMBLE_MAXIMUM_VARIOGRAM_PAIR_COUNT = 0x7fffffff;
 /** Covers all score kernels and at most four two-pass published reduction levels. */
 const ENSEMBLE_COMMAND_NODE_ALLOWANCE = 32;
-/** Lanes of the per-site CRPS workgroup. */
-const CRPS_LANES = 64;
-
-/** Normalize before overflow, retaining the direct difference when it is representable. */
-const ENSEMBLE_DISTANCE_WGSL = `${IS_FINITE_BITS_WGSL}
-${SCALED_QUOTIENT_WGSL}
-fn getEnsembleWeightedDifference(first: f32, second: f32, weight: f32) -> f32 {
-  let difference = first - second;
-  if (!isFiniteBits(first) || !isFiniteBits(second)) {
-    let firstMagnitudeBits = bitcast<u32>(first) & 0x7fffffffu;
-    let secondMagnitudeBits = bitcast<u32>(second) & 0x7fffffffu;
-    if (firstMagnitudeBits > 0x7f800000u || secondMagnitudeBits > 0x7f800000u ||
-        (firstMagnitudeBits == 0x7f800000u && secondMagnitudeBits == 0x7f800000u)) { return getNaN(); }
-    // Publish an infinite observation distance by bits; never ask finite-math arithmetic to
-    // manufacture the exceptional value from nonfinite subtraction.
-    return bitcast<f32>(max(firstMagnitudeBits, secondMagnitudeBits));
-  }
-  if (isFiniteBits(difference)) { return abs(difference) * weight; }
-  // Keep scaling ahead of subtraction even under reassociation. All score weights are in
-  // (0, 1], and a finite overflowing difference needs weight <= 0.5 for a finite score.
-  let divisor = 1.0 / weight;
-  return abs(getScaledQuotient(first, divisor, 1.0, 0)
-    - getScaledQuotient(second, divisor, 1.0, 0));
-}`;
-
 /** Properties for {@link GPUEnsembleScores}. */
 export type GPUEnsembleScoresProps = {
   /** Prefix for generated node IDs. Defaults to `'ensemble-scores'`. */
@@ -318,92 +297,15 @@ export class GPUEnsembleScores implements GPUCommandNodeProducer {
       ['scalar-energy', scalarEnergy]
     ] as const) {
       if (!scoreOutput) continue;
-      // One workgroup per site. Lane l adds the terms of members l, l + 64, ... in order, then a
-      // fixed binary tree adds the lanes: the f32 sum does not depend on scheduling.
-      // Term of member i: |x_i - y| / m - pairFactor * sum_j |x_i - x_j|, j in order.
       nodes.push(
-        createWGSLKernelNode<Parameters>(graph, {
+        createEnsembleCRPSNode(graph, {
           id: `${id}-${scoreName}`,
-          operation: OPERATION,
-          variant: fair ? 'crps-fair' : 'crps',
-          bindings: [
-            {name: 'ensemble', view: props.ensemble, type: 'f32', access: 'read'},
-            {name: 'observations', view: props.observations, type: 'f32', access: 'read'},
-            {name: 'crps', view: scoreOutput, type: 'f32', access: 'read_write'}
-          ],
-          workgroupSize: CRPS_LANES,
-          invocationCount: dimension * CRPS_LANES,
-          guardIndex: false,
-          declarations: `${ENSEMBLE_DISTANCE_WGSL}\n${GET_NAN_WGSL}\nvar<workgroup> partials: array<f32, ${CRPS_LANES}>;\nvar<workgroup> invalidMembers: array<u32, ${CRPS_LANES}>;`,
-          body: `let site = index / ${CRPS_LANES}u;
-  let lane = localInvocationIndex;
-  var laneSum = 0.0;
-  var laneInvalid = 0u;
-  if (site < ${dimensionText}) {
-    let observed = observations[observationsOffset + site];
-    for (var member = lane; member < ${memberCountText}; member += ${CRPS_LANES}u) {
-      let value = ensemble[ensembleOffset + member * ${dimensionText} + site];
-      if (!isFiniteBits(value)) { laneInvalid = 1u; continue; }
-      ${
-        fair
-          ? `
-      // Rank ties by member index. Each member owns the interval to its successor;
-      // tied intervals have length zero. This avoids subtracting large score means.
-      var rank = 0u;
-      var nextValue = value;
-      var hasNext = false;
-      for (var other = 0u; other < ${memberCountText}; other++) {
-        let otherValue = ensemble[ensembleOffset + other * ${dimensionText} + site];
-        if (!isFiniteBits(otherValue)) { laneInvalid = 1u; continue; }
-        if (otherValue < value || (otherValue == value && other < member)) { rank += 1u; }
-        if (otherValue > value || (otherValue == value && other > member)) {
-          if (!hasNext || otherValue < nextValue) { nextValue = otherValue; hasNext = true; }
-        }
-      }
-      if (rank == 0u && observed < value) {
-        laneSum += getEnsembleWeightedDifference(value, observed, 1.0);
-      }
-      if (rank == ${memberCount - 1}u && observed > value) {
-        laneSum += getEnsembleWeightedDifference(observed, value, 1.0);
-      }
-      if (hasNext) {
-        let below = f32(rank + 1u) / f32(${memberCount});
-        let above = f32(${memberCount - 1}u - rank) / f32(${memberCount});
-        if (observed > value && rank > 0u) {
-          laneSum += getEnsembleWeightedDifference(min(observed, nextValue), value,
-            below * (f32(rank) / f32(${memberCount - 1})));
-        }
-        if (observed < nextValue && rank < ${memberCount - 2}u) {
-          laneSum += getEnsembleWeightedDifference(nextValue, max(observed, value),
-            above * (f32(${memberCount - 2}u - rank) / f32(${memberCount - 1})));
-        }
-      }
-      // A NaN observation must not silently skip every interval comparison.
-      if ((bitcast<u32>(observed) & 0x7fffffffu) > 0x7f800000u) { laneSum = getNaN(); }
-      `
-          : `      var pairSum = 0.0;
-      for (var other = 0u; other < ${memberCountText}; other++) {
-        pairSum += getEnsembleWeightedDifference(value, ensemble[ensembleOffset + other * ${dimensionText} + site], f32(${pairFactor}));
-      }
-      laneSum += getEnsembleWeightedDifference(value, observed, 1.0 / f32(${memberCount})) - pairSum;`
-      }
-
-    }
-  }
-  partials[lane] = laneSum;
-  invalidMembers[lane] = laneInvalid;
-  workgroupBarrier();
-  for (var stride = ${CRPS_LANES / 2}u; stride > 0u; stride = stride / 2u) {
-    if (lane < stride) {
-      partials[lane] = partials[lane] + partials[lane + stride];
-      invalidMembers[lane] = invalidMembers[lane] | invalidMembers[lane + stride];
-    }
-    workgroupBarrier();
-  }
-  if (lane == 0u && site < ${dimensionText}) {
-    if (invalidMembers[0] != 0u) { crps[crpsOffset + site] = getNaN(); }
-    else { crps[crpsOffset + site] = partials[0]; }
-  }`
+          ensemble: props.ensemble,
+          observations: props.observations,
+          output: scoreOutput,
+          memberCount,
+          dimension,
+          fair
         })
       );
     }
